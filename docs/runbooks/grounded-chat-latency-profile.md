@@ -263,3 +263,54 @@ The offline latency/gating checks separately passed **27 tests in 26.20s**.
 The historical failing measurements above remain unchanged. Issue #802 and
 draft PR #806 stay open: the original two-second target still requires a
 complete, grounded, exact-final-source live run and a justified repair.
+
+## 2026-11-28 QA-only alternate embedding run
+
+On exact main `c7b464c3100fc4a5de177288ee73530f893830ef`, the original
+five-sample gate completed with Ling3.0Flash for chat and a separately approved
+OpenRouter embedding route for this QA run. The guard requested
+`openai/text-embedding-3-large` with 2,048 dimensions, pinned OpenAI at a maximum
+$0.13 per million input tokens and disabled fallback. An initial probe rejected
+the response model spelling on all three SDK dispatches. The bounded follow-up
+verified the exact native `text-embedding-3-large` response name and 2,048
+finite values. Both fresh isolated indexes read back nine finite vectors each with
+2,048-dimensional mappings. All five retrieval calls used the first seed's
+index and 2,048-dimensional query embeddings. Two queries reached OpenRouter
+and three reused the process-local cache.
+
+| Sample | Query embedding | TTFT (s) | Total (s) |
+| --- | --- | ---: | ---: |
+| 1 | Provider, cold retrieval | 2.762 | 2.950 |
+| 2 | Provider, new query | 3.299 | 3.506 |
+| 3 | Cache hit | 2.134 | 2.773 |
+| 4 | Cache hit | 2.699 | 2.935 |
+| 5 | Cache hit | 2.551 | 2.819 |
+
+All five met the original grounding, citation, nonempty, terminal and
+zero-retraction assertions. **AC-1 failed** with a 2.699s median against
+the strict <2.000s target (p95 3.191s, maximum 3.299s, total median 2.935s).
+**AC-7 passed** with typed `llm_unavailable` HTTP 503 in 21.635s against the
+30s cap. The run finished with one failure and one pass in 60.92s.
+
+Tool selection took 0.952–1.269s and synthesis start to first text took
+0.469–1.706s. On the three cache-hit samples, retrieval including the embedding
+lookup took 41–49ms total. The two sequential Ling calls still account for most
+of the warm pre-answer time. This run supplies configuration-specific evidence.
+The performance repair remains open.
+
+Each guarded dispatch, including SDK retries, reserved UTF-8 input bytes as a
+conservative token bound in a persistent, transactional ledger. Across the
+probes, both seeds, and queries, 24 dispatches reserved 3,276 units for a
+$0.00042588 upper bound. The provider reported $0.00009035 for 21 responses;
+the initial three response-name rejects are covered by the upper bound.
+Both indexes and their matching pipelines returned 404 after teardown, and
+the disposable database contained zero matching schemas. The existing
+LiteLLM deprecation warning appeared with the repository's original warning
+policy.
+
+The [sanitized run artifact](../../qa/reproductions/profiles/802-qa-embedding-20261128.json)
+includes per-sample stage timings, exact-source and helper hashes, and all
+probe and launcher outcomes. The offline wire check passed with the locked
+gateway/SDK stack and a mocked HTTP transport, the spend guard rejected invalid
+requests and retries over the cap, and the offline latency/gating checks passed
+27 tests in 8.44s.

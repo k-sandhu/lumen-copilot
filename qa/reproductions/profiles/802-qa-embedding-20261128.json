@@ -1,0 +1,257 @@
+{
+  "issue": 802,
+  "attempt_date": "2026-11-28",
+  "result": "AC1_FAIL_AC7_PASS",
+  "source_head": "c7b464c3100fc4a5de177288ee73530f893830ef",
+  "source_git_state": "clean detached origin/main checkout at run start and end",
+  "sha256": {
+    "test_chat_latency_live.py": "64ecee9272be0db7713ad25aa487e8d72c35def2d4fff9d9df2ec0dc83b81d2a",
+    "uv.lock": "103381d522d4bce16d830bec44cdb46a2248a71ba7ce264989e4dcc462f41958",
+    "qa_suite_bootstrap.py": "4f0a90948b3c1ed51636447786a822cd536fdf785b9763b287ce243994332918",
+    "run_qa802.py": "4ca725ec32822e42d8815bc31d8cdcb82cc435c2b9c073e4771abc2b4ceabfeb",
+    "qa_embedding_guard.py": "79bd900ca90497a60ec5f2f2ccee183eae5accc16eed632323c9b4a7c8b4d495",
+    "chat_latency_profile.py": "24281bb2041df02f70b0609e667143114066e83c4a60337045dc01e2d7219c36"
+  },
+  "runtime": {
+    "python": "3.12.5",
+    "litellm": "1.55.9",
+    "openai": "2.43.0",
+    "httpx": "0.27.2",
+    "pytest": "8.3.4",
+    "host": "Windows",
+    "stores": "isolated native Docker project, PostgreSQL16 with pgvector, Redis7.4, OpenSearch2.19.1",
+    "transport": "original in-process authenticated ASGI HTTP/WebSocket harness and real Redis",
+    "interactive_timeout_seconds": 25.0
+  },
+  "command": "python -m pytest tests/eval/test_chat_latency_live.py -n 0 -o addopts= -q -s -p qa_suite_bootstrap -p chat_latency_profile --latency-profile-output <private-output.json>",
+  "RUN_LIVE": 1,
+  "LATENCY_ASSERT": 1,
+  "LATENCY_SAMPLES": 5,
+  "chat_route": "openrouter/inclusionai/ling-3.0-flash",
+  "embedding": {
+    "scope": "QA-only, synthetic corpus, fresh process and isolated indexes",
+    "request_url": "https://openrouter.ai/api/v1/embeddings",
+    "wire_model": "openai/text-embedding-3-large",
+    "verified_response_model": "text-embedding-3-large",
+    "gateway_model": "openai/openai/text-embedding-3-large",
+    "provider_filter": {
+      "only": [
+        "OpenAI"
+      ],
+      "allow_fallbacks": false,
+      "require_parameters": true,
+      "max_price": {
+        "prompt": 0.13
+      }
+    },
+    "dimensions_requested_and_verified": 2048,
+    "successful_seed_index_readback": [
+      {
+        "documents": 9,
+        "mapping_dimensions": 2048,
+        "finite": true,
+        "norm_min": 0.9996984646107705,
+        "norm_max": 1.0000262846835644
+      },
+      {
+        "documents": 9,
+        "mapping_dimensions": 2048,
+        "finite": true,
+        "norm_min": 0.9996984646107705,
+        "norm_max": 1.0000262846835644
+      }
+    ],
+    "query_used_first_seed_index": true,
+    "second_seed_index_distinct": true,
+    "index_isolation": "Task-owned OpenSearch instance and run-specific index for each seed. All actual paid seed and query widths finite and checked before use. Model identity checked at the wire. The index mapping stores vector width; no model metadata is required by this store.",
+    "budget": {
+      "authorized_usd": 0.05,
+      "max_reservation_units": 300000,
+      "upper_bound_at_cap_usd": 0.039,
+      "unit": "UTF-8 byte of an input string, conservative input-token unit",
+      "reservation": "durable SQLite transaction committed before each guarded HTTPX dispatch, including SDK retry dispatches; never reset across phases",
+      "dispatches": 24,
+      "dispatches_by_phase": {
+        "probe": 3,
+        "probe-diagnostic": 1,
+        "seed-1": 9,
+        "query": 2,
+        "seed-2": 9
+      },
+      "http_200_count": 24,
+      "units_reserved": 3276,
+      "upper_bound_actual_usd": 0.00042588,
+      "reported_cost_response_count": 21,
+      "reported_cost_subtotal_usd": 9.035e-05,
+      "reported_prompt_token_subtotal": 695,
+      "reported_subtotal_excludes": "three early HTTP 200 results rejected on strict response model spelling before usage was recorded"
+    }
+  },
+  "attempts": [
+    {
+      "phase": "probe",
+      "result": "HTTP 200 three times including two SDK retries; guard rejected response model spelling; each dispatch charged to cumulative reservation"
+    },
+    {
+      "phase": "probe-diagnostic",
+      "result": "passed on one HTTP dispatch with exact documented bare native response model, 2048 finite values, norm 0.9998130033190281; narrower single-dispatch bound"
+    },
+    {
+      "phase": "suite-python-wrapper",
+      "result": "PytestAssertRewriteWarning before collection; no new dispatch or sample"
+    },
+    {
+      "phase": "suite-cli-first",
+      "result": "Settings validation failed before collection because test env came before live env; no new dispatch or sample"
+    },
+    {
+      "phase": "suite-cli-final",
+      "result": "1 failed and 1 passed in 60.92s; no rerun of any answer sample"
+    }
+  ],
+  "ac1": {
+    "budget_p50_seconds_exclusive": 2.0,
+    "completed_samples": 5,
+    "ttft_p50_seconds": 2.69886779999797,
+    "ttft_p95_seconds_rounded": 3.191,
+    "ttft_max_seconds": 3.298602299997583,
+    "total_p50_seconds": 2.9349080999963917,
+    "samples": [
+      {
+        "sample": 1,
+        "ttft_seconds": 2.7623375999974087,
+        "total_seconds": 2.9502842999936547,
+        "terminal": "done",
+        "citations": 1,
+        "nonempty": true,
+        "retractions": 0,
+        "grounding_gate": "pass",
+        "query_index_hits": 5,
+        "query_vector_norm": 1.0005493543434643,
+        "query_vector_width": 2048,
+        "query_embedding_cache_hit": false,
+        "stages_seconds": {
+          "tool_selection_full_turn": 1.228925,
+          "synthesis_start_to_first_text": 0.469234,
+          "retrieval_including_embedding": 0.778179,
+          "query_embed_or_cache": 0.548354,
+          "opensearch_hybrid_search": 0.149594,
+          "server_start_publish_to_model_start": 0.2
+        }
+      },
+      {
+        "sample": 2,
+        "ttft_seconds": 3.298602299997583,
+        "total_seconds": 3.505693999999494,
+        "terminal": "done",
+        "citations": 1,
+        "nonempty": true,
+        "retractions": 0,
+        "grounding_gate": "pass",
+        "query_index_hits": 6,
+        "query_vector_norm": 0.9998818593914729,
+        "query_vector_width": 2048,
+        "query_embedding_cache_hit": false,
+        "stages_seconds": {
+          "tool_selection_full_turn": 0.951998,
+          "synthesis_start_to_first_text": 1.705565,
+          "retrieval_including_embedding": 0.360902,
+          "query_embed_or_cache": 0.308238,
+          "opensearch_hybrid_search": 0.033867,
+          "server_start_publish_to_model_start": 0.186969
+        }
+      },
+      {
+        "sample": 3,
+        "ttft_seconds": 2.13433420000365,
+        "total_seconds": 2.7733812000005855,
+        "terminal": "done",
+        "citations": 1,
+        "nonempty": true,
+        "retractions": 0,
+        "grounding_gate": "pass",
+        "query_index_hits": 5,
+        "query_vector_norm": 0.9998818593914729,
+        "query_vector_width": 2048,
+        "query_embedding_cache_hit": true,
+        "stages_seconds": {
+          "tool_selection_full_turn": 1.25673,
+          "synthesis_start_to_first_text": 0.615333,
+          "retrieval_including_embedding": 0.049381,
+          "query_embed_or_cache": 0.000956,
+          "opensearch_hybrid_search": 0.032947,
+          "server_start_publish_to_model_start": 0.133911
+        }
+      },
+      {
+        "sample": 4,
+        "ttft_seconds": 2.69886779999797,
+        "total_seconds": 2.9349080999963917,
+        "terminal": "done",
+        "citations": 1,
+        "nonempty": true,
+        "retractions": 0,
+        "grounding_gate": "pass",
+        "query_index_hits": 5,
+        "query_vector_norm": 0.9998818593914729,
+        "query_vector_width": 2048,
+        "query_embedding_cache_hit": true,
+        "stages_seconds": {
+          "tool_selection_full_turn": 1.269233,
+          "synthesis_start_to_first_text": 1.159272,
+          "retrieval_including_embedding": 0.040534,
+          "query_embed_or_cache": 0.000864,
+          "opensearch_hybrid_search": 0.025692,
+          "server_start_publish_to_model_start": 0.155459
+        }
+      },
+      {
+        "sample": 5,
+        "ttft_seconds": 2.5510597999964375,
+        "total_seconds": 2.8192960000014864,
+        "terminal": "done",
+        "citations": 1,
+        "nonempty": true,
+        "retractions": 0,
+        "grounding_gate": "pass",
+        "query_index_hits": 5,
+        "query_vector_norm": 0.9998818593914729,
+        "query_vector_width": 2048,
+        "query_embedding_cache_hit": true,
+        "stages_seconds": {
+          "tool_selection_full_turn": 1.083602,
+          "synthesis_start_to_first_text": 1.22116,
+          "retrieval_including_embedding": 0.044754,
+          "query_embed_or_cache": 0.001073,
+          "opensearch_hybrid_search": 0.027915,
+          "server_start_publish_to_model_start": 0.134916
+        }
+      }
+    ],
+    "result": "fail"
+  },
+  "ac7": {
+    "budget_seconds_inclusive": 30.0,
+    "result": "pass",
+    "terminal": "error",
+    "problem_code": "llm_unavailable",
+    "problem_status": 503,
+    "time_to_error_seconds": 21.635271300001477
+  },
+  "warnings": [
+    "LiteLLM DeprecationWarning at utils.py:146 (existing; filters unchanged)"
+  ],
+  "cleanup": {
+    "index_delete_read_back": [
+      404,
+      404
+    ],
+    "pipeline_delete_read_back": [
+      404,
+      404
+    ],
+    "postgres_latency_schema_count": 0,
+    "pytest_teardowns_passed": true
+  },
+  "scope": "Evidence for the approved alternate embedding configuration only. Existing production defaults, chat model, unchanged harness and budgets remain as tracked. Warm runs still spend most of their pre-answer time in two serial model turns. No performance repair is included."
+}
