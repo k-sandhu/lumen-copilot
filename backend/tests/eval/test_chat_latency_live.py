@@ -82,12 +82,14 @@ import os
 import socket
 import time
 import uuid
-from collections.abc import AsyncIterator, Callable, Iterator
-from contextlib import ExitStack, contextmanager
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from contextlib import AsyncExitStack, ExitStack, asynccontextmanager, contextmanager
 from dataclasses import dataclass
+from functools import partial
 from unittest.mock import patch
 from urllib.parse import urlparse
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import event
@@ -257,6 +259,44 @@ def _attach_search_path(engine: object, schema: str) -> None:
         cur.close()
 
 
+async def _attempt_seed_cleanup(
+    original: BaseException, resource: str, cleanup: Callable[[], Awaitable[None]]
+) -> None:
+    """Keep the setup failure primary and name any resource that may remain."""
+    try:
+        await cleanup()
+    except BaseException as cleanup_error:
+        detail = type(cleanup_error).__name__
+        if isinstance(cleanup_error, httpx.HTTPStatusError):
+            detail += f", status {cleanup_error.response.status_code}"
+        original.add_note(f"Latency fixture cleanup failed for {resource}: {detail}")
+
+
+@asynccontextmanager
+async def _seed_resource(
+    resource: str, close: Callable[[], Awaitable[None]]
+) -> AsyncIterator[None]:
+    try:
+        yield
+    except BaseException as original:
+        await _attempt_seed_cleanup(original, resource, close)
+        raise
+    else:
+        await close()
+
+
+async def _delete_failed_seed_search_objects(index: str, original: BaseException) -> None:
+    async with httpx.AsyncClient(base_url=_OS_URL, timeout=15.0) as client:
+
+        async def delete(path: str) -> None:
+            response = await client.delete(path)
+            if response.status_code != 404:
+                response.raise_for_status()
+
+        for path in (f"/{index}", f"/_search/pipeline/{index}-hybrid"):
+            await _attempt_seed_cleanup(original, path, partial(delete, path))
+
+
 async def _seed() -> _SeedInfo:
     """Seed the golden corpus into a throwaway schema + index (mirrors the eval).
 
@@ -268,73 +308,90 @@ async def _seed() -> _SeedInfo:
     """
     settings = Settings()
     gateway = LLMGateway(settings)
-    schema = f"lat_{uuid.uuid4().hex[:8]}"
-    index = f"lumen-lat-{uuid.uuid4().hex[:8]}"
-
-    engine = create_async_engine(_PG_URL)
-    store = OpenSearchStore(
-        base_url=_OS_URL,
-        index=index,
-        dimensions=settings.llm_embedding_dimensions,
-        embedding_fingerprint=settings.embedding_space_fingerprint,
-        timeout_seconds=30.0,
-    )
+    # Full UUIDs keep partial cleanup scoped to this invocation.
+    schema = f"lat_{uuid.uuid4().hex}"
+    index = f"lumen-lat-{uuid.uuid4().hex}"
+    schema_created = False
+    search_setup_started = False
     try:
-        async with engine.begin() as conn:
-            await conn.execute(sql_text("CREATE EXTENSION IF NOT EXISTS vector"))
-            await conn.execute(sql_text(f'CREATE SCHEMA "{schema}"'))
-            await conn.execute(sql_text(f'SET search_path TO "{schema}", public'))
-            await conn.run_sync(Base.metadata.create_all)
-        await store.ensure_index()
-
-        _attach_search_path(engine, schema)
-        factory = async_sessionmaker(bind=engine, expire_on_commit=False)
-        async with factory() as seed:
-            await seed.execute(sql_text(f'SET search_path TO "{schema}", public'))
-            tenant = await TenantRepository(seed).create(name="Acme")
-            user = await UserRepository(seed, tenant.id).create(
-                email="latency@acme.test",
-                password_hash=hash_password(_PASSWORD),
-                roles=[Role.MEMBER],
-            )
-            await seed_corpus(
-                seed,
-                tenant_id=tenant.id,
-                owner_id=user.id,
-                documents=GOLDEN_DOCUMENTS,
-                embed=gateway.embed,
-                store=store,
+        async with AsyncExitStack() as resources:
+            engine = create_async_engine(_PG_URL)
+            await resources.enter_async_context(_seed_resource("seed engine", engine.dispose))
+            store = OpenSearchStore(
+                base_url=_OS_URL,
+                index=index,
+                dimensions=settings.llm_embedding_dimensions,
                 embedding_fingerprint=settings.embedding_space_fingerprint,
+                timeout_seconds=30.0,
             )
-            await seed.commit()
-        return _SeedInfo(
-            schema=schema,
-            index=index,
-            tenant_id=tenant.id,
-            user_id=user.id,
-            email="latency@acme.test",
-        )
-    finally:
-        await aclose_embedding_clients()
-        await store.aclose()
-        await engine.dispose()
+            await resources.enter_async_context(_seed_resource("search client", store.aclose))
+            await resources.enter_async_context(
+                _seed_resource("embedding clients", aclose_embedding_clients)
+            )
+            async with engine.begin() as conn:
+                await conn.execute(sql_text("CREATE EXTENSION IF NOT EXISTS vector"))
+                await conn.execute(sql_text(f'CREATE SCHEMA "{schema}"'))
+                schema_created = True
+                await conn.execute(sql_text(f'SET search_path TO "{schema}", public'))
+                await conn.run_sync(Base.metadata.create_all)
+            # ensure_index can fail after writing either object.
+            search_setup_started = True
+            await store.ensure_index()
+
+            _attach_search_path(engine, schema)
+            factory = async_sessionmaker(bind=engine, expire_on_commit=False)
+            async with factory() as seed:
+                await seed.execute(sql_text(f'SET search_path TO "{schema}", public'))
+                tenant = await TenantRepository(seed).create(name="Acme")
+                user = await UserRepository(seed, tenant.id).create(
+                    email="latency@acme.test",
+                    password_hash=hash_password(_PASSWORD),
+                    roles=[Role.MEMBER],
+                )
+                await seed_corpus(
+                    seed,
+                    tenant_id=tenant.id,
+                    owner_id=user.id,
+                    documents=GOLDEN_DOCUMENTS,
+                    embed=gateway.embed,
+                    store=store,
+                    embedding_fingerprint=settings.embedding_space_fingerprint,
+                )
+                await seed.commit()
+            return _SeedInfo(
+                schema=schema,
+                index=index,
+                tenant_id=tenant.id,
+                user_id=user.id,
+                email="latency@acme.test",
+            )
+    except BaseException as original:
+        if search_setup_started:
+            await _attempt_seed_cleanup(
+                original, index, partial(_delete_failed_seed_search_objects, index, original)
+            )
+        if schema_created:
+            await _attempt_seed_cleanup(original, schema, partial(_drop_seed_schema, schema))
+        raise
 
 
 async def _teardown(info: _SeedInfo, app_engine: object) -> None:
     """Drop the seeded schema + index; dispose the app engine (own loop)."""
-    import httpx as _httpx
-
-    async with _httpx.AsyncClient(base_url=_OS_URL, timeout=15.0) as cleanup:
+    async with httpx.AsyncClient(base_url=_OS_URL, timeout=15.0) as cleanup:
         await cleanup.delete(f"/{info.index}")
         await cleanup.delete(f"/_search/pipeline/{info.index}-hybrid")
     # The app engine uses NullPool, so it holds no checked-in connections here —
     # ``dispose`` just releases the (empty) pool and is loop-safe to call from
     # this teardown loop even though requests ran on the app's serving loop.
     await app_engine.dispose()  # type: ignore[attr-defined]
+    await _drop_seed_schema(info.schema)
+
+
+async def _drop_seed_schema(schema: str) -> None:
     engine = create_async_engine(_PG_URL)
     try:
         async with engine.begin() as conn:
-            await conn.execute(sql_text(f'DROP SCHEMA IF EXISTS "{info.schema}" CASCADE'))
+            await conn.execute(sql_text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))
     finally:
         await engine.dispose()
 
