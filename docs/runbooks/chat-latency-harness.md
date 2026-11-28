@@ -101,6 +101,16 @@ uv run --extra dev pytest tests/eval/test_chat_latency_live.py -s -v
 The `-s` is required for the harness's printed report to reach the console. Omit
 `RUN_LIVE=1` and the two tests skip cleanly — that is the default offline posture.
 
+### Fixture ownership
+
+Each run allocates a disposable PostgreSQL schema, OpenSearch index, and hybrid
+search pipeline. If seeding fails before the app starts, the seeder cleans up
+its own schema and attempts to delete both exact search objects once
+index setup has started. This covers partial index setup and embedding
+failures. If a cleanup step also fails, the harness raises the original failure
+with a note identifying the cleanup step. Successful seeds pass ownership to
+the harness for its normal teardown.
+
 ### Tuning (all optional, env-overridable)
 
 | Env var | Default | Meaning |
