@@ -79,10 +79,12 @@ test('filename burst sends one settled request; clear and scope changes cancel p
   await page.waitForTimeout(350);
   expect(requests).toHaveLength(finalCount);
   expect(requests.some((url) => url.searchParams.get('q') === 'stale')).toBe(false);
+  // The landing scope is "All documents" (#383, no collection_id): pending text
+  // typed there must only ever reach the newly selected collection.
   expect(
     requests.some(
       (url) =>
-        url.searchParams.get('q') === 'next' && url.searchParams.get('collection_id') === 'col-1',
+        url.searchParams.get('q') === 'next' && url.searchParams.get('collection_id') !== 'col-2',
     ),
   ).toBe(false);
   await expect(page.getByText('handbook.pdf')).toBeVisible();
