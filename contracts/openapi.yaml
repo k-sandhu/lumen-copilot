@@ -5277,8 +5277,16 @@ components:
           description: Directly requested packages allowed for install (top-level allowlist; empty ⇒ base image only).
         denied_packages:
           type: array
-          items: { type: string, minLength: 1 }
-          description: Directly requested packages explicitly denied (takes precedence over the allowlist).
+          maxItems: 200
+          items: { type: string, minLength: 1, maxLength: 300 }
+          description: >
+            Directly requested packages explicitly denied (takes precedence over the
+            allowlist). Each entry is whitespace-stripped before it is stored; a blank
+            entry, an entry over 300 characters, or more than 200 entries is **422**
+            (`invalid_sandbox_policy`). These are the sandbox runner's own limits — the
+            list is forwarded on every execution so the runner can refuse a denied
+            distribution anywhere in the resolved dependency tree, and a list it cannot
+            accept would fail every code run (#565).
         egress_allowed:
           type: boolean
           deprecated: true

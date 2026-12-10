@@ -125,6 +125,15 @@ and deny entries always win for a direct request. Dependencies resolved from an 
 top-level requirement are part of that grant. A rejected package denies the run before
 a container command executes.
 
+The deny list is also forwarded to the runner on every execution, so it can refuse a
+denied distribution anywhere in the resolved tree (#509). It therefore has a single
+grammar, the runner's (`app/sandbox/deny_list.py`, #565). The admin write refuses a
+blank entry, an entry over 300 characters, or more than 200 entries with a 422. A
+stored row that predates that check is sanitised at the run seam rather than failing
+every run: blank entries and canonical duplicates are dropped. If a real entry must be
+dropped, a run that installs packages is refused instead of resolving against a
+shortened list.
+
 For admitted requirements, the runner downloads binary distributions into its own
 temporary directory, copies them into the session, and runs `pip install --no-index`
 inside the offline container as root. Inputs are staged **after** installation. Thus a

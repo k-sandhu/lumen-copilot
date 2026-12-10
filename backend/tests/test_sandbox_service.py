@@ -772,6 +772,57 @@ async def test_the_tenant_deny_list_is_forwarded_to_the_runner(session: AsyncSes
     assert spec.denied_packages == ("urllib3",)
 
 
+async def test_a_legacy_deny_list_row_never_makes_every_run_fail(
+    session: AsyncSession,
+) -> None:
+    """#565: a row stored before the admin write was validated must not 422 every run.
+
+    The runner refuses the whole execute request if ANY deny entry is blank, longer
+    than 300 characters, or the 201st — and the list is sent on every request, even
+    one that installs nothing. The seam forwards only what the runner can accept.
+    """
+    tenant, owner, chat = await _principal_chat(session)
+    legacy = ("urllib3", "   ", "", "x" * 301, *(f"pkg{i}" for i in range(205)))
+    await _enable(session, tenant, denied=legacy)
+    runner = _FakeRunner()
+    service = _service(tenant, owner, runner, _FakeStore())
+    run = await _run(session, tenant, owner, chat)
+    await session.commit()
+
+    assert await service.execute(session, run.id) is CodeRunStatus.SUCCEEDED
+
+    _, spec = runner.executions[-1]
+    assert spec.denied_packages[0] == "urllib3"
+    assert len(spec.denied_packages) <= 200
+    assert all(0 < len(value.strip()) <= 300 for value in spec.denied_packages)
+
+
+async def test_an_install_under_a_truncated_deny_list_fails_closed(
+    session: AsyncSession,
+) -> None:
+    """The control for the test above: robustness must not WEAKEN the deny list.
+
+    A run that installs packages relies on the runner checking the RESOLVED tree
+    against the WHOLE list (#509). If any real entry had to be skipped, that check
+    would be incomplete, so the install is refused — with a message naming the
+    policy — rather than run against a silently shortened list.
+    """
+    tenant, owner, chat = await _principal_chat(session)
+    legacy = tuple(f"pkg{i}" for i in range(201))
+    await _enable(session, tenant, allowed=("requests",), denied=legacy)
+    runner = _FakeRunner()
+    service = _service(tenant, owner, runner, _FakeStore())
+    run = await _run(session, tenant, owner, chat, packages=("requests",))
+    await session.commit()
+
+    assert await service.execute(session, run.id) is CodeRunStatus.DENIED
+
+    assert runner.executions == []
+    persisted = await CodeRunRepository(session, tenant).get(run.id)
+    assert persisted is not None
+    assert "deny list" in persisted.stderr
+
+
 async def test_the_install_manifest_is_persisted_on_the_run(session: AsyncSession) -> None:
     """`requested_packages` recorded one name for a whole dependency tree (#509).
 
