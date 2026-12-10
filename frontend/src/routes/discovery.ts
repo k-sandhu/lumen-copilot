@@ -3,7 +3,7 @@
  *
  * Assembles the router and the nav overlay by SCANNING the feature slices via
  * `import.meta.glob` — each feature owns its own `features/<x>/route.tsx`
- * (exporting `route: FeatureRoute`) and, where it belongs in the nav, a
+ * (exporting `route: FeatureRoute`, plus optional extra `routes: FeatureRoute[]`) and, where it belongs in the nav, a
  * `features/<x>/nav.ts` (exporting `navItem: FeatureNavItem`). There is no
  * hand-edited route/nav array, so adding a screen touches ONLY that feature's
  * files — retiring the `routes/router.tsx` append-target (ADR-0008 §3 table).
@@ -17,6 +17,8 @@ import type { FeatureNavItem, FeatureRoute } from './types';
 
 interface RouteModule {
   route: FeatureRoute;
+  /** Further routes the same feature owns (e.g. chat's `/c/:sessionId`, #380). */
+  routes?: FeatureRoute[];
 }
 
 interface NavModule {
@@ -60,10 +62,10 @@ function byOrderThen<T extends { order?: number }>(key: (item: T) => string) {
   };
 }
 
-/** Every feature route, deterministically ordered. */
+/** Every feature route (incl. a feature's extra `routes`), deterministically ordered. */
 export const featureRoutes: FeatureRoute[] = Object.values(routeModules)
   .filter(isRouteModule)
-  .map((mod) => mod.route)
+  .flatMap((mod) => [mod.route, ...(Array.isArray(mod.routes) ? mod.routes : [])])
   .sort(byOrderThen((r) => r.path));
 
 /** Every feature nav entry, deterministically ordered (for the nav overlay). */
