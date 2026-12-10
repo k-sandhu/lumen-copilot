@@ -1146,7 +1146,7 @@ class RunsControlService:
         reaper uses, which fences the worker: a later claim or terminal write loses,
         so no late transcript, audit or delivery lands. It does not interrupt a tool
         call already executing (ADR-0015 §5). A finished run → 409 (INV-8, incl.
-        one that finished concurrently); not visible → 404. Cancel is always an
+        one that finished concurrently); not visible / vanished → 404. Cancel is always an
         explicit, audited human decision.
         """
         run = await self._load_owned(run_id, attempted_action="run.cancel")
@@ -1167,7 +1167,11 @@ class RunsControlService:
             ),
         )
         if cancelled is None:
-            # Reached a terminal between the read and the CAS — nothing to cancel.
+            # Lost the CAS. A row that is gone is a late-empty mutation (404, the
+            # audited-resource denial); one that reached a terminal between the read
+            # and the CAS (the worker / reaper / another Cancel won) is a 409.
+            if await self._runs.get(run.id) is None:
+                raise NotFoundError("Run not found.")
             raise _not_cancellable()
         await self._emit(AuditAction.RUN_CANCELLED, run, metadata={"from_status": run.status.value})
         return RunControlResult(run=cancelled, requeued=False)

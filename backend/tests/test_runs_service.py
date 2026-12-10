@@ -1129,6 +1129,37 @@ async def test_cancel_terminal_run_is_409(ctx: _Ctx, monkeypatch: pytest.MonkeyP
             await _control_service(ctx, session, owner_id=ctx.alice_id).cancel(queued)
 
 
+async def test_cancel_losing_the_race_is_409_not_a_silent_success(
+    ctx: _Ctx, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#376: the run finishes between Cancel's read and its CAS → 409, no cancel audit."""
+    from datetime import UTC, datetime
+    from typing import Any
+
+    from app.core.errors import ConflictError
+    from app.domain.entities import Run
+
+    run_id = await _create_queued_run(ctx, owner_id=ctx.alice_id)
+    real_cancel_active = RunRepository.cancel_active
+
+    async def finish_first(self: RunRepository, run_id: uuid.UUID, **kwargs: Any) -> Run | None:
+        # The worker wins the race: the run reaches a terminal just before the CAS.
+        await self.mark_terminal(
+            run_id, status=RunStatus.SUCCEEDED, finished_at=datetime.now(UTC), summary="done"
+        )
+        return await real_cancel_active(self, run_id, **kwargs)
+
+    monkeypatch.setattr(RunRepository, "cancel_active", finish_first)
+    async with ctx.sessionmaker() as session:
+        with pytest.raises(ConflictError) as excinfo:
+            await _control_service(ctx, session, owner_id=ctx.alice_id).cancel(run_id)
+        assert excinfo.value.code == "run_not_cancellable"
+        run = await RunRepository(session, ctx.tenant_a).get(run_id)
+        assert run is not None and run.status is RunStatus.SUCCEEDED
+        recent = await AuditEventRepository(session, ctx.tenant_a).list_recent(limit=100)
+    assert not [e for e in recent if e.resource_id == str(run_id) and e.action == "run.cancelled"]
+
+
 async def test_non_owner_cannot_cancel_queued_run_404(ctx: _Ctx) -> None:
     """INV-2: a non-owner cannot cancel another user's queued run (404) — it stays queued."""
     from app.core.errors import NotFoundError
