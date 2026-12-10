@@ -10,6 +10,7 @@ import {
   emptyForm,
   formFromAssistant,
   formFromDraft,
+  sameFormConfig,
   toCreateBody,
   toUpdateBody,
 } from './form';
@@ -136,5 +137,21 @@ describe('canPublish (ADR-0011 §4)', () => {
   });
   it('is true with a name, an owner, and a distinct backup owner', () => {
     expect(canPublish({ ...emptyForm(), name: 'A', owner: 'u1', backupOwner: 'u2' })).toBe(true);
+  });
+});
+
+describe('sameFormConfig (#587)', () => {
+  const base = { ...emptyForm(), name: 'A', instructions: 'Be concise.', owner: 'u1' };
+  it('ignores whitespace the save would trim (own save echoing back is not a change)', () => {
+    expect(sameFormConfig(base, { ...base, instructions: 'Be concise.  ', name: ' A ' })).toBe(
+      true,
+    );
+  });
+  it('detects a changed instruction or autonomy level (e.g. a rollback)', () => {
+    expect(sameFormConfig(base, { ...base, instructions: 'Other.' })).toBe(false);
+    expect(sameFormConfig(base, { ...base, autonomyLevel: 'draft' })).toBe(false);
+  });
+  it('detects an owner change, which the update body does not carry', () => {
+    expect(sameFormConfig(base, { ...base, owner: 'u2' })).toBe(false);
   });
 });

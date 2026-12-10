@@ -32,3 +32,27 @@ output so passing cannot mean deleting functionality. The production-browser
 regression checks that library/editor navigation requests no Markdown script,
 model choice stays local, and Start chat then fetches the renderer and opens the
 assistant session with its original model.
+
+## Editor and server-head sync (#587)
+
+The editor form is local state seeded from the assistant head, so a change to
+the head made outside the form (a rollback from the version panel, which
+re-applies an older version's config to the head) must reach it. The
+`useRollbackAssistant` mutation cancels any in-flight detail read before it
+runs, invalidates every `assistantKeys.all` view (library, detail, versions,
+assistant pickers), and settles only after that refetch, so the editor's detail
+cache already holds the new head when the confirm dialog closes.
+
+The editor compares the head's config (`formConfigKey`, the PATCH body it would
+produce) with the config its local edits started from:
+
+- no unsaved edits: the form reloads from the new head and announces it in a
+  polite live region;
+- unsaved edits: an alert blocks Save and Publish until the user picks
+  **Load the latest version** (discard edits) or **Keep my edits** (only the
+  fields they changed are re-applied on top of the new head);
+- the editor's own save echoing back is recognised and never raises a conflict.
+
+The server has no optimistic-concurrency precondition on `PATCH
+/assistants/{id}` yet, so two editors in different tabs/browsers that never
+refetch can still overwrite each other (last write wins).

@@ -16,7 +16,13 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { renderWithQuery } from '@/test/renderWithQuery';
 import { setAccessToken, clearAccessToken } from '@/api';
-import type { Assistant, Member, ToolCatalogEntry } from '@/api';
+import type {
+  Assistant,
+  AssistantVersion,
+  AssistantVersionConfig,
+  Member,
+  ToolCatalogEntry,
+} from '@/api';
 import { AssistantEditor } from './AssistantEditor';
 
 function json(body: unknown, status = 200): Response {
@@ -339,5 +345,200 @@ describe('AssistantEditor — publish surfaces the new version (#214, E6-7)', ()
 
     // After publish the panel refetches and the new version appears.
     expect(await screen.findByText('Version 2')).toBeInTheDocument();
+  });
+});
+
+/**
+ * #587 — a rollback re-applies an older version's config to the head (v1 → v2 →
+ * rollback = v3 copying v1). The editor must reflect the NEW head, not keep the
+ * pre-rollback v2 values in its local form state, and a stale form must never be
+ * saved silently over the rolled-back head.
+ */
+describe('AssistantEditor — rollback re-syncs the form (#587)', () => {
+  const v1Config: AssistantVersionConfig = {
+    name: 'Benefits helper',
+    description: 'Answers HR questions',
+    instructions: 'Instructions A (v1).',
+    model: null,
+    knowledgeScope: { collectionIds: [], sourceIds: [], modes: ['company'] },
+    toolAllowlist: ['search_text'],
+    autonomyLevel: 'suggest',
+  };
+
+  /**
+   * A tiny stateful server: GET serves the current head; POST /rollback swaps the
+   * head to v1's config (as the service's `_apply_config_to_head` does) and
+   * appends v3; PATCH records the body and echoes it back as the head.
+   */
+  function rollbackServer(opts: { holdDetailAfterRollback?: boolean } = {}) {
+    let head = makeAssistant({
+      owner: 'u1',
+      backupOwner: 'u2',
+      status: 'published',
+      version: 2,
+      instructions: 'Instructions B (v2).',
+      autonomyLevel: 'draft',
+      updated_at: '2026-07-02T00:00:00Z',
+    });
+    const versions: AssistantVersion[] = [
+      {
+        ...makeVersion(2),
+        config: { ...v1Config, instructions: 'Instructions B (v2).', autonomyLevel: 'draft' },
+      },
+      { ...makeVersion(1), config: v1Config },
+    ];
+    const patches: Record<string, unknown>[] = [];
+    let rolledBack = false;
+    const spy = vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      if (url.includes('/assistants/a1/rollback') && method === 'POST') {
+        rolledBack = true;
+        head = {
+          ...head,
+          instructions: v1Config.instructions,
+          autonomyLevel: 'suggest',
+          version: 3,
+          updated_at: '2026-07-03T00:00:00Z',
+        };
+        const v3: AssistantVersion = {
+          ...makeVersion(3),
+          config: v1Config,
+          diff_summary: 'rollback to v1',
+        };
+        versions.unshift(v3);
+        return Promise.resolve(json(v3));
+      }
+      if (url.includes('/assistants/a1/versions') && method === 'GET') {
+        return Promise.resolve(json({ items: versions, next_cursor: null }));
+      }
+      if (url.match(/\/assistants\/a1$/) && method === 'PATCH') {
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        patches.push(body);
+        head = { ...head, ...(body as Partial<Assistant>) };
+        return Promise.resolve(json(head));
+      }
+      if (url.match(/\/assistants\/a1$/) && method === 'GET') {
+        return Promise.resolve(json(head));
+      }
+      if (url.includes('/tools')) return Promise.resolve(json({ items: toolCatalog }));
+      if (url.includes('/admin/members'))
+        return Promise.resolve(json({ items: members, next_cursor: null }));
+      return Promise.resolve(json({ items: [], next_cursor: null }));
+    });
+    return { spy, patches, isRolledBack: () => rolledBack, opts };
+  }
+
+  async function rollBackToV1(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(await screen.findByRole('button', { name: /roll back to v1/i }));
+    const dialog = await screen.findByRole('alertdialog');
+    await user.click(within(dialog).getByRole('button', { name: /roll back to v1/i }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
+  }
+
+  it('shows the rolled-back instructions + autonomy in the editor after rollback', async () => {
+    rollbackServer();
+    const user = userEvent.setup();
+    renderEditor('a1');
+
+    const instructions = await screen.findByLabelText('Instructions');
+    expect(instructions).toHaveValue('Instructions B (v2).');
+    expect(screen.getByLabelText('Autonomy')).toHaveValue('draft');
+
+    await rollBackToV1(user);
+
+    await waitFor(() =>
+      expect(screen.getByLabelText('Instructions')).toHaveValue('Instructions A (v1).'),
+    );
+    expect(screen.getByLabelText('Autonomy')).toHaveValue('suggest');
+    // The change is announced (polite live region), not silent.
+    expect(screen.getByText(/now shows the latest saved configuration \(v3\)/i)).toHaveAttribute(
+      'role',
+      'status',
+    );
+  });
+
+  it('a Save after rollback submits the rolled-back head, never the stale v2 values', async () => {
+    const server = rollbackServer();
+    const user = userEvent.setup();
+    renderEditor('a1');
+    await screen.findByLabelText('Instructions');
+
+    await rollBackToV1(user);
+    await waitFor(() =>
+      expect(screen.getByLabelText('Instructions')).toHaveValue('Instructions A (v1).'),
+    );
+
+    await user.click(screen.getByRole('button', { name: /^save$/i }));
+    await waitFor(() => expect(server.patches).toHaveLength(1));
+    expect(server.patches[0]).toMatchObject({
+      instructions: 'Instructions A (v1).',
+      autonomyLevel: 'suggest',
+    });
+  });
+
+  it('with unsaved local edits, asks explicitly instead of silently resetting or saving', async () => {
+    const server = rollbackServer();
+    const user = userEvent.setup();
+    renderEditor('a1');
+    const instructions = await screen.findByLabelText('Instructions');
+
+    await user.clear(instructions);
+    await user.type(instructions, 'My unsaved edit.');
+
+    await rollBackToV1(user);
+
+    // The conflict is explicit; the local edit is NOT silently discarded…
+    const conflict = await screen.findByRole('alert', { name: /changed on the server/i });
+    expect(screen.getByLabelText('Instructions')).toHaveValue('My unsaved edit.');
+    // …and Save/Publish are blocked until the user chooses.
+    expect(screen.getByRole('button', { name: /^save$/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /publish/i })).toBeDisabled();
+
+    await user.click(within(conflict).getByRole('button', { name: /load the latest version/i }));
+    expect(screen.getByLabelText('Instructions')).toHaveValue('Instructions A (v1).');
+    expect(screen.getByLabelText('Autonomy')).toHaveValue('suggest');
+    expect(screen.queryByRole('alert', { name: /changed on the server/i })).not.toBeInTheDocument();
+    expect(server.patches).toHaveLength(0);
+  });
+
+  it('"Keep my edits" keeps the local draft and re-enables an explicit Save', async () => {
+    const server = rollbackServer();
+    const user = userEvent.setup();
+    renderEditor('a1');
+    const instructions = await screen.findByLabelText('Instructions');
+    await user.clear(instructions);
+    await user.type(instructions, 'My unsaved edit.');
+
+    await rollBackToV1(user);
+    const conflict = await screen.findByRole('alert', { name: /changed on the server/i });
+    await user.click(within(conflict).getByRole('button', { name: /keep my edits/i }));
+
+    expect(screen.getByLabelText('Instructions')).toHaveValue('My unsaved edit.');
+    // The untouched autonomy field follows the NEW head, so only the user's own
+    // edit is re-applied on top of the rollback — never the stale v2 autonomy.
+    expect(screen.getByLabelText('Autonomy')).toHaveValue('suggest');
+    const save = screen.getByRole('button', { name: /^save$/i });
+    expect(save).toBeEnabled();
+    await user.click(save);
+    await waitFor(() => expect(server.patches).toHaveLength(1));
+    expect(server.patches[0]).toMatchObject({
+      instructions: 'My unsaved edit.',
+      autonomyLevel: 'suggest',
+    });
+  });
+
+  it('own Save does not raise a false conflict', async () => {
+    const server = rollbackServer();
+    const user = userEvent.setup();
+    renderEditor('a1');
+    const instructions = await screen.findByLabelText('Instructions');
+    await user.clear(instructions);
+    await user.type(instructions, 'Edited and saved.  ');
+    await user.click(screen.getByRole('button', { name: /^save$/i }));
+    await waitFor(() => expect(server.patches).toHaveLength(1));
+    expect(await screen.findByText('Saved.')).toBeInTheDocument();
+    expect(screen.queryByRole('alert', { name: /changed on the server/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^save$/i })).toBeEnabled();
   });
 });
