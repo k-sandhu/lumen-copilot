@@ -538,11 +538,15 @@ class _Usage:
     last_turn_prompt_tokens: int | None = None
 
     def add(self, usage: TokenUsage) -> None:
-        self.prompt_tokens += usage.prompt_tokens
-        self.completion_tokens += usage.completion_tokens
-        self.total_tokens += usage.total_tokens
-        self.cached_prompt_tokens += usage.cached_prompt_tokens
-        self.cache_write_tokens += usage.cache_write_tokens
+        # Clamped at the domain boundary (#426): the gateway sanitises vendor
+        # counts, but a scripted/future adapter's negative ``TokenUsage`` must
+        # not reach ``done.usage`` either — the ledger write clamps too, so the
+        # wire and stored views always agree.
+        self.prompt_tokens += max(0, usage.prompt_tokens)
+        self.completion_tokens += max(0, usage.completion_tokens)
+        self.total_tokens += max(0, usage.total_tokens)
+        self.cached_prompt_tokens += max(0, usage.cached_prompt_tokens)
+        self.cache_write_tokens += max(0, usage.cache_write_tokens)
         self.cost_usd = _sum_cost(self.cost_usd, usage.cost_usd)
         self.unpriced_calls += int(usage.cost_usd is None)
 
@@ -3389,7 +3393,7 @@ class ChatRuntime:
                 if ev.usage is not None:
                     reported = True
                     usage.add(ev.usage)
-                    usage.last_turn_prompt_tokens = ev.usage.prompt_tokens
+                    usage.last_turn_prompt_tokens = max(0, ev.usage.prompt_tokens)
         finally:
             # Reap a still-pending next-event task and close the provider generator
             # on any early exit (a fault raised out of a seam, or cancellation),

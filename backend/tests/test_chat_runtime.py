@@ -7990,3 +7990,58 @@ async def test_shared_budgets_cap_tool_turns_for_looping_model(ctx: _Ctx) -> Non
     # Total model calls never exceed tool turns + forced synthesis (+1 length
     # continuation allowance documented in the budgets module).
     assert gateway.calls <= 2 + 1 + 1
+
+
+# --- #426: the llm_usage ledger's model id + non-negative usage ----------------
+
+
+async def test_negative_provider_usage_is_clamped_on_the_wire_and_the_row(ctx: _Ctx) -> None:
+    """#426 (moderate): a scripted/future adapter yielding a NEGATIVE
+    ``TokenUsage`` must not reach ``done.usage`` — the accumulator clamps at
+    the domain boundary so the wire view and the (already clamped) stored row
+    agree. Window occupancy is clamped too."""
+    gateway = _ScriptedGateway(
+        [
+            [
+                StreamEvent(text="Answer."),
+                StreamEvent(
+                    finish_reason="stop",
+                    usage=TokenUsage(
+                        prompt_tokens=-40,
+                        completion_tokens=-3,
+                        total_tokens=-43,
+                        cached_prompt_tokens=-1,
+                        cache_write_tokens=-2,
+                    ),
+                ),
+            ]
+        ]
+    )
+    backplane = InMemoryBackplane()
+    stream_id = uuid.uuid4().hex
+    consumer = asyncio.create_task(_drain(backplane, stream_id))
+    await asyncio.sleep(0)
+    runtime = _runtime(ctx, gateway=gateway, retrieval=_FakeRetrieval([]), backplane=backplane)
+    await runtime.run(
+        stream_id=stream_id,
+        session_id=ctx.session_id,
+        question="q",
+        model="anthropic/claude-opus-4.8",
+        history=[],
+        collection_ids=None,
+    )
+    envs = await asyncio.wait_for(consumer, timeout=2.0)
+    done = next(e for e in envs if e["type"] == "done")
+    usage = cast("dict[str, object]", cast("dict[str, object]", done["data"])["usage"])
+    assert usage["promptTokens"] == 0
+    assert usage["completionTokens"] == 0
+    assert usage["totalTokens"] == 0
+    assert usage["cachedPromptTokens"] == 0
+    assert usage["cacheWriteTokens"] == 0
+
+    rows = await _usage_rows(ctx)
+    assert len(rows) == 1
+    row = rows[0]
+    assert (row.prompt_tokens, row.completion_tokens, row.total_tokens) == (0, 0, 0)
+    assert (row.cached_prompt_tokens, row.cache_write_tokens) == (0, 0)
+    assert row.context_prompt_tokens == 0
