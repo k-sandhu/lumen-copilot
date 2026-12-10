@@ -19,6 +19,17 @@ VITE_PROXY_TARGET=http://localhost:47181 pnpm dev   # http://localhost:5173
 In compose the dev server binds `0.0.0.0:5173` and proxies `/health`, `/api`, and
 `/ws` (ws:true) to `http://backend:8000`. Outside compose, set `VITE_PROXY_TARGET`.
 
+**Duplicate first request in dev (expected, #388).** In `pnpm dev` the network panel
+shows the first request of each freshly mounted query twice (e.g. `GET /auth/me`,
+`/artifacts`, `/mcp-servers`). The first one is **cancelled**, not a failure. React
+`StrictMode` mounts, unmounts, and remounts every component in development. TanStack
+Query aborts an in-flight fetch whose `queryFn` consumed the `AbortSignal` when its
+last observer leaves, so the remount sends a fresh request. This is not the retry
+policy (`failureCount` stays 0), it is not a server error, and production builds
+never do it. `src/features/auth/model/currentUserRequests.test.tsx` pins both
+facts: one request in a production-shaped mount, and abort-then-refetch under
+StrictMode.
+
 ## Layout (feature-sliced)
 
 - `src/api/` — **the only place that talks to the backend.** `client.ts` (typed
