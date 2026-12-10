@@ -312,6 +312,7 @@ ALLOWED_DEPLOYMENT_CONFIG: frozenset[str] = frozenset(
         "llm_model",
         "llm_terminal_publish_margin_seconds",
         "llm_timeout_seconds",
+        "llm_warmup_timeout_seconds",
         "log_level",
         "logo_allowed_content_types",
         "max_artifact_bytes",
