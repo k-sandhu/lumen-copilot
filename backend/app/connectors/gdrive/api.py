@@ -49,8 +49,11 @@ _STREAM_CHUNK_BYTES = 64 * 1024
 
 # The per-file fields every enumeration asks for (ADR-0019 §2: the effective
 # permission list is fetched separately; the file carries the inheritance flag).
+# ``ownedByMe`` lets an incremental replay hold ``my_drive`` to the same
+# owned-files-only scope its enumeration asks Drive for (#475).
 FILE_FIELDS = (
-    "id,name,mimeType,size,modifiedTime,parents,driveId," "inheritedPermissionsDisabled,trashed"
+    "id,name,mimeType,size,modifiedTime,parents,driveId,"
+    "inheritedPermissionsDisabled,trashed,ownedByMe"
 )
 
 # The §2 effective-read algorithm's requested permission-entry fields.

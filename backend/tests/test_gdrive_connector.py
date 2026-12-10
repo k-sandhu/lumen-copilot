@@ -39,7 +39,7 @@ from app.connectors.base import (
 )
 from app.connectors.gdrive import CONNECTOR, GdriveConnector
 from app.connectors.gdrive import api as gdrive_api
-from app.connectors.gdrive.connector import _MAX_ANCESTOR_DEPTH
+from app.connectors.gdrive.connector import _MAX_ANCESTOR_DEPTH, _MY_DRIVE_CURSOR_TAG
 from app.connectors.oauth import EgressNotAllowedError, build_authenticated_client
 from app.connectors.registry import registered_types
 from app.domain.entities import Source, SourceStatus
@@ -55,6 +55,10 @@ _CTX = AclMappingContext(
 )
 
 _READER_ALICE = [{"type": "user", "role": "reader", "emailAddress": "alice@acme.test"}]
+
+# A ``my_drive`` cursor issued under the owned-only scope (#475). A cursor
+# without the tag predates the narrowing and is refused as expired.
+_MY_CUR = _MY_DRIVE_CURSOR_TAG + "cur-1"
 
 
 def _source(config: dict[str, object]) -> Source:
@@ -124,6 +128,7 @@ class FakeDrive:
         permissions: list[dict[str, Any]] | None = None,
         export: bytes = b"exported text",
         media: bytes = b"",
+        owned_by_me: bool = True,
     ) -> None:
         meta: dict[str, Any] = {
             "id": file_id,
@@ -131,6 +136,10 @@ class FakeDrive:
             "mimeType": mime,
             "modifiedTime": "2026-07-18T10:00:00Z",
         }
+        if drive_id is None:
+            # Drive populates ``ownedByMe`` for My-Drive items only (never for a
+            # Shared-Drive item, which has no owners). ``False`` = shared-with-me.
+            meta["ownedByMe"] = owned_by_me
         if parents:
             meta["parents"] = parents
             for parent in parents:
@@ -179,7 +188,11 @@ class FakeDrive:
                 return httpx.Response(
                     200, json={"files": [self.files[i] for i in ids if i in self.files]}
                 )
-            return httpx.Response(200, json={"files": list(self.files.values())})
+            files = list(self.files.values())
+            if "'me' in owners" in query:
+                # Drive's owner filter: only items the account itself owns.
+                files = [f for f in files if f.get("ownedByMe") is True]
+            return httpx.Response(200, json={"files": files})
         if path.endswith("/permissions"):
             file_id = path.split("/")[-2]
             self.calls.append(f"permissions {file_id}")
@@ -334,7 +347,8 @@ async def test_full_sync_captures_start_token_before_enumeration(
     async with _client(fake_drive) as http:
         result = await CONNECTOR.sync(_source({"mode": "my_drive"}), _Run(http))  # type: ignore[arg-type]
     assert isinstance(result, FullSyncResult)
-    assert result.baseline_cursor == "start-token-1"
+    # my_drive baselines carry the owned-scope tag (#475); Drive's token inside.
+    assert result.baseline_cursor == _MY_DRIVE_CURSOR_TAG + "start-token-1"
     first_list = next(i for i, c in enumerate(fake_drive.calls) if c.startswith("files.list"))
     token_call = next(i for i, c in enumerate(fake_drive.calls) if c.startswith("startPageToken"))
     assert token_call < first_list, "the start token must be captured BEFORE enumeration"
@@ -450,16 +464,16 @@ async def test_fetch_changes_pages_deletions_and_upserts(
     }
     async with _client(fake_drive) as http:
         pages = await _drain(
-            CONNECTOR.fetch_changes(_source({"mode": "my_drive"}), "cur-1", _Run(http))  # type: ignore[arg-type]
+            CONNECTOR.fetch_changes(_source({"mode": "my_drive"}), _MY_CUR, _Run(http))  # type: ignore[arg-type]
         )
     assert len(pages) == 2
     first, last = pages
     assert first.deleted_external_ids == frozenset({"gone1"})
     assert [d.external_id for d in first.upserts] == ["doc1"]
-    assert first.next_cursor == "cur-2"  # per-page resume point
+    assert first.next_cursor == _MY_DRIVE_CURSOR_TAG + "cur-2"  # per-page resume point
     assert first.integrity is PageIntegrity.COMPLETE
     assert last.deleted_external_ids == frozenset({"trash1"})
-    assert last.next_cursor == "baseline-9"  # the drained replay's new baseline
+    assert last.next_cursor == _MY_DRIVE_CURSOR_TAG + "baseline-9"  # the new baseline
 
 
 async def test_fetch_changes_folder_change_yields_stale_scope_and_reexamines(
@@ -477,7 +491,7 @@ async def test_fetch_changes_folder_change_yields_stale_scope_and_reexamines(
     }
     async with _client(fake_drive) as http:
         pages = await _drain(
-            CONNECTOR.fetch_changes(_source({"mode": "my_drive"}), "cur-1", _Run(http))  # type: ignore[arg-type]
+            CONNECTOR.fetch_changes(_source({"mode": "my_drive"}), _MY_CUR, _Run(http))  # type: ignore[arg-type]
         )
     [page] = pages
     assert page.stale_scope_ids == frozenset({"fold1"})
@@ -522,7 +536,7 @@ async def test_fetch_changes_unprovable_effects_mark_incomplete(
     }
     async with _client(fake_drive) as http:
         pages = await _drain(
-            CONNECTOR.fetch_changes(_source({"mode": "my_drive"}), "cur-1", _Run(http))  # type: ignore[arg-type]
+            CONNECTOR.fetch_changes(_source({"mode": "my_drive"}), _MY_CUR, _Run(http))  # type: ignore[arg-type]
         )
     [page] = pages
     assert page.integrity is PageIntegrity.INCOMPLETE
@@ -545,7 +559,7 @@ async def test_fetch_changes_enumeration_failure_marks_incomplete(
     }
     async with _client(fake_drive) as http:
         pages = await _drain(
-            CONNECTOR.fetch_changes(_source({"mode": "my_drive"}), "cur-1", _Run(http))  # type: ignore[arg-type]
+            CONNECTOR.fetch_changes(_source({"mode": "my_drive"}), _MY_CUR, _Run(http))  # type: ignore[arg-type]
         )
     [page] = pages
     assert page.stale_scope_ids == frozenset({"fold1"})
@@ -560,7 +574,7 @@ async def test_fetch_changes_410_raises_typed_cursor_expired(
             await _drain(
                 CONNECTOR.fetch_changes(
                     _source({"mode": "my_drive"}),
-                    "unknown-cursor",
+                    _MY_DRIVE_CURSOR_TAG + "unknown-cursor",
                     _Run(http),  # type: ignore[arg-type]
                 )
             )
@@ -862,18 +876,158 @@ async def test_provably_outside_container_is_still_ignored(
     assert page.stale_scope_ids == frozenset()
 
 
-async def test_my_drive_mode_keeps_consuming_the_whole_feed(
+async def test_my_drive_mode_consumes_owned_files_anywhere_in_the_feed(
     guard_stub: None, fake_drive: FakeDrive
 ) -> None:
-    """The subtree proof is folder-mode only: for ``my_drive`` the account's
-    feed IS the configured scope (parity with its full enumeration)."""
-    fake_drive.add_file("anywhere", name="Anywhere", mime=_GDOC, export=b"a")
+    """The subtree proof is folder-mode only: for ``my_drive`` an owned file is
+    in scope wherever it sits (parity with its ``'me' in owners`` enumeration)."""
+    fake_drive.add_file("anywhere", name="Anywhere", mime=_GDOC, parents=["x"], export=b"a")
     _change(fake_drive, "anywhere")
     async with _client(fake_drive) as http:
         [page] = await _drain(
-            CONNECTOR.fetch_changes(_source({"mode": "my_drive"}), "cur-1", _Run(http))  # type: ignore[arg-type]
+            CONNECTOR.fetch_changes(_source({"mode": "my_drive"}), _MY_CUR, _Run(http))  # type: ignore[arg-type]
         )
     assert [d.external_id for d in page.upserts] == ["anywhere"]
+
+
+# --- my_drive is the account's OWN files, not shared-with-me (#475) ----------
+
+
+def _owned_and_shared(fake: FakeDrive) -> None:
+    """One owned doc, one shared-with-me doc (owned by a colleague)."""
+    fake.add_file("mine", name="Mine", mime=_GDOC, export=b"mine")
+    fake.add_file("theirs", name="Theirs", mime=_GDOC, export=b"theirs", owned_by_me=False)
+
+
+async def test_my_drive_full_sync_excludes_shared_with_me(
+    guard_stub: None, fake_drive: FakeDrive
+) -> None:
+    """Regression (#475): ``my_drive`` enumerated the account's default corpus,
+    which includes files other people shared with it. The enumeration now asks
+    Drive for owned files only."""
+    _owned_and_shared(fake_drive)
+    async with _client(fake_drive) as http:
+        result = await CONNECTOR.sync(_source({"mode": "my_drive"}), _Run(http))  # type: ignore[arg-type]
+    assert isinstance(result, FullSyncResult)
+    assert [d.external_id for d in result.docs] == ["mine"]
+    [listing] = [c for c in fake_drive.calls if c.startswith("files.list")]
+    assert listing == "files.list q='me' in owners and trashed = false"
+
+
+async def test_my_drive_incremental_never_imports_shared_with_me(
+    guard_stub: None, fake_drive: FakeDrive
+) -> None:
+    """The user change feed reports shared-with-me files too; the replay must
+    narrow in lockstep with enumeration — a non-owned file is never imported
+    and is reconciled as a deletion (removing any row a pre-#475 sync left)."""
+    _owned_and_shared(fake_drive)
+    _change(fake_drive, "mine", "theirs")
+    async with _client(fake_drive) as http:
+        [page] = await _drain(
+            CONNECTOR.fetch_changes(_source({"mode": "my_drive"}), _MY_CUR, _Run(http))  # type: ignore[arg-type]
+        )
+    assert [d.external_id for d in page.upserts] == ["mine"]
+    assert page.deleted_external_ids == frozenset({"theirs"})
+    assert page.integrity is PageIntegrity.COMPLETE
+    # Out-of-scope content is never fetched at all.
+    assert not any("theirs" in c for c in fake_drive.calls if not c.startswith("changes"))
+
+
+async def test_my_drive_change_without_ownership_field_is_not_imported(
+    guard_stub: None, fake_drive: FakeDrive
+) -> None:
+    """``ownedByMe`` absent (e.g. a Shared-Drive item surfacing in the user feed)
+    is not proof of ownership — fail closed to "not ours"."""
+    fake_drive.add_file("sd1", name="SD", mime=_GDOC, drive_id="drv9", export=b"s")
+    _change(fake_drive, "sd1")
+    async with _client(fake_drive) as http:
+        [page] = await _drain(
+            CONNECTOR.fetch_changes(_source({"mode": "my_drive"}), _MY_CUR, _Run(http))  # type: ignore[arg-type]
+        )
+    assert page.upserts == ()
+    assert page.deleted_external_ids == frozenset({"sd1"})
+
+
+async def test_my_drive_cascade_reexamination_skips_shared_with_me(
+    guard_stub: None, fake_drive: FakeDrive
+) -> None:
+    """A folder permission change re-examines descendants; a colleague's file
+    inside the folder stays out of a ``my_drive`` source."""
+    fake_drive.add_file("fold1", name="Folder", mime=_FOLDER)
+    fake_drive.add_file("child-mine", name="C1", mime=_GDOC, parents=["fold1"], export=b"c")
+    fake_drive.add_file(
+        "child-theirs", name="C2", mime=_GDOC, parents=["fold1"], export=b"t", owned_by_me=False
+    )
+    _change(fake_drive, "fold1")
+    async with _client(fake_drive) as http:
+        [page] = await _drain(
+            CONNECTOR.fetch_changes(_source({"mode": "my_drive"}), _MY_CUR, _Run(http))  # type: ignore[arg-type]
+        )
+    assert page.stale_scope_ids == frozenset({"fold1"})
+    assert [d.external_id for d in page.upserts] == ["child-mine"]
+    assert page.integrity is PageIntegrity.COMPLETE
+
+
+async def test_my_drive_full_and_incremental_agree(guard_stub: None, fake_drive: FakeDrive) -> None:
+    """Full enumeration and a replay touching every file select the same set."""
+    _owned_and_shared(fake_drive)
+    fake_drive.add_file("mine2", name="Mine 2", mime=_GDOC, parents=["p"], export=b"m2")
+    fake_drive.add_file(
+        "theirs2", name="Theirs 2", mime=_GDOC, parents=["p"], export=b"t2", owned_by_me=False
+    )
+    _change(fake_drive, *fake_drive.files)
+    async with _client(fake_drive) as http:
+        full = await CONNECTOR.sync(_source({"mode": "my_drive"}), _Run(http))  # type: ignore[arg-type]
+        [page] = await _drain(
+            CONNECTOR.fetch_changes(_source({"mode": "my_drive"}), _MY_CUR, _Run(http))  # type: ignore[arg-type]
+        )
+    assert isinstance(full, FullSyncResult)
+    full_ids = {d.external_id for d in full.docs}
+    assert full_ids == {"mine", "mine2"}
+    assert {d.external_id for d in page.upserts} == full_ids
+
+
+async def test_pre_narrowing_my_drive_cursor_forces_a_full_resync(
+    guard_stub: None, fake_drive: FakeDrive
+) -> None:
+    """Existing sources (#475): a cursor issued before the narrowing (no scope
+    tag) is refused as expired, so the framework clears it and runs a full
+    resync — which reconciles away the shared-with-me rows the wider scope
+    ingested. Drive is never asked to replay it."""
+    fake_drive.changes_pages = {"cur-1": {"changes": [], "newStartPageToken": "b"}}
+    async with _client(fake_drive) as http:
+        with pytest.raises(CursorExpiredError):
+            await _drain(
+                CONNECTOR.fetch_changes(_source({"mode": "my_drive"}), "cur-1", _Run(http))  # type: ignore[arg-type]
+            )
+    assert not any(c.startswith("changes") for c in fake_drive.calls)
+
+
+async def test_my_drive_cursor_tag_is_stripped_before_drive_sees_it(
+    guard_stub: None, fake_drive: FakeDrive
+) -> None:
+    """The tag is Lumen-side bookkeeping: Drive receives its own token."""
+    fake_drive.changes_pages = {"cur-1": {"changes": [], "newStartPageToken": "b"}}
+    async with _client(fake_drive) as http:
+        [page] = await _drain(
+            CONNECTOR.fetch_changes(_source({"mode": "my_drive"}), _MY_CUR, _Run(http))  # type: ignore[arg-type]
+        )
+    assert "changes token=cur-1 drive=None" in fake_drive.calls
+    assert page.next_cursor == _MY_DRIVE_CURSOR_TAG + "b"
+
+
+async def test_folder_and_shared_drive_cursors_are_untagged(
+    guard_stub: None, fake_drive: FakeDrive
+) -> None:
+    """Only ``my_drive`` changed scope; other modes keep their cursors as-is."""
+    fake_drive.add_file("watch", name="Watched", mime=_FOLDER)
+    async with _client(fake_drive) as http:
+        result = await CONNECTOR.sync(
+            _source({"mode": "folder", "folder_id": "watch"}),
+            _Run(http),  # type: ignore[arg-type]
+        )
+    assert isinstance(result, FullSyncResult)
+    assert result.baseline_cursor == "start-token-1"
 
 
 # --- content transfer is streamed and hard-capped ----------------------------
