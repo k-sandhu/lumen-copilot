@@ -427,6 +427,10 @@ services:
     build:
       context: ./frontend
     restart: unless-stopped
+    # Vite polls the ./frontend bind mount for changes (native events do not cross
+    # it from a Windows/macOS host). Tune via .env: VITE_POLL_INTERVAL (ms, default
+    # 1000) or VITE_USE_POLLING=false on a native Linux filesystem (#845; see
+    # .env.example and frontend/vite.watch.ts).
     env_file:
       - .env
     ports:

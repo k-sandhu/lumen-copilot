@@ -57,6 +57,8 @@ Then open the app at **http://localhost:47180** (API docs at http://localhost:47
 
 If a dirty Windows checkout fails while loading the backend build context, run the [read-only context preflight and recovery steps](docs/runbooks/backend-build-context.md).
 
+If the development stack feels slow on a Windows/macOS checkout (Vite polls the bind-mounted frontend; the backend warms its LLM gateway import at startup), see the [dev-stack performance runbook](docs/runbooks/dev-stack-performance.md) for `VITE_POLL_INTERVAL` / `VITE_USE_POLLING` and the startup knobs.
+
 For faster day-to-day Docker use, run `docker compose -f docker-compose.yml -f docker-compose.fast.yml up -d --build`. This serves the built frontend, removes application source mounts and reload watchers, and caps Celery at two workers while retaining the existing data volumes. See the [fast local Docker runbook](docs/runbooks/fast-local-docker.md) for switching an existing stack, rebuilding after edits, and returning to development mode.
 
 Sandboxed code execution is off by default and gated behind a compose profile: `docker compose --profile sandbox up --build` builds and starts the in-repo `sandbox-runner`. Each chat gets one reusable, offline container; approved packages and workspace files persist until reset/close. Model code runs as root inside that container, but receives no host mounts, Docker socket, application secrets, or network route. The default stack runs fully without the runner.
