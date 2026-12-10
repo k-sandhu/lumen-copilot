@@ -282,6 +282,7 @@ ALLOWED_DEPLOYMENT_CONFIG: frozenset[str] = frozenset(
         "connector_oauth_redirect_base_url",
         "connector_oauth_state_ttl_seconds",
         "connector_sync_interval_minutes",
+        "connector_sync_lease_seconds",
         "context_compaction_chunk_size",
         "context_compaction_digest_chars",
         "context_fallback_max_input_tokens",
