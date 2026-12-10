@@ -224,8 +224,15 @@ class Backplane(Protocol):
         """True iff cancellation was signalled for ``stream_id`` (#574)."""
         ...
 
-    async def wait_cancel(self, stream_id: str) -> None:
-        """Wait for a durable cancel signal, including one sent before listening."""
+    async def wait_cancel(self, stream_id: str, *, armed: asyncio.Event | None = None) -> None:
+        """Wait for a durable cancel signal, including one sent before listening.
+
+        ``armed`` (#859, optional) is set once this waiter is guaranteed to observe
+        every later :meth:`signal_cancel` for ``stream_id``: the listener is in
+        place and the durable check found no earlier signal. Callers may then
+        rely on this waiter instead of polling :meth:`is_cancelled` while it
+        runs. An implementation that cannot make that guarantee never sets it.
+        """
         ...
 
     async def get_terminal(self, stream_id: str) -> dict[str, Any] | None:
@@ -379,7 +386,7 @@ class RedisBackplane:
         """True iff the cancel key exists for ``stream_id``."""
         return bool(await self._client().exists(_cancel_key(stream_id)))
 
-    async def wait_cancel(self, stream_id: str) -> None:
+    async def wait_cancel(self, stream_id: str, *, armed: asyncio.Event | None = None) -> None:
         client = self._client_factory()
         pubsub = client.pubsub()
         channel = _cancel_key(stream_id)
@@ -388,6 +395,10 @@ class RedisBackplane:
             await self._await_subscribe_confirmed(pubsub)
             if await self.is_cancelled(stream_id):
                 return
+            # Subscribed (confirmed) before the durable check came back clear:
+            # every later signal_cancel PUBLISH now reaches this listener.
+            if armed is not None:
+                armed.set()
             async for message in pubsub.listen():
                 if message.get("type") == "message":
                     return
@@ -628,9 +639,12 @@ class InMemoryBackplane:
     async def is_cancelled(self, stream_id: str) -> bool:
         return stream_id in self._cancelled
 
-    async def wait_cancel(self, stream_id: str) -> None:
+    async def wait_cancel(self, stream_id: str, *, armed: asyncio.Event | None = None) -> None:
         if stream_id not in self._cancelled:
-            await self._cancel_events.setdefault(stream_id, asyncio.Event()).wait()
+            event = self._cancel_events.setdefault(stream_id, asyncio.Event())
+            if armed is not None:
+                armed.set()
+            await event.wait()
 
     async def get_terminal(self, stream_id: str) -> dict[str, Any] | None:
         return next(

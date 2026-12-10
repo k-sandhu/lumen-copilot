@@ -471,6 +471,11 @@ class _StreamState:
     buffer: _TextCoalescer
     # Runs after the answer session has closed, including rollback/cancellation.
     resources: AsyncExitStack = field(default_factory=AsyncExitStack)
+    # The cancel watcher for this stream and its "armed" signal (#859): once the
+    # watcher's listener is confirmed and its durable check came back clear, any
+    # later Stop reaches it, so boundary checks need not poll the durable key.
+    cancel_watcher: asyncio.Task[None] | None = None
+    cancel_armed: asyncio.Event = field(default_factory=asyncio.Event)
     seq: int = 0
     # Set once a terminal (``done``/``error``) has been CONFIRMED published, so the
     # exactly-one-terminal contract holds even when two terminal paths race —
@@ -889,7 +894,15 @@ class ChatRuntime:
     async def _check_cancelled(self, state: _StreamState) -> None:
         if self._finalising_cancel or state.answer_committed:
             return
-        if self._cancel_requested or await self._backplane.is_cancelled(state.stream_id):
+        # #859: while the armed watcher is alive it delivers every Stop (via
+        # ``request_cancel``), so the durable poll is skipped. Before it arms
+        # (subscribe handshake), or once it has ended for any reason (Stop seen,
+        # Redis outage), every boundary polls the durable key as before.
+        watcher = state.cancel_watcher
+        watch_live = state.cancel_armed.is_set() and watcher is not None and not watcher.done()
+        if self._cancel_requested or (
+            not watch_live and await self._backplane.is_cancelled(state.stream_id)
+        ):
             self._cancel_requested = True
             raise asyncio.CancelledError
         self._check_answer_deadline()
@@ -897,7 +910,7 @@ class ChatRuntime:
     async def _watch_cancel(self, state: _StreamState) -> None:
         # Pub/sub interrupts in-flight provider/HTTP/tool awaits on any replica;
         # the durable key closes both pre-start and subscribe-handshake races.
-        await self._backplane.wait_cancel(state.stream_id)
+        await self._backplane.wait_cancel(state.stream_id, armed=state.cancel_armed)
         self.request_cancel()
 
     def _answer_deadline_at(self, seconds: float) -> float:
@@ -1050,6 +1063,7 @@ class ChatRuntime:
             self._loop_input_tokens = 0
             self._loop_output_tokens = 0
             watcher = asyncio.create_task(self._watch_cancel(state))
+            state.cancel_watcher = watcher
             deadline = (
                 self._answer_deadline_at(self._budgets.wall_clock_seconds)
                 if self._budgets.wall_clock_seconds is not None

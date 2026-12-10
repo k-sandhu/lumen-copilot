@@ -116,7 +116,9 @@ class RunTranscriptSink:
     async def is_cancelled(self, stream_id: str) -> bool:  # pragma: no cover
         return False
 
-    async def wait_cancel(self, stream_id: str) -> None:
+    async def wait_cancel(self, stream_id: str, *, armed: asyncio.Event | None = None) -> None:
+        # Never delivers a cancel, so ``armed`` stays unset (#859): boundary
+        # checks keep consulting ``is_cancelled``.
         await asyncio.Event().wait()
 
     async def get_terminal(self, stream_id: str) -> dict[str, Any] | None:
@@ -317,7 +319,9 @@ class DebugTraceSink:
     async def is_cancelled(self, stream_id: str) -> bool:  # pragma: no cover
         return False
 
-    async def wait_cancel(self, stream_id: str) -> None:
+    async def wait_cancel(self, stream_id: str, *, armed: asyncio.Event | None = None) -> None:
+        # Never delivers a cancel, so ``armed`` stays unset (#859): boundary
+        # checks keep consulting ``is_cancelled``.
         await asyncio.Event().wait()
 
     async def get_terminal(self, stream_id: str) -> dict[str, Any] | None:
@@ -446,7 +450,9 @@ class TeeSink:
     async def is_cancelled(self, stream_id: str) -> bool:
         return any([await sink.is_cancelled(stream_id) for sink in self._sinks])
 
-    async def wait_cancel(self, stream_id: str) -> None:
+    async def wait_cancel(self, stream_id: str, *, armed: asyncio.Event | None = None) -> None:
+        # Never delivers a cancel, so ``armed`` stays unset (#859): boundary
+        # checks keep consulting ``is_cancelled``.
         await asyncio.Event().wait()
 
     async def get_terminal(self, stream_id: str) -> dict[str, Any] | None:
