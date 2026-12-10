@@ -73,7 +73,9 @@ signal derived from data the turn already has:
 - **RetrievalTrace:** a collapsible "Looked at N sources · M passages · K
   excluded" built from the distinct cited sources, the retrieval-tool hit counts,
   and any excluded count — excluded candidates render muted (mission filter #4).
-- **FreshnessPill** on cited sources; a **model badge** on assistant answers
+- **No per-source date** on cited sources (#387): the citation wire carries no
+  document modified/indexed time, and the answer time must not stand in for it;
+  a **model badge** on assistant answers
   (friendly label from `GET /models`, falling back to the model id).
 - **Knowledge-mode chips** on the composer surface the grounding scope. For an
   assistant-bound session they show the session's server-authoritative
@@ -143,7 +145,7 @@ and moves live with the density axis. Class names are `lc-` prefixed.
   (`message_count`, `model`, `updated_at`) — never a fabricated "sources" count.
   `groupSessionsByDay` / `dayBucket` / `sessionMeta` are pure and unit-tested.
 - **Sources-used strip** renders each cited source as a numbered row (kit
-  `CitationChip` → opens the inspector) with a `FreshnessPill` and a
+  `CitationChip` → opens the inspector) — no date (see #387 above) — and a
   `PermissionPill` ("You have access" — honest by construction, INV-2).
 - A calm **empty/no-session hero** replaces the bare prompt.
 

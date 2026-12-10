@@ -182,6 +182,40 @@ describe('ChatThread', () => {
     expect(screen.getByText('run_python — failed (tool_denied)')).toBeInTheDocument();
   });
 
+  it('never shows the answer age on a "Sources used" card (#387)', () => {
+    mockScrollIntoView();
+    // Answered 3 minutes ago. Under the old wiring every source card showed
+    // "3m ago" beneath the filename, reading as document provenance.
+    const answeredAt = new Date(Date.now() - 3 * 60 * 1000).toISOString();
+    const assistant: Message = {
+      ...message('a1', 'Revenue grew 12% [S1].'),
+      role: 'assistant',
+      created_at: answeredAt,
+      citations: [
+        {
+          id: 'c1',
+          handle: 'S1',
+          document_id: 'doc-9',
+          document_name: 'Q4 strategy.pdf',
+          chunk_id: 'k1',
+          snippet: 'Revenue grew 12% in Q4.',
+          char_start: 0,
+          char_end: 23,
+        },
+      ],
+    };
+    render(thread({ messages: [assistant] }));
+
+    const card = screen.getByText('Q4 strategy.pdf', { selector: '.lc-source-row__title' });
+    const row = card.closest('li') as HTMLElement;
+    // The wire carries no per-document date, so the card shows none — no
+    // relative time and no freshness pill standing in for source provenance.
+    expect(row).not.toHaveTextContent(/ago|just now/i);
+    expect(row.querySelector('.lc-source-row__sub')).toBeNull();
+    // The answer's own age stays where it is labelled as such: the footer.
+    expect(screen.getByText(/answered 3m ago/i)).toBeInTheDocument();
+  });
+
   it('keeps a persisted user message free of tool badges (#377)', () => {
     mockScrollIntoView();
     const user: Message = {

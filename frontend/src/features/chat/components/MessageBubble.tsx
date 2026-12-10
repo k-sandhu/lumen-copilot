@@ -33,9 +33,14 @@ import { artifactHref } from '@/features/artifacts';
 import { formatMediaTimestamp } from '@/lib/mediaTime';
 import type { ToolActivity as ToolActivityItem, CodeRunActivity } from '../model/streamReducer';
 
-/** Per-source freshness, keyed by documentId, derived by the parent. */
+/**
+ * Per-source freshness, keyed by documentId, derived by the parent. Only ever
+ * the DOCUMENT's own provenance (modified/indexed time) — never the answer's
+ * age, which beneath a filename reads as source freshness (#387, #120 GUARD).
+ * The chat wire carries no per-document date today, so the thread passes none.
+ */
 export interface SourceMeta {
-  /** Relative recency label, e.g. "2d ago". */
+  /** Relative recency label of the document itself, e.g. "2d ago". */
   freshness?: string;
   /** True when the source is past its freshness window (amber). */
   stale?: boolean;
