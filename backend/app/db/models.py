@@ -53,6 +53,7 @@ from sqlalchemy.types import Uuid
 
 from app.core.config import CANONICAL_EMBEDDING_DIMENSIONS, LEGACY_EMBEDDING_DIMENSIONS
 from app.db.base import Base
+from app.db.ids import uuid7
 from app.db.types import Embedding, StringArray
 
 # JSON-typed metadata: JSONB on Postgres (indexable), generic JSON elsewhere
@@ -1634,6 +1635,13 @@ class LlmUsage(TenantScopedMixin, Base):
     mirroring ``tool_invocations.run_id``). RLS: the ``0032`` migration puts it
     under the same fail-closed ``app.tenant_id`` backstop as every tenant-scoped
     table.
+
+    ``id`` is a time-ordered UUIDv7 (#439), not a random uuid4: the reads
+    order by ``created_at, id`` and ``created_at`` ties (second-resolution on
+    SQLite; transaction-start ``now()`` on Postgres), so the id tie-break must
+    follow insertion order or "the most recent usage record" is a coin flip.
+    Rows written before #439 keep their uuid4 ids — only their ties stay
+    arbitrary.
     """
 
     __tablename__ = "llm_usage"
@@ -1664,7 +1672,9 @@ class LlmUsage(TenantScopedMixin, Base):
         CheckConstraint("unpriced_calls >= 0", name="ck_llm_usage_unpriced_nonneg"),
     )
 
-    id: Mapped[uuid.UUID] = _pk()
+    # Time-ordered (#439): the ``ORDER BY created_at, id`` tie-break of the
+    # "last"/"oldest first" reads. Same column type — no migration.
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid7)
     session_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid(as_uuid=True),
         ForeignKey("chat_sessions.id", ondelete="SET NULL"),

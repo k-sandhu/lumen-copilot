@@ -6623,7 +6623,8 @@ class LlmUsageRepository(_TenantScopedRepository):
         only the winning answer scope qualifies — message-less scopes (a #413
         failover/salvage row, the suggestions row) never win this read, so it
         is NOT the answer's full spend (that is the SUM over its ``answer_id``
-        scopes; ADR-0016 §2.6 #759 amendment).
+        scopes; ADR-0016 §2.6 #759 amendment). A ``created_at`` tie resolves to
+        the later-inserted row: ids are time-ordered UUIDv7s (#439).
         """
         stmt = (
             select(models.LlmUsage)

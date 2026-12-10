@@ -2618,11 +2618,10 @@ async def test_session_usage_totals_and_last(ctx: _Ctx) -> None:
             message_id=None,
         )
         await session.commit()
-        # Deterministic "last": both records land in the same second (SQLite's
-        # server-default created_at is second-resolution) and the repo's
-        # tie-break is the random uuid id — a coin flip (#439). Give the first
-        # record an explicitly older created_at so "newest" is unambiguous;
-        # #439 owns the semantic fix (a monotonic ordering key).
+        # Distinct created_at values: this test pins "newest by time". The
+        # same-second TIE (SQLite's server default is second-resolution) is
+        # pinned separately by tests/test_llm_usage_ordering.py — ids are
+        # time-ordered UUIDv7s since #439, so a tie follows insertion order.
         from sqlalchemy import update as _sql_update
 
         from app.db import models as _models
