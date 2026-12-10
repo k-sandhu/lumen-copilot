@@ -56,9 +56,9 @@ from app.db.repositories import (
     UserRepository,
 )
 from app.domain.entities import DocumentKind, DocumentStatus, Role, SourceStatus
-from app.ingestion.chunking import chunk_text
+from app.domain.ingestion import reassemble_chunk_texts
+from app.ingestion.chunking import TextChunk, chunk_text
 from app.main import create_app
-from app.services.document_service import reassemble_chunk_texts
 from app.storage.keys import assert_key_owned_by, build_key
 from app.storage.object_store import StoredObject
 from tests._db_helpers import copy_sqlite_schema
@@ -1177,6 +1177,17 @@ def test_reassemble_drops_whitespace_only_windows_the_chunker_skips() -> None:
 
 def test_reassemble_empty_is_empty() -> None:
     assert reassemble_chunk_texts([]) == ""
+
+
+def test_reassemble_concatenates_rows_whose_spans_do_not_match_their_text() -> None:
+    # #719: offsets are only trusted when every span length equals the text
+    # length. Hand-built/pre-offset rows (e.g. default 0/0 spans) must not be
+    # trimmed into silence — they fall back to plain concatenation.
+    pieces = [
+        TextChunk(ord=0, text="Hello ", char_start=0, char_end=0),
+        TextChunk(ord=1, text="world.", char_start=0, char_end=0),
+    ]
+    assert reassemble_chunk_texts(pieces) == "Hello world."
 
 
 async def test_text_returns_reassembled_source_exactly(
