@@ -164,7 +164,7 @@ class _AuthenticatedPinnedTransport(httpx.AsyncBaseTransport):
         self._access_token = access_token
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
-        from app.net.egress import EgressBlockedError, pin_url_to_ip, resolve_safe_ip
+        from app.net.egress import EgressBlockedError, pin_url_to_ip, resolve_safe_ip_async
 
         url = str(request.url)
         if request.url.scheme.lower() != "https":
@@ -176,7 +176,8 @@ class _AuthenticatedPinnedTransport(httpx.AsyncBaseTransport):
         if host not in self._allowed:
             raise EgressNotAllowedError(f"host {host!r} is not in the connector's pinned allowlist")
         try:
-            safe_ip = resolve_safe_ip(host)
+            # Off the event loop (#548); the returned IP is what we pin to below.
+            safe_ip = await resolve_safe_ip_async(host)
         except EgressBlockedError as exc:
             raise EgressNotAllowedError(str(exc)) from exc
 

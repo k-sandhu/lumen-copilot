@@ -22,10 +22,15 @@ The guard, in order:
 * **pin** — the caller connects to the *validated IP* (``Host``/SNI preserved) so
   a DNS rebind between check and connect cannot swap in a blocked address (TOCTOU
   defence).
+
+``resolve_safe_ip`` blocks on ``socket.getaddrinfo``; a coroutine must reach it
+through :func:`resolve_safe_ip_async` (or ``asyncio.to_thread``), never inline on
+the event loop (#524, #548).
 """
 
 from __future__ import annotations
 
+import asyncio
 import ipaddress
 import socket
 from urllib.parse import urlsplit, urlunsplit
@@ -143,6 +148,37 @@ def resolve_safe_ip(host: str) -> str:
     return resolved[0]
 
 
+async def resolve_safe_ip_async(host: str) -> str:
+    """:func:`resolve_safe_ip` for callers on an event loop — DNS runs on a thread.
+
+    ``resolve_safe_ip`` resolves through the blocking ``socket.getaddrinfo``.
+    Called inline from a coroutine it parks the serving loop for the whole
+    lookup (every request on the worker stalls behind one slow resolver) and
+    serialises concurrent egress before its first await. #524 fixed that for the
+    web fetcher; this is the one shared off-loop form so every other async egress
+    path (MCP transport, authenticated connector transport, provider probe, the
+    register/update pre-checks) gets the same treatment from one place (#548).
+
+    The guard is **unchanged** — same resolve-all / reject-any predicate, same
+    return value (the validated IP the caller then pins its connection to), same
+    :class:`EgressBlockedError` (with its ``__cause__``) on refusal. Only the
+    thread it runs on differs. An IP literal needs no DNS, so it is range-checked
+    inline without a thread hop.
+
+    Looks ``resolve_safe_ip`` up at call time (module global), so a test that
+    stubs ``app.net.egress.resolve_safe_ip`` still steers this path.
+
+    Raises:
+        EgressBlockedError: the host does not resolve, or resolves to a blocked
+            range (or is a blocked IP literal).
+    """
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        return await asyncio.to_thread(resolve_safe_ip, host)
+    return resolve_safe_ip(host)
+
+
 def pin_url_to_ip(url: str, safe_ip: str) -> str:
     """Rewrite ``url``'s host to the validated IP so the socket connects to it.
 
@@ -166,4 +202,5 @@ __all__ = [
     "is_blocked_ip",
     "pin_url_to_ip",
     "resolve_safe_ip",
+    "resolve_safe_ip_async",
 ]
