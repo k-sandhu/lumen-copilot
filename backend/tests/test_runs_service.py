@@ -1048,6 +1048,100 @@ async def test_owner_cancel_closes_escalated_run(
     assert "run.cancelled" in actions
 
 
+async def test_owner_cancel_closes_queued_run_and_fences_the_worker(ctx: _Ctx) -> None:
+    """#376: a stuck ``queued`` run is cancellable; a later worker delivery never runs it."""
+    run_id = await _create_queued_run(ctx, owner_id=ctx.alice_id)
+    async with ctx.sessionmaker() as session:
+        result = await _control_service(ctx, session, owner_id=ctx.alice_id).cancel(run_id)
+        await session.commit()
+        assert result.requeued is False
+        assert result.run.status is RunStatus.FAILED
+        assert result.run.finished_at is not None
+        assert result.run.error is not None and result.run.error.code == "cancelled"
+    # A late Celery delivery loses the queued claim CAS: it reports the
+    # cancelled terminal and never executes the assistant.
+    status = await runs_service.execute_run(run_id, ctx.tenant_a)
+    assert status is RunStatus.FAILED
+    async with ctx.sessionmaker() as session:
+        run = await RunRepository(session, ctx.tenant_a).get(run_id)
+        assert run is not None and run.error is not None and run.error.code == "cancelled"
+        recent = await AuditEventRepository(session, ctx.tenant_a).list_recent(limit=100)
+    cancelled = [e for e in recent if e.resource_id == str(run_id) and e.action == "run.cancelled"]
+    assert len(cancelled) == 1
+    assert cancelled[0].metadata.get("from_status") == "queued"
+    assert not [e for e in recent if e.resource_id == str(run_id) and e.action == "run.started"]
+
+
+async def test_owner_cancel_closes_running_run_and_fences_late_terminal(ctx: _Ctx) -> None:
+    """#376: cancelling a ``running`` run wins; the worker's late terminal write is fenced."""
+    from datetime import UTC, datetime
+
+    run_id = await _create_queued_run(ctx, owner_id=ctx.alice_id)
+    async with ctx.sessionmaker() as session:
+        claimed = await RunRepository(session, ctx.tenant_a).mark_running(
+            run_id, started_at=datetime.now(UTC)
+        )
+        await session.commit()
+        assert claimed is not None and claimed.status is RunStatus.RUNNING
+    async with ctx.sessionmaker() as session:
+        result = await _control_service(ctx, session, owner_id=ctx.alice_id).cancel(run_id)
+        await session.commit()
+        assert result.run.status is RunStatus.FAILED
+        assert result.run.error is not None and result.run.error.code == "cancelled"
+    # The in-flight worker finishing later writes its terminal with
+    # expected_status=RUNNING (the execution fence): it loses, never overwriting
+    # the owner's cancellation.
+    async with ctx.sessionmaker() as session:
+        late = await RunRepository(session, ctx.tenant_a).mark_terminal(
+            run_id,
+            status=RunStatus.SUCCEEDED,
+            finished_at=datetime.now(UTC),
+            summary="late",
+            expected_status=RunStatus.RUNNING,
+        )
+        await session.commit()
+        assert late is None
+        run = await RunRepository(session, ctx.tenant_a).get(run_id)
+        assert run is not None and run.status is RunStatus.FAILED
+        assert run.error is not None and run.error.code == "cancelled"
+        recent = await AuditEventRepository(session, ctx.tenant_a).list_recent(limit=100)
+    cancelled = [e for e in recent if e.resource_id == str(run_id) and e.action == "run.cancelled"]
+    assert [e.metadata.get("from_status") for e in cancelled] == ["running"]
+
+
+async def test_cancel_terminal_run_is_409(ctx: _Ctx, monkeypatch: pytest.MonkeyPatch) -> None:
+    """INV-8: a finished run (succeeded / already cancelled) cannot be cancelled → 409."""
+    from app.core.errors import ConflictError
+
+    _wire_alice_grant(ctx, monkeypatch, gateway=_ScriptedGateway())
+    run_id = await _create_queued_run(ctx, owner_id=ctx.alice_id)
+    assert await runs_service.execute_run(run_id, ctx.tenant_a) is RunStatus.SUCCEEDED
+    async with ctx.sessionmaker() as session:
+        with pytest.raises(ConflictError) as excinfo:
+            await _control_service(ctx, session, owner_id=ctx.alice_id).cancel(run_id)
+        assert excinfo.value.code == "run_not_cancellable"
+    queued = await _create_queued_run(ctx, owner_id=ctx.alice_id)
+    async with ctx.sessionmaker() as session:
+        await _control_service(ctx, session, owner_id=ctx.alice_id).cancel(queued)
+        await session.commit()
+    async with ctx.sessionmaker() as session:
+        with pytest.raises(ConflictError):
+            await _control_service(ctx, session, owner_id=ctx.alice_id).cancel(queued)
+
+
+async def test_non_owner_cannot_cancel_queued_run_404(ctx: _Ctx) -> None:
+    """INV-2: a non-owner cannot cancel another user's queued run (404) — it stays queued."""
+    from app.core.errors import NotFoundError
+
+    run_id = await _create_queued_run(ctx, owner_id=ctx.alice_id)
+    async with ctx.sessionmaker() as session:
+        with pytest.raises(NotFoundError):
+            await _control_service(ctx, session, owner_id=ctx.bob_id).cancel(run_id)
+    async with ctx.sessionmaker() as session:
+        run = await RunRepository(session, ctx.tenant_a).get(run_id)
+        assert run is not None and run.status is RunStatus.QUEUED
+
+
 async def test_owner_reroute_reassigns_and_requeues(
     ctx: _Ctx, monkeypatch: pytest.MonkeyPatch
 ) -> None:

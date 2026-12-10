@@ -1065,16 +1065,34 @@ class RunControlResult:
     requeued: bool
 
 
+#: Statuses the owner may cancel (#376): still waiting, in flight, or awaiting a human.
+_CANCELLABLE_STATUSES: tuple[RunStatus, ...] = (
+    RunStatus.QUEUED,
+    RunStatus.RUNNING,
+    RunStatus.ESCALATED,
+)
+
+
+def _not_cancellable() -> ConflictError:
+    """409 for cancelling a run that already finished (illegal transition, INV-8)."""
+    return ConflictError(
+        "Only a queued, running or escalated run can be cancelled.",
+        code="run_not_cancellable",
+    )
+
+
 class RunsControlService:
-    """Resume / cancel / reroute an **escalated** run — the human handoff (E7-5, #239).
+    """Resume / cancel / reroute a run — the human handoff (E7-5, #239; cancel #376).
 
     Constructed per-request with the session + the resolved ``tenant_id`` / ``owner_id``
     (from the token, never request input) + the audit sink. Owner-scoped like the read
     service: a run in another tenant or owned by another user is **404** (existence
     non-disclosure, INV-1/INV-2), never 403. An escalated run is **never silently
     dropped** — every handoff writes a new status and audits the human's decision
-    (INV-6). Acting on a run that is *not* escalated is a **409** (illegal transition,
-    INV-8) — resume/cancel/reroute apply only to a run awaiting a human.
+    (INV-6). Resume/reroute apply only to a run awaiting a human (else **409**,
+    illegal transition, INV-8); cancel also closes a ``queued``/``running`` run, so a
+    stuck run is never left reading as healthy (#376). Cancelling a finished run is
+    a **409**.
 
     The caller owns the transaction boundary (the service flushes, the router commits);
     for resume/reroute the router enqueues the run task after-commit (the run-now
@@ -1118,26 +1136,39 @@ class RunsControlService:
 
     @audited_resource("run.cancel", "run", "run_id")
     async def cancel(self, run_id: UUID) -> RunControlResult:
-        """Cancel an escalated run — acknowledge and close it (E7-5).
+        """Cancel a queued, running or escalated run — close it (E7-5, #376).
 
         Writes a permanent terminal (``failed`` with a ``cancelled`` reason — the run
         status set has no distinct ``cancelled`` member, so the human's decision is
         carried in the typed ``error`` + the ``run.cancelled`` audit event) and does
-        **not** re-enqueue. Not escalated → 409; not visible → 404. An escalated run is
-        never silently dropped: cancel is an explicit, audited human decision.
+        **not** re-enqueue. A ``queued``/``running`` run (e.g. one stuck behind a
+        stopped worker) is closed by the same atomic compare-and-set the stale-run
+        reaper uses, which fences the worker: a later claim or terminal write loses,
+        so no late transcript, audit or delivery lands. It does not interrupt a tool
+        call already executing (ADR-0015 §5). A finished run → 409 (INV-8, incl.
+        one that finished concurrently); not visible → 404. Cancel is always an
+        explicit, audited human decision.
         """
-        run = await self._load_escalated(run_id, attempted_action="run.cancel")
-        cancelled = await self._runs.mark_terminal(
+        run = await self._load_owned(run_id, attempted_action="run.cancel")
+        if run.status not in _CANCELLABLE_STATUSES:
+            raise _not_cancellable()
+        escalated = run.status is RunStatus.ESCALATED
+        cancelled = await self._runs.cancel_active(
             run.id,
-            status=RunStatus.FAILED,
+            statuses=_CANCELLABLE_STATUSES,
             finished_at=datetime.now(UTC),
             error=RunError(
                 code="cancelled",
-                message="The escalated run was cancelled by its owner.",
+                message=(
+                    "The escalated run was cancelled by its owner."
+                    if escalated
+                    else "The run was cancelled by its owner."
+                ),
             ),
         )
         if cancelled is None:
-            raise NotFoundError("Run not found.")
+            # Reached a terminal between the read and the CAS — nothing to cancel.
+            raise _not_cancellable()
         await self._emit(AuditAction.RUN_CANCELLED, run, metadata={"from_status": run.status.value})
         return RunControlResult(run=cancelled, requeued=False)
 
@@ -1180,6 +1211,17 @@ class RunsControlService:
 
     async def _load_escalated(self, run_id: UUID, *, attempted_action: str) -> Run:
         """Load an owned, escalated run or raise (404 not visible / 409 not escalated)."""
+        run = await self._load_owned(run_id, attempted_action=attempted_action)
+        if run.status is not RunStatus.ESCALATED:
+            # Only a run awaiting a human can be resumed/rerouted (INV-8).
+            raise ConflictError(
+                "Only an escalated run can be resumed or rerouted.",
+                code="run_not_escalated",
+            )
+        return run
+
+    async def _load_owned(self, run_id: UUID, *, attempted_action: str) -> Run:
+        """Load a run the caller owns or raise 404 (existence non-disclosure)."""
         run = await self._runs.get(run_id)
         if run is None or run.owner_id != self._owner_id:
             # Cross-tenant / non-owned → 404 (existence non-disclosure, INV-1/INV-2).
@@ -1190,12 +1232,6 @@ class RunsControlService:
                 reason="not_visible",
             )
             raise NotFoundError("Run not found.")
-        if run.status is not RunStatus.ESCALATED:
-            # Only a run awaiting a human can be resumed/cancelled/rerouted (INV-8).
-            raise ConflictError(
-                "Only an escalated run can be resumed, cancelled, or rerouted.",
-                code="run_not_escalated",
-            )
         return run
 
     async def _emit(self, action: AuditAction, run: Run, *, metadata: dict[str, object]) -> None:
