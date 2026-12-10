@@ -53,6 +53,13 @@ Feature (`features/chat`):
   new/rename/delete/send mutations. Server data is **never** mirrored into Zustand.
 - `model/chatStore.ts` — Zustand UI-only state: active session, in-flight stream
   id, per-turn model, citation viewer target (incl. the source freshness label).
+- `model/sessionRoute.ts` — the conversation URL (#380): `/c/:sessionId`
+  (`chatSessionPath`). The route element (`routes/App.tsx`) hands `ChatView` a
+  `SessionRoute` (URL session id + navigate), so a reload, bookmark, or shared
+  link reopens the conversation. Selecting or creating a chat pushes its URL,
+  deleting the open one returns to `/`, and `/` restores the chat still open in
+  the store (navigating away and back). `ChatView` takes no router hooks, so it
+  still renders store-only without a router.
 - `model/presentation.ts` — **pure** trust-signal derivation for the #89 re-skin:
   the retrieval-trace summary/steps (`buildRetrievalSummary`), relative-time +
   staleness, the model-badge label, the SourceInspector passage, and the
@@ -160,7 +167,10 @@ behavior and accessible names are preserved; new pure helpers carry their own te
 - **INV-1/INV-2** (tenancy/permission): a cross-tenant or not-permitted session /
   message / document returns 404; the UI surfaces it as an actionable error
   (retry), never a blank pane. Covered in `api/chat.test.ts` and
-  `HistorySidebar.test.tsx`.
+  `HistorySidebar.test.tsx`. A `/c/:sessionId` link the server answers 404 for
+  falls back to the empty state with one notice ("This chat isn't available…")
+  that does not say whether the chat was deleted, never existed, or belongs to
+  someone else, and the id is dropped from the store (`routes/App.test.tsx`, #380).
 - **INV-8** (malformed input): a 422 from send surfaces as a typed error in the
   composer.
 

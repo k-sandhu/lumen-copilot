@@ -13,6 +13,7 @@
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  ApiError,
   createChatSession,
   deleteChatSession,
   getChatSession,
@@ -90,10 +91,20 @@ export function useChatSessions() {
  * from history. A foreign id 404s like any other session read (INV-1/2).
  */
 export function useChatSession(sessionId: string | null) {
+  const fallbackRetry = useQueryClient().getDefaultOptions().queries?.retry;
   return useQuery<ChatSession>({
     queryKey: chatKeys.session(sessionId ?? '∅'),
     queryFn: ({ signal }) => getChatSession(sessionId as string, signal),
     enabled: sessionId !== null,
+    // A 404 is a definitive answer (missing or not the caller's — #380 shows the
+    // "not available" state for it); retrying only delays that. Every other
+    // error keeps the client's default retry policy.
+    retry: (failureCount, error) => {
+      if (error instanceof ApiError && error.status === 404) return false;
+      if (typeof fallbackRetry === 'function') return fallbackRetry(failureCount, error);
+      if (typeof fallbackRetry === 'number') return failureCount < fallbackRetry;
+      return fallbackRetry ?? failureCount < 3;
+    },
   });
 }
 
