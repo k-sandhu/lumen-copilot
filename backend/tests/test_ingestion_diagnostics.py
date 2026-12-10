@@ -465,3 +465,78 @@ async def test_embedding_failure_keeps_prior_extraction_and_chunks_but_updates_d
     diagnostics = updated.ingestion_metadata["extraction_diagnostics"]
     assert diagnostics["character_count"] == len(new_body.decode())
     assert diagnostics["character_count"] != len(prior_text)
+
+
+class _ScanCountingStr(str):
+    """A source string that tallies how many characters substring searches walk.
+
+    Each ``in`` / ``find`` is charged from where it starts to the end of its hit
+    (or to the end of the string on a miss) — the work a forward scan does.
+    """
+
+    scanned = 0
+
+    def __contains__(self, sub: object) -> bool:
+        assert isinstance(sub, str)
+        return self.find(sub) >= 0
+
+    def find(self, sub: str, start: int | None = None, end: int | None = None) -> int:  # type: ignore[override]
+        assert end is None
+        begin = start or 0
+        hit = str.find(self, sub, begin)
+        _ScanCountingStr.scanned += (hit + len(sub) - begin) if hit >= 0 else len(self) - begin
+        return hit
+
+
+def _naive_missing(cells: list[str], source: str) -> int:
+    return sum(" ".join(cell.split()) not in source for cell in cells)
+
+
+def test_missing_cell_probe_is_linear_in_the_extracted_text_not_quadratic() -> None:
+    """#847: cells in extraction order cost ~one pass over the text, not one pass each.
+
+    The pre-fix probe restarted every search at offset 0, walking ~cells x text/2
+    characters (80K cells took ~90 s). Rendering order is document order in every
+    native parser, so a forward search from the previous hit must suffice.
+    """
+    count_missing = import_module("app.ingestion.diagnostics")._count_missing_cells
+    cells = [f"value-{index:05d}" for index in range(2_000)]
+    source = _ScanCountingStr(" ".join(f"C{index}={cell}" for index, cell in enumerate(cells)))
+    _ScanCountingStr.scanned = 0
+
+    assert count_missing(cells, source) == 0
+
+    cell_chars = sum(map(len, cells))
+    assert _ScanCountingStr.scanned <= len(source) + cell_chars
+    # The quadratic probe walks ~1,000x the text for 2,000 cells.
+    assert _naive_missing(cells, str(source)) == 0
+
+
+@pytest.mark.parametrize("seed", range(25))
+def test_missing_cell_probe_matches_whole_text_substring_semantics(seed: int) -> None:
+    """Out-of-order, repeated, overlapping, missing and whitespace-variant cells."""
+    import random
+
+    count_missing = import_module("app.ingestion.diagnostics")._count_missing_cells
+    rng = random.Random(seed)
+    alphabet = "ab \n\t"
+    source = " ".join("".join(rng.choice(alphabet) for _ in range(rng.randint(0, 200))).split())
+    cells: list[str] = []
+    for _ in range(rng.randint(0, 40)):
+        if source and rng.random() < 0.6:
+            start = rng.randrange(len(source))
+            fragment = source[start : start + rng.randint(1, 8)]
+            # Re-inflate whitespace; the probe must normalize it away.
+            cells.append(fragment.replace(" ", rng.choice([" ", "  ", "\n", "\t "])))
+        else:
+            cells.append("".join(rng.choice("abc ") for _ in range(rng.randint(1, 6))))
+
+    assert count_missing(cells, source) == _naive_missing(cells, source)
+
+
+def test_missing_cell_probe_counts_a_cell_found_only_before_the_previous_hit() -> None:
+    count_missing = import_module("app.ingestion.diagnostics")._count_missing_cells
+
+    # "late" advances the forward cursor past "early"; "early" must still count
+    # as present, and only the genuinely absent cell is missing.
+    assert count_missing(["late", "early", "absent", "late"], "early middle late") == 1

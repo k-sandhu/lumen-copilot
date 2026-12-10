@@ -100,6 +100,30 @@ def _sheet_cells(data: bytes) -> tuple[int, list[str]]:
         formulas.close()
 
 
+def _count_missing_cells(cells: list[str], source: str) -> int:
+    """Count cells whose whitespace-normalized text is not a substring of ``source``.
+
+    Linear in the common case (#847). Native parsers render cells in document
+    order, so each cell is searched forward from the previous hit first; only a
+    forward miss falls back to a whole-text search. The answer is identical to
+    a whole-text ``in`` per cell — a substring exists iff it starts at or after
+    the cursor or anywhere in the text — but restarting every search at offset 0
+    walked ~cells x text/2 characters (an 80K-cell sheet took ~90 s).
+    """
+    missing = 0
+    cursor = 0
+    for cell in cells:
+        needle = " ".join(cell.split())
+        hit = source.find(needle, cursor)
+        if hit < 0:
+            hit = source.find(needle)
+        if hit < 0:
+            missing += 1
+        else:
+            cursor = hit
+    return missing
+
+
 def build_extraction_diagnostics(
     data: bytes, *, mime_type: str, parsed: ParsedDocument
 ) -> ExtractionDiagnostics:
@@ -129,9 +153,8 @@ def build_extraction_diagnostics(
             probe = "sheet_cells"
             regions, cells = _sheet_cells(data)
         if probe != "unavailable":
-            source = " ".join(parsed.text.split())
             count = len(cells)
-            missing = sum(" ".join(cell.split()) not in source for cell in cells)
+            missing = _count_missing_cells(cells, " ".join(parsed.text.split()))
     except Exception as exc:  # noqa: BLE001 — fail closed on untrusted native bytes
         raise DocumentParseError(f"could not inspect native content: {type(exc).__name__}") from exc
     warnings: list[str] = []
