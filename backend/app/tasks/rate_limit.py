@@ -209,27 +209,39 @@ class RedisFixedWindowRateLimiter:
                 tenant_id=str(tenant_id),
                 error=type(exc).__name__,
             )
-            self._retire(client)
+            await self._retire(client)
             return True
         return count <= self._max_per_window
 
-    def _retire(self, client: Any) -> None:
-        """Drop a client that just failed, touching nobody else's.
+    async def _retire(self, client: Any) -> None:
+        """Drop **and close** a client that just failed, touching nobody else's.
 
         Strictly scoped so one failure cannot cascade: an injected client stays
         instance-local, and a pooled one is evicted only when the cache still
         holds *that exact* client for *this* loop. Without both checks a failing
         test fake could evict the real global client, and one loop's outage could
         drop a healthy client another loop had just installed.
+
+        The failed client is then closed on this — its owning — loop (#550).
+        Dropping it alone left its connections open until garbage collection, one
+        orphaned client per failure for the length of an outage. Closing is
+        best-effort: it must not turn the fail-open admission into an error. A
+        sibling call still in flight on the same client sees a ``RedisError`` and
+        fails open too, exactly as it would in the outage that retired it.
         """
+        if client is None:
+            return
         if self._pool is client:
             self._pool = None
             self._pool_loop = None
-        if client is None or self._async_client_factory is not None:
-            return
-        key = (self._redis_url, asyncio.get_running_loop())
-        if _ASYNC_POOLS.get(key) is client:
-            del _ASYNC_POOLS[key]
+        if self._async_client_factory is None:
+            key = (self._redis_url, asyncio.get_running_loop())
+            if _ASYNC_POOLS.get(key) is client:
+                del _ASYNC_POOLS[key]
+        try:
+            await client.aclose()
+        except Exception:  # noqa: BLE001 - best-effort release of an already-dead client
+            _log.debug("rate_limit.retired_client_close_failed")
 
     async def aclose(self) -> None:
         """Release this instance's injected client, if it built one (tests).

@@ -1,0 +1,143 @@
+"""Rate-limiter pool hygiene (#550). All offline.
+
+A follow-up from reviewing the pooled async limiter (#527 / PR #544):
+
+* **Pool hygiene (#550).** A client that raised ``RedisError`` is retired from
+  the pool, but was only *dropped* — never closed — so every failure during an
+  outage orphaned a client and its connections until garbage collection. The
+  pooled (non-injected) failure path also had no test at all; the existing
+  fail-open test drives the injected-factory branch only.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import uuid
+
+import pytest
+import redis
+
+import app.tasks.rate_limit as rl
+from app.tasks.rate_limit import RedisFixedWindowRateLimiter
+
+_URL = "redis://localhost:6379/0"
+
+
+class _Client:
+    """An async Redis stand-in that can fail on ``eval`` and/or on ``aclose``."""
+
+    def __init__(self, *, fail: bool = False, close_fails: bool = False) -> None:
+        self.fail = fail
+        self.close_fails = close_fails
+        self.closed = False
+        self.evals = 0
+
+    async def eval(self, script: str, numkeys: int, key: str, seconds: str) -> int:
+        self.evals += 1
+        if self.fail:
+            raise redis.ConnectionError("counter store unreachable")
+        return 1
+
+    async def aclose(self) -> None:
+        if self.close_fails:
+            raise redis.ConnectionError("close failed too")
+        self.closed = True
+
+
+class _Pool:
+    """What the patched ``from_url`` builds: ``plan`` first, then healthy clients."""
+
+    def __init__(self) -> None:
+        self.plan: list[_Client] = []
+        self.built: list[_Client] = []
+
+    def from_url(self, _url: str, **_kwargs: object) -> _Client:
+        client = self.plan.pop(0) if self.plan else _Client()
+        self.built.append(client)
+        return client
+
+
+@pytest.fixture
+def pooled(monkeypatch: pytest.MonkeyPatch) -> _Pool:
+    """Route the REAL (non-injected) pooled path to ``_Client`` fakes."""
+    pool = _Pool()
+    monkeypatch.setattr(rl.aioredis, "from_url", pool.from_url)
+    monkeypatch.setattr(rl, "_ASYNC_POOLS", {})
+    return pool
+
+
+def _limiter(key_prefix: str | None = None, **kwargs: object) -> RedisFixedWindowRateLimiter:
+    extra = {"key_prefix": key_prefix} if key_prefix is not None else {}
+    return RedisFixedWindowRateLimiter(
+        _URL,
+        max_per_window=100,
+        window_seconds=60,
+        **extra,  # type: ignore[arg-type]
+        **kwargs,  # type: ignore[arg-type]
+    )
+
+
+# --- #550: pool hygiene ------------------------------------------------------
+
+
+async def test_pooled_failure_fails_open_evicts_and_closes_the_dead_client(
+    pooled: _Pool,
+) -> None:
+    """The real pooled path: fail open, evict, CLOSE, and rebuild on next use."""
+    pooled.plan.append(_Client(fail=True))
+    loop = asyncio.get_running_loop()
+
+    assert await _limiter().try_acquire_async(uuid.uuid4()) is True  # fail-open
+    dead = pooled.built[0]
+    assert (_URL, loop) not in rl._ASYNC_POOLS  # evicted...
+    assert dead.closed is True  # ...and released, not orphaned until GC
+
+    assert await _limiter().try_acquire_async(uuid.uuid4()) is True
+    assert len(pooled.built) == 2 and pooled.built[1].evals == 1  # a fresh client serves
+    assert rl._ASYNC_POOLS[(_URL, loop)] is pooled.built[1]
+    assert pooled.built[1].closed is False
+    await rl.aclose_async_rate_limit_pools()
+
+
+async def test_repeated_outage_failures_never_leave_an_unclosed_client(
+    pooled: _Pool,
+) -> None:
+    """An outage is many failures in a row; each retired client must be closed."""
+    for _ in range(4):
+        pooled.plan.append(_Client(fail=True))
+        assert await _limiter().try_acquire_async(uuid.uuid4()) is True
+
+    assert len(pooled.built) == 4
+    assert all(client.closed for client in pooled.built)
+    assert rl._ASYNC_POOLS == {}
+
+
+async def test_a_failing_close_on_retirement_still_fails_open(pooled: _Pool) -> None:
+    """Closing the dead client is best-effort: its own failure must not escape."""
+    pooled.plan.append(_Client(fail=True, close_fails=True))
+
+    assert await _limiter().try_acquire_async(uuid.uuid4()) is True
+    assert rl._ASYNC_POOLS == {}
+
+
+async def test_a_failing_injected_client_is_closed_and_the_global_one_is_not(
+    pooled: _Pool,
+) -> None:
+    """Retirement closes exactly the client that failed — never the shared one."""
+    healthy = _limiter()
+    await healthy.try_acquire_async(uuid.uuid4())
+    installed = rl._ASYNC_POOLS[(_URL, asyncio.get_running_loop())]
+
+    injected: list[_Client] = []
+
+    def _factory() -> _Client:
+        injected.append(_Client(fail=True))
+        return injected[-1]
+
+    failing = _limiter(async_client_factory=_factory)
+    assert await failing.try_acquire_async(uuid.uuid4()) is True
+
+    assert injected[0].closed is True
+    assert installed.closed is False
+    assert rl._ASYNC_POOLS[(_URL, asyncio.get_running_loop())] is installed
+    await rl.aclose_async_rate_limit_pools()
