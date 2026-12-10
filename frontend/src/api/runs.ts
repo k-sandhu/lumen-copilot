@@ -64,9 +64,10 @@ export function resumeRun(id: string): Promise<Run> {
 }
 
 /**
- * Cancel an **escalated** run (E7-5) — acknowledge + close it to a permanent
- * terminal (a `cancelled` reason in `error`); returns the closed run. Not escalated
- * → 409; a non-owned / cross-tenant id → 404.
+ * Cancel a **queued**, **running** or **escalated** run (E7-5, #376) — close it to
+ * a permanent `failed` terminal (a `cancelled` reason in `error`); returns the
+ * closed run. Already finished → 409 (`run_not_cancellable`); a non-owned /
+ * cross-tenant id → 404.
  */
 export function cancelRun(id: string): Promise<Run> {
   return request<Run>(`/runs/${id}/cancel`, { method: 'POST' });
