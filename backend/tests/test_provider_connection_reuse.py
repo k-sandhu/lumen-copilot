@@ -306,3 +306,18 @@ def test_foreign_session_is_borrowed_not_replaced(
     monkeypatch.setattr(litellm, "aclient_session", sentinel)
     install_provider_session()
     assert litellm.aclient_session is sentinel
+
+
+def test_install_tolerates_a_litellm_without_a_session_attribute(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A stand-in LiteLLM module (e.g. the conformance CLI's fake) must not break dispatch."""
+    import sys
+    import types
+
+    from app.llm.provider_http import install_provider_session, is_provider_session
+
+    stand_in = types.SimpleNamespace(acompletion=None)
+    monkeypatch.setitem(sys.modules, "litellm", stand_in)
+    install_provider_session()
+    assert is_provider_session(stand_in.aclient_session)

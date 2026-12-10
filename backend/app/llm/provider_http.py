@@ -185,7 +185,9 @@ def install_provider_session() -> None:
     """
     import litellm  # lazy: keep the litellm import inside app/llm/
 
-    if litellm.aclient_session is None:
+    # ``getattr``: a stand-in LiteLLM module (test doubles, a slimmed build) may
+    # not define the attribute; installing must never break the dispatch itself.
+    if getattr(litellm, "aclient_session", None) is None:
         litellm.aclient_session = provider_session()
 
 
