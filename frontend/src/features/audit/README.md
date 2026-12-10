@@ -20,7 +20,8 @@ route.tsx                 → /audit (lazy), auto-discovered
 nav.ts                    → nav overlay entry, auto-discovered
 index.ts                  → slice public surface
 components/
-  AuditPage.tsx           → RouteGuard + PageChrome shell (auth-gated)
+  AuditPage.tsx           → RouteGuard + RequireCapability('audit.view') +
+                            PageChrome shell (auth- and role-gated, #363)
   AuditPanel.tsx          → subtitle + KPIs + segmented filter + table + export
                             + pagination + ledger footer + drawer; every state
   AuditFilters.tsx        → actor / event-type / resource / time-window form
@@ -50,6 +51,13 @@ SLA the MVP backend doesn't enforce.
 loading (skeleton rows) · empty (filtered vs. genuinely empty) · error with an
 actionable retry · the 403/401 access-denied dead-end messaged without a
 pointless retry (spec 0004 INV-5 / INV-4) · success table · selected-row drawer.
+
+**Wrong role (#363).** Only `admin` and `security` can discover the screen: the
+rail and the ⌘K palette omit "Audit log" for any other role (and while
+`/auth/me` is still loading), and a direct `/audit` deep link renders one
+forbidden page — the panel, its KPIs/filters/export/pagination, and every audit
+request stay unmounted. The server's 403 (INV-5) remains the enforcement; the
+panel's own 403 state still covers a role revoked mid-session.
 
 ## Trust invariant
 

@@ -9,14 +9,18 @@ import { useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAppearance, THEMES, DENSITIES, type CommandItem, type ThemeMode } from '@/ui';
 import { featureNavItems, featureRoutes } from '@/routes/discovery';
+import { useCurrentUser } from '@/features/auth';
 import { buildRailGroups } from './navModel';
 
 export function useShellCommands(): CommandItem[] {
   const navigate = useNavigate();
   const { setMode, setTheme, setDensity } = useAppearance();
+  // Same capability gating as the rail (#363) — the palette never offers a
+  // screen the rail hides.
+  const roles = useCurrentUser().data?.roles;
 
   return useMemo(() => {
-    const groups = buildRailGroups(featureNavItems, featureRoutes);
+    const groups = buildRailGroups(featureNavItems, featureRoutes, roles);
     const navCommands: CommandItem[] = groups.flatMap((group) =>
       group.links
         .filter((link) => link.available)
@@ -63,5 +67,5 @@ export function useShellCommands(): CommandItem[] {
     }));
 
     return [...navCommands, ...modeCommands, ...themeCommands, ...densityCommands];
-  }, [navigate, setMode, setTheme, setDensity]);
+  }, [navigate, setMode, setTheme, setDensity, roles]);
 }

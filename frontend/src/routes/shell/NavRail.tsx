@@ -12,6 +12,7 @@
 import { Link, useLocation } from 'react-router-dom';
 import { Icon } from '@/ui';
 import { cn } from '@/lib/cn';
+import { useCurrentUser } from '@/features/auth';
 import { featureNavItems, featureRoutes } from '@/routes/discovery';
 import { buildRailGroups, type RailLink } from './navModel';
 
@@ -59,7 +60,9 @@ interface NavRailProps {
 
 export function NavRail({ onNavigate }: NavRailProps) {
   const { pathname } = useLocation();
-  const groups = buildRailGroups(featureNavItems, featureRoutes);
+  // Roles gate capability items (#363); unknown while /auth/me loads → omitted.
+  const roles = useCurrentUser().data?.roles;
+  const groups = buildRailGroups(featureNavItems, featureRoutes, roles);
 
   return (
     <nav className="lc-shell__rail" aria-label="Primary" onClick={onNavigate}>
