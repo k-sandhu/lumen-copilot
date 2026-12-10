@@ -4476,6 +4476,26 @@ class CitationView:
         )
 
 
+@dataclass(frozen=True, slots=True)
+class CitationInput:
+    """One citation to persist for an assistant message (INV-3, #529).
+
+    The plain inputs a :meth:`CitationRepository.add_many` write needs: the
+    cited chunk, the message-relative span, and the optional media provenance.
+    """
+
+    chunk_id: UUID
+    char_start: int
+    char_end: int
+    score: float | None = None
+    time_start_ms: int | None = None
+    time_end_ms: int | None = None
+    transcript_segment_id: UUID | None = None
+    speaker_id: str | None = None
+    speaker_name: str | None = None
+    handle: str | None = None
+
+
 class CitationRepository(_TenantScopedRepository):
     """Citations within one tenant (INV-3)."""
 
@@ -4494,19 +4514,114 @@ class CitationRepository(_TenantScopedRepository):
         speaker_name: str | None = None,
         handle: str | None = None,
     ) -> Citation:
+        (stored,) = await self.add_many(
+            message_id=message_id,
+            citations=[
+                CitationInput(
+                    chunk_id=chunk_id,
+                    char_start=char_start,
+                    char_end=char_end,
+                    score=score,
+                    time_start_ms=time_start_ms,
+                    time_end_ms=time_end_ms,
+                    transcript_segment_id=transcript_segment_id,
+                    speaker_id=speaker_id,
+                    speaker_name=speaker_name,
+                    handle=handle,
+                )
+            ],
+        )
+        return stored
+
+    async def add_many(
+        self, *, message_id: UUID, citations: Sequence[CitationInput]
+    ) -> list[Citation]:
+        """Validate and persist ``citations`` in one flush; return them in order.
+
+        Answer finalisation runs between the last streamed token and ``done``,
+        so it must not pay a round-trip per citation (#529). Every citation is
+        still validated against its source chunk/document (INV-3: tenant-owned
+        source, media span inside the chunk and transcript segment, matching
+        speaker) using one batched source lookup and at most one batched
+        transcript-segment lookup. Validation runs in input order and the first
+        invalid citation raises ``ValueError`` **before** any row is added, so a
+        rejected batch writes nothing. The valid rows are then added together
+        and flushed once — one ``INSERT`` on dialects with batched
+        ``RETURNING`` — and returned with their ids, in input order.
+        """
+        if not citations:
+            return []
+        chunk_ids = {citation.chunk_id for citation in citations}
+        sources = {
+            chunk.id: (chunk, document)
+            for chunk, document in (
+                await self._session.execute(
+                    select(models.Chunk, models.Document)
+                    .join(models.Document, models.Document.id == models.Chunk.document_id)
+                    .where(
+                        models.Chunk.tenant_id == self._tenant_id,
+                        models.Chunk.id.in_(chunk_ids),
+                        models.Document.tenant_id == self._tenant_id,
+                    )
+                )
+            ).tuples()
+        }
+        segment_ids = {
+            citation.transcript_segment_id
+            for citation in citations
+            if citation.transcript_segment_id is not None
+        }
+        segments: dict[UUID, models.TranscriptSegment] = {}
+        if segment_ids:
+            segments = {
+                segment.id: segment
+                for segment in (
+                    await self._session.execute(
+                        select(models.TranscriptSegment).where(
+                            models.TranscriptSegment.tenant_id == self._tenant_id,
+                            models.TranscriptSegment.id.in_(segment_ids),
+                        )
+                    )
+                ).scalars()
+            }
+        for citation in citations:
+            self._validate_citation(citation, sources, segments)
+        rows = [
+            models.Citation(
+                tenant_id=self._tenant_id,
+                message_id=message_id,
+                chunk_id=citation.chunk_id,
+                char_start=citation.char_start,
+                char_end=citation.char_end,
+                score=citation.score,
+                time_start_ms=citation.time_start_ms,
+                time_end_ms=citation.time_end_ms,
+                transcript_segment_id=citation.transcript_segment_id,
+                speaker_id=citation.speaker_id,
+                speaker_name=citation.speaker_name,
+                handle=citation.handle,
+            )
+            for citation in citations
+        ]
+        self._session.add_all(rows)
+        await self._session.flush()
+        return [_to_citation(row) for row in rows]
+
+    @staticmethod
+    def _validate_citation(
+        citation: CitationInput,
+        sources: dict[UUID, tuple[models.Chunk, models.Document]],
+        segments: dict[UUID, models.TranscriptSegment],
+    ) -> None:
+        """INV-3 checks for one citation against its prefetched source rows."""
+        time_start_ms = citation.time_start_ms
+        time_end_ms = citation.time_end_ms
+        transcript_segment_id = citation.transcript_segment_id
+        speaker_id = citation.speaker_id
+        speaker_name = citation.speaker_name
         if (time_start_ms is None) != (time_end_ms is None):
             raise ValueError("citation timestamp fields must be supplied as a pair")
-        source = (
-            await self._session.execute(
-                select(models.Chunk, models.Document)
-                .join(models.Document, models.Document.id == models.Chunk.document_id)
-                .where(
-                    models.Chunk.tenant_id == self._tenant_id,
-                    models.Chunk.id == chunk_id,
-                    models.Document.tenant_id == self._tenant_id,
-                )
-            )
-        ).one_or_none()
+        source = sources.get(citation.chunk_id)
         if source is None:
             raise ValueError("citation source chunk is not in the repository tenant")
         source_chunk, source_document = source
@@ -4543,16 +4658,8 @@ class CitationRepository(_TenantScopedRepository):
         ):
             raise ValueError("citation transcript segment does not match its source chunk")
         if transcript_segment_id is not None:
-            segment = (
-                await self._session.execute(
-                    select(models.TranscriptSegment).where(
-                        models.TranscriptSegment.tenant_id == self._tenant_id,
-                        models.TranscriptSegment.id == transcript_segment_id,
-                        models.TranscriptSegment.document_id == source_document.id,
-                    )
-                )
-            ).scalar_one_or_none()
-            if segment is None:
+            segment = segments.get(transcript_segment_id)
+            if segment is None or segment.document_id != source_document.id:
                 raise ValueError("citation transcript segment does not belong to the source")
             if (
                 time_start_ms is not None
@@ -4566,23 +4673,6 @@ class CitationRepository(_TenantScopedRepository):
             raise ValueError("citation speaker does not match its source chunk")
         if speaker_name is not None and speaker_name != source_chunk.speaker_name:
             raise ValueError("citation speaker name does not match its source chunk")
-        row = models.Citation(
-            tenant_id=self._tenant_id,
-            message_id=message_id,
-            chunk_id=chunk_id,
-            char_start=char_start,
-            char_end=char_end,
-            score=score,
-            time_start_ms=time_start_ms,
-            time_end_ms=time_end_ms,
-            transcript_segment_id=transcript_segment_id,
-            speaker_id=speaker_id,
-            speaker_name=speaker_name,
-            handle=handle,
-        )
-        self._session.add(row)
-        await self._session.flush()
-        return _to_citation(row)
 
     async def list_for_message(self, message_id: UUID) -> list[Citation]:
         stmt = (
