@@ -456,3 +456,146 @@ describe('clearing search (#596)', () => {
     expect(spy.mock.calls.filter(([input]) => /\/search\?/.test(urlOf(input)))).toHaveLength(0);
   });
 });
+
+// --- Saved searches are discoverable + re-runnable (#385) -------------------
+
+const SAVED_ACME = {
+  id: 's1',
+  name: 'Acme deals',
+  query: 'acme pricing',
+  collection_id: 'col-1',
+  source: 'upload',
+  type: null,
+  owner_id: 'u1',
+  created_at: '2026-06-18T00:00:00Z',
+  updated_at: '2026-06-18T00:00:00Z',
+};
+
+/**
+ * A stateful saved-searches backend: GET lists `items`, POST appends, DELETE
+ * removes — so the list's refresh after each mutation is observable. `/search`
+ * resolves to `fullResponse` (or a 500 for the list when `failList` is set).
+ */
+function mockSavedSearches(opts: { items?: (typeof SAVED_ACME)[]; failListOnce?: boolean } = {}) {
+  let items = [...(opts.items ?? [])];
+  let failList = opts.failListOnce ?? false;
+  return vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+    const url = urlOf(input);
+    const method = (init?.method ?? 'GET').toUpperCase();
+    if (url.includes('/search/suggest')) return Promise.resolve(json({ suggestions: [] }));
+    if (url.includes('/search/recent')) return Promise.resolve(json({ items: [] }));
+    if (url.includes('/saved-searches')) {
+      if (method === 'DELETE') {
+        const id = url.split('/saved-searches/')[1];
+        items = items.filter((s) => s.id !== id);
+        return Promise.resolve(new Response(null, { status: 204 }));
+      }
+      if (method === 'POST') {
+        const body = JSON.parse(String(init?.body)) as { name: string; query: string };
+        const created = { ...SAVED_ACME, id: 's-new', type: null, ...body };
+        items = [created, ...items];
+        return Promise.resolve(json(created, 201));
+      }
+      if (failList) {
+        failList = false;
+        return Promise.resolve(problem(500, 'Server Error'));
+      }
+      return Promise.resolve(json({ items, next_cursor: null }));
+    }
+    if (url.includes('/collections')) {
+      return Promise.resolve(
+        json({
+          items: [
+            {
+              id: 'col-1',
+              name: 'Contracts',
+              owner_id: 'u1',
+              document_count: 1,
+              created_at: '2026-06-18T00:00:00Z',
+              updated_at: '2026-06-18T00:00:00Z',
+            },
+          ],
+          next_cursor: null,
+        }),
+      );
+    }
+    return Promise.resolve(json(fullResponse));
+  });
+}
+
+describe('SearchScreen saved searches (#385)', () => {
+  it('lists saved searches on the initial screen with their scope', async () => {
+    mockSavedSearches({ items: [SAVED_ACME] });
+    renderWithQuery(<SearchScreen />);
+    const region = await screen.findByRole('region', { name: 'Saved searches' });
+    const item = await within(region).findByRole('listitem');
+    expect(within(item).getByText('Acme deals')).toBeInTheDocument();
+    expect(within(item).getByText(/acme pricing/)).toBeInTheDocument();
+    // The recorded filters are visible, with the collection resolved to its name.
+    expect(within(item).getByText(/Contracts/)).toBeInTheDocument();
+    expect(within(item).getByText(/Uploaded documents/i)).toBeInTheDocument();
+  });
+
+  it('runs a saved search — its query AND its recorded filters', async () => {
+    const fetchSpy = mockSavedSearches({ items: [SAVED_ACME] });
+    const user = userEvent.setup();
+    renderWithQuery(<SearchScreen />);
+    await user.click(await screen.findByRole('button', { name: 'Run saved search Acme deals' }));
+    expect(await screen.findByRole('article', { name: /PTO Policy 2026/i })).toBeInTheDocument();
+    const searchUrl = fetchSpy.mock.calls
+      .map(([input]) => urlOf(input))
+      .find((u) => /\/search\?/.test(u) && !u.includes('/search/'));
+    expect(searchUrl).toContain('q=acme+pricing');
+    expect(searchUrl).toContain('collection_id=col-1');
+    expect(searchUrl).toContain('source=upload');
+    expect(screen.getByRole('combobox')).toHaveValue('acme pricing');
+  });
+
+  it('deletes a saved search and refreshes the list', async () => {
+    const fetchSpy = mockSavedSearches({ items: [SAVED_ACME] });
+    const user = userEvent.setup();
+    renderWithQuery(<SearchScreen />);
+    await user.click(await screen.findByRole('button', { name: 'Delete saved search Acme deals' }));
+    const region = screen.getByRole('region', { name: 'Saved searches' });
+    expect(await within(region).findByText(/no saved searches yet/i)).toBeInTheDocument();
+    expect(
+      fetchSpy.mock.calls.some(
+        ([input, init]) => urlOf(input).endsWith('/saved-searches/s1') && init?.method === 'DELETE',
+      ),
+    ).toBe(true);
+  });
+
+  it('shows an empty state that explains how to save a search', async () => {
+    mockSavedSearches();
+    renderWithQuery(<SearchScreen />);
+    const region = await screen.findByRole('region', { name: 'Saved searches' });
+    expect(await within(region).findByText(/no saved searches yet/i)).toBeInTheDocument();
+    expect(within(region).getByText(/save search/i)).toBeInTheDocument();
+  });
+
+  it('shows an actionable error with retry when the list fails to load', async () => {
+    mockSavedSearches({ items: [SAVED_ACME], failListOnce: true });
+    const user = userEvent.setup();
+    renderWithQuery(<SearchScreen />);
+    const region = await screen.findByRole('region', { name: 'Saved searches' });
+    const alert = await within(region).findByRole('alert');
+    expect(alert).toHaveTextContent(/couldn’t load saved searches/i);
+    await user.click(within(alert).getByRole('button', { name: /retry/i }));
+    expect(await within(region).findByText('Acme deals')).toBeInTheDocument();
+  });
+
+  it('confirms a save inline and the new search appears in the list', async () => {
+    mockSavedSearches();
+    renderWithQuery(<SearchScreen />);
+    const user = await runSearch();
+    await screen.findByRole('article', { name: /PTO Policy 2026/i });
+    await user.click(screen.getByRole('button', { name: /save search/i }));
+    await user.type(screen.getByRole('textbox', { name: 'Saved search name' }), 'PTO{Enter}');
+    expect(await screen.findByText(/Saved “PTO”/)).toBeInTheDocument();
+
+    // Clearing the search returns to the initial screen, where it is listed.
+    await user.clear(screen.getByRole('combobox'));
+    const region = await screen.findByRole('region', { name: 'Saved searches' });
+    expect(await within(region).findByText('PTO')).toBeInTheDocument();
+  });
+});
