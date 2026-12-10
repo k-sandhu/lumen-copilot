@@ -607,6 +607,10 @@ async def test_test_run_is_audited(ctx: _Ctx, monkeypatch: pytest.MonkeyPatch) -
     assert len(tested) == 1
     assert tested[0].resource_id == str(ctx.assistant_id)
     assert tested[0].actor_id == ctx.alice.user_id
+    # #426: the preview's answer transaction rolls back, so it leaves NO
+    # accounting behind — a preview is not a tenant answer to bill or meter.
+    async with ctx.sessionmaker() as session:
+        assert await _count(session, models.LlmUsage, ctx.tenant_a) == 0
 
 
 # --- #412/#433 blocker regression: the preview must never fan out -----------

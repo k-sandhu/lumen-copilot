@@ -8124,3 +8124,67 @@ async def test_negative_provider_usage_is_clamped_on_the_wire_and_the_row(ctx: _
     assert (row.prompt_tokens, row.completion_tokens, row.total_tokens) == (0, 0, 0)
     assert (row.cached_prompt_tokens, row.cache_write_tokens) == (0, 0)
     assert row.context_prompt_tokens == 0
+
+
+async def test_forced_synthesis_answer_writes_exactly_one_usage_row(ctx: _Ctx) -> None:
+    """#426 test gap: an answer that exhausts its tool budget and is force-
+    synthesised is still ONE answer scope — one message-bearing ledger row."""
+    passage = _passage(ctx.document_id, ctx.chunk_id, "taxes.pdf")
+    gateway = _ScriptedGateway(
+        [_tool_turn("Searching. ", "c1")],
+        synthesis=[StreamEvent(text="Final."), StreamEvent(finish_reason="stop")],
+    )
+    backplane = InMemoryBackplane()
+    stream_id = uuid.uuid4().hex
+    consumer = asyncio.create_task(_drain(backplane, stream_id))
+    await asyncio.sleep(0)
+    runtime = _runtime(
+        ctx,
+        gateway=gateway,
+        retrieval=_FakeRetrieval([passage]),
+        backplane=backplane,
+        default_max_tool_turns=1,
+    )
+    await runtime.run(
+        stream_id=stream_id,
+        session_id=ctx.session_id,
+        question="q",
+        model="anthropic/claude-opus-4.8",
+        history=[],
+        collection_ids=None,
+    )
+    envs = await asyncio.wait_for(consumer, timeout=2.0)
+    assert envs[-1]["type"] == "done"
+    assert gateway.synthesis_calls == 1
+
+    rows = await _usage_rows(ctx)
+    assert len(rows) == 1
+    assert rows[0].message_id is not None
+
+
+async def test_no_sources_fallback_answer_writes_exactly_one_usage_row(ctx: _Ctx) -> None:
+    """#426 test gap: the NO_SOURCES_FALLBACK path (the model produced no text)
+    still persists an answer, so it records exactly one usage row for it."""
+    from app.services.prompts.grounded_answer import NO_SOURCES_FALLBACK
+
+    gateway = _ScriptedGateway([[StreamEvent(finish_reason="stop")]])  # no text → fallback
+    backplane = InMemoryBackplane()
+    stream_id = uuid.uuid4().hex
+    consumer = asyncio.create_task(_drain(backplane, stream_id))
+    await asyncio.sleep(0)
+    runtime = _runtime(ctx, gateway=gateway, retrieval=_FakeRetrieval([]), backplane=backplane)
+    await runtime.run(
+        stream_id=stream_id,
+        session_id=ctx.session_id,
+        question="q",
+        model="anthropic/claude-opus-4.8",
+        history=[],
+        collection_ids=None,
+    )
+    envs = await asyncio.wait_for(consumer, timeout=2.0)
+    assert envs[-1]["type"] == "done"
+    assert _effective_answer(envs) == NO_SOURCES_FALLBACK
+
+    rows = await _usage_rows(ctx)
+    assert len(rows) == 1
+    assert rows[0].message_id is not None
