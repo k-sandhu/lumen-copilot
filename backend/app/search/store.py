@@ -32,6 +32,7 @@ partial fallback.
 from __future__ import annotations
 
 import json
+import time
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -56,6 +57,22 @@ _PublicationRefresh = bool | Literal["wait_for"]
 # document is — fixed-width vectors make each chunk sizable NDJSON, so an
 # unbatched 40+-chunk document blew past the request timeout deterministically.
 _BULK_BATCH_SIZE = 32
+
+# Process-wide record of schemas this process verified (#871), keyed by the
+# engine endpoint, credentials user, index and embedding contract. Celery builds
+# a fresh store per ingestion — and per connector-sync document — so the
+# instance latch alone never carried over and every document re-ran the schema
+# round-trip (two of its requests are master cluster-state tasks). Bounded so
+# an index dropped or recreated out of band is re-verified within a minute;
+# any failed engine request forgets the record at once.
+_SCHEMA_VERIFIED_TTL_SECONDS = 60.0
+_verified_schemas: dict[tuple[str, ...], float] = {}
+_clock = time.monotonic
+
+
+def forget_verified_schemas() -> None:
+    """Drop every verified-schema record (tests and operator tooling)."""
+    _verified_schemas.clear()
 
 
 @dataclass(frozen=True, slots=True)
@@ -393,6 +410,14 @@ class OpenSearchStore:
         # Instance-level "schema is in place" latch so hot paths can call
         # ensure_index() unconditionally without paying HEAD+PUT per call.
         self._ensured = False
+        # Only a store that builds its own client shares the process-wide
+        # record: an injected client may route anywhere (e.g. a test transport),
+        # so its base URL does not identify the engine it talks to.
+        self._schema_key: tuple[str, ...] | None = (
+            (base_url, username, index, str(dimensions), embedding_fingerprint)
+            if client is None
+            else None
+        )
         auth = (username, password) if username else None
         self._client = client or httpx.AsyncClient(
             base_url=base_url,
@@ -448,6 +473,7 @@ class OpenSearchStore:
                 headers=headers,
             )
         except httpx.HTTPError as exc:
+            self._forget_schema()
             log.warning(
                 "opensearch.unreachable",
                 method=method,
@@ -458,6 +484,7 @@ class OpenSearchStore:
                 "The search engine is unreachable.", code="search_unavailable"
             ) from exc
         if response.status_code not in ok_statuses:
+            self._forget_schema()
             log.warning(
                 "opensearch.error",
                 method=method,
@@ -468,6 +495,7 @@ class OpenSearchStore:
         try:
             payload = response.json()
         except ValueError:
+            self._forget_schema()
             raise DependencyError(
                 "The search engine returned an invalid response.",
                 code="search_index_error" if path.endswith("/_bulk") else "search_error",
@@ -483,8 +511,18 @@ class OpenSearchStore:
                 and payload["error"].get("type") == "resource_already_exists_exception"
             ):
                 return {}
+            self._forget_schema()
             raise DependencyError("The search engine rejected the request.", code="search_error")
-        return _validate_response(payload, method=method, path=path, bulk_items=bulk_items)
+        try:
+            return _validate_response(payload, method=method, path=path, bulk_items=bulk_items)
+        except DependencyError:
+            self._forget_schema()
+            raise
+
+    def _forget_schema(self) -> None:
+        """A failed request may mean the index changed: later stores re-verify."""
+        if self._schema_key is not None:
+            _verified_schemas.pop(self._schema_key, None)
 
     # --- schema ---------------------------------------------------------------
 
@@ -508,9 +546,21 @@ class OpenSearchStore:
         until ``python -m app.search.reindex`` backfills them; until then the
         mode-split filter's ``acl_enforced`` term excludes them from the
         enforced branch and the Postgres hydration re-check is the backstop.
+
+        **Steady state is read-only (#871).** The mapping and the pipeline are
+        written only when the engine's copy differs from the declared one, and
+        a store that owns its client skips the whole round-trip while this
+        process verified the same schema within
+        ``_SCHEMA_VERIFIED_TTL_SECONDS`` and no engine request failed since.
         """
         if self._ensured:
             return
+        key = self._schema_key
+        if key is not None:
+            verified_at = _verified_schemas.get(key)
+            if verified_at is not None and _clock() - verified_at < _SCHEMA_VERIFIED_TTL_SECONDS:
+                self._ensured = True
+                return
         try:
             head = await self._client.request("HEAD", f"/{self._index}")
         except httpx.HTTPError as exc:
@@ -533,30 +583,56 @@ class OpenSearchStore:
         # stamp the configured fingerprint onto an index whose vectors may
         # have been produced by another model: equal width does not imply an
         # equal coordinate space (R1-005/R1-006).
-        await self.check_embedding_contract()
+        properties = await self._embedding_contract_properties()
+        additive = {
+            **_acl_mapping_properties(),
+            **_media_mapping_properties(),
+            **_provenance_mapping_properties(),
+        }
         # Additive, compatible mapping update — also repairs the lost-create
         # race above (that index was created by the winner, possibly older).
-        await self._request(
-            "PUT",
-            f"/{self._index}/_mapping",
-            json_body={
-                "properties": {
-                    **_acl_mapping_properties(),
-                    **_media_mapping_properties(),
-                    **_provenance_mapping_properties(),
-                }
-            },
-        )
+        if any(properties.get(name) != definition for name, definition in additive.items()):
+            await self._request(
+                "PUT", f"/{self._index}/_mapping", json_body={"properties": additive}
+            )
         # PUT of a search pipeline is a full upsert — idempotent by nature.
-        await self._request(
-            "PUT", f"/_search/pipeline/{self._pipeline}", json_body=_pipeline_body()
-        )
+        if not await self._pipeline_is_current():
+            await self._request(
+                "PUT", f"/_search/pipeline/{self._pipeline}", json_body=_pipeline_body()
+            )
         self._ensured = True
+        if key is not None:
+            _verified_schemas[key] = _clock()
+
+    async def _pipeline_is_current(self) -> bool:
+        """Read-only check that the hybrid pipeline exists with the declared body.
+
+        Any doubt — absent, unreadable, different — answers ``False`` so the
+        caller re-PUTs the full (idempotent) pipeline, exactly as before.
+        """
+        try:
+            response = await self._client.request("GET", f"/_search/pipeline/{self._pipeline}")
+        except httpx.HTTPError:
+            return False
+        if response.status_code != 200:
+            return False
+        try:
+            payload = response.json()
+        except ValueError:
+            return False
+        return isinstance(payload, dict) and payload.get(self._pipeline) == _pipeline_body()
 
     async def check_embedding_contract(self) -> tuple[int, str]:
         """Reject an index whose width or vector-space fingerprint drifts."""
 
+        await self._embedding_contract_properties()
+        return self._dimensions, self._embedding_fingerprint
+
+    async def _embedding_contract_properties(self) -> dict[str, Any]:
+        """Validate the embedding contract; return the mapped properties read."""
+
         payload = await self._request("GET", f"/{self._index}/_mapping")
+        properties: dict[str, Any] = {}
         try:
             properties = payload[self._index]["mappings"]["properties"]
             actual = properties["embedding"]["dimension"]
@@ -593,7 +669,7 @@ class OpenSearchStore:
             configured_dimensions=self._dimensions,
             opensearch_dimensions=actual,
         )
-        return actual, self._embedding_fingerprint
+        return properties if isinstance(properties, dict) else {}
 
     async def check_embedding_dimensions(self) -> int:
         """Backward-compatible width view over the full embedding contract."""

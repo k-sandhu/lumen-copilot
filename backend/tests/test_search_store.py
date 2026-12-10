@@ -451,14 +451,18 @@ async def test_existing_strict_index_gets_the_acl_mapping_added() -> None:
 
 
 async def test_fresh_index_creation_still_carries_the_acl_mapping() -> None:
-    """A brand-new index gets the fields from the create body (mapping PUT is a no-op)."""
+    """A brand-new index gets the fields from the create body.
+
+    The read-back mapping already carries them, so the additive mapping PUT —
+    a master cluster-state task — is skipped (#871).
+    """
     engine = _StrictEngine(exists=False)
     store = _store(httpx.MockTransport(engine))
 
     await store.ensure_index()
 
     assert ("PUT", "/lumen-test") in engine.requests
-    assert ("PUT", "/lumen-test/_mapping") in engine.requests
+    assert ("PUT", "/lumen-test/_mapping") not in engine.requests
     await store.upsert_chunks([_chunk(tenant_id=uuid.uuid4(), owner_id=uuid.uuid4())])
 
 
