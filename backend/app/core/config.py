@@ -722,6 +722,14 @@ class Settings(PasswordHashingSettings):
     # This is the BATCH budget — ingestion, summarisation, headless runs — where a
     # human is not waiting; 60s tolerates a slow-but-alive provider.
     llm_timeout_seconds: float = Field(default=60.0, alias="LLM_TIMEOUT_SECONDS")
+    # How long API startup waits for the LiteLLM import warm-up (#845). The
+    # lifespan imports LiteLLM once in a worker thread before serving, so no
+    # request handler pays the multi-second import on the event loop. Past this
+    # bound startup proceeds anyway (the import finishes in the background); a
+    # failed import never blocks boot. 0 disables the warm-up (lazy import only).
+    llm_warmup_timeout_seconds: float = Field(
+        default=60.0, ge=0, alias="LLM_WARMUP_TIMEOUT_SECONDS"
+    )
     # The INTERACTIVE per-turn deadline for a live chat answer (#489). A human is
     # waiting, so a single model turn (one streamed completion, including its
     # bounded same-route retries and backoffs) is capped here — a hung/unreachable
