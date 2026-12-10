@@ -17,8 +17,14 @@ from app.db.repositories import AuditEventRepository
 from app.domain.audit import AuditAction
 from app.domain.entities import AuditOutcome
 from app.domain.llm import ChatMessage, Role, ToolCall, ToolSpec
-from app.domain.tools import ERROR_BAD_ARGS, ERROR_TOOL_TIMEOUT, RiskTier, ToolHandlerResult
-from app.llm.gateway import LLMGateway, _ToolCallAccumulator
+from app.domain.tools import (
+    ERROR_BAD_ARGS,
+    ERROR_NOT_FOUND,
+    ERROR_TOOL_TIMEOUT,
+    RiskTier,
+    ToolHandlerResult,
+)
+from app.llm.gateway import INVALID_TOOL_NAME, LLMGateway, _ToolCallAccumulator
 from app.mcp import MCP_ERROR_TIMEOUT
 from app.mcp.client import McpSession, _to_tool_result
 from app.services.tools.runner import hash_args
@@ -43,6 +49,7 @@ from tests.test_tool_runner import (
 world = _world_fixture
 
 ARGUMENT_LIMIT = 20_000
+TOOL_NAME_LIMIT = 64
 RESULT_LIMIT = 12_000
 TRUNCATED = "[MCP result truncated; request a narrower result.]"
 STRUCTURED_OMITTED = "[MCP structured result omitted; request a narrower result.]"
@@ -261,6 +268,115 @@ async def test_call_ids_pair_results_in_next_provider_request(
         (i, hash_args(c.arguments)) for i, c in enumerate(calls)
     ]
     assert not ({c.id for c in calls} & {c.id for c in (await _terminal(gateway, messages, spec))})
+
+
+def _postgres_storable(text: str) -> bool:
+    """PostgreSQL text/JSONB reject NUL; asyncpg cannot encode a lone surrogate."""
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return "\x00" not in text
+
+
+async def _provider_calls(
+    monkeypatch: pytest.MonkeyPatch, frags: list[_ToolCallFrag]
+) -> tuple[ToolCall, ...]:
+    async def provider(**kwargs: Any) -> _FakeStream:
+        return _FakeStream([_Part(tool_calls=frags, finish_reason="tool_calls")])
+
+    monkeypatch.setattr(litellm, "acompletion", provider)
+    spec = ToolSpec(name="probe", description="d", parameters={"type": "object"})
+    gateway = LLMGateway(_settings())
+    return await _terminal(gateway, [ChatMessage(Role.USER, "q")], spec)
+
+
+_UNUSABLE_TOOL_NAMES = [
+    pytest.param(None, id="missing"),
+    pytest.param("", id="empty"),
+    pytest.param(" \t\n", id="blank"),
+    pytest.param("x" * (TOOL_NAME_LIMIT + 1), id="over-wire-limit"),
+    pytest.param("x" * 101, id="over-invocation-column"),
+    pytest.param("x" * 300, id="over-audit-column"),
+    pytest.param("probe\x00", id="nul"),
+    pytest.param("probe" + chr(0xD800), id="lone-surrogate"),
+    pytest.param(123, id="non-string"),
+]
+
+
+@pytest.mark.parametrize("raw_name", _UNUSABLE_TOOL_NAMES)
+async def test_unusable_provider_tool_name_is_a_typed_unknown_tool_refusal(
+    world: _World, monkeypatch: pytest.MonkeyPatch, raw_name: Any
+) -> None:
+    """#849: the name crosses the same boundary as the arguments (ADR-0024 #831).
+
+    A blank name used to escape the runner as ``AuditEnvelopeError`` (opaque 500 for
+    the whole answer); long or NUL/surrogate names fail PostgreSQL column writes that
+    SQLite never enforces, so storability is asserted against the declared schema.
+    """
+    from app.db import models
+
+    [call] = await _provider_calls(
+        monkeypatch, [_ToolCallFrag(index=0, id="c1", name=raw_name, arguments="{}")]
+    )
+    runner, audit, _ = _make_runner(world, allowed=frozenset({"probe"}))
+    result = await runner.run(call=call, context=_context(world))
+    assert not result.ok and result.error == ERROR_NOT_FOUND
+    [row] = await _all_invocations(world)
+    column = models.ToolInvocation.__table__.c.tool_name.type.length
+    stored = len(row.tool_name) <= column and _postgres_storable(row.tool_name)
+    assert stored, ascii(row.tool_name)
+    resource_limit = models.AuditEvent.__table__.c.resource_id.type.length
+    events = await audit.list_recent(limit=10)
+    assert len(events) == 2, "the denied invocation and result stay audited (INV-6)"
+    for event in events:
+        resource = event.resource_id or ""
+        envelope = bool(resource.strip()) and len(resource) <= resource_limit
+        assert envelope and _postgres_storable(resource), ascii(resource)
+        metadata = json.dumps(event.metadata, ensure_ascii=False)
+        assert _postgres_storable(metadata), ascii(metadata)
+    # Boolean asserts: a surrogate in an assertion diff cannot cross xdist IPC.
+    replaced = call.name == INVALID_TOOL_NAME
+    assert replaced, ascii(call.name)
+
+
+@pytest.mark.parametrize(
+    "raw_name", ["probe", "unknown_tool", "y" * TOOL_NAME_LIMIT, "search-docs.v2"]
+)
+async def test_usable_provider_tool_names_are_preserved(
+    monkeypatch: pytest.MonkeyPatch, raw_name: str
+) -> None:
+    [call] = await _provider_calls(
+        monkeypatch, [_ToolCallFrag(index=0, id="c1", name=raw_name, arguments="{}")]
+    )
+    assert call.name == raw_name
+
+
+@pytest.mark.parametrize(
+    "raw_id",
+    [
+        pytest.param("call\x00id", id="nul"),
+        pytest.param("call" + chr(0xD800) + "id", id="lone-surrogate"),
+    ],
+)
+async def test_unstorable_provider_call_ids_are_replaced(
+    world: _World, monkeypatch: pytest.MonkeyPatch, raw_id: str
+) -> None:
+    calls = await _provider_calls(
+        monkeypatch,
+        [
+            _ToolCallFrag(index=0, id=raw_id, name="probe", arguments="{}"),
+            _ToolCallFrag(index=1, id="kept", name="probe", arguments="{}"),
+        ],
+    )
+    replaced = [c.id for c in calls] == ["call_1_0", "kept"]
+    assert replaced, ascii([c.id for c in calls])
+    runner, audit, _ = _make_runner(world, allowed=frozenset({"probe"}))
+    for call in calls:
+        await runner.run(call=call, context=_context(world))
+    for event in await audit.list_recent(limit=10):
+        metadata = json.dumps(event.metadata, ensure_ascii=False)
+        assert _postgres_storable(metadata), ascii(metadata)
 
 
 async def _terminal(
