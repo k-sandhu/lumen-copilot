@@ -27,9 +27,11 @@ blocking connection per call. Request-path callers arrived later — the
 ``web_search`` tool and MCP egress both admission-check inside a live chat turn —
 and that shape parks the serving event loop on a TCP connect plus ``INCR`` for
 every tool call. Those callers use :meth:`try_acquire_async`, which is
-non-blocking and **pools** its connection per event loop. Both methods count in
-the same keyspace with the same window, so a tenant's budget is shared however it
-is spent.
+non-blocking and **pools** its connection per event loop. Both methods of one
+limiter count in the same keyspace with the same window, so a tenant's budget is
+shared however it is spent. Distinct *limiters* (connector sync, run enqueue, MCP
+egress, web search) each pass their own ``key_prefix`` and never share a counter
+(#549).
 """
 
 from __future__ import annotations

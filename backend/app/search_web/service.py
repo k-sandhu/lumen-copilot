@@ -6,7 +6,10 @@ collaborators and leaks none of them upward (returns only the domain
 
 1. the per-tenant **rate limiter** (``tasks/rate_limit.py``) — one admission check
    per search; an exhausted window raises :class:`WebSearchRateLimited` (ADR-0014
-   §3), so one tenant cannot fan out unbounded outbound requests;
+   §3), so one tenant cannot fan out unbounded outbound requests. It counts in
+   its **own** Redis keyspace (``lumen:ratelimit:web_search``), never the
+   connector-sync one, so web search and source syncs do not spend each other's
+   budget (#549);
 2. the provider **client** (SearXNG) — issues the query leg (a trusted internal
    hop) and maps the JSON to domain results;
 3. the **SSRF chokepoint** (``connectors/web/fetch.py`` + ``extract.py``) — the
@@ -49,6 +52,13 @@ from app.search_web.client import (
     WebSearchRateLimited,
 )
 from app.tasks.rate_limit import AsyncRateLimiter, RedisFixedWindowRateLimiter
+
+# The Redis keyspace the per-tenant web-search limiter counts in (ADR-0014 §3).
+# Distinct from the connector-sync default / run / MCP namespaces: web search has
+# its own budget and window (``web_search_rate_*``), and sharing a key would let
+# a chatty chat turn throttle the tenant's source syncs and vice versa — with
+# whichever limiter hit first arming the other's TTL at the wrong length (#549).
+_WEB_SEARCH_RATE_KEY_PREFIX = "lumen:ratelimit:web_search"
 
 # How much extracted passage text to keep per fetched page. Bounds the cite-worthy
 # body handed back so the tool result stays compact (the tool trims further for
@@ -189,6 +199,7 @@ def build_web_search_service(
         settings.redis_url,
         max_per_window=settings.web_search_rate_max_per_window,
         window_seconds=settings.web_search_rate_window_seconds,
+        key_prefix=_WEB_SEARCH_RATE_KEY_PREFIX,
     )
     return WebSearchService(
         tenant_id=tenant_id,
