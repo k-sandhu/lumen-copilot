@@ -1,27 +1,29 @@
 /**
- * Appearance mode for the design-system kit (ADR-0007 §2, curated).
+ * Appearance MODE axis (ADR-0007 §2): the light / dark / system preference, its
+ * persistence, and its `prefers-color-scheme` resolution. The other axes (theme,
+ * accent, density) and the single writer that reflects the resolved state onto
+ * <html> ([data-theme], [data-mode], and the legacy `.dark` class kept in
+ * lock-step for Tailwind dark: variants) live in theme/appearance.ts (#134).
  *
- * v1 ships exactly: the Aurora theme + a light / dark / system mode toggle that
- * is `prefers-color-scheme` aware. The 7-theme picker, accent override, and
- * density/font axes are DEFERRED — the token architecture supports them, but no
- * switching UI ships here.
+ * Persisted per-device in localStorage under ONE key, `lumen.mode` (#382). The
+ * pre-#382 `stores/ui.ts` toggle wrote a second, dueling key (`lumen.theme`) that
+ * resolved differently on cold load vs. in-session; it is now read only as a
+ * one-time migration fallback and then removed (see retireLegacyModeKey).
+ * "system" tracks the OS live via a matchMedia listener.
  *
- * This module owns the resolved appearance and reflects it onto <html>:
- *   • [data-theme="aurora"]        — the single v1 theme identity
- *   • [data-mode="light"|"dark"]   — drives styles/tokens.css (the kit)
- *   • class "dark"                 — drives styles/index.css + Tailwind dark:
- *                                    (existing screens), kept in lock-step so a
- *                                    single toggle moves both systems.
- *
- * Persisted per-device in localStorage. "system" tracks the OS live via a
- * matchMedia listener.
+ * Writing to <html> is owned by theme/appearance.ts (the single writer); the
+ * pre-paint copy of that logic lives inline in index.html and is pinned equal to
+ * it by appearanceBoot.test.ts.
  */
 
 export type ThemeMode = 'light' | 'dark' | 'system';
 export type ResolvedMode = 'light' | 'dark';
 
+/** The default theme identity (Aurora). */
 export const THEME_NAME = 'aurora';
 const MODE_KEY = 'lumen.mode';
+/** Retired pre-#382 light|dark key from stores/ui.ts — migration input only. */
+const LEGACY_MODE_KEY = 'lumen.theme';
 
 const DARK_QUERY = '(prefers-color-scheme: dark)';
 
@@ -33,12 +35,34 @@ export function systemPrefersDark(): boolean {
   return canMatchMedia() && window.matchMedia(DARK_QUERY).matches;
 }
 
-/** The persisted mode preference, defaulting to "system". */
+function isThemeMode(v: string | null): v is ThemeMode {
+  return v === 'light' || v === 'dark' || v === 'system';
+}
+
+/**
+ * The persisted mode preference, defaulting to "system". `lumen.mode` is
+ * authoritative; only when it is absent/invalid does a legacy explicit
+ * `lumen.theme` (light|dark) stand in, so an old explicit choice is not lost.
+ */
 export function readStoredMode(): ThemeMode {
   if (typeof localStorage === 'undefined') return 'system';
   const stored = localStorage.getItem(MODE_KEY);
-  if (stored === 'light' || stored === 'dark' || stored === 'system') return stored;
+  if (isThemeMode(stored)) return stored;
+  const legacy = localStorage.getItem(LEGACY_MODE_KEY);
+  if (legacy === 'light' || legacy === 'dark') return legacy;
   return 'system';
+}
+
+/**
+ * Collapse the retired `lumen.theme` key into `lumen.mode` once (#382): carry a
+ * legacy explicit choice over only when `lumen.mode` holds nothing valid, then
+ * delete the legacy key so storage has exactly one mode source of truth.
+ */
+export function retireLegacyModeKey(): void {
+  if (typeof localStorage === 'undefined') return;
+  if (localStorage.getItem(LEGACY_MODE_KEY) === null) return;
+  if (!isThemeMode(localStorage.getItem(MODE_KEY))) storeMode(readStoredMode());
+  localStorage.removeItem(LEGACY_MODE_KEY);
 }
 
 export function storeMode(mode: ThemeMode): void {
@@ -50,18 +74,6 @@ export function storeMode(mode: ThemeMode): void {
 export function resolveMode(mode: ThemeMode): ResolvedMode {
   if (mode === 'system') return systemPrefersDark() ? 'dark' : 'light';
   return mode;
-}
-
-/**
- * Reflect a resolved appearance onto <html>: theme attr, mode attr, and the
- * legacy `.dark` class so the existing Tailwind screens stay in sync.
- */
-export function applyAppearance(resolved: ResolvedMode): void {
-  if (typeof document === 'undefined') return;
-  const root = document.documentElement;
-  root.setAttribute('data-theme', THEME_NAME);
-  root.setAttribute('data-mode', resolved);
-  root.classList.toggle('dark', resolved === 'dark');
 }
 
 /**

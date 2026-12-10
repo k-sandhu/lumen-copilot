@@ -1,21 +1,16 @@
 /**
  * useThemeMode — the React surface for the kit's light/dark/system mode.
  *
- * Self-contained (no external store), so the kit stays opt-in and does not
- * depend on the app's existing `stores/ui.ts`. On mount it applies the persisted
- * preference to <html> and, while the preference is "system", live-tracks the OS
- * via `prefers-color-scheme`. Switching mode persists and re-applies.
+ * A thin view over the shared appearance engine (useAppearance), NOT a second
+ * store: it reads and writes the same module-level state that the appearance
+ * panel, command palette, and page chrome use, so a mode change here never
+ * clobbers the chosen theme/accent/density and every consumer stays in lock-step
+ * (#382 — previously this hook kept its own state and stamped
+ * [data-theme="aurora"] over the user's theme). While the preference is
+ * "system", the engine live-tracks the OS via `prefers-color-scheme`.
  */
-import { useCallback, useEffect, useState } from 'react';
-import {
-  applyAppearance,
-  readStoredMode,
-  resolveMode,
-  storeMode,
-  subscribeToSystem,
-  type ResolvedMode,
-  type ThemeMode,
-} from './mode';
+import { useAppearance } from './useAppearance';
+import type { ResolvedMode, ThemeMode } from './mode';
 
 export interface ThemeModeApi {
   /** The user's preference: light | dark | system. */
@@ -27,30 +22,6 @@ export interface ThemeModeApi {
 }
 
 export function useThemeMode(): ThemeModeApi {
-  const [mode, setModeState] = useState<ThemeMode>(() => readStoredMode());
-  const [resolved, setResolved] = useState<ResolvedMode>(() => resolveMode(mode));
-
-  // Apply on mount + whenever the preference changes.
-  useEffect(() => {
-    const next = resolveMode(mode);
-    setResolved(next);
-    applyAppearance(next);
-  }, [mode]);
-
-  // While "system", follow the OS live.
-  useEffect(() => {
-    if (mode !== 'system') return;
-    return subscribeToSystem(() => {
-      const next = resolveMode('system');
-      setResolved(next);
-      applyAppearance(next);
-    });
-  }, [mode]);
-
-  const setMode = useCallback((next: ThemeMode) => {
-    storeMode(next);
-    setModeState(next);
-  }, []);
-
+  const { mode, resolved, setMode } = useAppearance();
   return { mode, resolved, setMode };
 }
