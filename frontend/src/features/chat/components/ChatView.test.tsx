@@ -91,6 +91,9 @@ const SESSIONS = {
   next_cursor: null,
 };
 const EMPTY_MESSAGES = { items: [], next_cursor: null };
+// The sidebar list the mocked GET /chat/sessions serves; a test may swap it to
+// model a server-side change (e.g. the #379 auto-title after the first send).
+let sessionsState: unknown = SESSIONS;
 
 const userMsg = {
   id: 'um-1',
@@ -143,7 +146,8 @@ function installFetch(
     const url = typeof input === 'string' ? input : ((input as Request).url ?? String(input));
     const method = (init?.method ?? 'GET').toUpperCase();
     if (url.includes('/models')) return Promise.resolve(json(MODELS));
-    if (url.endsWith('/chat/sessions') && method === 'GET') return Promise.resolve(json(SESSIONS));
+    if (url.endsWith('/chat/sessions') && method === 'GET')
+      return Promise.resolve(json(sessionsState));
     if (url.includes('/messages') && method === 'POST')
       return Promise.resolve(json(sendResponse, 202));
     if (url.includes('/messages') && method === 'GET') return Promise.resolve(json(getMessages()));
@@ -173,6 +177,7 @@ beforeEach(() => {
     panel: null,
   });
   liveSocket = null;
+  sessionsState = SESSIONS;
   restoreFactory = setDefaultStreamClientFactory((opts) => {
     liveSocket = new FakeSocket(opts);
     return liveSocket;
@@ -377,6 +382,31 @@ describe('ChatView (critical flow)', () => {
     await user.click(citeButton);
     const viewer = await screen.findByRole('region', { name: /cited document: Q4 report\.pdf/i });
     expect(within(viewer).getByText(/characters 50–90/i)).toBeInTheDocument();
+  });
+
+  it('shows the server auto-title in the sidebar after the first send, without a reload (#379)', async () => {
+    const untitled = { ...SESSIONS.items[0], title: '' };
+    sessionsState = { items: [untitled], next_cursor: null };
+    installFetch(
+      () => EMPTY_MESSAGES,
+      undefined,
+      () => untitled,
+    );
+    const user = userEvent.setup();
+    renderView();
+
+    await user.click(await screen.findByRole('button', { name: 'Untitled chat' }));
+    // The send titles the session server-side; the next list read returns it.
+    sessionsState = {
+      items: [{ ...untitled, title: 'What was Q4 revenue?', message_count: 1 }],
+      next_cursor: null,
+    };
+    await user.type(screen.getByLabelText('Message'), 'What was Q4 revenue?');
+    await user.click(screen.getByRole('button', { name: /send/i }));
+
+    // The sidebar refetches on send success — no stream terminal, no reload needed.
+    expect(await screen.findByRole('button', { name: 'What was Q4 revenue?' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Untitled chat' })).not.toBeInTheDocument();
   });
 
   it('treats a WS error as terminal with a Retry (AC-5)', async () => {
