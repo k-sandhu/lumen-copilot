@@ -20,7 +20,6 @@ import uuid
 
 import pytest
 import redis
-from structlog.testing import capture_logs
 
 import app.tasks.rate_limit as rl
 from app.tasks.rate_limit import RedisFixedWindowRateLimiter
@@ -69,6 +68,37 @@ def pooled(monkeypatch: pytest.MonkeyPatch) -> _Pool:
     monkeypatch.setattr(rl.aioredis, "from_url", pool.from_url)
     monkeypatch.setattr(rl, "_ASYNC_POOLS", {})
     return pool
+
+
+class _LogRecorder:
+    """Records every ``_log.<method>(event, **kw)`` call on the limiter module.
+
+    The module logger is PATCHED, not captured: ``configure_logging`` sets
+    ``cache_logger_on_first_use=True``, so once any earlier test in the full
+    suite has logged through ``rl._log`` the proxy is bound to the real
+    processor chain and ``structlog.testing.capture_logs`` sees nothing —
+    order-dependent. Patching the module attribute is order-immune (same
+    pattern as ``test_chat_runtime._KpiLogRecorder``).
+    """
+
+    def __init__(self) -> None:
+        self.events: list[dict[str, object]] = []
+
+    def __getattr__(self, method: str) -> object:
+        def _record(event: str, **kw: object) -> None:
+            self.events.append({"method": method, "event": event, **kw})
+
+        return _record
+
+    def outages(self) -> list[dict[str, object]]:
+        return [e for e in self.events if str(e["event"]).endswith("rate_limit_unavailable")]
+
+
+@pytest.fixture
+def log_rec(monkeypatch: pytest.MonkeyPatch) -> _LogRecorder:
+    recorder = _LogRecorder()
+    monkeypatch.setattr(rl, "_log", recorder)
+    return recorder
 
 
 def _limiter(key_prefix: str | None = None, **kwargs: object) -> RedisFixedWindowRateLimiter:
@@ -161,14 +191,14 @@ async def test_a_failing_injected_client_is_closed_and_the_global_one_is_not(
     ],
 )
 async def test_async_outage_event_names_the_limiter(
-    pooled: _Pool, key_prefix: str | None, event: str
+    pooled: _Pool, log_rec: _LogRecorder, key_prefix: str | None, event: str
 ) -> None:
     pooled.plan.append(_Client(fail=True))
-    with capture_logs() as logs:
-        assert await _limiter(key_prefix).try_acquire_async(uuid.uuid4()) is True
+    assert await _limiter(key_prefix).try_acquire_async(uuid.uuid4()) is True
 
-    outages = [e for e in logs if e["event"].endswith("rate_limit_unavailable")]
+    outages = log_rec.outages()
     assert [e["event"] for e in outages] == [event]
+    assert outages[0]["method"] == "warning"
     assert outages[0]["error"] == "ConnectionError"
 
 
@@ -180,13 +210,14 @@ async def test_async_outage_event_names_the_limiter(
     ],
 )
 def test_sync_outage_event_names_the_limiter(
-    monkeypatch: pytest.MonkeyPatch, key_prefix: str | None, event: str
+    monkeypatch: pytest.MonkeyPatch, log_rec: _LogRecorder, key_prefix: str | None, event: str
 ) -> None:
     def _unreachable(*_args: object, **_kwargs: object) -> object:
         raise redis.ConnectionError("counter store unreachable")
 
     monkeypatch.setattr(rl.redis.Redis, "from_url", _unreachable)
-    with capture_logs() as logs:
-        assert _limiter(key_prefix).try_acquire(uuid.uuid4()) is True
+    assert _limiter(key_prefix).try_acquire(uuid.uuid4()) is True
 
-    assert [e["event"] for e in logs if e["event"].endswith("rate_limit_unavailable")] == [event]
+    outages = log_rec.outages()
+    assert [e["event"] for e in outages] == [event]
+    assert outages[0]["method"] == "warning"
