@@ -86,8 +86,20 @@ export function filterBySegment(
   return events.filter((e) => segmentForEvent(e) === segment);
 }
 
-/** Escape one CSV field per RFC 4180 — quote when it holds a comma/quote/newline. */
-function csvField(value: string): string {
+/**
+ * Leading characters a spreadsheet (Excel, Sheets, LibreOffice) treats as the
+ * start of a formula. Audit cells carry user-influenced text (actor ids,
+ * resource ids), so a value like `=HYPERLINK(...)` must open as inert text
+ * (#588, OWASP "CSV injection").
+ */
+const FORMULA_LEAD = /^[=+\-@\t\r]/;
+
+/**
+ * Escape one CSV field: neutralize a formula-leading value with an apostrophe
+ * prefix, then quote per RFC 4180 when it holds a comma/quote/newline.
+ */
+function csvField(raw: string): string {
+  const value = FORMULA_LEAD.test(raw) ? `'${raw}` : raw;
   if (/[",\r\n]/.test(value)) {
     return `"${value.replace(/"/g, '""')}"`;
   }
