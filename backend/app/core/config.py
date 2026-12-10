@@ -1100,6 +1100,14 @@ class Settings(PasswordHashingSettings):
     # the provider round-trips down (one call per batch instead of per chunk);
     # the gateway sends each batch as a single request preserving order.
     ingestion_embed_batch_size: int = Field(default=64, alias="INGESTION_EMBED_BATCH_SIZE")
+    # How many of one document's embed batches may be in flight at once (#848).
+    # Batch size stays the provider's batch limit; this only overlaps round-trips
+    # (wall-clock ~ batches / concurrency x latency instead of batches x latency).
+    # ``1`` = strictly sequential. Lower it for a provider with a tight
+    # requests-per-minute quota; it multiplies with worker concurrency.
+    ingestion_embed_concurrency: int = Field(
+        default=4, ge=1, le=16, alias="INGESTION_EMBED_CONCURRENCY"
+    )
     # Celery retry policy for the ingestion task (idempotent, backed off,
     # dead-lettered — backend/AGENTS.md). Max attempts and the base backoff (the
     # task uses exponential backoff capped by Celery's retry_backoff_max).

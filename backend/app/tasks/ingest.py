@@ -172,20 +172,51 @@ async def _require_ingestion_lease(
 
 
 async def _embed_in_batches(
-    gateway: LLMGateway, texts: list[str], *, batch_size: int
+    gateway: LLMGateway, texts: list[str], *, batch_size: int, concurrency: int = 1
 ) -> list[Embedding]:
     """Embed ``texts`` via the gateway in batches, preserving input order.
 
-    Batching keeps provider round-trips down (one ``embed()`` call per batch).
-    The gateway returns one :class:`Embedding` per input in order; concatenating
-    the per-batch results preserves the overall chunk order. A blank inputs list
-    yields no embeddings (the caller guards the empty-document case first).
+    Batching keeps provider round-trips down (one ``embed()`` call per batch of
+    ``batch_size``). Up to ``concurrency`` batches are in flight at once (#848):
+    sequential awaiting made embed wall-clock ``batches x provider latency``.
+    ``concurrency=1`` is strictly sequential, in batch order. The gateway returns
+    one :class:`Embedding` per input in order; per-batch results are slotted by
+    batch index, so the overall chunk order holds however batches complete.
+
+    Fail fast: the first failing batch's typed error propagates unchanged (the
+    callers map ``DependencyError``), and every other batch — queued or in
+    flight — is cancelled and awaited first, so no provider call outlives the
+    run. Cancelling the caller cancels the batches the same way. A blank inputs
+    list yields no embeddings (the caller guards the empty-document case first).
     """
-    embeddings: list[Embedding] = []
-    for start in range(0, len(texts), batch_size):
-        batch = texts[start : start + batch_size]
-        embeddings.extend(await gateway.embed(batch))
-    return embeddings
+    batches = [texts[start : start + batch_size] for start in range(0, len(texts), batch_size)]
+    results: list[list[Embedding]] = [[] for _ in batches]
+    slots = asyncio.Semaphore(max(1, concurrency))
+    failed = False
+
+    async def _embed_batch(index: int) -> None:
+        nonlocal failed
+        async with slots:
+            # Set before the slot is released, so a queued batch woken by a
+            # failure never starts a (billable) provider call.
+            if failed:
+                return
+            try:
+                results[index] = await gateway.embed(batches[index])
+            except BaseException:
+                failed = True
+                raise
+
+    # Semaphore waiters are woken FIFO, so batches start in index order.
+    tasks = [asyncio.create_task(_embed_batch(index)) for index in range(len(batches))]
+    try:
+        await asyncio.gather(*tasks)
+    except BaseException:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        raise
+    return [embedding for batch in results for embedding in batch]
 
 
 async def ingest_document_async(
@@ -459,6 +490,7 @@ async def _ingest_claimed_document(
             gateway,
             [chunk.text for chunk in chunks],
             batch_size=settings.ingestion_embed_batch_size,
+            concurrency=settings.ingestion_embed_concurrency,
         )
     except DependencyError as exc:
         code = (
@@ -908,6 +940,7 @@ async def _ingest_media(
                     gateway,
                     [chunk.text for chunk in chunk_drafts],
                     batch_size=settings.ingestion_embed_batch_size,
+                    concurrency=settings.ingestion_embed_concurrency,
                 )
             except DependencyError as exc:
                 raise IngestionError(
