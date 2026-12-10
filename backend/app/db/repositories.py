@@ -43,6 +43,7 @@ from sqlalchemy import (
     or_,
     select,
     tuple_,
+    union,
     update,
 )
 from sqlalchemy.dialects.postgresql import JSONB
@@ -5490,22 +5491,20 @@ class GroupRepository(_TenantScopedRepository):
 
         Returns an empty set for a user with no groups; an empty set narrows the
         allow-set to ownership plus user grants, i.e. it fails closed.
+
+        One round trip (#886): both branches are tenant-scoped and ``UNION``-ed;
+        ``uq_groups_tenant_system`` keeps the system branch to at most one row.
         """
-        stmt = select(models.GroupMember.group_id).where(
+        explicit = select(models.GroupMember.group_id.label("group_id")).where(
             models.GroupMember.tenant_id == self._tenant_id,
             models.GroupMember.user_id == user_id,
         )
-        explicit = set((await self._session.execute(stmt)).scalars().all())
-        system = await self._session.execute(
-            select(models.Group.id).where(
-                models.Group.tenant_id == self._tenant_id,
-                models.Group.kind == GroupKind.SYSTEM.value,
-            )
+        system = select(models.Group.id.label("group_id")).where(
+            models.Group.tenant_id == self._tenant_id,
+            models.Group.kind == GroupKind.SYSTEM.value,
         )
-        system_id = system.scalars().one_or_none()
-        if system_id is not None:
-            explicit.add(system_id)
-        return frozenset(explicit)
+        rows = await self._session.execute(union(explicit, system))
+        return frozenset(rows.scalars().all())
 
 
 class SecretRepository(_TenantScopedRepository):
