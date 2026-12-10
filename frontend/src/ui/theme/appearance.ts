@@ -79,7 +79,7 @@ export const THEMES: ThemeDef[] = [
       surface: '#ffffff',
       border: '#e3e5ea',
       text: '#15171c',
-      accent: '#0284c7',
+      accent: '#026da5',
     },
     dark: {
       bg: '#0a0c11',
@@ -97,7 +97,7 @@ export const THEMES: ThemeDef[] = [
       surface: '#fdfcf8',
       border: '#e4ddcc',
       text: '#1f1c14',
-      accent: '#9c7a1e',
+      accent: '#7c6118',
     },
     dark: {
       bg: '#14130c',
@@ -133,7 +133,7 @@ export const THEMES: ThemeDef[] = [
       surface: '#fffaf6',
       border: '#f0ddce',
       text: '#241712',
-      accent: '#e0561f',
+      accent: '#ad4218',
     },
     dark: {
       bg: '#170d0a',
@@ -151,7 +151,7 @@ export const THEMES: ThemeDef[] = [
       surface: '#ffffff',
       border: '#dce8dc',
       text: '#141914',
-      accent: '#15803d',
+      accent: '#147839',
     },
     dark: {
       bg: '#08110b',
