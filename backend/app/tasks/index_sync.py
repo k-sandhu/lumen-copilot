@@ -9,6 +9,10 @@ OpenSearch index agree with it:
   (delete-then-bulk-upsert, so stale chunk ids from a prior ingest vanish);
 * document gone, or has no chunks → **delete** its chunk docs from the index.
 
+The fenced ingestion path (``expected_attempt``) may hand over the chunk rows its
+attempt-CAS write just committed instead of re-selecting them (#850); the
+document row — attempt fence and mirrored ACL — is always read here.
+
 Because the operation is *sync-to-source-of-truth* rather than an event apply,
 it is idempotent by construction: re-running it (a Celery retry, a backfill, a
 crash re-drive) converges on the same index state. Every mutation path reuses
@@ -29,6 +33,7 @@ retrieval serves from the engine).
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
@@ -63,7 +68,7 @@ class IndexSyncResult:
 
 def _to_indexed(
     document: Document,
-    chunks: list[Chunk],
+    chunks: Sequence[Chunk],
     *,
     embedding_fingerprint: str,
 ) -> list[IndexedChunk]:
@@ -116,6 +121,7 @@ async def sync_document_index_async(
     refresh: bool = False,
     expected_attempt: int | None = None,
     require_search_visibility: bool = False,
+    chunks: Sequence[Chunk] | None = None,
 ) -> IndexSyncResult:
     """Make the search index match Postgres for one document (idempotent).
 
@@ -131,11 +137,25 @@ async def sync_document_index_async(
     one validated index-wide refresh completes publication before Ready. Generic
     repair and backfill callers retain their caller-selected refresh cadence.
 
+    ``chunks`` (#850) lets the fenced ingestion path publish the generation its
+    attempt-CAS write just returned instead of re-selecting every row — vectors
+    included — from Postgres. Only valid with ``expected_attempt``: the document
+    row is still read fresh, so the attempt fence and the mirrored ACL fields
+    (INV-2) come from Postgres exactly as before. Generic repair/backfill
+    callers (no ``expected_attempt``) always read chunks from Postgres.
+
     Raises:
         DependencyError: the engine is unreachable or rejected the write. The
             caller decides the policy — the ingestion pipeline fails its run
             (retry as a unit); the Celery wrapper retries then logs-and-acks.
     """
+    if chunks is not None:
+        if expected_attempt is None:
+            raise ValueError("Supplied chunks require the fenced expected_attempt path.")
+        if any(
+            chunk.tenant_id != tenant_id or chunk.document_id != document_id for chunk in chunks
+        ):
+            raise ValueError("Supplied chunks belong to another document.")
     async with tenant_session_scope(tenant_id) as session:
         document = await DocumentRepository(session, tenant_id).get(document_id)
         if expected_attempt is not None and (
@@ -144,11 +164,12 @@ async def sync_document_index_async(
             or document.ingestion_attempts != expected_attempt
         ):
             return IndexSyncResult(document_id, 0, deleted=False, superseded=True)
-        chunks = (
-            await ChunkRepository(session, tenant_id).list_for_document(document_id)
-            if document is not None
-            else []
-        )
+        if chunks is None:
+            chunks = (
+                await ChunkRepository(session, tenant_id).list_for_document(document_id)
+                if document is not None
+                else []
+            )
 
     owns_store = store is None
     active = store or OpenSearchStore.from_settings(settings)
