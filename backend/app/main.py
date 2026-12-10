@@ -43,6 +43,7 @@ from app.realtime.health_ws import router as health_ws_router
 from app.sandbox.accounting import aclose_sandbox_accounting_pools
 from app.search import aclose_search_store
 from app.services.stream_registry import StreamRegistry
+from app.storage import aclose_object_store_clients
 from app.tasks.rate_limit import aclose_async_rate_limit_pools
 
 log = get_logger(__name__)
@@ -131,6 +132,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     await aclose_sandbox_accounting_pools()
     # Retire only this serving loop's embedding clients after producers drain.
     await aclose_embedding_clients()
+    # The object store's long-lived S3 clients (#528): created lazily on the
+    # serving loop and closed on it, after producers that may still read or
+    # write objects have drained.
+    await aclose_object_store_clients()
     # Release the shared retrieval-store HTTP client (ADR-0010). Created lazily
     # on the serving loop by the first search — a no-op if never created (e.g.
     # offline tests) — so create/close stay on one event loop (#140 hygiene).
