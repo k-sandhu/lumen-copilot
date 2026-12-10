@@ -391,6 +391,59 @@ def test_a_well_formed_reference_is_accepted(
     assert settings.sandbox_image == reference
 
 
+# --- #563: the grammar is `distribution/reference`'s, in both directions --------
+
+
+@pytest.mark.parametrize(
+    "reference",
+    [
+        "name:café",  # Python `\w` is Unicode-aware; Go's (and the daemon's) is not
+        f"name:café@{_DIGEST}",  # a digest does not launder a malformed tag
+        "name:ｖ1",  # fullwidth letter
+        "name:١٢",  # Arabic-Indic digits are `\d`/`\w` in Python, not in Go
+        "name:é1",  # non-ASCII as the leading tag character
+        "[::1/name:1.0",  # unclosed IPv6 bracket
+        "[]:5000/name:1.0",  # empty IPv6 literal
+        "[::g1]:5000/name:1.0",  # non-hex in the IPv6 literal
+        "::1:5000/name:1.0",  # an IPv6 host must be bracketed
+        "[::1]:/name:1.0",  # a port separator needs a port
+        "[::1]:50a0/name:1.0",  # a port is digits
+        "[::1]:5000:1.0",  # a registry host alone is not a name
+    ],
+)
+def test_a_reference_outside_the_ascii_oci_grammar_is_refused_at_boot(
+    monkeypatch: pytest.MonkeyPatch, reference: str
+) -> None:
+    """#563: a Unicode tag passed boot and failed at the daemon — the exact
+    deferred failure #520 set out to remove — because Python's `\\w` matches far
+    more than `distribution/reference`'s ASCII `[A-Za-z0-9_]`. The IPv6 rows are the
+    near misses of the newly accepted bracketed form, so widening the host grammar
+    cannot quietly widen it further than the reference grammar does."""
+    with pytest.raises(ValueError, match="SANDBOX_IMAGE"):
+        _settings_from_env(monkeypatch, SANDBOX_IMAGE=reference)
+
+
+@pytest.mark.parametrize(
+    "reference",
+    [
+        "[::1]:5000/name:1.0",  # the shape from the issue
+        "[::1]/name:1.0",  # a bracketed host needs no port
+        f"[2001:db8::1]:5000/team/name@{_DIGEST}",
+        "[FE80::1]:443/name:v1_2",  # hex digits are case-insensitive in the literal
+        "name:V1_x.2-rc",  # the full ASCII tag alphabet still works
+    ],
+)
+def test_a_bracketed_ipv6_registry_host_is_accepted(
+    monkeypatch: pytest.MonkeyPatch, reference: str
+) -> None:
+    """#563: `distribution/reference` admits `[ipv6]` and `[ipv6]:port` hosts, and a
+    registry on an IPv6-only network is a real deployment shape; refusing it at boot
+    blocked a valid configuration."""
+    settings = _settings_from_env(monkeypatch, SANDBOX_IMAGE=reference)
+
+    assert settings.sandbox_image == reference
+
+
 def test_a_digest_pinned_latest_is_immutable_and_must_not_be_rejected(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
