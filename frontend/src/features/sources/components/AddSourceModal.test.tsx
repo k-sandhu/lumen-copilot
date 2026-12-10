@@ -383,4 +383,48 @@ describe('AddSourceModal — managed gdrive flow (ADR-0019 §1/§5)', () => {
     expect(alert).toHaveTextContent(/the source was created/i);
     expect(navigateToConsent).not.toHaveBeenCalled();
   });
+  describe('visibility (#556, ADR-0022 §6)', () => {
+    it('tells a MEMBER who will see a web source, with no tenant/group choice at all', () => {
+      renderWithQuery(<AddSourceModal open onClose={() => {}} />);
+      const visibility = screen.getByRole('group', { name: /who can see it/i });
+      expect(visibility).toHaveTextContent(/only you/i);
+      // Hidden — not merely disabled — for a member (INV-5): no control exists.
+      expect(
+        screen.queryByRole('radio', { name: /tenant|everyone|all members|group/i }),
+      ).toBeNull();
+      expect(screen.queryByRole('combobox', { name: /group/i })).toBeNull();
+    });
+
+    it('offers an ADMIN no tenant/group choice until the API carries `visibility` (#537)', () => {
+      // `SourceCreate` is a closed shape (additionalProperties: false): a
+      // visibility field would 422. A control that cannot be honoured is not
+      // rendered, so an admin sees the same read-only statement.
+      renderWithQuery(<AddSourceModal open onClose={() => {}} isAdmin />);
+      const visibility = screen.getByRole('group', { name: /who can see it/i });
+      expect(visibility).toHaveTextContent(/only you/i);
+      expect(
+        screen.queryByRole('radio', { name: /tenant|everyone|all members|group/i }),
+      ).toBeNull();
+    });
+
+    it("states that a Drive source mirrors Drive's own permissions", async () => {
+      const user = userEvent.setup();
+      renderWithQuery(<AddSourceModal open onClose={() => {}} isAdmin />);
+      await user.click(screen.getByRole('radio', { name: /^google drive/i }));
+      expect(screen.getByRole('group', { name: /who can see it/i })).toHaveTextContent(
+        /google drive already lets see/i,
+      );
+    });
+
+    it('still POSTs the closed web shape — no visibility field on the wire', async () => {
+      const spy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(json(created, 201));
+      const user = userEvent.setup();
+      renderWithQuery(<AddSourceModal open onClose={() => {}} isAdmin />);
+      await user.type(screen.getByLabelText(/^link$/i), 'https://acme.com/docs');
+      await user.click(screen.getByRole('button', { name: /add source/i }));
+      await waitFor(() => expect(spy).toHaveBeenCalled());
+      const body = JSON.parse(String(spy.mock.calls[0]![1]!.body)) as Record<string, unknown>;
+      expect(body).toEqual({ type: 'web', url: 'https://acme.com/docs' });
+    });
+  });
 });
