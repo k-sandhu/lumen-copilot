@@ -158,3 +158,39 @@ async def test_the_api_schema_is_not_served_to_anyone(path: str) -> None:
     assert authenticated.status_code == 404
     assert "/sessions" not in anonymous.text
     assert app.openapi_url is None
+
+
+async def test_a_non_ascii_token_is_401_through_the_constant_time_compare(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#561: a non-ASCII header must be a clean 401, and still via `compare_digest`.
+
+    `compare_digest(str, str)` raises `TypeError` on non-ASCII, which surfaced as a 500.
+    The fix (#812) compares bytes; this pins that the 401 comes FROM the constant-time
+    compare rather than from a shortcut (an ASCII pre-check or `==`) that would
+    reintroduce a timing side channel on the shared secret.
+    """
+    import secrets
+
+    seen: list[tuple[object, object]] = []
+    real = secrets.compare_digest
+
+    def recording(a: bytes, b: bytes) -> bool:
+        seen.append((a, b))
+        return real(a, b)
+
+    monkeypatch.setattr(secrets, "compare_digest", recording)
+    async with AsyncClient(
+        transport=ASGITransport(app=app, raise_app_exceptions=False), base_url="http://test"
+    ) as client:
+        response = await client.request(
+            "DELETE", _ENDPOINTS[3][1], headers=[(TOKEN_HEADER.encode(), "jeton-café".encode())]
+        )
+
+    assert response.status_code == 401
+    # Exactly one compare, on bytes (ASGI header text arrives latin-1 decoded, so
+    # the presented side is its re-encoding, not the original octets).
+    assert len(seen) == 1
+    presented, expected = seen[0]
+    assert isinstance(presented, bytes)
+    assert expected == _TOKEN.encode()
