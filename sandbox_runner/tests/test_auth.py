@@ -138,3 +138,23 @@ async def test_malformed_credentials_are_401_without_disclosing_tokens(
         assert valid.status_code == 200
         assert valid.json() == {"status": "authenticated"}
         assert entered
+
+
+@pytest.mark.parametrize("path", ["/openapi.json", "/docs", "/redoc", "/docs/oauth2-redirect"])
+async def test_the_api_schema_is_not_served_to_anyone(path: str) -> None:
+    """#561: `/openapi.json` sat on the APP, outside the token-gated router.
+
+    Anything on `sandbox-net` — or a GET-only SSRF in the backend/worker — could read
+    the exact request format of the Docker-socket holder's session and execution
+    endpoints without the shared secret. Nothing consumes the runner's schema, so it
+    is not served at all: 404 unauthenticated AND authenticated, so the answer does not
+    depend on the gate and a later route reorder cannot quietly re-expose it.
+    """
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        anonymous = await client.get(path)
+        authenticated = await client.get(path, headers={TOKEN_HEADER: _TOKEN})
+
+    assert anonymous.status_code == 404
+    assert authenticated.status_code == 404
+    assert "/sessions" not in anonymous.text
+    assert app.openapi_url is None

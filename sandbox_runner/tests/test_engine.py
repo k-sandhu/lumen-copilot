@@ -1038,3 +1038,86 @@ def test_streaming_truncation_notice_only_when_decoded_output_exceeds_cap(
         expected += f"\n[output truncated at {_MAX_STREAM_CHARS} characters]"
     assert result[stream + 1] == expected
     assert result[2 - stream] == ""
+
+
+# --- #561: an exec whose exit status Docker never reports is NOT a success --------
+
+
+def _execute_with_inspections(
+    inspections: list[dict[str, object]], monkeypatch: pytest.MonkeyPatch
+) -> tuple[tuple[int | None, str, str], int]:
+    """Run `_exec_streaming` against a daemon that reports `inspections` in order.
+
+    The last inspection repeats once the list is exhausted, so a daemon that never
+    settles is modelled by a one-element list. Sleeps are stubbed: the retry is a
+    bounded wait, not something a unit test should spend wall-clock on.
+    """
+    calls = 0
+
+    def exec_inspect(*args: object) -> dict[str, object]:
+        nonlocal calls
+        calls += 1
+        return inspections[min(calls, len(inspections)) - 1]
+
+    monkeypatch.setattr("lumen_sandbox_runner.engine.time.sleep", lambda _seconds: None)
+    api = SimpleNamespace(
+        exec_create=lambda *args, **kwargs: {"Id": "test"},
+        exec_start=lambda *args, **kwargs: iter([(b"partial", None)]),
+        exec_inspect=exec_inspect,
+    )
+    result = DockerSandboxEngine(SimpleNamespace(api=api))._exec_streaming(
+        SimpleNamespace(id="container"), ["python"], workdir="/tmp", environment={}
+    )
+    return result, calls
+
+
+@pytest.mark.parametrize(
+    "never_settles",
+    [{"ExitCode": None}, {"Running": True, "ExitCode": None}, {}, {"ExitCode": "0"}],
+)
+def test_a_missing_exit_code_is_indeterminate_not_zero(
+    never_settles: dict[str, object], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`int(ExitCode or 0)` turned "Docker has not said" into "exited cleanly".
+
+    The stream ends at pipe EOF, which model code can reach while still running
+    (`os.close(1); os.close(2)` and carry on), and the daemon briefly reports
+    `Running=True`/`ExitCode=None` around exit. Either way the run was recorded
+    `succeeded` with exit 0 and the false success was cached and persisted.
+    """
+    (exit_code, stdout, _), calls = _execute_with_inspections([never_settles], monkeypatch)
+
+    assert exit_code is None
+    assert stdout == "partial"
+    assert calls > 1, "an unsettled exec must be re-inspected before giving up"
+
+
+def test_an_exit_code_that_settles_after_a_re_inspection_is_used(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The control: the daemon race resolves, and the real status wins."""
+    (exit_code, _, _), calls = _execute_with_inspections(
+        [{"Running": True, "ExitCode": None}, {"Running": False, "ExitCode": 0}], monkeypatch
+    )
+
+    assert exit_code == 0
+    assert calls == 2
+
+
+def test_a_run_whose_exit_status_never_settles_fails_closed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """End to end: indeterminate is a FAILURE, never `succeeded`/`exit_code=0`."""
+    monkeypatch.setattr("lumen_sandbox_runner.engine.time.sleep", lambda _seconds: None)
+    client = _Client()
+    client.api.exec_inspect = lambda exec_id: {"Running": True, "ExitCode": None}  # type: ignore[method-assign]
+    engine = DockerSandboxEngine(client)
+    session_id = uuid4()
+    engine.ensure(session_id, _ensure())
+
+    result = _execute(engine, session_id)
+
+    assert result["status"] == "failed"
+    assert result["exit_code"] is None
+    assert result["termination_reason"] == "failed"
+    assert "exit status" in str(result["stderr"])

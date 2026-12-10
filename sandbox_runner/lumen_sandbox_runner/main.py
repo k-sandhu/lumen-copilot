@@ -67,6 +67,11 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 app = FastAPI(
     title="Lumen Sandbox Runner",
     version="0.2.0",
+    # No schema and no docs (#561). `openapi_url` is registered on the APP, outside
+    # the token-gated `sessions` router, so leaving it at its default handed anyone on
+    # `sandbox-net` (or a GET-only SSRF) the exact request format of the socket
+    # holder's endpoints without the secret. Nothing consumes this schema.
+    openapi_url=None,
     docs_url=None,
     redoc_url=None,
     lifespan=lifespan,
