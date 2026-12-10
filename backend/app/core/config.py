@@ -398,6 +398,14 @@ class Settings(PasswordHashingSettings):
     connector_ingest_recovery_batch: int = Field(
         default=200, ge=1, alias="CONNECTOR_INGEST_RECOVERY_BATCH"
     )
+    # The per-source sync lease (#476): one run owns a source at a time. A live
+    # run renews it every third of this interval, so it only has to outlast a
+    # stalled event loop, not a whole sync; a crashed worker's lease lapses
+    # after it and the next run takes the source over. Must comfortably exceed
+    # worker clock skew (expiry is compared on the claimer's clock).
+    connector_sync_lease_seconds: int = Field(
+        default=900, ge=30, alias="CONNECTOR_SYNC_LEASE_SECONDS"
+    )
 
     @field_validator("access_token_ttl_seconds")
     @classmethod

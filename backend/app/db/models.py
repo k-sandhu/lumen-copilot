@@ -269,6 +269,15 @@ class Source(TenantScopedMixin, TimestampMixin, Base):
     # retries: a page-level retry re-examines a subset, never the corpus).
     # Cleared only by a completed full sync. NULL = false.
     acl_resync_required: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    # The per-source sync lease (#476, ADR-0009 amendment): at most one sync
+    # run owns a source at a time. ``sync_lease_id`` is the holder's run token,
+    # ``sync_lease_expires_at`` when an unrenewed lease lapses (a crashed
+    # worker blocks the source only until then). Every committing step of a
+    # run is fenced on still holding it. Both NULL = free.
+    sync_lease_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
+    sync_lease_expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
     documents: Mapped[list[Document]] = relationship(back_populates="source")
 
