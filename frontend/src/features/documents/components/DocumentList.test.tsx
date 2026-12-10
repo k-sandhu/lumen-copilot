@@ -87,6 +87,56 @@ describe('DocumentList', () => {
     expect(within(table).getByLabelText(/2026-06-18T00:00:00Z/)).toBeInTheDocument();
   });
 
+  it('lists ALL documents when no collection is selected (#383)', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      jsonResponse({
+        items: [
+          doc(),
+          doc({
+            id: 'doc-2',
+            filename: 'notes.txt',
+            mime_type: 'text/plain',
+            collection_id: 'col-2',
+          }),
+        ],
+        next_cursor: null,
+      }),
+    );
+    renderWithQuery(
+      <DocumentList
+        collectionNames={{ 'col-1': 'Contracts', 'col-2': 'Research' }}
+        onOpen={() => {}}
+      />,
+    );
+    await screen.findByText('msa.pdf');
+    // One unscoped request — the server filters to what the caller can access.
+    const url = String(fetchSpy.mock.calls[0]?.[0]);
+    expect(url).toMatch(/\/documents(\?|$)/);
+    expect(url).not.toContain('collection_id');
+    const table = screen.getByRole('table', { name: 'All documents' });
+    // Each row names ITS OWN collection, not the (absent) selected one.
+    expect(within(table).getByText('Contracts')).toBeInTheDocument();
+    expect(within(table).getByText('Research')).toBeInTheDocument();
+  });
+
+  it('shows an all-documents empty state that points at collections (#383)', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse({ items: [], next_cursor: null }));
+    renderWithQuery(<DocumentList onOpen={() => {}} />);
+    expect(await screen.findByText(/no documents yet/i)).toBeInTheDocument();
+    expect(screen.queryByText(/this collection is empty/i)).not.toBeInTheDocument();
+  });
+
+  it('captions a collection-scoped table with the collection name', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      jsonResponse({ items: [doc()], next_cursor: null }),
+    );
+    renderWithQuery(
+      <DocumentList collectionId="col-1" collectionName="Contracts" onOpen={() => {}} />,
+    );
+    await screen.findByText('msa.pdf');
+    expect(screen.getByRole('table', { name: 'Documents in Contracts' })).toBeInTheDocument();
+  });
+
   it('labels another user’s document as owner-only, not "You"', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       jsonResponse({ items: [doc({ owner_id: 'someone-else-123' })], next_cursor: null }),

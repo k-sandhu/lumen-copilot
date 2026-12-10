@@ -6,8 +6,12 @@
  *
  * Local UI state (selected collection, the document open in the viewer) lives
  * here; everything else is server state via the queries hooks.
+ *
+ * The landing scope is "All documents" (#383): every document the caller can
+ * access, not whichever collection happens to sort first. Picking a collection
+ * narrows the list (and gives uploads a target); "All documents" widens it back.
  */
-import { useId, useRef, useState } from 'react';
+import { useId, useMemo, useRef, useState } from 'react';
 import type { Document } from '@/api';
 import { useCurrentUser } from '@/features/auth';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
@@ -31,13 +35,20 @@ export function DocumentsPanel() {
     collectionTrigger.current?.focus();
   };
 
-  // Auto-select the first collection once they load (so the right pane isn't
-  // empty when collections already exist). Read-only — does not mirror state.
+  // `undefined` = the "All documents" scope (#383, the default). A selection
+  // that no longer exists (e.g. the collection was deleted) falls back to it.
+  // Read-only derivation — does not mirror server state.
   const collections = useCollections();
-  const firstId = collections.data?.items[0]?.id;
   const effectiveId =
-    selectedId && collections.data?.items.some((c) => c.id === selectedId) ? selectedId : firstId;
+    selectedId && collections.data?.items.some((c) => c.id === selectedId) ? selectedId : undefined;
   const selectedCollection = collections.data?.items.find((c) => c.id === effectiveId);
+  const scopeLabel = selectedCollection?.name ?? 'All documents';
+  // Lets an all-documents row name its own collection in the Collection column.
+  const collectionNames = useMemo(
+    () => Object.fromEntries((collections.data?.items ?? []).map((c) => [c.id, c.name])),
+    [collections.data],
+  );
+  const noCollections = collections.isSuccess && collections.data.items.length === 0;
 
   // Identify the signed-in user so the Owner column can read "You" for their own
   // documents (the contract carries owner_id, not a display name).
@@ -65,7 +76,7 @@ export function DocumentsPanel() {
         >
           <span className="min-w-0 truncate">
             <span className="font-medium">Choose collection</span>
-            {selectedCollection ? `: ${selectedCollection.name}` : ''}
+            {`: ${scopeLabel}`}
           </span>
           <span aria-hidden="true" className="shrink-0">
             {collectionsOpen ? '−' : '+'}
@@ -105,12 +116,18 @@ export function DocumentsPanel() {
             <DocumentUpload collectionId={effectiveId} />
           </ErrorBoundary>
         </div>
+        {!noCollections && (
+          <h2 className="shrink-0 truncate px-4 pt-3 text-sm font-semibold text-foreground">
+            {scopeLabel}
+          </h2>
+        )}
         <div className="min-h-0 flex-1">
-          {effectiveId ? (
+          {!noCollections ? (
             <ErrorBoundary label="Documents">
               <DocumentList
                 collectionId={effectiveId}
                 collectionName={selectedCollection?.name}
+                collectionNames={collectionNames}
                 currentUserId={currentUserId}
                 onOpen={setOpenDoc}
               />

@@ -44,6 +44,19 @@ describe('DocumentUpload', () => {
     expect(screen.queryByRole('button', { name: /choose files/i })).not.toBeInTheDocument();
   });
 
+  it('keeps every collection’s uploads visible in the All documents scope (#383)', () => {
+    act(() => {
+      useUploadStore.getState().add('a.pdf', 'col-1');
+      useUploadStore.getState().add('b.pdf', 'col-2');
+    });
+    renderWithQuery(<DocumentUpload collectionId={undefined} />);
+    // The drop zone still needs a target collection…
+    expect(screen.getByText(/select a collection to upload/i)).toBeInTheDocument();
+    // …but switching to "All documents" never hides in-flight uploads.
+    expect(screen.getByText('a.pdf')).toBeInTheDocument();
+    expect(screen.getByText('b.pdf')).toBeInTheDocument();
+  });
+
   it('accepts browser-playable audio/video and shows aggregate multipart progress', async () => {
     let finish: ((document: Document) => void) | undefined;
     vi.spyOn(documentUploadManager, 'upload').mockImplementation(async (input) => {

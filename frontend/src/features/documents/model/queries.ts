@@ -98,9 +98,10 @@ function hasUnsettled(list: DocumentList | undefined): boolean {
 }
 
 /**
- * Documents in a collection, filtered by status / filename (AC-3). Polls on an
- * interval while anything is still ingesting and stops once settled (AC-2).
- * Disabled until a collection is selected — there is no "all documents" view.
+ * Documents in a collection — or, with no `collectionId`, ALL the caller's
+ * documents (#383) — filtered by status / filename (AC-3). The unscoped call is
+ * the same server-side owner/permission-filtered `GET /documents` page. Polls on
+ * an interval while anything is still ingesting and stops once settled (AC-2).
  */
 export function useDocuments(filters: DocumentFilters): UseQueryResult<DocumentList> {
   const query: DocumentListQuery = {
@@ -111,7 +112,6 @@ export function useDocuments(filters: DocumentFilters): UseQueryResult<DocumentL
   return useQuery<DocumentList>({
     queryKey: documentsKey(filters),
     queryFn: ({ signal }) => listDocuments(query, signal),
-    enabled: Boolean(filters.collectionId),
     staleTime: 0,
     // Keep the previous rows on screen while a refined filter/status loads, so
     // typing in the filename filter never flashes the whole table to skeletons

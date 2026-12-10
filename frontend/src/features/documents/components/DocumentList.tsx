@@ -1,5 +1,5 @@
 /**
- * Document list per collection (#49 AC-3 · re-laid-out to the documents.html
+ * Document list — all documents, or one collection's (#49 AC-3 · re-laid-out to the documents.html
  * wireframe in #119) — a TABLE whose columns are all backed by REAL document
  * fields: Name + file-type badge, Collection, Visibility (kit PermissionPill,
  * derived from the INV-2 owner-only invariant), Owner (from `owner_id`, "You" for
@@ -9,6 +9,11 @@
  * while unsettled, open the viewer (row click / keyboard), delete (confirm), and
  * a `failed` row's error inline (AC-4). Every state is handled: loading, error
  * (retry), empty vs. filtered-empty.
+ *
+ * Without a `collectionId` the list is the "All documents" scope (#383): one
+ * unscoped `GET /documents`, which the server owner/permission-filters exactly as
+ * it does a collection-scoped page (INV-1/INV-2). Each row then names its own
+ * collection via `collectionNames`.
  */
 import { useState } from 'react';
 import { ApiError } from '@/api';
@@ -56,9 +61,12 @@ const KIND_TONE: Record<FileKindTone, string> = {
 };
 
 interface DocumentListProps {
-  collectionId: string;
-  /** Name of the selected collection (for the Collection column). */
+  /** The selected collection; omit for the "All documents" scope (#383). */
+  collectionId?: string;
+  /** Name of the selected collection (for the Collection column + caption). */
   collectionName?: string;
+  /** Collection id → name, so an all-documents row names its own collection. */
+  collectionNames?: Readonly<Record<string, string>>;
   /** The signed-in user's id, to label the Owner column ("You"). */
   currentUserId?: string;
   onOpen: (doc: Document) => void;
@@ -67,6 +75,7 @@ interface DocumentListProps {
 export function DocumentList({
   collectionId,
   collectionName,
+  collectionNames,
   currentUserId,
   onOpen,
 }: DocumentListProps) {
@@ -124,7 +133,9 @@ export function DocumentList({
           <ListBody
             query={query}
             filtered={filtered}
+            scoped={collectionId !== undefined}
             collectionName={collectionName}
+            collectionNames={collectionNames}
             currentUserId={currentUserId}
             onOpen={onOpen}
           />
@@ -139,13 +150,18 @@ type DocsQuery = ReturnType<typeof useDocuments>;
 function ListBody({
   query,
   filtered,
+  scoped,
   collectionName,
+  collectionNames,
   currentUserId,
   onOpen,
 }: {
   query: DocsQuery;
   filtered: boolean;
+  /** True for one collection's documents; false for "All documents". */
+  scoped: boolean;
   collectionName?: string;
+  collectionNames?: Readonly<Record<string, string>>;
   currentUserId?: string;
   onOpen: (doc: Document) => void;
 }) {
@@ -185,7 +201,9 @@ function ListBody({
       <p className="py-10 text-center text-sm text-foreground-muted">
         {filtered
           ? 'No documents match these filters.'
-          : 'This collection is empty. Upload files above to get started.'}
+          : scoped
+            ? 'This collection is empty. Upload files above to get started.'
+            : 'No documents yet. Choose a collection to upload files into it.'}
       </p>
     );
   }
@@ -193,7 +211,13 @@ function ListBody({
   return (
     <div className="overflow-x-auto rounded-lg border border-border">
       <table className="w-full border-collapse text-left text-sm">
-        <caption className="sr-only">Documents in this collection</caption>
+        <caption className="sr-only">
+          {!scoped
+            ? 'All documents'
+            : collectionName
+              ? `Documents in ${collectionName}`
+              : 'Documents in this collection'}
+        </caption>
         <thead>
           <tr className="border-b border-border bg-surface-muted/50 text-xs uppercase tracking-wide text-foreground-muted">
             <th scope="col" className="px-3 py-2 font-medium">
@@ -224,7 +248,7 @@ function ListBody({
             <DocumentRow
               key={doc.id}
               doc={doc}
-              collectionName={collectionName}
+              collectionName={collectionNames?.[doc.collection_id] ?? collectionName}
               currentUserId={currentUserId}
               onOpen={() => onOpen(doc)}
             />
