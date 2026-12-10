@@ -14,7 +14,6 @@ import asyncio
 from typing import Any
 
 import pytest
-from structlog.testing import capture_logs
 
 from app.llm.calls import mark_dispatched
 from app.tasks import summarize
@@ -22,6 +21,27 @@ from tests.test_session_summary import _summary_settings
 from tests.test_session_summary import ctx as _summary_ctx
 
 summary_ctx = _summary_ctx
+
+
+class _LogRecorder:
+    """Records ``log.<method>(event, **kw)`` calls on the summarize module logger.
+
+    Patched, not captured: structlog runs with ``cache_logger_on_first_use=True``,
+    so once an earlier test has used the module logger and something then
+    reconfigures structlog, ``capture_logs`` edits a processor chain the cached
+    logger no longer reads — the event prints to stdout but the capture sees
+    nothing (order-dependent under the full suite). Same pattern as
+    ``tests/test_chat_runtime.py::_KpiLogRecorder``.
+    """
+
+    def __init__(self) -> None:
+        self.events: list[dict[str, object]] = []
+
+    def __getattr__(self, method: str) -> Any:
+        def _record(event: str, **kw: object) -> None:
+            self.events.append({"event": event, "log_level": method, **kw})
+
+        return _record
 
 
 class _ProviderDown(RuntimeError):
@@ -55,12 +75,14 @@ async def test_failing_refusal_write_does_not_mask_the_provider_error(
 ) -> None:
     original = _ProviderDown("provider down")
     _patch(monkeypatch, original, _refusal_write_fails)
+    recorder = _LogRecorder()
+    monkeypatch.setattr(summarize, "log", recorder)
 
-    with capture_logs() as logs, pytest.raises(_ProviderDown) as caught:
+    with pytest.raises(_ProviderDown) as caught:
         await summarize._summarize(summary_ctx.tenant_id, summary_ctx.session_id)
 
     assert caught.value is original
-    failed = [e for e in logs if e["event"] == "summarize.refusal_record_failed"]
+    failed = [e for e in recorder.events if e["event"] == "summarize.refusal_record_failed"]
     assert failed == [
         {
             "event": "summarize.refusal_record_failed",
