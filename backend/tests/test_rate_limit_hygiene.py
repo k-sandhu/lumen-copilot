@@ -1,12 +1,16 @@
-"""Rate-limiter pool hygiene (#550). All offline.
+"""Rate-limiter pool hygiene + outage labelling (#550, #878). All offline.
 
-A follow-up from reviewing the pooled async limiter (#527 / PR #544):
+Two follow-ups from reviewing the pooled async limiter (#527 / PR #544):
 
 * **Pool hygiene (#550).** A client that raised ``RedisError`` is retired from
   the pool, but was only *dropped* — never closed — so every failure during an
   outage orphaned a client and its connections until garbage collection. The
   pooled (non-injected) failure path also had no test at all; the existing
   fail-open test drives the injected-factory branch only.
+* **Outage labelling (#878).** One class backs four limiters (connector sync,
+  run enqueue, MCP egress, web search), but every fail-open outage logged
+  ``source_sync.rate_limit_unavailable`` — an MCP or web-search outage read as a
+  connector-sync one.
 """
 
 from __future__ import annotations
@@ -16,6 +20,7 @@ import uuid
 
 import pytest
 import redis
+from structlog.testing import capture_logs
 
 import app.tasks.rate_limit as rl
 from app.tasks.rate_limit import RedisFixedWindowRateLimiter
@@ -141,3 +146,47 @@ async def test_a_failing_injected_client_is_closed_and_the_global_one_is_not(
     assert installed.closed is False
     assert rl._ASYNC_POOLS[(_URL, asyncio.get_running_loop())] is installed
     await rl.aclose_async_rate_limit_pools()
+
+
+# --- #878: the outage event names the limiter that failed open --------------
+
+
+@pytest.mark.parametrize(
+    ("key_prefix", "event"),
+    [
+        (None, "source_sync.rate_limit_unavailable"),  # default keyspace: unchanged
+        ("lumen:ratelimit:mcp", "mcp.rate_limit_unavailable"),
+        ("lumen:ratelimit:run", "run.rate_limit_unavailable"),
+        ("lumen:ratelimit:web_search", "web_search.rate_limit_unavailable"),
+    ],
+)
+async def test_async_outage_event_names_the_limiter(
+    pooled: _Pool, key_prefix: str | None, event: str
+) -> None:
+    pooled.plan.append(_Client(fail=True))
+    with capture_logs() as logs:
+        assert await _limiter(key_prefix).try_acquire_async(uuid.uuid4()) is True
+
+    outages = [e for e in logs if e["event"].endswith("rate_limit_unavailable")]
+    assert [e["event"] for e in outages] == [event]
+    assert outages[0]["error"] == "ConnectionError"
+
+
+@pytest.mark.parametrize(
+    ("key_prefix", "event"),
+    [
+        (None, "source_sync.rate_limit_unavailable"),
+        ("lumen:ratelimit:mcp", "mcp.rate_limit_unavailable"),
+    ],
+)
+def test_sync_outage_event_names_the_limiter(
+    monkeypatch: pytest.MonkeyPatch, key_prefix: str | None, event: str
+) -> None:
+    def _unreachable(*_args: object, **_kwargs: object) -> object:
+        raise redis.ConnectionError("counter store unreachable")
+
+    monkeypatch.setattr(rl.redis.Redis, "from_url", _unreachable)
+    with capture_logs() as logs:
+        assert _limiter(key_prefix).try_acquire(uuid.uuid4()) is True
+
+    assert [e["event"] for e in logs if e["event"].endswith("rate_limit_unavailable")] == [event]

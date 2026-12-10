@@ -149,6 +149,10 @@ class RedisFixedWindowRateLimiter:
         # namespace; other per-tenant limiters (run enqueue, web search) pass their
         # own distinct prefix so their windows do not collide (ADR-0015 §5).
         self._key_prefix = key_prefix
+        # The fail-open outage event names the limiter that failed open (#878): the
+        # keyspace's last segment (``source_sync``, ``run``, ``mcp``, ...), so an
+        # MCP or web-search outage is not logged as a connector-sync one.
+        self._outage_event = f"{key_prefix.rsplit(':', 1)[-1]}.rate_limit_unavailable"
         # The pooled async client and the loop it was built on. ``None`` until the
         # first async call, so construction stays I/O-free and loop-free and the
         # limiter can still be built at import/config time.
@@ -205,7 +209,7 @@ class RedisFixedWindowRateLimiter:
             # Same fail-open as the sync path: a transient counter-store outage
             # must not strand callers; the SSRF guard stays authoritative.
             _log.warning(
-                "source_sync.rate_limit_unavailable",
+                self._outage_event,
                 tenant_id=str(tenant_id),
                 error=type(exc).__name__,
             )
@@ -284,7 +288,7 @@ class RedisFixedWindowRateLimiter:
             # A transient counter-store outage must not strand syncs; admit and
             # let the fetch-time SSRF guard remain the authoritative control.
             _log.warning(
-                "source_sync.rate_limit_unavailable",
+                self._outage_event,
                 tenant_id=str(tenant_id),
                 error=type(exc).__name__,
             )
