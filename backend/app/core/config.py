@@ -1040,7 +1040,10 @@ class Settings(PasswordHashingSettings):
     # ms apart); the character budget governs a burst (today's answer turn is
     # buffered until it is classified, then replayed at once). ``0`` characters
     # is the kill switch — it restores the exact pre-#487 one-envelope-per-chunk
-    # wire shape without a code change.
+    # wire shape without a code change. Once an answer has completed a tool
+    # round, the first visible answer text of each speculative turn is never
+    # held for the deadline (#846). It flushes on arrival, and only the chunks
+    # after it coalesce.
     chat_text_coalesce_chars: int = Field(default=160, ge=0, alias="CHAT_TEXT_COALESCE_CHARS")
     chat_text_coalesce_seconds: float = Field(
         default=0.04, ge=0, le=1.0, alias="CHAT_TEXT_COALESCE_SECONDS"
