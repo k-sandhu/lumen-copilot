@@ -2,6 +2,7 @@
 import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
 import { fileURLToPath, URL } from 'node:url';
+import { devServerWatchOptions } from './vite.watch';
 
 // --- Developer-only pages build-time gate (issue #40) ---------------------
 // The /docs and /features pages render internal docs/ADRs/specs (the docs
@@ -54,6 +55,12 @@ export default defineConfig(({ mode }) => {
   // the production default; the OFF build is proven by `dist-no-dev-pages.test.ts`.
   const devPagesEnabled =
     mode === 'test' && rawDevPagesFlag === undefined ? true : parseDevPagesFlag(rawDevPagesFlag);
+  // Dev-server file watching (#845; see vite.watch.ts). Same precedence as above:
+  // an explicit process env (compose `env_file`, the shell) wins over a `.env` file.
+  const watch = devServerWatchOptions({
+    VITE_USE_POLLING: process.env.VITE_USE_POLLING ?? env.VITE_USE_POLLING,
+    VITE_POLL_INTERVAL: process.env.VITE_POLL_INTERVAL ?? env.VITE_POLL_INTERVAL,
+  });
 
   return {
     plugins: [react()],
@@ -108,8 +115,8 @@ export default defineConfig(({ mode }) => {
       // Allow reading the bundled docs that live above the Vite root (see repoRoot).
       fs: { allow: [repoRoot] },
       // Polling makes file watching reliable across the Docker bind-mount on
-      // Windows/macOS hosts.
-      watch: { usePolling: true },
+      // Windows/macOS hosts; interval, opt-out and ignores are env-driven (#845).
+      watch,
       proxy: {
         '/health': { target: proxyTarget, changeOrigin: true },
         '/api': { target: proxyTarget, changeOrigin: true },
