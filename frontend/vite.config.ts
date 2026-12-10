@@ -92,6 +92,22 @@ export default defineConfig(({ mode }) => {
             ) {
               return 'markdown';
             }
+            // #912: stable third-party code on the first-paint path gets its own
+            // long-cacheable `vendor` chunk. The entry chunk's hash changes on
+            // every app edit; while these libraries rode inside it, each deploy
+            // made returning users re-download ~49 kB gzip of unchanged code.
+            // This is an explicit ALLOWLIST of packages the entry needs anyway
+            // (router, server-state, the Radix tooltip stack the shell mounts):
+            // a manual chunk downloads as a unit, so a lazy-only package added
+            // here (e.g. @radix-ui/react-scroll-area) would move onto first
+            // paint. `buildguards/vendor-chunk.test.ts` pins both properties.
+            if (
+              /[\\/]node_modules[\\/](?:\.pnpm[\\/])?(react-router|react-router-dom|@remix-run[\\/]router|@tanstack[\\/](?:react-query|query-core)|zustand|@floating-ui[\\/][\w-]+|@radix-ui[\\/](?:react-tooltip|react-popper|react-dismissable-layer|react-portal|react-presence|react-primitive|react-slot|react-compose-refs|react-context|primitive|react-use-[\w-]+|react-id|react-arrow|react-visually-hidden))[\\/]/.test(
+                id,
+              )
+            ) {
+              return 'vendor';
+            }
             return undefined;
           },
         },
