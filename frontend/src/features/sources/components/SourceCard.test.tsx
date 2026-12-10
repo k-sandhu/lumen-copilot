@@ -59,7 +59,7 @@ describe('SourceCard — web', () => {
     expect(within(card).getByRole('heading', { name: 'handbook.acme.com' })).toBeInTheDocument();
     // The sync-health StatusDot label and the FreshnessPill both mention "synced".
     expect(within(card).getAllByText(/synced/i).length).toBeGreaterThanOrEqual(1);
-    expect(within(card).getByText(/owner only/i)).toBeInTheDocument();
+    expect(within(card).getByText('Private')).toBeInTheDocument();
     // Indexed count is locale-formatted.
     expect(within(card).getByText('1,284')).toBeInTheDocument();
   });
@@ -116,6 +116,24 @@ describe('SourceCard — web', () => {
   });
 });
 
+describe('SourceCard — scope on the card (#556, ADR-0022 §6)', () => {
+  it('shows the scope as visible text in the Access cell, legible without opening anything', () => {
+    render(<SourceCard source={makeSource()} onSync={() => {}} onRemove={() => {}} />);
+    const access = screen.getByText('Access').closest('div');
+    expect(access).not.toBeNull();
+    // Visible text (not only a tooltip), with the full meaning for assistive tech.
+    const pill = within(access!).getByRole('status', { name: 'Only you can retrieve this source' });
+    expect(pill).toBeVisible();
+    expect(pill).toHaveTextContent('Private');
+  });
+
+  it('states the managed scope as the mirrored Drive permissions', () => {
+    render(<SourceCard source={makeGdrive()} onSync={() => {}} onRemove={() => {}} />);
+    const access = screen.getByText('Access').closest('div');
+    expect(within(access!).getByText('Drive permissions')).toBeVisible();
+  });
+});
+
 describe('SourceCard — gdrive health surface (ADR-0019 §5)', () => {
   it('shows the connected account email, ACL freshness, and the mirrored-permission pill', () => {
     render(
@@ -124,9 +142,9 @@ describe('SourceCard — gdrive health surface (ADR-0019 §5)', () => {
     const card = screen.getByRole('article', { name: /google drive/i });
     expect(within(card).getByText('drive-ops@acme.com')).toBeInTheDocument();
     expect(within(card).getByText(/permissions mirrored/i)).toBeInTheDocument();
-    expect(within(card).getByText(/source permissions/i)).toBeInTheDocument();
-    // No "Owner only" pill on a managed source — access mirrors the source ACL.
-    expect(within(card).queryByText(/owner only/i)).not.toBeInTheDocument();
+    expect(within(card).getByText('Drive permissions')).toBeInTheDocument();
+    // No "Private" pill on a managed source — access mirrors the source ACL.
+    expect(within(card).queryByText('Private')).not.toBeInTheDocument();
   });
 
   it('shows "Not connected yet" before OAuth completes (connected_account null)', () => {

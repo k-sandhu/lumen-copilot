@@ -25,6 +25,7 @@ import {
   sourceDetail,
   sourceGlyph,
   sourceName,
+  sourceScope,
   statusBadge,
   statusLabel,
   statusTone,
@@ -301,5 +302,26 @@ describe('connect return reason mapping (the frozen callback contract)', () => {
     expect(connectReturnErrorMessage('failed')).toMatch(/something went wrong/i);
     // Unknown/missing reason falls back to the generic failure copy — never blank.
     expect(connectReturnErrorMessage(null)).toMatch(/something went wrong/i);
+  });
+});
+
+describe('sourceScope (#556, ADR-0022 §6 — who a source is visible to)', () => {
+  it('reads a web source as Private: today it is visible to its owner only', () => {
+    expect(sourceScope(makeSource())).toEqual({
+      level: 'granted',
+      label: 'Private',
+      title: 'Only you can retrieve this source',
+    });
+  });
+
+  it('reads a gdrive source as governed by Drive permissions, never a Lumen scope', () => {
+    // A mirrored-ACL source is not private/tenant/group: its access is whatever
+    // Google Drive grants each file (ADR-0019 §2, ADR-0022 §6) — the pill must
+    // say what actually governs access.
+    expect(sourceScope(makeGdrive())).toEqual({
+      level: 'restricted',
+      label: 'Drive permissions',
+      title: "Access mirrors Google Drive's own file permissions — never widened",
+    });
   });
 });
