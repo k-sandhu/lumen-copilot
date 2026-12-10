@@ -2537,6 +2537,7 @@ class ChatRuntime:
             suggestions = await self._run_followup_suggestions(
                 session_id=session_id,
                 assistant_message_id=assistant_message_id,
+                answer_model=route_state.model,
                 answer_route=route_state.route,
                 question=question,
                 answer_text=answer_text,
@@ -3173,6 +3174,7 @@ class ChatRuntime:
         *,
         session_id: UUID,
         assistant_message_id: UUID,
+        answer_model: str,
         answer_route: ModelRoute,
         question: str,
         answer_text: str,
@@ -3206,9 +3208,11 @@ class ChatRuntime:
                     # SUCCESS or MISS alike (R2-3 / #409): the tokens were spent the moment
                     # the completion returned, so an unparseable result must still account
                     # them (the old code RETURNED on a parse miss, dropping billed spend).
-                    # Its OWN scope, attributed to the ACTUAL suggestions model
-                    # (``route.model``, ADR-0016 §2.6) and recorded idempotently — never
-                    # folded onto the answer model's row. Missing usage and dispatched
+                    # Its OWN scope, attributed to the ACTUAL suggestions model and
+                    # recorded idempotently — never folded onto the answer model's row.
+                    # The ledger carries the PUBLIC id (#426, ADR-0016 §2.6): the
+                    # configured suggestions id, else the answer's — never the
+                    # resolved raw ``route.model``. Missing usage and dispatched
                     # failures remain visible as unpriced calls (ADR-0031).
                     if (
                         nicety_usage.total_tokens
@@ -3218,7 +3222,7 @@ class ChatRuntime:
                     ):
                         usage_repo = LlmUsageRepository(session, self._principal.tenant_id)
                         await usage_repo.record_suggestion_usage(
-                            model=route.model,
+                            model=self._suggestions_model or answer_model,
                             session_id=session_id,
                             answer_id=assistant_message_id,
                             prompt_tokens=nicety_usage.prompt_tokens,
