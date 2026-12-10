@@ -65,10 +65,10 @@ export default defineConfig(({ mode }) => {
     build: {
       rollupOptions: {
         output: {
-          // #494: isolate the markdown + syntax-highlight rendering pipeline into
-          // its OWN chunk so it is not part of the entry chunk. react-markdown,
-          // the unified/remark/rehype/micromark/mdast/hast ecosystem, and
-          // highlight.js are heavy and only needed by content-rendering screens
+          // #494: isolate the markdown rendering pipeline into its OWN chunk so
+          // it is not part of the entry chunk. react-markdown and the
+          // unified/remark/rehype/micromark/mdast/hast ecosystem are heavy and
+          // only needed by content-rendering screens
           // (chat, search, artifacts, schedules, docs) — all lazy routes. These
           // packages are markdown-exclusive leaves (no app-code imports), so
           // co-locating them cannot introduce an app-level circular chunk.
@@ -85,8 +85,20 @@ export default defineConfig(({ mode }) => {
             if (/[\\/]node_modules[\\/](?:\.pnpm[\\/])?(react|react-dom|scheduler)[\\/]/.test(id)) {
               return 'react-vendor';
             }
+            // #910: the syntax highlighter gets its OWN group, tested BEFORE the
+            // markdown group (whose `rehype[-\w]*` would otherwise claim
+            // rehype-highlight). lib/markdown.tsx reaches it only through a
+            // dynamic import, so this chunk loads on the first language-tagged
+            // code fence instead of with every markdown screen.
             if (
-              /[\\/]node_modules[\\/](?:\.pnpm[\\/])?(react-markdown|remark[-\w]*|rehype[-\w]*|micromark[-\w]*|mdast[-\w]*|hast[-\w]*|unist[-\w]*|unified|vfile[-\w]*|property-information|hastscript|space-separated-tokens|comma-separated-tokens|character-entities[-\w]*|decode-named-character-reference|stringify-entities|parse-entities|trim-lines|longest-streak|zwitch|markdown-table|html-url-attributes|html-void-elements|web-namespaces|devlop|ccount|highlight\.js)[\\/]/.test(
+              /[\\/]node_modules[\\/](?:\.pnpm[\\/])?(highlight\.js|lowlight|rehype-highlight)[\\/]/.test(
+                id,
+              )
+            ) {
+              return 'highlight';
+            }
+            if (
+              /[\\/]node_modules[\\/](?:\.pnpm[\\/])?(react-markdown|remark[-\w]*|rehype[-\w]*|micromark[-\w]*|mdast[-\w]*|hast[-\w]*|unist[-\w]*|unified|vfile[-\w]*|property-information|hastscript|space-separated-tokens|comma-separated-tokens|character-entities[-\w]*|decode-named-character-reference|stringify-entities|parse-entities|trim-lines|longest-streak|zwitch|markdown-table|html-url-attributes|html-void-elements|web-namespaces|devlop|ccount)[\\/]/.test(
                 id,
               )
             ) {
