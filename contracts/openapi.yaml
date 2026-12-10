@@ -830,6 +830,12 @@ paths:
         assistant message — with citations — is also retrievable via
         `listMessages`. `model` overrides the session default for this turn;
         `collection_ids` scopes retrieval (default: all the caller's documents).
+
+
+        Side effects on the session (#379): it is re-sorted to the head of
+        `listChatSessions`, and an untitled session (empty `title`) is
+        auto-titled from its first user message — see `ChatSession.title`.
+        Clients refresh the session list after a 202 to pick both up.
       tags: [chat]
       requestBody:
         required: true
@@ -4033,7 +4039,16 @@ components:
       required: [id, title, model, owner_id, message_count, created_at, updated_at]
       properties:
         id: { type: string, format: uuid }
-        title: { type: string }
+        title:
+          type: string
+          description: >
+            The session title; empty until set. A title supplied at create time
+            or by a rename is the user's and is never overwritten. An untitled
+            session is auto-titled by the server when a message is sent
+            (#379): a deterministic truncation of its first user message —
+            whitespace collapsed, control characters dropped, cut on a word
+            boundary to at most 80 characters with a trailing `…`. Not
+            model-generated.
         model: { type: string, description: The session's default model id. }
         owner_id: { type: string, format: uuid }
         message_count: { type: integer, minimum: 0 }

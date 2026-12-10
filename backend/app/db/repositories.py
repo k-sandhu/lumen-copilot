@@ -3897,8 +3897,15 @@ class ChatSessionRepository(_TenantScopedRepository):
         await self._session.refresh(row)
         return _to_chat_session(row)
 
-    async def touch(self, session_id: UUID) -> None:
+    async def touch(self, session_id: UUID, *, auto_title: str | None = None) -> None:
         """Bump a session's ``updated_at`` so a new turn re-sorts it to the top.
+
+        ``auto_title`` (#379): when given, the SAME statement also titles the
+        session — but only if it is still untitled (``trim(title) = ''``) at write
+        time. The guard is a ``CASE`` evaluated against the row being updated, not
+        the copy the caller read earlier, so a rename that commits between the
+        send path's ownership read and this write is never clobbered, and the
+        auto-title adds no round trip.
 
         Tenant-scoped (INV-1). A no-op for a foreign/missing id. Used by the send
         path so an active conversation surfaces first in the session list.
@@ -3923,6 +3930,15 @@ class ChatSessionRepository(_TenantScopedRepository):
             .values(updated_at=datetime.now(UTC))
             .execution_options(synchronize_session="evaluate")
         )
+        if auto_title:
+            # ``fetch`` (not ``evaluate``): the CASE cannot be evaluated in Python,
+            # and an identity-map copy must not keep a stale (empty) title.
+            stmt = stmt.values(
+                title=case(
+                    (func.trim(models.ChatSession.title) == "", auto_title),
+                    else_=models.ChatSession.title,
+                )
+            ).execution_options(synchronize_session="fetch")
         await self._session.execute(stmt)
 
     async def delete(self, session_id: UUID) -> bool:

@@ -66,6 +66,7 @@ from app.domain.entities import (
     MessageRole,
     ToolInvocation,
 )
+from app.domain.session_title import derive_session_title
 from app.domain.summary import stored_summary_text
 from app.llm.context import ContextConfig, input_budget_for_model
 from app.realtime.backplane import Backplane, StreamOwner
@@ -774,7 +775,7 @@ class ChatService:
             content=content,
             model=None,
         )
-        await self._sessions.touch(session_id)
+        await self._sessions.touch(session_id, auto_title=self._auto_title(session, prior, content))
         stream_id = uuid.uuid4().hex
         await backplane.bind_owner(
             stream_id,
@@ -792,6 +793,22 @@ class ChatService:
             mentioned_documents=mentioned,
             compaction_cursor=compaction_cursor,
         )
+
+    @staticmethod
+    def _auto_title(session: ChatSession, prior: list[Message], content: str) -> str | None:
+        """The title an UNTITLED session takes from its first user message (#379).
+
+        ``None`` when the session already has a title — a user-set title (at
+        create or by rename) is never replaced. Otherwise the deterministic
+        truncation of the conversation's first user turn: the earliest user
+        message in the already-loaded history (a legacy untitled session keeps its
+        opening question), else the message being sent. No extra query: the
+        repository re-checks "still untitled" inside the touch UPDATE itself.
+        """
+        if session.title.strip():
+            return None
+        first = next((m.content for m in prior if m.role is MessageRole.USER), content)
+        return derive_session_title(first) or None
 
     async def _resolve_custom_instructions(self) -> str | None:
         """The asking user's stored custom instructions for this turn, or ``None``.
