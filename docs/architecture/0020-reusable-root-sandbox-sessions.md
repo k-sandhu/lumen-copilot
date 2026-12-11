@@ -107,7 +107,11 @@ is one mistake away from nothing:
 `/health` is deliberately unauthenticated: it returns a constant, grants no capability,
 and discloses nothing a 401 from any other route would not — while gating it would make
 container liveness depend on auth configuration, so a mistyped token would read as "the
-runner is down" rather than "the runner is misconfigured".
+runner is down" rather than "the runner is misconfigured". It is the *only* open route:
+the runner serves no OpenAPI schema or docs (`openapi_url`, `docs_url` and `redoc_url`
+are all disabled, #561), because the schema route sits on the app outside the
+token-gated router and would hand the exact request format of the socket holder's
+endpoints to any unauthenticated caller.
 
 **Residual risk.** The secret is a bearer credential in an environment variable, shared
 by three services. It is not rotated automatically, and any process that can read the

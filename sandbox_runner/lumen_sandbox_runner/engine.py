@@ -91,6 +91,14 @@ _MAX_OUTPUT_MEMBERS = 64
 #: change.
 _MAX_STREAM_CHARS = 256 * 1024
 
+#: How often, and how far apart, a finished exec stream's exit status is re-read
+#: before it is declared indeterminate (#561). About a second in total: long enough
+#: for the daemon's `Running=True`/`ExitCode=None` window around exit, short enough
+#: that a process which closed its pipes and kept running is not waited on — it is
+#: killed by the execution's process cleanup and the run fails closed.
+_EXIT_CODE_INSPECTIONS = 10
+_EXIT_CODE_RETRY_SECONDS = 0.1
+
 #: How many completed execution results are retained for idempotent re-reads. The
 #: cache is keyed per (session, generation, execution) and was previously unbounded,
 #: so long-lived sessions accumulated every result — up to the output cap each —
@@ -813,6 +821,13 @@ class DockerSandboxEngine:
             elif self._cgroup_event(container, "pids.events", "max") > before_pids:
                 status = "failed"
                 termination_reason = "sandbox_limit_pids"
+            elif exit_code is None:
+                # Docker never reported how the code exited (#561). Fail closed: an
+                # unknown outcome is never a success.
+                note = "The sandbox could not confirm the code's exit status; treated as failed."
+                stderr = f"{stderr}\n{note}" if stderr else note
+                status = "failed"
+                termination_reason = "failed"
             else:
                 status = "succeeded" if exit_code == 0 else "failed"
                 termination_reason = self._resource_reason(stderr) or (
@@ -1153,7 +1168,7 @@ class DockerSandboxEngine:
 
     def _exec_streaming(
         self, container: Any, command: list[str], *, workdir: str, environment: dict[str, str]
-    ) -> tuple[int, str, str]:
+    ) -> tuple[int | None, str, str]:
         """Run MODEL code, draining its output through a bounded buffer (#519 part 1).
 
         `container.exec_run(demux=True)` buffers the process's ENTIRE stdout/stderr
@@ -1215,8 +1230,38 @@ class DockerSandboxEngine:
             close = getattr(stream, "close", None)
             if callable(close):
                 close()
-        exit_code = int(api.exec_inspect(exec_id).get("ExitCode") or 0)
+        exit_code = self._settled_exit_code(api, exec_id)
         return exit_code, self._clip("".join(out_parts)), self._clip("".join(err_parts))
+
+    @staticmethod
+    def _settled_exit_code(api: Any, exec_id: str) -> int | None:
+        """The exec's exit status, or ``None`` when Docker never reports one (#561).
+
+        The output stream ends at pipe EOF, which is NOT process exit: model code can
+        close stdout/stderr and keep running, and the daemon briefly reports
+        ``Running=True``/``ExitCode=None`` around a real exit. The previous
+        ``int(ExitCode or 0)`` read "not reported" as "exited 0", so such a run was
+        recorded ``succeeded`` and the false success was cached and persisted.
+
+        Re-inspect a bounded number of times to ride out the daemon race, then
+        return ``None`` — indeterminate — which the caller records as a failure. The
+        lingering process is killed by the per-execution process cleanup before any
+        output is collected. A non-int code (a string, a bool) is not trusted either.
+        """
+        for attempt in range(_EXIT_CODE_INSPECTIONS):
+            if attempt:
+                remaining = check_deadline()
+                pause = _EXIT_CODE_RETRY_SECONDS
+                time.sleep(pause if remaining is None else min(pause, remaining))
+            info = api.exec_inspect(exec_id)
+            code = info.get("ExitCode") if isinstance(info, dict) else None
+            if (
+                isinstance(code, int)
+                and not isinstance(code, bool)
+                and not info.get("Running", False)
+            ):
+                return code
+        return None
 
     @staticmethod
     def _collect_outputs(
