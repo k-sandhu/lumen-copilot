@@ -177,16 +177,25 @@ _REF_DOMAIN_COMPONENT = r"(?:[a-zA-Z0-9]|[a-zA-Z0-9][a-zA-Z0-9-]*[a-zA-Z0-9])"
 # `.` or a `:port`, or it is exactly `localhost`. Otherwise Docker reads it as a
 # path component, which must be lowercase. Without this, `UPPER/name:1.0` parses as
 # host `UPPER` and is wrongly accepted; a real daemon rejects it.
+#
+# A bracketed IPv6 literal (`[::1]:5000/name`) is a host by its shape alone, and is
+# transcribed from the reference grammar's `ipv6address` (#563): hex digits and
+# colons between brackets, with an optional port. An unbracketed IPv6 host is not
+# part of the grammar and stays refused.
+_REF_IPV6_HOST = r"\[[a-fA-F0-9:]+\]"
 _REF_DOMAIN = (
     rf"(?:{_REF_DOMAIN_COMPONENT}(?:\.{_REF_DOMAIN_COMPONENT})+(?::[0-9]+)?"
     rf"|{_REF_DOMAIN_COMPONENT}:[0-9]+"
+    rf"|{_REF_IPV6_HOST}(?::[0-9]+)?"
     r"|localhost(?::[0-9]+)?)"
 )
 #: Lowercase only, with `.`/`_`/`__`/`-` separators between alphanumeric runs.
 _REF_PATH_COMPONENT = r"[a-z0-9]+(?:(?:[._]|__|[-]+)[a-z0-9]+)*"
 _REF_NAME = rf"(?:{_REF_DOMAIN}/)?{_REF_PATH_COMPONENT}(?:/{_REF_PATH_COMPONENT})*"
 #: A tag starts with a word character — `:-badtag` is not a tag — and is ≤128 chars.
-_REF_TAG = r"[\w][\w.-]{0,127}"
+#: "Word character" is Go's ASCII `\w`, spelled out (#563): Python's `\w` is
+#: Unicode-aware, so `name:café` passed boot and then failed at the daemon.
+_REF_TAG = r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}"
 _SANDBOX_IMAGE_NAME = re.compile(_REF_NAME)
 _SANDBOX_IMAGE_TAG = re.compile(_REF_TAG)
 
