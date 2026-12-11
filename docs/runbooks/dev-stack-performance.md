@@ -40,7 +40,17 @@ frontend container after changing these values:
 
 ### Backend image and startup
 
-- `backend/Dockerfile` installs dependencies with `--compile-bytecode`, so
+- `backend/Dockerfile` installs exactly the versions in `backend/uv.lock`, the
+  same set CI tests with `uv sync --locked` (#946). It does not resolve
+  dependencies again at build time. It runs `uv export --locked`, without the
+  project itself, then `uv pip install --require-hashes`.
+  - The image used to re-resolve dependencies at build time from
+    `pyproject.toml`, against whatever PyPI served that day. On 2026-12-11 that
+    pulled kombu 5.7.0. kombu 5.7.0 refuses the pinned redis-py 5.2.1, so the
+    worker crash-looped and finishing an upload returned 500.
+  - A build now fails with a lockfile error if `pyproject.toml` changes without
+    a re-lock. Run `uv lock` in `backend/` and commit both files.
+- The same install uses `--compile-bytecode`, so
   site-packages ships `.pyc` files. `PYTHONDONTWRITEBYTECODE=1` stays: it only
   stops runtime writes, such as `__pycache__` directories in the `./backend`
   bind mount. The worker, media-worker and beat services build from the same
@@ -63,10 +73,15 @@ frontend container after changing these values:
 
 ## Verifying
 
-After a change to `backend/Dockerfile` or `backend/pyproject.toml`, rebuild:
+After a change to `backend/Dockerfile`, `backend/pyproject.toml` or
+`backend/uv.lock`, rebuild:
 
 ```powershell
 docker compose build backend
+# Installed versions match the lock (expect kombu 5.6.2 while uv.lock pins it):
+docker compose run --rm --no-deps --entrypoint python backend -c "import importlib.metadata as m; print(m.version('kombu'), m.version('redis'))"
+# The worker's broker transport imports:
+docker compose run --rm --no-deps --entrypoint python backend -c "import kombu.transport.redis"
 # Bytecode present in site-packages (expect a count well above zero):
 docker compose run --rm --no-deps --entrypoint sh backend -c "find /usr/local/lib/python3.12/site-packages/litellm -name '*.pyc' | wc -l"
 # Import time with compiled bytecode and the bundled cost map:
