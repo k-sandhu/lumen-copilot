@@ -503,6 +503,11 @@ class _StreamState:
     # user cancellation persists. Cleared by ``_retract_answer`` with the
     # speculative text it discards.
     partial_answer: list[str] = field(default_factory=list)
+    # True once this answer has completed a tool round (#846). From then on, the
+    # first visible text of each speculative answer turn is published at once
+    # instead of being held for the coalesce deadline. Before any evidence, the
+    # deadline still debounces the tool-selection turn's classification.
+    answer_leads: bool = False
 
     def next_seq(self) -> int:
         s = self.seq
@@ -1987,6 +1992,10 @@ class ChatRuntime:
             # (cross-replica path) discards the late results - they are never
             # folded into the transcript, persisted, or cited.
             await self._check_cancelled(state)
+            # Evidence is in hand, so the next turn is the likely answer. Its
+            # first visible text leads instead of waiting out the coalesce
+            # deadline (#846).
+            state.answer_leads = True
             for call, result in zip(turn_tool_calls, results, strict=True):
                 total_hits += result.hit_count
                 content = result.content
@@ -4267,13 +4276,33 @@ class ChatRuntime:
 
         Text of a different :class:`_TextKind` (answer vs narration, or a new
         turn's narration) drains the buffer first, so two kinds never merge into
-        one envelope.
+        one envelope. After a tool round, the first visible answer text of a
+        speculative turn is published immediately rather than coalesced (#846).
         """
         if not chunk:
             return
         if state.buffer.kind is not None and state.buffer.kind != kind:
             await self._flush_text(state)
         ready = state.buffer.add(kind, chunk)
+        if (
+            ready is None
+            and kind == _ANSWER_TEXT
+            and state.answer_leads
+            and not state.answer_on_wire
+            and chunk.strip()
+        ):
+            # Leading edge (#846): once a tool round has run, the FIRST visible
+            # answer text of a speculative turn goes out now instead of waiting
+            # out the coalesce deadline. That wait added the whole deadline
+            # (40 ms by default) to the grounded answer's time-to-first-answer-
+            # token (#802). Only the first envelope changes. Later chunks coalesce
+            # exactly as before, and a retraction resets ``answer_on_wire`` so
+            # the next turn's first text leads again. The opening tool-selection
+            # turn keeps the deadline as its classification debounce: a short
+            # narration followed quickly by a tool fragment is still discarded
+            # silently rather than flashed and retracted. Whitespace-only chunks
+            # keep buffering, so the leading envelope always carries visible text.
+            ready = state.buffer.take()
         if ready is not None:
             await self._publish_text_envelope(state, kind, ready)
 

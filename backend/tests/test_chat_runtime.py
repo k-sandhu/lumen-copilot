@@ -734,12 +734,19 @@ async def test_tool_budget_exhaustion_forces_a_synthesized_answer(ctx: _Ctx) -> 
         "action items: add a canary and a rollback runbook."
     )
     # Regression (PR #150 review): the LIVE stream must equal the synthesized answer
-    # too. The inter-tool narration is never emitted as a delta, so the streamed
-    # answer and the stored message agree — no live/persisted divergence.
-    streamed = "".join(e["data"]["text"] for e in envs if e["type"] == "delta")  # type: ignore[index]
+    # too, in the retraction-aware form of #148 (ADR-0016 #488 amendment). Since
+    # #846 a post-evidence turn's first visible text leads, so the second turn's
+    # narration can reach the wire as a speculative delta. If it does, it is
+    # retracted before the turn's tool call. Either way the client-rendered answer
+    # and the stored message agree, and neither carries narration.
+    streamed = _effective_answer(envs)
     assert streamed == expected
     assert "I'll search" not in streamed
     assert "Let me read" not in streamed
+    # The opening tool-selection turn is still debounced: its narration never
+    # reaches the wire as a delta (#846 keeps the deadline before evidence).
+    raw = "".join(e["data"]["text"] for e in envs if e["type"] == "delta")  # type: ignore[index]
+    assert "I'll search" not in raw
 
     async with ctx.sessionmaker() as session:
         msgs = await MessageRepository(session, ctx.tenant_id).list_for_session(ctx.session_id)
