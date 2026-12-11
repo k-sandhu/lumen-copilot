@@ -26,10 +26,47 @@ and endpoints remain isolated. Credentials, vectors and cache keys are never
 logged by the lifecycle owner.
 
 Other provider adapters keep their generic LiteLLM path. An externally supplied
-`litellm.aclient_session` also stays on that path: its caller owns that borrowed
-HTTP transport. This change does **not** claim lifecycle support for every native
+`litellm.aclient_session` (one the gateway did not install, see below) also
+stays on that path: its caller owns that borrowed HTTP transport. This change does **not** claim lifecycle support for every native
 provider SDK, close borrowed clients or rewrite vendor-global caches. Revalidate
 route resolution/client kwargs against the vendor adapter when upgrading LiteLLM.
+
+## Shared provider session and streamed-turn keep-alive (#854)
+
+`app/llm/provider_http.py` installs one process-wide `httpx.AsyncClient` as
+`litellm.aclient_session` before the first LiteLLM dispatch (chat, stream,
+tool streaming and embeddings), unless a session is already configured, in
+which case it is borrowed and never replaced. Pinned LiteLLM builds every
+OpenAI-SDK client (including the OpenRouter chat route, which ignores a per-call
+`client=`) on that session, and the gateway's owned embedding clients above use
+it too.
+
+- **Connections pooled, credentials never.** The session has no default headers
+  or auth; each SDK client still sends its own per-tenant `Authorization` on
+  every request. Only TCP/TLS connections to the same origin are reused.
+- **Per event loop.** The session routes each request to the running loop's own
+  connection pool (a `WeakKeyDictionary` of transports). `aclose_embedding_clients`
+  also releases the calling loop's pool, so the teardown boundaries listed below
+  cover it unchanged. Closing the session (for example a vendor `close()` on a
+  cached SDK client) only releases the calling loop's connections. The session
+  stays usable for other cached clients and loops.
+- **Keep-alive after `[DONE]`.** The pinned OpenAI SDK stops reading at the SSE
+  `data: [DONE]` event and closes the response with the HTTP/1.1 chunked
+  terminator still unread, so httpcore used to discard the connection and every
+  model turn paid a new TCP+TLS handshake. A response whose received bytes
+  already end with `data: [DONE]` is now drained on close, bounded to 64 KiB and
+  50 ms, so its connection returns to the pool. A response closed earlier
+  (consumer Stop, provider error, timeout) is never drained and closes at once,
+  so cancellation latency is unchanged (spec 0028). A tail that misses the 50 ms
+  budget falls back to the old behaviour: that connection is dropped.
+
+Regressions: `tests/test_provider_connection_reuse.py` drives the real gateway,
+LiteLLM, OpenAI SDK and httpx path against a loopback HTTP/1.1 SSE server. It
+pins one connection across N streamed turns with per-request credentials, prompt
+close of an abandoned stream, the drain bound, vendor-close safety and
+per-loop pools. Revalidate when upgrading LiteLLM or the OpenAI SDK: a release
+that reads the stream to EOF or exposes a per-call client on every route makes
+the drain unnecessary.
 
 Named teardown boundaries:
 
@@ -59,7 +96,7 @@ and ingestion state transitions are unchanged.
 Run the deterministic gateway/worker-boundary regressions from `backend/`:
 
 ```powershell
-uv run --extra dev pytest tests/test_embedding_offline_cleanup.py tests/test_embedding_client_lifecycle.py tests/test_llm_gateway.py tests/test_tasks_event_loop.py -n 0 -o addopts= -q
+uv run --extra dev pytest tests/test_embedding_offline_cleanup.py tests/test_embedding_client_lifecycle.py tests/test_llm_gateway.py tests/test_tasks_event_loop.py tests/test_provider_connection_reuse.py -n 0 -o addopts= -q
 ```
 
 The opt-in real regression calls the configured provider twice through actual

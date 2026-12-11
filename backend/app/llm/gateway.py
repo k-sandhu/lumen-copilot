@@ -61,6 +61,7 @@ from app.domain.llm import (
 )
 from app.llm.cache_scope import cache_scopes
 from app.llm.calls import mark_dispatched
+from app.llm.provider_http import install_provider_session
 from app.llm.reasoning_guard import ReasoningGuard
 from app.llm.tool_names import ToolNameMap
 from app.llm.tool_wire import wire_tools
@@ -586,6 +587,8 @@ class LLMGateway:
         self._require_enabled()
         import litellm  # lazy: no network/import cost until first use
 
+        install_provider_session()  # #854: pooled, loop-scoped keep-alive
+
         model_id = model or self._settings.llm_model
         # The LLM span (ADR-0027) is handed domain messages and non-secret
         # parameters only — never ``_credentials``.
@@ -663,6 +666,8 @@ class LLMGateway:
         """
         self._require_enabled()
         import litellm  # lazy
+
+        install_provider_session()  # #854: pooled, loop-scoped keep-alive
 
         model_id = model or self._settings.llm_model
         call = LlmCall(
@@ -826,6 +831,8 @@ class LLMGateway:
         """
         self._require_enabled()
         import litellm  # lazy
+
+        install_provider_session()  # #854: pooled, loop-scoped keep-alive
 
         model_id = model or self._settings.llm_model
         # ``tool_choice`` is optional: only send it when set so the default turn
@@ -1049,6 +1056,8 @@ class LLMGateway:
     ) -> list[Embedding]:
         self._require_enabled()
         import litellm  # lazy
+
+        install_provider_session()  # #854: pooled, loop-scoped keep-alive
 
         model_id = model or self._settings.llm_embedding_model
         # OpenRouter embeddings ride its OpenAI-compatible endpoint (#32): send

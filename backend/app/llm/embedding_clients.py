@@ -2,6 +2,9 @@
 
 Only the gateway consumes the vendor client. Other adapters and caller-owned
 HTTP transports keep LiteLLM's existing path; no vendor-global cache is cleared.
+Owned clients ride the gateway's shared, loop-scoped provider session (#854,
+``provider_http``) when it is the installed ``litellm.aclient_session``, so
+embedding and chat calls to one origin share warm connections.
 """
 
 from __future__ import annotations
@@ -33,7 +36,10 @@ def embedding_client(*, model: str, api_key: str, api_base: str | None, timeout:
         api_key=api_key,
         api_base=api_base,
     )
-    if provider != "openai" or litellm.aclient_session is not None:
+    from app.llm.provider_http import is_provider_session
+
+    session = litellm.aclient_session
+    if provider != "openai" or (session is not None and not is_provider_session(session)):
         return None
     base = (
         resolved_base
@@ -63,14 +69,19 @@ def embedding_client(*, model: str, api_key: str, api_base: str | None, timeout:
                 timeout=timeout,
                 max_retries=retries,
                 organization=organization,
+                # The shared session pools connections only: each SDK client
+                # still sends its own credentials on every request.
+                http_client=session,
             )
         return owned[identity]
 
 
 async def aclose_embedding_clients() -> None:
-    """Retire this loop's owned clients before it closes, never another loop's.
+    """Retire this loop's owned clients and provider connections, never another loop's.
 
     Called after producers drain in app shutdown and from run_task's finally.
+    Also releases this loop's pooled connections in the shared provider session
+    (#854); the session itself stays installed for other loops.
     Failed provider/close operations cannot leave a reusable stale registry entry
     or mask the task's original typed failure/cancellation. Borrowed custom HTTP
     transports and all LiteLLM process-global caches remain untouched.
@@ -83,3 +94,9 @@ async def aclose_embedding_clients() -> None:
             await client.close()
         except Exception:  # noqa: BLE001 - teardown must preserve the original outcome
             pass
+    from app.llm.provider_http import aclose_provider_session
+
+    try:
+        await aclose_provider_session()
+    except Exception:  # noqa: BLE001 - teardown must preserve the original outcome
+        pass
