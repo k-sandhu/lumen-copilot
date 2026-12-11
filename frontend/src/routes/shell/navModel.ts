@@ -12,7 +12,14 @@
  * listed here, or it is unreachable from both the rail and the command palette
  * (#374). An item whose route is not yet discovered renders as a disabled
  * "coming soon" rail entry rather than a dead link.
+ *
+ * An item may name a `capability` (#363): it is then OMITTED — not disabled —
+ * for a viewer whose roles don't grant it, and while the roles are still
+ * unknown (least privilege, so a privileged entry never flashes). The rail and
+ * the command palette both resolve through here, so they can't drift. This is
+ * progressive disclosure; the backend 403 (INV-5) stays the enforcement.
  */
+import { hasCapability, type Capability } from '@/features/auth';
 import type { IconName } from '@/ui';
 
 /** The two rail groups, in render order. */
@@ -31,6 +38,8 @@ export interface RailItemSpec {
   fallbackLabel: string;
   /** Order within its group (lower first). */
   order: number;
+  /** When set, only viewers whose roles grant this capability see the item. */
+  capability?: Capability;
 }
 
 /**
@@ -43,7 +52,13 @@ export const RAIL_ITEMS: readonly RailItemSpec[] = [
   { to: '/', group: 'Workspace', icon: 'message-square', fallbackLabel: 'Assistant', order: 0 },
   { to: '/search', group: 'Workspace', icon: 'search', fallbackLabel: 'Search', order: 1 },
   { to: '/documents', group: 'Workspace', icon: 'file-text', fallbackLabel: 'Documents', order: 2 },
-  { to: '/assistants', group: 'Workspace', icon: 'sparkles', fallbackLabel: 'Assistants', order: 3 },
+  {
+    to: '/assistants',
+    group: 'Workspace',
+    icon: 'sparkles',
+    fallbackLabel: 'Assistants',
+    order: 3,
+  },
   { to: '/schedules', group: 'Workspace', icon: 'calendar', fallbackLabel: 'Schedules', order: 4 },
   { to: '/runs', group: 'Workspace', icon: 'play', fallbackLabel: 'Run history', order: 5 },
   { to: '/artifacts', group: 'Workspace', icon: 'inbox', fallbackLabel: 'Artifacts', order: 6 },
@@ -62,6 +77,7 @@ export const RAIL_ITEMS: readonly RailItemSpec[] = [
     icon: 'shield-check',
     fallbackLabel: 'Audit log',
     order: 2,
+    capability: 'audit.view',
   },
   { to: '/admin', group: 'Administration', icon: 'sliders', fallbackLabel: 'Admin', order: 3 },
 ] as const;
@@ -98,12 +114,15 @@ function routeBacks(routePath: string, to: string): boolean {
 }
 
 /**
- * Resolve the rail groups from the shell map + the auto-discovered nav/routes.
- * Pure (no React) so the grouping is unit-testable in isolation.
+ * Resolve the rail groups from the shell map + the auto-discovered nav/routes,
+ * for a viewer with `viewerRoles` (`/auth/me` roles; `null`/`undefined` while
+ * unknown → capability-gated items are omitted). Pure (no React) so the
+ * grouping is unit-testable in isolation.
  */
 export function buildRailGroups(
   discoveredNav: readonly DiscoveredNav[],
   discoveredRoutes: readonly DiscoveredRoute[],
+  viewerRoles: readonly string[] | null | undefined,
 ): RailGroupModel[] {
   const labelFor = (to: string, fallback: string): string =>
     discoveredNav.find((n) => n.to === to)?.label ?? fallback;
@@ -111,7 +130,11 @@ export function buildRailGroups(
 
   return RAIL_GROUPS.map((group) => ({
     label: group,
-    links: RAIL_ITEMS.filter((item) => item.group === group)
+    links: RAIL_ITEMS.filter(
+      (item) =>
+        item.group === group &&
+        (item.capability === undefined || hasCapability(viewerRoles, item.capability)),
+    )
       .slice()
       .sort((a, b) => a.order - b.order)
       .map((item) => ({

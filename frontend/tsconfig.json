@@ -33,6 +33,6 @@
 
     "types": ["vitest/globals", "@testing-library/jest-dom", "node"]
   },
-  "include": ["src", "vite.config.ts", "playwright.config.ts", "tests"],
+  "include": ["src", "vite.config.ts", "vite.watch.ts", "playwright.config.ts", "tests"],
   "exclude": ["node_modules", "dist"]
 }

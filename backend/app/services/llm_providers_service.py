@@ -82,7 +82,7 @@ from app.llm.provider_catalog import ProviderProbeError, discover_models
 from app.llm.provider_catalog import (
     test_connection as probe_test_connection,
 )
-from app.net.egress import EgressBlockedError, resolve_safe_ip
+from app.net.egress import EgressBlockedError, resolve_safe_ip_async
 from app.services.audit import AuditSink, PermissionDeniedContext, audited_resource
 from app.services.secrets_service import SecretsService, build_secrets_service
 
@@ -197,7 +197,7 @@ class LlmProviderService:
                 code="unsupported_provider_type",
             ) from exc
 
-    def _validate_base_url(self, base_url: str) -> None:
+    async def _validate_base_url(self, base_url: str) -> None:
         """https-only + SSRF pre-check before a row is written.
 
         The register/discover chokepoint's synchronous half: refuse a non-https
@@ -206,7 +206,7 @@ class LlmProviderService:
         rejection is a 422 whose ``code`` distinguishes the case
         (``base_url_scheme`` / ``base_url_blocked``, INV-8). The discovery path
         re-runs the full guard (incl. IP-pin) at fetch time — this is the pre-write
-        gate, not the only one.
+        gate, not the only one. The DNS lookup runs on a thread (#548).
         """
         try:
             parts = urlsplit(base_url)
@@ -231,7 +231,7 @@ class LlmProviderService:
         ):
             raise ValidationError("The base URL is not allowed.", code="base_url_blocked")
         try:
-            resolve_safe_ip(host)
+            await resolve_safe_ip_async(host)
         except EgressBlockedError:
             # Generic detail only: the egress message carries the resolved
             # address, which must never reach the client (spec 0029). The
@@ -569,7 +569,7 @@ class LlmProviderService:
         """
         await self._require_admin(attempted_action="llm_provider.create", resource_id="new")
         parsed = self._parse_provider_type(provider_type)
-        self._validate_base_url(base_url)
+        await self._validate_base_url(base_url)
 
         provider = await self._providers.create(
             owner_id=self._owner_id,
@@ -637,7 +637,7 @@ class LlmProviderService:
             return None
 
         if base_url is not None:
-            self._validate_base_url(base_url)
+            await self._validate_base_url(base_url)
 
         new_ref: UUID | None = None
         new_hint: str | None = None

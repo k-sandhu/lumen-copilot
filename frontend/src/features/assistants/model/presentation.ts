@@ -35,6 +35,35 @@ export function statusTone(status: AssistantStatus): StatusTone {
 }
 
 /**
+ * Whether an assistant can start a chat, and why not (#600) — the ONE status policy
+ * every Start entry point consumes so the UI never advertises an illegal
+ * transition. Mirrors the server rule (`POST /chat/sessions` rejects anything but a
+ * `published` assistant with 422 `assistant_not_published`); the server stays
+ * authoritative, this only keeps the control honest. Certification (`deprecated`)
+ * does not block a start, matching the server.
+ */
+export function startAvailability(status: AssistantStatus): {
+  canStart: boolean;
+  reason: string | null;
+} {
+  switch (status) {
+    case 'published':
+      return { canStart: true, reason: null };
+    case 'disabled':
+      return {
+        canStart: false,
+        reason: 'This assistant is disabled — it can’t start new chats until it is re-enabled.',
+      };
+    case 'draft':
+    default:
+      return {
+        canStart: false,
+        reason: 'Draft — publish this assistant before starting a chat with it.',
+      };
+  }
+}
+
+/**
  * Human labels for the admin library-governance certification (E6-6, #217). `none`
  * has no badge (the library shows nothing for an un-reviewed assistant).
  */

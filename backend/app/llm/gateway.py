@@ -5,7 +5,9 @@ This is the **only** importer of ``litellm`` (ADR-0004). It exposes ``chat`` /
 leaks a vendor object upward. Notable behaviours:
 
 * **No network at import time.** ``litellm`` is imported lazily inside the call
-  methods, so importing this module (tests, app boot) never reaches out.
+  methods, so importing this module (tests, app boot) never reaches out. The
+  API lifespan pre-imports it off the event loop (``warmup.py``, #845), and the
+  image pins LiteLLM's bundled cost map so that import makes no network call.
 * **No-ops gracefully without a key.** When ``OPENROUTER_API_KEY`` is blank
   (the default in ``.env.example``), the gateway raises a typed, mapped error
   on use rather than crashing the process — the backend boots LLM-less.
@@ -61,6 +63,7 @@ from app.domain.llm import (
 )
 from app.llm.cache_scope import cache_scopes
 from app.llm.calls import mark_dispatched
+from app.llm.provider_http import install_provider_session
 from app.llm.reasoning_guard import ReasoningGuard
 from app.llm.tool_names import ToolNameMap
 from app.llm.tool_wire import wire_tools
@@ -586,6 +589,8 @@ class LLMGateway:
         self._require_enabled()
         import litellm  # lazy: no network/import cost until first use
 
+        install_provider_session()  # #854: pooled, loop-scoped keep-alive
+
         model_id = model or self._settings.llm_model
         # The LLM span (ADR-0027) is handed domain messages and non-secret
         # parameters only — never ``_credentials``.
@@ -663,6 +668,8 @@ class LLMGateway:
         """
         self._require_enabled()
         import litellm  # lazy
+
+        install_provider_session()  # #854: pooled, loop-scoped keep-alive
 
         model_id = model or self._settings.llm_model
         call = LlmCall(
@@ -826,6 +833,8 @@ class LLMGateway:
         """
         self._require_enabled()
         import litellm  # lazy
+
+        install_provider_session()  # #854: pooled, loop-scoped keep-alive
 
         model_id = model or self._settings.llm_model
         # ``tool_choice`` is optional: only send it when set so the default turn
@@ -1050,6 +1059,8 @@ class LLMGateway:
         self._require_enabled()
         import litellm  # lazy
 
+        install_provider_session()  # #854: pooled, loop-scoped keep-alive
+
         model_id = model or self._settings.llm_embedding_model
         # OpenRouter embeddings ride its OpenAI-compatible endpoint (#32): send
         # api_base when configured. Chat does not — it uses the native route. A
@@ -1176,6 +1187,23 @@ class LLMGateway:
 
 MAX_TOOL_ARGUMENT_CHARACTERS = 20_000
 MAX_TOOL_ARGUMENT_DEPTH = 64
+# Every advertised wire name fits ``tool_names._SAFE_NAME`` (64 characters), so a
+# longer provider name can never select a real tool (#849).
+MAX_TOOL_NAME_CHARACTERS = 64
+# Replaces a provider tool name that cannot be dispatched, audited or stored
+# (#849). The runner refuses it through the ordinary unknown-tool path.
+INVALID_TOOL_NAME = "invalid_tool_name"
+
+
+def _storable_text(value: str) -> bool:
+    """Whether PostgreSQL text/JSONB can hold ``value`` (no NUL, no lone surrogate)."""
+    if "\x00" in value:
+        return False
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
 
 
 class _ToolCallAccumulator:
@@ -1184,7 +1212,8 @@ class _ToolCallAccumulator:
     Providers stream a tool call across chunks: the ``id`` + ``name`` arrive once
     (usually the first fragment), the ``arguments`` JSON string arrives in pieces.
     Retention is bounded while streaming. Decode failures remain explicit domain
-    refusals; only an empty argument string is a valid no-argument request.
+    refusals; only an empty argument string is a valid no-argument request. A
+    name or ID PostgreSQL cannot store never leaves the gateway (#849).
     """
 
     def __init__(self) -> None:
@@ -1194,7 +1223,7 @@ class _ToolCallAccumulator:
         self._argument_error: str | None = None
 
     def feed(self, *, call_id: str | None, name: str | None, arguments: str | None) -> None:
-        if isinstance(call_id, str) and call_id.strip():
+        if isinstance(call_id, str) and call_id.strip() and _storable_text(call_id):
             self.id = call_id
         if name:
             self.name = name
@@ -1236,7 +1265,18 @@ class _ToolCallAccumulator:
                 parsed = decoded
         except (ValueError, TypeError, RecursionError):
             error = "invalid_json_object"
-        return ToolCall(id=self.id, name=self.name, arguments=parsed, argument_error=error)
+        name = self.name
+        if not (
+            isinstance(name, str)
+            and name.strip()
+            and len(name) <= MAX_TOOL_NAME_CHARACTERS
+            and _storable_text(name)
+        ):
+            # A blank name fails the audit envelope; a long or NUL/surrogate one
+            # fails the tool_invocations/audit_events writes. Either would end the
+            # whole answer instead of giving the model a typed refusal.
+            name = INVALID_TOOL_NAME
+        return ToolCall(id=self.id, name=name, arguments=parsed, argument_error=error)
 
     @staticmethod
     def _reject_constant(_value: str) -> Any:

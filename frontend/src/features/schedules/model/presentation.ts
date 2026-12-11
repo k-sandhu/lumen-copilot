@@ -68,6 +68,61 @@ export function isTerminal(status: RunStatus): boolean {
   return status === 'succeeded' || status === 'failed' || status === 'escalated';
 }
 
+/**
+ * Whether the run-detail Cancel control applies (#376): a run still waiting for a
+ * worker or in flight. An escalated run is cancelled from its escalation handoff
+ * (EscalationActions) instead; a finished run cannot be cancelled (409).
+ */
+export function isCancellable(status: RunStatus): boolean {
+  return status === 'queued' || status === 'running';
+}
+
+/** Whether a failed run's terminal records the owner's cancellation (#376). */
+export function isCancelled(run: { status: RunStatus; error?: { code: string } | null }): boolean {
+  return run.status === 'failed' && run.error?.code === 'cancelled';
+}
+
+/**
+ * How long a queued/running run may sit before the detail flags it as possibly
+ * stalled (#376). The default answer budget is 10 minutes (ADR-0015 §5), so 15
+ * minutes in either state is already outside normal behaviour — well before the
+ * six-hour stale-run reaper closes it.
+ */
+export const RUN_STALL_AFTER_MS = 15 * 60_000;
+
+/**
+ * An honest "this looks stuck" cue for a queued/running run, or `null` when the run
+ * is finished or still within normal time (#376). Age counts from `started_at` for
+ * a running run and from `created_at` for a queued one.
+ */
+export function runStallCue(
+  run: { status: RunStatus; created_at: string; started_at?: string | null },
+  now: number = Date.now(),
+): string | null {
+  if (!isCancellable(run.status)) return null;
+  const since = run.status === 'running' ? (run.started_at ?? run.created_at) : run.created_at;
+  const t = new Date(since).getTime();
+  if (Number.isNaN(t)) return null;
+  const age = now - t;
+  if (age < RUN_STALL_AFTER_MS) return null;
+  return run.status === 'queued'
+    ? `Queued for ${durationLabel(age)} — no worker has picked it up. The worker may not be running.`
+    : `Running for ${durationLabel(age)} — far longer than a run normally takes. It may be stuck.`;
+}
+
+/** A coarse, human duration: "20 minutes", "3 hours", "12 days". */
+export function durationLabel(ms: number): string {
+  const minutes = Math.max(1, Math.floor(ms / 60_000));
+  if (minutes < 60) return plural(minutes, 'minute');
+  const hours = Math.floor(minutes / 60);
+  if (hours < 48) return plural(hours, 'hour');
+  return plural(Math.floor(hours / 24), 'day');
+}
+
+function plural(n: number, unit: string): string {
+  return `${n} ${unit}${n === 1 ? '' : 's'}`;
+}
+
 /** Whether a run is a failure or escalation (drives the prominent surface, AC-3). */
 export function isFailureOrEscalation(status: RunStatus): boolean {
   return status === 'failed' || status === 'escalated';

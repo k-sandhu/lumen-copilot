@@ -10,6 +10,7 @@
  * api/ boundary is never touched here (no transport).
  */
 import type { ApiError } from '@/api';
+import type { PermissionLevel } from '@/ui';
 import type {
   ConnectErrorReason,
   GdriveSource,
@@ -121,6 +122,39 @@ export function gdriveScopeLabel(config: GdriveSourceConfig): string {
     case 'shared_drive':
       return `Shared Drive ${config.drive_id}`;
   }
+}
+
+/** The scope pill for a source card: who can retrieve its content (#556). */
+export interface SourceScope {
+  level: PermissionLevel;
+  /** The short, always-visible pill text. */
+  label: string;
+  /** The full meaning (the pill's tooltip). */
+  title: string;
+}
+
+/**
+ * Who a source is visible to, in the ADR-0022 §6 vocabulary, so a card's scope
+ * is legible without opening anything (#556). It must say what ACTUALLY governs
+ * access:
+ *
+ * - `gdrive` is ACL-mirrored (ADR-0019 §2): each file's own Drive permissions
+ *   decide, and Lumen never widens them — not a Lumen private/tenant/group
+ *   scope.
+ * - `web` is owner-scoped on today's wire — every source a user adds is
+ *   **Private**. The `tenant` / `group` scopes (admin-only) arrive with the
+ *   `visibility` field of #537; until the contract carries it there is nothing
+ *   else to show, and guessing a wider scope would mislead.
+ */
+export function sourceScope(source: Source): SourceScope {
+  if (isGdriveSource(source)) {
+    return {
+      level: 'restricted',
+      label: 'Drive permissions',
+      title: "Access mirrors Google Drive's own file permissions — never widened",
+    };
+  }
+  return { level: 'granted', label: 'Private', title: 'Only you can retrieve this source' };
 }
 
 /** Human label for the connector mode line. */

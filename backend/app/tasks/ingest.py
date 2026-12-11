@@ -44,6 +44,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import Counter
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -67,7 +68,13 @@ from app.db.repositories import (
 )
 from app.db.session import tenant_session_scope
 from app.domain.audit import AuditAction, AuditActor
-from app.domain.entities import AuditOutcome, DocumentKind, DocumentStatus, TranscriptionCheckpoint
+from app.domain.entities import (
+    AuditOutcome,
+    Chunk,
+    DocumentKind,
+    DocumentStatus,
+    TranscriptionCheckpoint,
+)
 from app.domain.ingestion import ExtractionOutcome, native_outcome
 from app.domain.llm import Embedding, Transcription, TranscriptionWord
 from app.ingestion import DocumentParseError, chunk_text, parse_document_with_locations
@@ -172,20 +179,51 @@ async def _require_ingestion_lease(
 
 
 async def _embed_in_batches(
-    gateway: LLMGateway, texts: list[str], *, batch_size: int
+    gateway: LLMGateway, texts: list[str], *, batch_size: int, concurrency: int = 1
 ) -> list[Embedding]:
     """Embed ``texts`` via the gateway in batches, preserving input order.
 
-    Batching keeps provider round-trips down (one ``embed()`` call per batch).
-    The gateway returns one :class:`Embedding` per input in order; concatenating
-    the per-batch results preserves the overall chunk order. A blank inputs list
-    yields no embeddings (the caller guards the empty-document case first).
+    Batching keeps provider round-trips down (one ``embed()`` call per batch of
+    ``batch_size``). Up to ``concurrency`` batches are in flight at once (#848):
+    sequential awaiting made embed wall-clock ``batches x provider latency``.
+    ``concurrency=1`` is strictly sequential, in batch order. The gateway returns
+    one :class:`Embedding` per input in order; per-batch results are slotted by
+    batch index, so the overall chunk order holds however batches complete.
+
+    Fail fast: the first failing batch's typed error propagates unchanged (the
+    callers map ``DependencyError``), and every other batch — queued or in
+    flight — is cancelled and awaited first, so no provider call outlives the
+    run. Cancelling the caller cancels the batches the same way. A blank inputs
+    list yields no embeddings (the caller guards the empty-document case first).
     """
-    embeddings: list[Embedding] = []
-    for start in range(0, len(texts), batch_size):
-        batch = texts[start : start + batch_size]
-        embeddings.extend(await gateway.embed(batch))
-    return embeddings
+    batches = [texts[start : start + batch_size] for start in range(0, len(texts), batch_size)]
+    results: list[list[Embedding]] = [[] for _ in batches]
+    slots = asyncio.Semaphore(max(1, concurrency))
+    failed = False
+
+    async def _embed_batch(index: int) -> None:
+        nonlocal failed
+        async with slots:
+            # Set before the slot is released, so a queued batch woken by a
+            # failure never starts a (billable) provider call.
+            if failed:
+                return
+            try:
+                results[index] = await gateway.embed(batches[index])
+            except BaseException:
+                failed = True
+                raise
+
+    # Semaphore waiters are woken FIFO, so batches start in index order.
+    tasks = [asyncio.create_task(_embed_batch(index)) for index in range(len(batches))]
+    try:
+        await asyncio.gather(*tasks)
+    except BaseException:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        raise
+    return [embedding for batch in results for embedding in batch]
 
 
 async def ingest_document_async(
@@ -438,6 +476,7 @@ async def _ingest_claimed_document(
             expected_attempt=attempt,
             settings=settings,
             store=search_store,
+            chunks=persisted,
         )
         if not published:
             return IngestionResult(document_id, DocumentStatus.FAILED, 0, "attempt superseded")
@@ -459,6 +498,7 @@ async def _ingest_claimed_document(
             gateway,
             [chunk.text for chunk in chunks],
             batch_size=settings.ingestion_embed_batch_size,
+            concurrency=settings.ingestion_embed_concurrency,
         )
     except DependencyError as exc:
         code = (
@@ -519,12 +559,15 @@ async def _ingest_claimed_document(
 
     if persisted is None:
         return IngestionResult(document_id, DocumentStatus.FAILED, 0, "attempt superseded")
+    # Publish exactly the generation the fenced write returned (#850): no
+    # re-select of every vector. The document row is still read fresh inside.
     published = await _sync_index(
         tenant_id,
         document_id,
         expected_attempt=attempt,
         settings=settings,
         store=search_store,
+        chunks=persisted,
     )
     if not published:
         return IngestionResult(document_id, DocumentStatus.FAILED, 0, "attempt superseded")
@@ -908,6 +951,7 @@ async def _ingest_media(
                     gateway,
                     [chunk.text for chunk in chunk_drafts],
                     batch_size=settings.ingestion_embed_batch_size,
+                    concurrency=settings.ingestion_embed_concurrency,
                 )
             except DependencyError as exc:
                 raise IngestionError(
@@ -968,8 +1012,12 @@ async def _sync_index(
     expected_attempt: int,
     settings: Settings,
     store: OpenSearchStore | None,
+    chunks: Sequence[Chunk] | None = None,
 ) -> bool:
     """Sync one document's index entries; translate engine faults to retryable.
+
+    ``chunks`` is the generation this attempt's fenced write just returned;
+    passing it skips re-selecting every row and vector from Postgres (#850).
 
     :class:`DependencyError` (engine unreachable / rejected) becomes
     :class:`IngestionError` so the Celery wrapper's existing transient-fault
@@ -984,6 +1032,7 @@ async def _sync_index(
             store=store,
             refresh=True,
             require_search_visibility=True,
+            chunks=chunks,
         )
         return not result.superseded
     except DependencyError as exc:

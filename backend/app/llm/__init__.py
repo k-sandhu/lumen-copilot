@@ -11,6 +11,7 @@ objects, so swapping a provider remains confined to this module.
 from app.llm.embedding_clients import aclose_embedding_clients
 from app.llm.gateway import LLMGateway, LlmProviderError, aclose_litellm_clients
 from app.llm.openrouter_stt import InvalidTranscriptionResponse, OpenRouterTranscriber
+from app.llm.warmup import warm_llm_gateway
 
 __all__ = [
     "InvalidTranscriptionResponse",
@@ -19,4 +20,5 @@ __all__ = [
     "OpenRouterTranscriber",
     "aclose_litellm_clients",
     "aclose_embedding_clients",
+    "warm_llm_gateway",
 ]

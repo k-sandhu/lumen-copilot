@@ -36,6 +36,7 @@ from app.db.repositories import (
     GrantRepository,
     LlmProviderRepository,
     MessageRepository,
+    SessionSummaryRepository,
     TenantRepository,
     ToolInvocationRepository,
     UserPreferenceRepository,
@@ -48,6 +49,7 @@ from app.domain.entities import (
     GrantRole,
     KnowledgeScope,
     LlmProviderStatus,
+    Message,
     MessageRole,
     Role,
 )
@@ -850,11 +852,9 @@ async def test_send_hands_full_history_to_runtime_not_a_fixed_slice(
     async with factory() as session:
         svc = _service(session, tenant_id=world.tenant_a, owner_id=world.alice)
         created = await svc.create_session(title="t", model=None)
-        repo = MessageRepository(session, world.tenant_a)
         # 30 prior short turns — beyond the old fixed-20 slice that used to drop them.
-        for i in range(30):
-            role = MessageRole.USER if i % 2 == 0 else MessageRole.ASSISTANT
-            await repo.add(session_id=created.session.id, role=role, content=f"turn {i}")
+        # Distinct timestamps: history is read in (created_at, id) order (#428).
+        await _seed_turns(session, world, created.session.id, [f"turn {i}" for i in range(30)])
         await session.commit()
 
         result = await svc.send_message(
@@ -867,6 +867,224 @@ async def test_send_hands_full_history_to_runtime_not_a_fixed_slice(
     # were silently dropped before the assembler saw them.
     assert len(result.history) == 30
     assert [m.content for m in result.history] == [f"turn {i}" for i in range(30)]
+
+
+# --- #428: history load is paged newest-first and bounded by the budget ------
+
+
+async def _seed_turns(
+    session: AsyncSession,
+    world: _World,
+    session_id: uuid.UUID,
+    contents: list[str],
+) -> list[uuid.UUID]:
+    """Persist alternating user/assistant turns with DISTINCT, increasing
+    timestamps (a real session spans seconds; SQLite stamps are 1s-resolution)."""
+    repo = MessageRepository(session, world.tenant_a)
+    base = datetime(2026, 1, 1, tzinfo=UTC)
+    ids: list[uuid.UUID] = []
+    for i, content in enumerate(contents):
+        role = MessageRole.USER if i % 2 == 0 else MessageRole.ASSISTANT
+        message = await repo.add(session_id=session_id, role=role, content=content)
+        await session.execute(
+            sa_update(db_models.Message)
+            .where(db_models.Message.id == message.id)
+            .values(created_at=base + timedelta(seconds=i))
+        )
+        ids.append(message.id)
+    return ids
+
+
+def _word_counter(text: str) -> int:
+    # The TIGHTEST counter the floor admits (one token per whitespace word):
+    # the hardest case for a lossless early stop.
+    return max(1, len(text.split()))
+
+
+def _assembled_history(history: tuple[Message, ...], *, max_input: int) -> list[object]:
+    from app.api.v1.chat import _to_chat_messages
+    from app.llm.context import ContextConfig, assemble_context
+
+    built = assemble_context(
+        model="anthropic/claude-opus-4.8",
+        system_prompt="You are grounded.",
+        history=_to_chat_messages(history),
+        question="the newest question",
+        config=ContextConfig(fallback_max_input_tokens=max_input),
+        counter=_word_counter,
+        max_input_resolver=lambda _m: max_input,
+    )
+    return [(m.role, m.content) for m in built.messages]
+
+
+async def test_send_pages_history_newest_first_and_stops_at_the_budget(
+    world_and_factory: tuple[_World, async_sessionmaker[AsyncSession]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#428: a long session no longer materialises every row on send. History is
+    read newest-first in bounded pages and the read stops once the turns loaded
+    already exceed the model's whole input budget — and the prompt the
+    assembler builds from that partial load is IDENTICAL to the one built from
+    the full history (the assembler stays the semantic limiter)."""
+    import app.llm.context as ctx_mod
+
+    max_input = 20_000  # budget = 20_000 - 8_000 headroom - 1_024 margin = 10_976
+    monkeypatch.setattr(ctx_mod, "litellm_max_input_tokens", lambda _model: max_input)
+    world, factory = world_and_factory
+    turn = " ".join(["word"] * 200)  # ~200-token turns: ~55 fit the budget
+    total = 600
+    async with factory() as session:
+        svc = _service(session, tenant_id=world.tenant_a, owner_id=world.alice)
+        created = await svc.create_session(title="t", model=None)
+        await _seed_turns(session, world, created.session.id, [f"{i} {turn}" for i in range(total)])
+        await session.commit()
+        full = tuple(
+            await MessageRepository(session, world.tenant_a).list_for_session(created.session.id)
+        )
+        with _record_statements(session) as log:
+            result = await svc.send_message(
+                created.session.id,
+                content="the newest question",
+                model=None,
+                backplane=InMemoryBackplane(),
+            )
+        await session.commit()
+
+    assert result is not None
+    history_selects = [
+        s for s in log.statements if s.lstrip().upper().startswith("SELECT") and "messages" in s
+    ]
+    # Bounded: far fewer than all 600 rows, in a handful of page reads.
+    assert 0 < len(result.history) < total // 4
+    assert len(history_selects) <= 2, history_selects
+    # The loaded window is the NEWEST suffix, oldest → newest.
+    assert [m.id for m in result.history] == [m.id for m in full[-len(result.history) :]]
+    # And the assembled prompt is byte-identical to the unbounded load's.
+    assert _assembled_history(result.history, max_input=max_input) == _assembled_history(
+        full, max_input=max_input
+    )
+
+
+async def test_send_history_within_budget_is_loaded_whole_in_one_read(
+    world_and_factory: tuple[_World, async_sessionmaker[AsyncSession]],
+) -> None:
+    """#428: a session that fits the budget is unchanged — every prior turn,
+    chronological, from a single history SELECT."""
+    world, factory = world_and_factory
+    async with factory() as session:
+        svc = _service(session, tenant_id=world.tenant_a, owner_id=world.alice)
+        created = await svc.create_session(title="t", model=None)
+        await _seed_turns(session, world, created.session.id, [f"turn {i}" for i in range(40)])
+        await session.commit()
+        full = await MessageRepository(session, world.tenant_a).list_for_session(created.session.id)
+        with _record_statements(session) as log:
+            result = await svc.send_message(
+                created.session.id, content="q", model=None, backplane=InMemoryBackplane()
+            )
+        await session.commit()
+    assert result is not None
+    assert [m.id for m in result.history] == [m.id for m in full]
+    assert [m.content for m in result.history] == [f"turn {i}" for i in range(40)]
+    assert len(log.verbs) == 6, log.statements
+
+
+async def test_newest_first_pages_are_a_row_value_keyset_and_keep_ties_exact(
+    world_and_factory: tuple[_World, async_sessionmaker[AsyncSession]],
+) -> None:
+    """#428: the page cursor is a ROW-VALUE comparison ``(created_at, id) <
+    (b, c)`` — the form that can seek into a ``(session_id, created_at, id)``
+    index (the OR-expanded form cannot) — and paging with a tiny page size
+    through runs of SAME-TIMESTAMP rows reproduces the full ``(created_at, id)``
+    order exactly: no row skipped or repeated at a tie that straddles a page."""
+    world, factory = world_and_factory
+    async with factory() as session:
+        svc = _service(session, tenant_id=world.tenant_a, owner_id=world.alice)
+        created = await svc.create_session(title="t", model=None)
+        repo = MessageRepository(session, world.tenant_a)
+        base = datetime(2026, 1, 1, tzinfo=UTC)
+        for i in range(23):
+            message = await repo.add(
+                session_id=created.session.id, role=MessageRole.USER, content=f"m{i}"
+            )
+            # Groups of 5 share one timestamp, so ties straddle every page of 3.
+            await session.execute(
+                sa_update(db_models.Message)
+                .where(db_models.Message.id == message.id)
+                .values(created_at=base + timedelta(seconds=i // 5))
+            )
+        await session.commit()
+        expected = await repo.list_for_session_page(created.session.id, limit=100)
+        assert len(expected) == 23
+
+        newest_first: list[Message] = []
+        before_id: uuid.UUID | None = None
+        with _record_statements(session) as log:
+            while True:
+                page = await repo.list_for_session_newest_first(
+                    created.session.id, limit=3, before_id=before_id
+                )
+                newest_first.extend(page)
+                if len(page) < 3:
+                    break
+                before_id = page[-1].id
+
+    assert [m.id for m in reversed(newest_first)] == [m.id for m in expected]
+    keyset_reads = [s for s in log.statements if "messages.id = " in s]
+    assert keyset_reads, log.statements
+    for statement in keyset_reads:
+        flat = " ".join(statement.split())
+        assert "(messages.created_at, messages.id) <" in flat, flat
+        assert " OR " not in flat, flat
+
+
+async def test_send_summarized_history_is_paged_after_the_cursor(
+    world_and_factory: tuple[_World, async_sessionmaker[AsyncSession]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#428: the rolling-summary path (turns after the coverage cursor) is bounded
+    the same way and never reaches back past the cursor."""
+    import app.llm.context as ctx_mod
+
+    max_input = 20_000
+    monkeypatch.setattr(ctx_mod, "litellm_max_input_tokens", lambda _model: max_input)
+    world, factory = world_and_factory
+    turn = " ".join(["word"] * 200)
+    async with factory() as session:
+        svc = _service(session, tenant_id=world.tenant_a, owner_id=world.alice)
+        created = await svc.create_session(title="t", model=None)
+        ids = await _seed_turns(
+            session, world, created.session.id, [f"{i} {turn}" for i in range(400)]
+        )
+        await session.commit()
+        messages = MessageRepository(session, world.tenant_a)
+        by_id = {m.id: m for m in await messages.list_for_session(created.session.id)}
+        summaries = SessionSummaryRepository(session, world.tenant_a)
+        await summaries.upsert_evidence(created.session.id, evidence=[])
+        boundary = ids[9]
+        accepted, _row = await summaries.upsert_summary(
+            created.session.id,
+            summary=serialize_summary(RollingSummary(facts=("Earlier turns.",))),
+            covers_through_message_id=boundary,
+            covered_created_at=by_id[boundary].created_at,
+        )
+        assert accepted is True
+        await session.commit()
+        after = await messages.list_for_session_after(
+            created.session.id,
+            after_created_at=by_id[boundary].created_at,
+            after_message_id=boundary,
+        )
+        result = await svc.send_message(
+            created.session.id, content="q", model=None, backplane=InMemoryBackplane()
+        )
+        await session.commit()
+    assert result is not None
+    assert result.summary is not None
+    assert 0 < len(result.history) < len(after) // 4
+    assert [m.id for m in result.history] == [m.id for m in after[-len(result.history) :]]
+    assert _assembled_history(result.history, max_input=max_input) == _assembled_history(
+        tuple(after), max_input=max_input
+    )
 
 
 async def test_list_messages_pagination_is_consistent_and_complete(
@@ -1295,3 +1513,196 @@ async def test_withholding_a_passage_is_audited(
         assert withheld[0].metadata["permitted_documents"] == 0
         # Counts only — the trail must never carry the text it just withheld.
         assert "TOP SECRET" not in str(withheld[0].metadata)
+
+
+# --- #379: auto-title an untitled session from its first user message --------
+
+
+async def test_send_auto_titles_an_untitled_session_from_the_first_message(
+    world_and_factory: tuple[_World, async_sessionmaker[AsyncSession]],
+) -> None:
+    """An untitled session takes its title from the first user message (#379)."""
+    world, factory = world_and_factory
+    async with factory() as session:
+        svc = _service(session, tenant_id=world.tenant_a, owner_id=world.alice)
+        created = await svc.create_session(title=None, model=None)
+        await session.commit()
+        assert created.session.title == ""
+        await svc.send_message(
+            created.session.id,
+            content="  What is the 2024\nstandard deduction?  ",
+            model=None,
+            backplane=InMemoryBackplane(),
+        )
+        await session.commit()
+        view = await svc.get_session(created.session.id)
+    assert view is not None
+    assert view.session.title == "What is the 2024 standard deduction?"
+
+
+async def test_send_does_not_retitle_after_the_first_exchange(
+    world_and_factory: tuple[_World, async_sessionmaker[AsyncSession]],
+) -> None:
+    """The auto-title is set once; later turns never replace it."""
+    world, factory = world_and_factory
+    async with factory() as session:
+        svc = _service(session, tenant_id=world.tenant_a, owner_id=world.alice)
+        created = await svc.create_session(title=None, model=None)
+        await session.commit()
+        for content in ("first question", "a follow-up on something else"):
+            await svc.send_message(
+                created.session.id, content=content, model=None, backplane=InMemoryBackplane()
+            )
+            await session.commit()
+        view = await svc.get_session(created.session.id)
+    assert view is not None
+    assert view.session.title == "first question"
+
+
+async def test_send_never_overwrites_a_user_set_title(
+    world_and_factory: tuple[_World, async_sessionmaker[AsyncSession]],
+) -> None:
+    """A title given at create time or by a rename is the user's — never replaced."""
+    world, factory = world_and_factory
+    async with factory() as session:
+        svc = _service(session, tenant_id=world.tenant_a, owner_id=world.alice)
+        named = await svc.create_session(title="Q3 planning", model=None)
+        renamed = await svc.create_session(title=None, model=None)
+        await svc.update_session(renamed.session.id, title="My rename", model=None)
+        await session.commit()
+        for sid in (named.session.id, renamed.session.id):
+            await svc.send_message(
+                sid, content="something unrelated", model=None, backplane=InMemoryBackplane()
+            )
+            await session.commit()
+        named_view = await svc.get_session(named.session.id)
+        renamed_view = await svc.get_session(renamed.session.id)
+    assert named_view is not None and named_view.session.title == "Q3 planning"
+    assert renamed_view is not None and renamed_view.session.title == "My rename"
+
+
+async def test_send_titles_a_legacy_untitled_session_from_its_earliest_user_turn(
+    world_and_factory: tuple[_World, async_sessionmaker[AsyncSession]],
+) -> None:
+    """A pre-existing untitled session with history is titled from its FIRST user
+    message (the conversation's opening question), not from the turn being sent."""
+    world, factory = world_and_factory
+    async with factory() as session:
+        svc = _service(session, tenant_id=world.tenant_a, owner_id=world.alice)
+        created = await svc.create_session(title=None, model=None)
+        repo = MessageRepository(session, world.tenant_a)
+        await repo.add(
+            session_id=created.session.id, role=MessageRole.USER, content="opening question"
+        )
+        await repo.add(session_id=created.session.id, role=MessageRole.ASSISTANT, content="ans")
+        await session.commit()
+        await svc.send_message(
+            created.session.id, content="newer turn", model=None, backplane=InMemoryBackplane()
+        )
+        await session.commit()
+        view = await svc.get_session(created.session.id)
+    assert view is not None
+    assert view.session.title == "opening question"
+
+
+async def test_send_with_a_blank_message_leaves_the_session_untitled(
+    world_and_factory: tuple[_World, async_sessionmaker[AsyncSession]],
+) -> None:
+    world, factory = world_and_factory
+    async with factory() as session:
+        svc = _service(session, tenant_id=world.tenant_a, owner_id=world.alice)
+        created = await svc.create_session(title=None, model=None)
+        await session.commit()
+        await svc.send_message(
+            created.session.id, content=" \n\t ", model=None, backplane=InMemoryBackplane()
+        )
+        await session.commit()
+        view = await svc.get_session(created.session.id)
+    assert view is not None
+    assert view.session.title == ""
+
+
+async def test_auto_title_rides_the_single_touch_update(
+    world_and_factory: tuple[_World, async_sessionmaker[AsyncSession]],
+) -> None:
+    """#379 adds no round trip: an untitled send still executes the #492 budget of
+    six statements — the title is written by the same single ``touch`` UPDATE."""
+    world, factory = world_and_factory
+    async with factory() as session:
+        svc = _service(session, tenant_id=world.tenant_a, owner_id=world.alice)
+        created = await svc.create_session(title=None, model=None)
+        await session.commit()
+        with _record_statements(session) as log:
+            result = await svc.send_message(
+                created.session.id, content="hi", model=None, backplane=InMemoryBackplane()
+            )
+        await session.commit()
+    assert result is not None
+    assert log.verbs.count("UPDATE") == 1, log.statements
+    assert len(log.verbs) == 6, log.statements
+
+
+async def test_touch_auto_title_never_overwrites_a_title_set_concurrently(
+    world_and_factory: tuple[_World, async_sessionmaker[AsyncSession]],
+) -> None:
+    """The untitled check rides the UPDATE itself, so a rename that lands between
+    the send's session read and its touch is not clobbered by the auto-title."""
+    world, factory = world_and_factory
+    async with factory() as session:
+        repo = ChatSessionRepository(session, world.tenant_a)
+        created = await repo.create(owner_id=world.alice, model="anthropic/claude-opus-4.8")
+        await session.commit()
+        # A concurrent rename committed after the send loaded the (untitled) row.
+        await session.execute(
+            sa_update(db_models.ChatSession)
+            .where(db_models.ChatSession.id == created.id)
+            .values(title="Renamed meanwhile")
+        )
+        await session.commit()
+        await repo.touch(created.id, auto_title="auto title")
+        await session.commit()
+        after = await repo.get(created.id)
+    assert after is not None
+    assert after.title == "Renamed meanwhile"
+
+
+async def test_touch_auto_title_is_a_noop_across_tenants(
+    world_and_factory: tuple[_World, async_sessionmaker[AsyncSession]],
+) -> None:
+    """INV-1: a tenant-A repository cannot auto-title a tenant-B session."""
+    world, factory = world_and_factory
+    async with factory() as session:
+        b_session = await ChatSessionRepository(session, world.tenant_b).create(
+            owner_id=world.carol, model="anthropic/claude-opus-4.8"
+        )
+        await session.commit()
+        await ChatSessionRepository(session, world.tenant_a).touch(
+            b_session.id, auto_title="injected"
+        )
+        await session.commit()
+        after = await ChatSessionRepository(session, world.tenant_b).get(b_session.id)
+    assert after is not None
+    assert after.title == ""
+
+
+async def test_send_to_other_owner_untitled_session_does_not_title_it(
+    world_and_factory: tuple[_World, async_sessionmaker[AsyncSession]],
+) -> None:
+    """INV-2: a same-tenant non-owner's send is a 404 and writes no title."""
+    world, factory = world_and_factory
+    async with factory() as session:
+        bob_session = await ChatSessionRepository(session, world.tenant_a).create(
+            owner_id=world.bob, model="anthropic/claude-opus-4.8"
+        )
+        await session.commit()
+        svc = _service(session, tenant_id=world.tenant_a, owner_id=world.alice)
+        assert (
+            await svc.send_message(
+                bob_session.id, content="hijack", model=None, backplane=InMemoryBackplane()
+            )
+            is None
+        )
+        await session.commit()
+        after = await ChatSessionRepository(session, world.tenant_a).get(bob_session.id)
+    assert after is not None
+    assert after.title == ""

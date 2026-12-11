@@ -24,6 +24,9 @@
 A connector is a **drop-in package**. There is no registry to edit
 (ADR-0008 §3): `app/connectors/registry.py` scans `app.connectors` for
 subpackages exposing a module-level `CONNECTOR` and keys them by `name`.
+Every subpackage of `app/connectors/` is treated as a connector: one without a
+valid `CONNECTOR` makes discovery raise rather than being skipped (§ step 3
+below), so keep shared helpers in plain modules, not subpackages.
 
 ```
 backend/app/connectors/acme/
@@ -609,10 +612,6 @@ them needs an identity/directory decision, not connector code:
   when it lands.
 - **any `expirationTime` on an entry denies it** — v1 does not model time-boxed
   shares (no `acl_expires_at`), so a mirror can never outlive a temporal grant.
-- Drive's `my_drive` mode currently syncs a **wider** set than its label
-  suggests (it includes shared-with-me items) — open, tracked in
-  [#475](https://github.com/k-sandhu/lumen-copilot/issues/475). Don't assume a
-  mode's label defines its corpus until that lands.
 
 ## 5. Errors — the taxonomy
 
@@ -701,9 +700,12 @@ warning.
    "Enrolls" is checked on the object, not the name: your package's own
    `CONNECTOR` must be conformant, carry `name` equal to its directory, and be
    the very object the registry resolved for that name. A package whose
-   `CONNECTOR` is broken does not quietly disappear from the suite — which is
-   what happened before, because registry discovery *skips* a non-conforming
-   `CONNECTOR` rather than raising.
+   `CONNECTOR` is broken does not quietly disappear from the suite. Registry
+   discovery itself also fails loudly (#480): a `connectors/<name>/` package
+   with no `CONNECTOR`, or one that fails the runtime protocol (a missing or
+   non-callable method, a non-async `sync`/`health`, a blank `name`), raises
+   `MalformedConnectorError` naming the package on the first registry lookup —
+   it is never silently dropped from `registered_types()`.
 4. **Run the gates** from `backend/`:
    ```bash
    uv run --extra dev pytest tests/test_connector_conformance.py
@@ -764,6 +766,12 @@ Also operational, per deployment: the ACL **freshness window**
 revocation-to-enforcement bound — shorten it and stalled syncs hide content
 sooner; lengthen it and a revoked share stays visible longer. And the sync poll
 interval (`CONNECTOR_SYNC_INTERVAL_MINUTES`, default 60).
+
+The framework runs **at most one sync per source at a time** (a fenced lease on
+the `sources` row, ADR-0009 amendment #476; `CONNECTOR_SYNC_LEASE_SECONDS`,
+default 900), so your `sync`/`fetch_changes` never race themselves over one
+source. A second sync requested while one is running is skipped and audited
+(`source.synced`, `outcome=denied`, `reason=sync_in_progress`), not queued.
 
 ## 9. Where things live
 

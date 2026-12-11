@@ -53,6 +53,7 @@ from sqlalchemy.types import Uuid
 
 from app.core.config import CANONICAL_EMBEDDING_DIMENSIONS, LEGACY_EMBEDDING_DIMENSIONS
 from app.db.base import Base
+from app.db.ids import uuid7
 from app.db.types import Embedding, StringArray
 
 # JSON-typed metadata: JSONB on Postgres (indexable), generic JSON elsewhere
@@ -269,6 +270,15 @@ class Source(TenantScopedMixin, TimestampMixin, Base):
     # retries: a page-level retry re-examines a subset, never the corpus).
     # Cleared only by a completed full sync. NULL = false.
     acl_resync_required: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    # The per-source sync lease (#476, ADR-0009 amendment): at most one sync
+    # run owns a source at a time. ``sync_lease_id`` is the holder's run token,
+    # ``sync_lease_expires_at`` when an unrenewed lease lapses (a crashed
+    # worker blocks the source only until then). Every committing step of a
+    # run is fenced on still holding it. Both NULL = free.
+    sync_lease_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
+    sync_lease_expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
     documents: Mapped[list[Document]] = relationship(back_populates="source")
 
@@ -794,7 +804,11 @@ class Message(TenantScopedMixin, TimestampMixin, Base):
     """One turn in a chat session (oldest → newest by ``created_at``)."""
 
     __tablename__ = "messages"
-    __table_args__ = (Index("ix_messages_session_id", "session_id"),)
+    # Paged history reads filter on session_id and order by (created_at, id), in
+    # either direction (#864, migration 0057). The leading session_id column
+    # also covers plain session lookups and the chat_sessions cascade, which is
+    # why it replaces the old single-column ix_messages_session_id.
+    __table_args__ = (Index("ix_messages_session_created_id", "session_id", "created_at", "id"),)
 
     id: Mapped[uuid.UUID] = _pk()
     session_id: Mapped[uuid.UUID] = mapped_column(
@@ -1623,7 +1637,10 @@ class LlmUsage(TenantScopedMixin, Base):
     Like ``tool_invocations`` it is a trace/analytics table, not the append-only
     audit log: written once (no ``updated_at``), ordinary tenant-scoped access,
     nullable SET-NULL links so deleting a session/message keeps the accounting.
-    ``model`` records the id the caller *requested* — ``String(255)`` to MATCH
+    ``model`` records the PUBLIC id of the route that incurred the spend (#426)
+    — the ``GET /models`` id, ``provider:<uuid>:<raw-id>`` for a per-tenant
+    provider, exactly what ``messages.model`` and ``done`` carry; never the
+    resolved raw id, key or base URL. ``String(255)`` to MATCH
     ``messages.model`` (a narrower width could fail the usage insert, and the
     whole answer, for an id the message row accepts). The partial-unique
     ``(tenant_id, message_id)`` index makes "one row per answer" structural (a
@@ -1634,6 +1651,13 @@ class LlmUsage(TenantScopedMixin, Base):
     mirroring ``tool_invocations.run_id``). RLS: the ``0032`` migration puts it
     under the same fail-closed ``app.tenant_id`` backstop as every tenant-scoped
     table.
+
+    ``id`` is a time-ordered UUIDv7 (#439), not a random uuid4: the reads
+    order by ``created_at, id`` and ``created_at`` ties (second-resolution on
+    SQLite; transaction-start ``now()`` on Postgres), so the id tie-break must
+    follow insertion order or "the most recent usage record" is a coin flip.
+    Rows written before #439 keep their uuid4 ids — only their ties stay
+    arbitrary.
     """
 
     __tablename__ = "llm_usage"
@@ -1664,7 +1688,9 @@ class LlmUsage(TenantScopedMixin, Base):
         CheckConstraint("unpriced_calls >= 0", name="ck_llm_usage_unpriced_nonneg"),
     )
 
-    id: Mapped[uuid.UUID] = _pk()
+    # Time-ordered (#439): the ``ORDER BY created_at, id`` tie-break of the
+    # "last"/"oldest first" reads. Same column type — no migration.
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid7)
     session_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid(as_uuid=True),
         ForeignKey("chat_sessions.id", ondelete="SET NULL"),
@@ -1689,8 +1715,8 @@ class LlmUsage(TenantScopedMixin, Base):
     # Reserved for headless-run / sub-agent grouping (ADR-0018); no FK yet —
     # deliberately mirroring the ``tool_invocations.run_id`` precedent (0013).
     run_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
-    # 255 to match ``messages.model`` (#419 review): the value is copied from
-    # the same requested id, so a width mismatch could fail the usage insert —
+    # 255 to match ``messages.model`` (#419 review): the value is the same
+    # public model id (#426), so a width mismatch could fail the usage insert —
     # and with it the whole answer — for a model id the message row accepts.
     model: Mapped[str] = mapped_column(String(255), nullable=False)
     prompt_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)

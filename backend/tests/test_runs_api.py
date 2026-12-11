@@ -506,6 +506,67 @@ async def test_cancel_cross_tenant_escalated_run_is_404(
     assert resp.status_code == 404
 
 
+async def _create_run(
+    sessionmaker: async_sessionmaker[AsyncSession], seeded: _Seeded, *, owner_id: uuid.UUID
+) -> uuid.UUID:
+    """A fresh ``queued`` run in tenant A (the stuck-run case, #376)."""
+    async with sessionmaker() as session:
+        run = await RunRepository(session, seeded.tenant_a).create(
+            owner_id=owner_id,
+            assistant_id=seeded.assistant_id,
+            assistant_version_id=None,
+            trigger=RunTrigger.SCHEDULE,
+        )
+        await session.commit()
+        return run.id
+
+
+async def test_owner_cancels_queued_run(
+    client: AsyncClient, seeded: _Seeded, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    """#376: the owner cancels a stuck queued run — 200, a cancelled terminal, audited."""
+    run_id = await _create_run(sessionmaker, seeded, owner_id=seeded.alice_id)
+    token = await _login(client, seeded.alice_email)
+    resp = await client.post(f"/api/v1/runs/{run_id}/cancel", headers=_auth(token))
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["status"] == "failed"
+    assert body["finished_at"]
+    assert body["error"]["code"] == "cancelled"
+    # Committed: a fresh read sees the terminal, and the decision is audited.
+    detail = await client.get(f"/api/v1/runs/{run_id}", headers=_auth(token))
+    assert detail.json()["status"] == "failed"
+    async with sessionmaker() as session:
+        recent = await AuditEventRepository(session, seeded.tenant_a).list_recent(limit=100)
+    assert any(e.resource_id == str(run_id) and e.action == "run.cancelled" for e in recent)
+
+
+async def test_cancel_finished_run_is_409(client: AsyncClient, seeded: _Seeded) -> None:
+    """INV-8: cancelling a run that already finished is an illegal transition → 409."""
+    token = await _login(client, seeded.alice_email)
+    for run_id in (seeded.alice_run, seeded.alice_run_failed):
+        resp = await client.post(f"/api/v1/runs/{run_id}/cancel", headers=_auth(token))
+        assert resp.status_code == 409, resp.text
+        assert resp.json()["code"] == "run_not_cancellable"
+
+
+async def test_cancel_other_owner_queued_run_is_404(client: AsyncClient, seeded: _Seeded) -> None:
+    """INV-2: alice cannot cancel bob's queued run (404, existence non-disclosure)."""
+    token = await _login(client, seeded.alice_email)
+    resp = await client.post(f"/api/v1/runs/{seeded.bob_run}/cancel", headers=_auth(token))
+    assert resp.status_code == 404
+    bob = await _login(client, seeded.bob_email)
+    still = await client.get(f"/api/v1/runs/{seeded.bob_run}", headers=_auth(bob))
+    assert still.json()["status"] == "queued"
+
+
+async def test_cancel_cross_tenant_queued_run_is_404(client: AsyncClient, seeded: _Seeded) -> None:
+    """INV-1: alice cannot cancel carol's queued run in another tenant (404)."""
+    token = await _login(client, seeded.alice_email)
+    resp = await client.post(f"/api/v1/runs/{seeded.carol_run}/cancel", headers=_auth(token))
+    assert resp.status_code == 404
+
+
 async def test_reroute_to_current_owner_is_422(client: AsyncClient, seeded: _Seeded) -> None:
     """INV-8: a no-op reroute (to the current owner) is malformed → 422."""
     token = await _login(client, seeded.alice_email)

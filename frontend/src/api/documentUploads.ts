@@ -517,8 +517,16 @@ export class DirectUploadManager {
   }
 }
 
-/** Shared process-local queue: no more than three files transfer at once. */
-export const documentUploadManager = new DirectUploadManager();
+/**
+ * Shared process-local queue: no more than three files transfer at once.
+ *
+ * `@__PURE__` (#911): the constructor only initialises fields, so the bundler may
+ * drop this singleton — and with it this whole module — from any chunk that
+ * reaches the `@/api` barrel without using it. Without the annotation a
+ * module-scope `new` counts as a side effect and pinned the upload machinery
+ * into the entry chunk. Keep the constructor side-effect free.
+ */
+export const documentUploadManager = /* @__PURE__ */ new DirectUploadManager();
 
 function fileMetadata(file: File, collectionId: string): DocumentUploadCreate {
   const modified = file.lastModified > 0 ? new Date(file.lastModified) : null;

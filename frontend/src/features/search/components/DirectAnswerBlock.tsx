@@ -103,7 +103,9 @@ export function DirectAnswerBlock({ answer, resultsById, onOpenDocument }: Direc
   return (
     <section
       aria-label="Direct answer"
-      className="rounded-lg border border-accent/40 bg-accent/5 p-4"
+      // break-words inherits: the answer body AND the source inspector's
+      // passage wrap long tokens instead of widening the card (#364).
+      className="break-words rounded-lg border border-accent/40 bg-accent/5 p-4"
     >
       <div className="mb-2 flex items-center gap-2">
         <Icon name="sparkles" aria-hidden="true" className="text-accent" />

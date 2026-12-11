@@ -12,7 +12,8 @@ Capabilities (auto-discovered off this object, ADR-0019 §4):
 * ``oauth_spec()`` — the fixed Google endpoints + the pinned host set;
 * ``fetch_account_email(http)`` — the post-exchange identity probe
   (``about.get``; the ``drive.readonly`` exchange carries no identity claim);
-* ``sync(source, run)`` — full enumeration per mode, **start token captured
+* ``sync(source, run)`` — full enumeration per mode (``my_drive`` = files the
+  account **owns**, never shared-with-me — #475), **start token captured
   before enumeration** (returned via :class:`FullSyncResult` so the framework
   stores it — the first incremental replay covers the enumeration window);
 * ``fetch_changes(source, cursor, run)`` — the §3 page-shaped replay
@@ -48,6 +49,7 @@ from app.connectors.base import (
     ConnectorError,
     ConnectorHealth,
     ConnectorRun,
+    CursorExpiredError,
     FetchedDoc,
     FullSyncResult,
     PageIntegrity,
@@ -87,6 +89,20 @@ _PASSTHROUGH_MIMES = frozenset(
 )
 
 _MODES = ("my_drive", "folder", "shared_drive")
+
+# ``my_drive`` = the files the connected account OWNS (#475) — Drive's own "My
+# Drive" — never the shared-with-me items its default corpus also lists. Full
+# enumeration asks Drive for exactly that; an incremental replay (whose change
+# feed is the account's whole visible set) holds each change to it via the
+# file's ``ownedByMe``.
+_MY_DRIVE_QUERY = "'me' in owners and trashed = false"
+
+# ``my_drive`` cursors are stored with this tag so a cursor issued under the
+# pre-#475 (shared-with-me-inclusive) scope is recognisable: replaying one is
+# refused as expired, so the framework clears it and runs a full resync — the
+# only run that reconciles away rows the wider scope ingested. Stripped before
+# Drive ever sees the token; ``folder``/``shared_drive`` cursors are untagged.
+_MY_DRIVE_CURSOR_TAG = "owned-v1:"
 
 # Bounded permission-fetch retry per document (ADR-0019 §2/§3: skip + no
 # freshness advance on persistent failure; the 429 backoff lives one level
@@ -175,6 +191,32 @@ def _parse_modified(value: object) -> datetime | None:
         return datetime.fromisoformat(value.replace("Z", "+00:00"))
     except ValueError:
         return None
+
+
+def _owned_by_me(file: Mapping[str, Any]) -> bool:
+    """Does the connected account own this file? Only an explicit ``True`` counts."""
+    return file.get("ownedByMe") is True
+
+
+def _tag_cursor(cfg: _ModeConfig, token: str) -> str:
+    """Mark a Drive token as issued under the owned-only ``my_drive`` scope."""
+    return f"{_MY_DRIVE_CURSOR_TAG}{token}" if cfg.mode == "my_drive" else token
+
+
+def _untag_cursor(cfg: _ModeConfig, cursor: str) -> str:
+    """The Drive token inside a stored cursor (see ``_MY_DRIVE_CURSOR_TAG``).
+
+    Raises:
+        CursorExpiredError: a ``my_drive`` cursor from before the #475
+            narrowing. Replaying it would leave the shared-with-me rows the
+            wider scope ingested in place, so the framework must fall back to a
+            full resync (which reconciles them away) — exactly its 410 path.
+    """
+    if cfg.mode != "my_drive":
+        return cursor
+    if not cursor.startswith(_MY_DRIVE_CURSOR_TAG):
+        raise CursorExpiredError("my_drive cursor predates the owned-files scope (#475)")
+    return cursor[len(_MY_DRIVE_CURSOR_TAG) :]
 
 
 @dataclass(frozen=True, eq=False, repr=False)
@@ -319,7 +361,9 @@ class GdriveConnector:
                 skipped += 1
                 continue
             docs.append(doc)
-        return FullSyncResult(docs=tuple(docs), baseline_cursor=baseline, skipped_count=skipped)
+        return FullSyncResult(
+            docs=tuple(docs), baseline_cursor=_tag_cursor(cfg, baseline), skipped_count=skipped
+        )
 
     @classmethod
     async def _enumerate(
@@ -346,7 +390,7 @@ class GdriveConnector:
                 http, cfg.folder_id, drive_id=cfg.drive_id, root_chain=root_chain
             )
 
-        query = "trashed = false"
+        query = _MY_DRIVE_QUERY if cfg.mode == "my_drive" else "trashed = false"
         entries = await api.list_files(http, query=query, drive_id=cfg.drive_id)
         folders = {
             str(e["id"]): e for e in entries if e.get("mimeType") == _FOLDER_MIME and "id" in e
@@ -522,7 +566,9 @@ class GdriveConnector:
     ) -> bool:
         """Is this file **currently** inside the configured subtree? (§5 scope).
 
-        Only ``folder`` mode has a subtree narrower than its change log: the
+        ``my_drive`` is narrower than its change log too: the per-user feed
+        reports shared-with-me files, and only files the account owns are in
+        scope (#475). ``folder`` mode has a subtree narrower than its log: the
         Drive changes feed is per-user (or per-Shared-Drive) and reports every
         file the account can see, so an incremental replay MUST prove a changed
         file's current ancestor chain still contains the configured
@@ -534,8 +580,12 @@ class GdriveConnector:
                 nor "outside" is provable, and guessing "outside" would delete
                 a legitimate row. The caller fails the page closed instead.
         """
+        if cfg.mode == "my_drive":
+            # The user feed also reports shared-with-me files (#475); only an
+            # owned file is in scope. Missing ``ownedByMe`` is not proof.
+            return _owned_by_me(file)
         if cfg.mode != "folder" or cfg.folder_id is None:
-            return True  # my_drive / shared_drive: the whole log IS the scope
+            return True  # shared_drive: the whole drive log IS the scope
         raw = file.get("parents")
         parent = raw[0] if isinstance(raw, list) and raw else None
         if not isinstance(parent, str) or not parent:
@@ -762,7 +812,7 @@ class GdriveConnector:
         cap = get_settings().gdrive_fetch_max_bytes
         cfg = _mode_config(source.config)
         ctx = run.acl_context
-        token = cursor
+        token = _untag_cursor(cfg, cursor)
         refetch_budget = _CASCADE_REFETCH_BUDGET
         memo = _Ancestry()
         while True:
@@ -887,7 +937,7 @@ class GdriveConnector:
             yield SyncPage(
                 upserts=tuple(upserts),
                 deleted_external_ids=frozenset(deleted),
-                next_cursor=str(next_cursor),
+                next_cursor=_tag_cursor(cfg, str(next_cursor)),
                 stale_scope_ids=frozenset(stale_scopes),
                 integrity=PageIntegrity.INCOMPLETE if incomplete else PageIntegrity.COMPLETE,
             )
@@ -968,6 +1018,10 @@ class GdriveConnector:
             # immediately) and the set is unprovable.
             return [], used, False
         for file in files:
+            if cfg.mode == "my_drive" and not _owned_by_me(file):
+                # A colleague's file inside a re-examined folder is outside a
+                # my_drive source (#475): never imported, never re-attested.
+                continue
             if used >= budget:
                 return docs, used, False
             used += 1

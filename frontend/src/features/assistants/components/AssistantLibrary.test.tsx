@@ -195,6 +195,64 @@ describe('AssistantLibrary — Start chat (AC-2)', () => {
     // state — the chat view hydrates the pinned scope from the server.
   });
 
+  it('a draft card makes no create-session request (#600)', async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(() => Promise.resolve(json(list([makeAssistant({ status: 'draft' })]))));
+    const user = userEvent.setup();
+    renderLibrary();
+
+    const card = await screen.findByRole('article', { name: /benefits helper/i });
+    const start = within(card).getByRole('button', { name: /start chat/i });
+    expect(start).toBeDisabled();
+    await user.click(start);
+    expect(
+      fetchSpy.mock.calls.some(
+        ([u, i]) => String(u).includes('/chat/sessions') && i?.method === 'POST',
+      ),
+    ).toBe(false);
+    expect(screen.getByTestId('location')).toHaveTextContent('/assistants');
+  });
+
+  it('reloads the library when the server says the assistant is no longer published (#600)', async () => {
+    // Stale status: the card was published when listed, but the assistant was
+    // unpublished/disabled since. The server rejects (422 assistant_not_published);
+    // the library refetches so the card reflects the real status and its reason.
+    let listCalls = 0;
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+      const url = String(input);
+      if (init?.method === 'POST' && url.includes('/chat/sessions')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              type: 'about:blank',
+              title: 'Unprocessable Entity',
+              status: 422,
+              detail: 'Only a published assistant can start a session.',
+              code: 'assistant_not_published',
+            }),
+            { status: 422, headers: { 'Content-Type': 'application/problem+json' } },
+          ),
+        );
+      }
+      listCalls += 1;
+      return Promise.resolve(
+        json(list([makeAssistant({ status: listCalls === 1 ? 'published' : 'disabled' })])),
+      );
+    });
+    const user = userEvent.setup();
+    renderLibrary();
+
+    const card = await screen.findByRole('article', { name: /benefits helper/i });
+    await user.click(within(card).getByRole('button', { name: /start chat/i }));
+
+    expect(await within(card).findByRole('alert')).toHaveTextContent(/could not start a chat/i);
+    await waitFor(() =>
+      expect(within(card).getByRole('button', { name: /start chat/i })).toBeDisabled(),
+    );
+    expect(listCalls).toBeGreaterThanOrEqual(2);
+  });
+
   it('surfaces a per-card error when create-session fails (404/403 → no crash, AC-5)', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
       const url = String(input);

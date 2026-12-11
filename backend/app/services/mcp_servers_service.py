@@ -73,7 +73,7 @@ from app.mcp import (
     McpTransport,
 )
 from app.mcp.client import RateLimitCheck
-from app.net.egress import EgressBlockedError, resolve_safe_ip
+from app.net.egress import EgressBlockedError, resolve_safe_ip_async
 from app.services.audit import AuditSink, PermissionDeniedContext, audited_resource
 from app.services.secrets_service import SecretsService, build_secrets_service
 from app.services.tools.mcp_bridge import tools_for_servers
@@ -322,7 +322,7 @@ class McpServersService:
             )
         return parsed
 
-    def _validate_endpoint(self, endpoint_url: str) -> None:
+    async def _validate_endpoint(self, endpoint_url: str) -> None:
         """https-only + SSRF pre-check before a row is written (ADR-0012 §4).
 
         The register/connect chokepoint's synchronous half: refuse a non-https
@@ -331,7 +331,7 @@ class McpServersService:
         rejection is a 422 whose ``code`` distinguishes the case
         (``endpoint_scheme`` / ``endpoint_blocked``, INV-8). The adapter re-runs the
         full per-hop guard (incl. redirects + IP-pin) at connect time — this is the
-        *pre-write* gate, not the only one.
+        *pre-write* gate, not the only one. The DNS lookup runs on a thread (#548).
         """
         parts = urlsplit(endpoint_url)
         scheme = parts.scheme.lower()
@@ -350,7 +350,7 @@ class McpServersService:
                 code="endpoint_blocked",
             )
         try:
-            resolve_safe_ip(host)
+            await resolve_safe_ip_async(host)
         except EgressBlockedError as exc:
             raise ValidationError(str(exc), code="endpoint_blocked") from exc
 
@@ -463,7 +463,7 @@ class McpServersService:
                 distinguishing the case.
         """
         parsed = self._parse_transport(transport)
-        self._validate_endpoint(endpoint_url)
+        await self._validate_endpoint(endpoint_url)
 
         server = await self._servers.create(
             owner_id=self._owner_id,
@@ -550,7 +550,7 @@ class McpServersService:
         if transport is not None:
             self._parse_transport(transport)  # validate only (transport is immutable-shaped)
         if endpoint_url is not None:
-            self._validate_endpoint(endpoint_url)
+            await self._validate_endpoint(endpoint_url)
 
         new_ref: UUID | None = None
         new_hint: str | None = None

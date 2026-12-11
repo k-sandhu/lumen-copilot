@@ -3,7 +3,8 @@
  * import from here, never from deep paths (frontend/AGENTS.md: no cross-feature
  * deep imports).
  */
-export { ChatView } from './components/ChatView';
+export { ChatView, type ChatViewProps } from './components/ChatView';
+export { CHAT_SESSION_ROUTE, chatSessionPath, type SessionRoute } from './model/sessionRoute';
 export { ModelPicker, type ModelPickerProps, useChatStore } from './controls';
 export { KnowledgeModeChips, type KnowledgeMode } from './components/KnowledgeModeChips';
 export {

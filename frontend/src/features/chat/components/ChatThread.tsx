@@ -45,7 +45,6 @@ import {
 } from '../model/citation';
 import {
   buildRetrievalSummary,
-  isStale,
   modelBadgeLabel,
   relativeTime,
   toolActivityFromInvocations,
@@ -119,24 +118,6 @@ function labelForModel(
   return modelBadgeLabel(modelId, friendly) ?? undefined;
 }
 
-/**
- * Per-source indexing freshness for a turn. Media citations may carry a precise
- * player-relative passage timestamp, but the wire has no per-citation indexing
- * timestamp. The answer-age label therefore remains based on message time and
- * must never reinterpret the media offset as source recency.
- */
-function sourceMetaFor(
-  citations: UiCitation[],
-  iso: string | undefined,
-): Record<string, SourceMeta> {
-  const freshness = relativeTime(iso);
-  if (!freshness) return {};
-  const stale = isStale(iso);
-  const meta: Record<string, SourceMeta> = {};
-  for (const c of citations) if (c.kind === 'document') meta[c.documentId] = { freshness, stale };
-  return meta;
-}
-
 /** Shared empty tool list — persisted turns feed no live tools into the trace. */
 const NO_TOOLS: ToolActivity[] = [];
 
@@ -147,7 +128,6 @@ interface DerivedRow {
   isLast: boolean;
   modelLabel: string | undefined;
   citations: UiCitation[];
-  sourceMeta: Record<string, SourceMeta> | undefined;
   traceSummary: string | undefined;
   traceSteps: TraceStep[];
   tools: ToolActivity[];
@@ -214,7 +194,11 @@ const PersistedMessages = memo(function PersistedMessages({
         isLast: index === messages.length - 1,
         modelLabel: isAssistant ? labelForModel(message.model, models) : undefined,
         citations,
-        sourceMeta: isAssistant ? sourceMetaFor(citations, message.created_at) : undefined,
+        // No per-source date on the "Sources used" cards (#387): the citation
+        // wire carries no document modified/indexed time, and the message time
+        // is the ANSWER's age — beneath a filename it reads as document
+        // provenance, the misreading the #120 GUARD keeps out of the viewer.
+        // That age lives in the footer instead, labelled "answered <ago>".
         traceSummary: isAssistant && trace.hasContent ? trace.summary : undefined,
         traceSteps: trace.steps,
         tools,
@@ -250,7 +234,6 @@ const PersistedMessages = memo(function PersistedMessages({
               model={message.model}
               modelLabel={row.modelLabel}
               citations={row.citations}
-              sourceMeta={row.sourceMeta}
               traceSummary={row.traceSummary}
               traceSteps={row.traceSteps}
               tools={row.tools}

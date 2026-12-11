@@ -36,13 +36,14 @@ from app.core.errors import (
 from app.core.logging import configure_logging, get_logger
 from app.db.session import dispose_engine
 from app.ingestion.contract import provision_embedding_contract
-from app.llm import aclose_embedding_clients
+from app.llm import aclose_embedding_clients, warm_llm_gateway
 from app.observability import HttpMetricsMiddleware, configure_telemetry, shutdown_telemetry
 from app.realtime.chat_ws import router as chat_ws_router
 from app.realtime.health_ws import router as health_ws_router
 from app.sandbox.accounting import aclose_sandbox_accounting_pools
 from app.search import aclose_search_store
 from app.services.stream_registry import StreamRegistry
+from app.storage import aclose_object_store_clients
 from app.tasks.rate_limit import aclose_async_rate_limit_pools
 
 log = get_logger(__name__)
@@ -101,9 +102,11 @@ class CorrelationMiddleware:
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Initialise shared resources on startup; tear them down on shutdown.
 
-    Startup best-effort ensures the object-store bucket exists so uploads have a
-    target from first boot; a transient failure here is logged but does not
-    block the process from coming up (readiness will report the real state).
+    Startup first imports LiteLLM in a worker thread (bounded, best-effort; #845)
+    so no request handler pays that import on the event loop. It then
+    best-effort ensures the object-store bucket exists so uploads have a target
+    from first boot; a transient failure here is logged but does not block the
+    process from coming up (readiness will report the real state).
     Shutdown cancels any still-running answer-producer tasks and drains them
     under a bounded grace window so a hung answer can't wedge uvicorn's graceful
     shutdown (issue #156), then disposes the DB engine cleanly.
@@ -113,6 +116,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # Trace/metric export (ADR-0027) — a no-op unless TELEMETRY_ENABLED. Here,
     # not in create_app, so building an app in a test never starts an exporter.
     configure_telemetry(settings, process="api")
+    # #845: import LiteLLM now, in a worker thread, so no request handler (nor the
+    # embedding preflight below) pays the multi-second import on the event loop.
+    # Bounded and best-effort: a failed or slow import never blocks boot.
+    await warm_llm_gateway(timeout_seconds=settings.llm_warmup_timeout_seconds)
     try:
         await get_object_store().ensure_bucket()
         log.info("startup.bucket_ready", bucket=settings.s3_bucket)
@@ -131,6 +138,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     await aclose_sandbox_accounting_pools()
     # Retire only this serving loop's embedding clients after producers drain.
     await aclose_embedding_clients()
+    # The object store's long-lived S3 clients (#528): created lazily on the
+    # serving loop and closed on it, after producers that may still read or
+    # write objects have drained.
+    await aclose_object_store_clients()
     # Release the shared retrieval-store HTTP client (ADR-0010). Created lazily
     # on the serving loop by the first search — a no-op if never created (e.g.
     # offline tests) — so create/close stay on one event loop (#140 hygiene).

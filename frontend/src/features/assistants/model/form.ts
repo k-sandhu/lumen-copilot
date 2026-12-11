@@ -144,3 +144,35 @@ export function canPublish(form: AssistantFormState): boolean {
     form.owner !== form.backupOwner
   );
 }
+
+/**
+ * A canonical key for the CONFIG a form represents — what a Save would put on the
+ * wire (`toUpdateBody`, so cosmetic trailing whitespace the server trims does not
+ * count) plus the owner. Two forms with the same key would save the same head.
+ *
+ * The editor (#587) uses it to tell a genuine server-side change to the head (a
+ * rollback re-applying an older version's config) from its own save echoing back,
+ * and to tell whether the user has unsaved local edits.
+ */
+export function formConfigKey(form: AssistantFormState): string {
+  const body = toUpdateBody(form);
+  const scope = body.knowledgeScope ?? {};
+  return JSON.stringify([
+    body.name,
+    body.description,
+    body.instructions,
+    body.model,
+    scope.collectionIds ?? [],
+    scope.sourceIds ?? [],
+    scope.modes ?? [],
+    body.toolAllowlist,
+    body.autonomyLevel,
+    body.backupOwner,
+    form.owner,
+  ]);
+}
+
+/** Whether two forms would save the same head config (see `formConfigKey`). */
+export function sameFormConfig(a: AssistantFormState, b: AssistantFormState): boolean {
+  return formConfigKey(a) === formConfigKey(b);
+}

@@ -37,6 +37,8 @@ All images version-pinned (no `:latest`). The local MinIO server and multipart r
 ### Dev inner loop
 For fast iteration without full containerization: backend runs under `uv run uvicorn ... --reload` against the compose-provided datastores; frontend runs `pnpm dev` (Vite HMR) against the backend. The datastores are *always* the compose ones, so "works on my machine" and "works in compose" cannot diverge. Compose mounts source for hot-reload in dev.
 
+*Note (2026-12-10, #845):* the mounted-source loop must stay cheap on slow host mounts. Vite polls the frontend mount at an env-configurable interval (default 1 s, `VITE_POLL_INTERVAL`; `VITE_USE_POLLING=false` for native filesystems) and ignores build/test output. The backend image compiles dependency bytecode at build time, and the API imports LiteLLM in a worker thread during startup so no request pays that import on the event loop. Knobs and verification: [dev-stack performance runbook](../runbooks/dev-stack-performance.md).
+
 ### The `/verify` gate shape (mechanism follows when CI lands — OD-7)
 `AGENTS.md` §10 tiers map onto this path:
 - **Smoke** — structural, dependency-light: files/contract links resolve, no `:latest`, required env vars present in `.env.example`, `docker compose config` parses. Seconds.

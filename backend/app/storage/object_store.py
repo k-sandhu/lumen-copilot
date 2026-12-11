@@ -1,9 +1,13 @@
 """S3 / MinIO adapter.
 
 The **only** constructor of an S3 client (ADR-0004). Uses ``aioboto3`` so all
-object-store I/O is async and never blocks the event loop. A fresh client is
-created per operation via the session's async context manager (the documented
-``aioboto3`` pattern); the session itself is cheap and reused.
+object-store I/O is async and never blocks the event loop. Clients are
+**long-lived** (#528): one entered client per (event loop, endpoint), shared by
+every ``ObjectStore`` instance on that loop, so an operation reuses the warm
+botocore service model and aiohttp connection pool instead of building both per
+call. A client belongs to the loop that opened it (#140 discipline):
+:func:`aclose_object_store_clients` retires the running loop's clients and is
+called from the app lifespan shutdown and :func:`app.tasks.runner.run_task`.
 
 The adapter addresses every object by a **tenant-prefixed** key
 (:mod:`app.storage.keys`) and refuses any read whose key is outside the caller's
@@ -46,9 +50,13 @@ janitor purging past ``retention_expires_at``) is #208's, stubbed in
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import asyncio
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from weakref import WeakKeyDictionary
 
 import aioboto3
 from anyio import open_file
@@ -107,33 +115,112 @@ class StoredObjectMetadata:
     metadata: dict[str, str]
 
 
+# Path-style addressing + signature v4 work against MinIO and S3 alike. The
+# pool is shared by every concurrent operation on a loop now that the client is
+# long-lived (#528), so it is sized above botocore's default of 10; before #528
+# each operation opened its own pool, i.e. concurrency was unbounded.
+_CLIENT_CONFIG = BotoConfig(
+    signature_version="s3v4",
+    s3={"addressing_style": "path"},
+    retries={"max_attempts": 2, "mode": "standard"},
+    max_pool_connections=50,
+)
+
+# (endpoint_url, access_key, secret_key) — everything a client is built from
+# besides the module-constant config.
+_ClientKey = tuple[str, str, str]
+
+
+@dataclass
+class _LoopClients:
+    """The entered S3 clients owned by one event loop (#528)."""
+
+    session: Any = None
+    clients: dict[_ClientKey, Any] = field(default_factory=dict)
+    # Entered context managers, exited on close in creation order.
+    contexts: list[Any] = field(default_factory=list)
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+
+
+# Keyed by the owning loop, never shared across loops: an aiohttp connection
+# pool is bound to the loop that opened it, and Celery runs every task on a
+# fresh ``asyncio.run`` loop (#140). Weak keys stop the registry pinning a
+# loop that was dropped without ``aclose_object_store_clients``.
+_LOOP_CLIENTS: WeakKeyDictionary[asyncio.AbstractEventLoop, _LoopClients] = WeakKeyDictionary()
+
+
+async def _shared_client(endpoint_url: str, access_key: str, secret_key: str) -> Any:
+    """Return this loop's long-lived client for ``endpoint_url``, creating it once."""
+    loop = asyncio.get_running_loop()
+    owned = _LOOP_CLIENTS.get(loop)
+    if owned is None:
+        owned = _LOOP_CLIENTS.setdefault(loop, _LoopClients())
+    key: _ClientKey = (endpoint_url, access_key, secret_key)
+    client = owned.clients.get(key)
+    if client is not None:
+        return client
+    # Serialise first use so concurrent operations build exactly one client.
+    async with owned.lock:
+        client = owned.clients.get(key)
+        if client is None:
+            if owned.session is None:
+                owned.session = aioboto3.Session()
+            context = owned.session.client(
+                "s3",
+                endpoint_url=endpoint_url,
+                aws_access_key_id=access_key,
+                aws_secret_access_key=secret_key,
+                config=_CLIENT_CONFIG,
+            )
+            client = await context.__aenter__()
+            owned.contexts.append(context)
+            owned.clients[key] = client
+    return client
+
+
+async def aclose_object_store_clients() -> None:
+    """Close the clients owned by the **running** loop (#528).
+
+    Called from the app lifespan shutdown and from :func:`app.tasks.runner.run_task`
+    so each loop retires its own connection pools before it closes. Another
+    loop's clients are never touched from here. Idempotent; a close failure is
+    swallowed so teardown never masks the original outcome.
+    """
+    owned = _LOOP_CLIENTS.pop(asyncio.get_running_loop(), None)
+    if owned is None:
+        return
+    for context in owned.contexts:
+        try:
+            await context.__aexit__(None, None, None)
+        except Exception:  # noqa: BLE001 - teardown must preserve the original outcome
+            pass
+
+
 class ObjectStore:
-    """Async S3/MinIO adapter scoped to the configured bucket."""
+    """Async S3/MinIO adapter scoped to the configured bucket.
+
+    Cheap to construct: it holds only settings. The S3 clients it borrows are
+    the process's long-lived per-loop clients (#528).
+    """
 
     def __init__(self, settings: Settings) -> None:
         self._settings = settings
         self._bucket = settings.s3_bucket
-        self._session = aioboto3.Session()
-        # Path-style addressing + signature v4 work against MinIO and S3 alike.
-        self._client_config = BotoConfig(
-            signature_version="s3v4",
-            s3={"addressing_style": "path"},
-            retries={"max_attempts": 2, "mode": "standard"},
-        )
         # Readiness means more than reachability: direct browser uploads are
         # safe only after bucket creation and every non-external CORS / orphaned
         # multipart cleanup mechanism has succeeded in this process.
         self._bootstrap_ready = False
 
-    def _client(self) -> Any:
-        """Return an async client context manager for the object store."""
-        return self._session.client(
-            "s3",
-            endpoint_url=self._settings.s3_endpoint_url,
-            aws_access_key_id=self._settings.s3_access_key,
-            aws_secret_access_key=self._settings.s3_secret_key,
-            config=self._client_config,
+    @asynccontextmanager
+    async def _borrow(self, endpoint_url: str) -> AsyncIterator[Any]:
+        """Lend this loop's shared client; never closes it on exit (#528)."""
+        yield await _shared_client(
+            endpoint_url, self._settings.s3_access_key, self._settings.s3_secret_key
         )
+
+    def _client(self) -> Any:
+        """Return an async context manager lending the internal-endpoint client."""
+        return self._borrow(self._settings.s3_endpoint_url)
 
     def _presign_client(self) -> Any:
         """Client used only to MINT presigned URLs (#241).
@@ -149,13 +236,7 @@ class ObjectStore:
         public = self._settings.s3_public_endpoint_url
         if public is None:
             return self._client()
-        return self._session.client(
-            "s3",
-            endpoint_url=public,
-            aws_access_key_id=self._settings.s3_access_key,
-            aws_secret_access_key=self._settings.s3_secret_key,
-            config=self._client_config,
-        )
+        return self._borrow(public)
 
     # --- Bootstrap / health ---------------------------------------------------
 

@@ -177,16 +177,25 @@ _REF_DOMAIN_COMPONENT = r"(?:[a-zA-Z0-9]|[a-zA-Z0-9][a-zA-Z0-9-]*[a-zA-Z0-9])"
 # `.` or a `:port`, or it is exactly `localhost`. Otherwise Docker reads it as a
 # path component, which must be lowercase. Without this, `UPPER/name:1.0` parses as
 # host `UPPER` and is wrongly accepted; a real daemon rejects it.
+#
+# A bracketed IPv6 literal (`[::1]:5000/name`) is a host by its shape alone, and is
+# transcribed from the reference grammar's `ipv6address` (#563): hex digits and
+# colons between brackets, with an optional port. An unbracketed IPv6 host is not
+# part of the grammar and stays refused.
+_REF_IPV6_HOST = r"\[[a-fA-F0-9:]+\]"
 _REF_DOMAIN = (
     rf"(?:{_REF_DOMAIN_COMPONENT}(?:\.{_REF_DOMAIN_COMPONENT})+(?::[0-9]+)?"
     rf"|{_REF_DOMAIN_COMPONENT}:[0-9]+"
+    rf"|{_REF_IPV6_HOST}(?::[0-9]+)?"
     r"|localhost(?::[0-9]+)?)"
 )
 #: Lowercase only, with `.`/`_`/`__`/`-` separators between alphanumeric runs.
 _REF_PATH_COMPONENT = r"[a-z0-9]+(?:(?:[._]|__|[-]+)[a-z0-9]+)*"
 _REF_NAME = rf"(?:{_REF_DOMAIN}/)?{_REF_PATH_COMPONENT}(?:/{_REF_PATH_COMPONENT})*"
 #: A tag starts with a word character — `:-badtag` is not a tag — and is ≤128 chars.
-_REF_TAG = r"[\w][\w.-]{0,127}"
+#: "Word character" is Go's ASCII `\w`, spelled out (#563): Python's `\w` is
+#: Unicode-aware, so `name:café` passed boot and then failed at the daemon.
+_REF_TAG = r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}"
 _SANDBOX_IMAGE_NAME = re.compile(_REF_NAME)
 _SANDBOX_IMAGE_TAG = re.compile(_REF_TAG)
 
@@ -397,6 +406,14 @@ class Settings(PasswordHashingSettings):
     # Upper bound on documents one recovery sweep re-drives (bounded fan-out).
     connector_ingest_recovery_batch: int = Field(
         default=200, ge=1, alias="CONNECTOR_INGEST_RECOVERY_BATCH"
+    )
+    # The per-source sync lease (#476): one run owns a source at a time. A live
+    # run renews it every third of this interval, so it only has to outlast a
+    # stalled event loop, not a whole sync; a crashed worker's lease lapses
+    # after it and the next run takes the source over. Must comfortably exceed
+    # worker clock skew (expiry is compared on the claimer's clock).
+    connector_sync_lease_seconds: int = Field(
+        default=900, ge=30, alias="CONNECTOR_SYNC_LEASE_SECONDS"
     )
 
     @field_validator("access_token_ttl_seconds")
@@ -722,6 +739,14 @@ class Settings(PasswordHashingSettings):
     # This is the BATCH budget — ingestion, summarisation, headless runs — where a
     # human is not waiting; 60s tolerates a slow-but-alive provider.
     llm_timeout_seconds: float = Field(default=60.0, alias="LLM_TIMEOUT_SECONDS")
+    # How long API startup waits for the LiteLLM import warm-up (#845). The
+    # lifespan imports LiteLLM once in a worker thread before serving, so no
+    # request handler pays the multi-second import on the event loop. Past this
+    # bound startup proceeds anyway (the import finishes in the background); a
+    # failed import never blocks boot. 0 disables the warm-up (lazy import only).
+    llm_warmup_timeout_seconds: float = Field(
+        default=60.0, ge=0, alias="LLM_WARMUP_TIMEOUT_SECONDS"
+    )
     # The INTERACTIVE per-turn deadline for a live chat answer (#489). A human is
     # waiting, so a single model turn (one streamed completion, including its
     # bounded same-route retries and backoffs) is capped here — a hung/unreachable
@@ -1040,7 +1065,10 @@ class Settings(PasswordHashingSettings):
     # ms apart); the character budget governs a burst (today's answer turn is
     # buffered until it is classified, then replayed at once). ``0`` characters
     # is the kill switch — it restores the exact pre-#487 one-envelope-per-chunk
-    # wire shape without a code change.
+    # wire shape without a code change. Once an answer has completed a tool
+    # round, the first visible answer text of each speculative turn is never
+    # held for the deadline (#846). It flushes on arrival, and only the chunks
+    # after it coalesce.
     chat_text_coalesce_chars: int = Field(default=160, ge=0, alias="CHAT_TEXT_COALESCE_CHARS")
     chat_text_coalesce_seconds: float = Field(
         default=0.04, ge=0, le=1.0, alias="CHAT_TEXT_COALESCE_SECONDS"
@@ -1100,6 +1128,14 @@ class Settings(PasswordHashingSettings):
     # the provider round-trips down (one call per batch instead of per chunk);
     # the gateway sends each batch as a single request preserving order.
     ingestion_embed_batch_size: int = Field(default=64, alias="INGESTION_EMBED_BATCH_SIZE")
+    # How many of one document's embed batches may be in flight at once (#848).
+    # Batch size stays the provider's batch limit; this only overlaps round-trips
+    # (wall-clock ~ batches / concurrency x latency instead of batches x latency).
+    # ``1`` = strictly sequential. Lower it for a provider with a tight
+    # requests-per-minute quota; it multiplies with worker concurrency.
+    ingestion_embed_concurrency: int = Field(
+        default=4, ge=1, le=16, alias="INGESTION_EMBED_CONCURRENCY"
+    )
     # Celery retry policy for the ingestion task (idempotent, backed off,
     # dead-lettered — backend/AGENTS.md). Max attempts and the base backoff (the
     # task uses exponential backoff capped by Celery's retry_backoff_max).

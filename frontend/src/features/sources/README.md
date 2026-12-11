@@ -86,7 +86,17 @@ error banner and then cleans the query string.
 - **Sync / remove** (`web`) are owner-gated; a non-owner / cross-tenant source
   returns **404** (existence non-disclosure, INV-1/INV-2). Remove cascades the
   source's ingested documents, so it gates behind an explicit confirm.
-- `web` content is owner-scoped within the tenant ("Owner only" pill); `gdrive`
-  content is retrievable ONLY via the fresh mirrored source ACL ("Source
-  permissions" pill) — ownership and Lumen grants never widen it (mission
-  filter #1, permissioned by default).
+- **Scope on the card** (#556, ADR-0022 §6): `sourceScope()` in
+  `presentation.ts` is the one mapping from a wire `Source` to its
+  `PermissionPill`, so the scope is visible pill text without opening anything.
+  `web` content is owner-scoped ("**Private**" pill). `gdrive` content is
+  retrievable ONLY via the fresh mirrored source ACL ("**Drive permissions**"
+  pill); ownership and Lumen grants never widen it (mission filter #1,
+  permissioned by default).
+- **"Who can see it"** in the Add-source flow states the new source's scope
+  before the add click: "Only you" for `web`, the mirrored Drive permissions for
+  `gdrive`. It is **read-only for everyone**. `SourceCreate` is a closed shape
+  with no `visibility` yet, so the admin-only tenant/group choice (hidden, not
+  disabled, for a member, INV-5) and the **Browse packs** catalog
+  (`GET /source-catalog`, ADR-0021 §6) wait for #537/#539 and are tracked in
+  #893.

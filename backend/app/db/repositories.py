@@ -39,8 +39,11 @@ from sqlalchemy import (
     cast,
     delete,
     func,
+    literal,
     or_,
     select,
+    tuple_,
+    union,
     update,
 )
 from sqlalchemy.dialects.postgresql import JSONB
@@ -1781,6 +1784,79 @@ class SourceRepository(_TenantScopedRepository):
         await self._session.execute(stmt)
         await self._session.flush()
 
+    # --- the per-source sync lease (#476) -------------------------------------
+
+    async def claim_sync_lease(
+        self, source_id: UUID, lease_id: UUID, *, now: datetime, expires_at: datetime
+    ) -> bool:
+        """Take the source's sync lease if free, lapsed, or already ``lease_id``'s.
+
+        The guard and the write are a single conditional ``UPDATE … RETURNING``:
+        under Postgres a competing claimer blocks on the row lock and then
+        re-evaluates the guard against the committed winner, so two runs can
+        never both succeed. ``False`` = another run holds a live lease (or the
+        source is not in this tenant).
+        """
+        stmt = (
+            update(models.Source)
+            .where(
+                models.Source.tenant_id == self._tenant_id,
+                models.Source.id == source_id,
+                or_(
+                    models.Source.sync_lease_id.is_(None),
+                    models.Source.sync_lease_expires_at.is_(None),
+                    models.Source.sync_lease_expires_at <= now,
+                    # Re-entrant: the terminal redrive reclaims its own run's
+                    # lease (which the same DB outage may have left held).
+                    models.Source.sync_lease_id == lease_id,
+                ),
+            )
+            .values(sync_lease_id=lease_id, sync_lease_expires_at=expires_at)
+            .returning(models.Source.id)
+        )
+        claimed = (await self._session.execute(stmt)).scalar_one_or_none()
+        await self._session.flush()
+        return claimed is not None
+
+    async def renew_sync_lease(
+        self, source_id: UUID, lease_id: UUID, *, expires_at: datetime
+    ) -> bool:
+        """Extend the lease iff ``lease_id`` still holds it — the fence.
+
+        Called at the start of every committing step of a run, in that step's
+        own transaction: ``False`` means the lease was taken over after it
+        lapsed, and the caller must abandon the step (its transaction then
+        writes nothing). Not time-guarded on purpose: a holder whose lease
+        lapsed but was *not* taken over may safely carry on.
+        """
+        stmt = (
+            update(models.Source)
+            .where(
+                models.Source.tenant_id == self._tenant_id,
+                models.Source.id == source_id,
+                models.Source.sync_lease_id == lease_id,
+            )
+            .values(sync_lease_expires_at=expires_at)
+            .returning(models.Source.id)
+        )
+        renewed = (await self._session.execute(stmt)).scalar_one_or_none()
+        await self._session.flush()
+        return renewed is not None
+
+    async def release_sync_lease(self, source_id: UUID, lease_id: UUID) -> None:
+        """Free the lease iff ``lease_id`` holds it (never another run's)."""
+        stmt = (
+            update(models.Source)
+            .where(
+                models.Source.tenant_id == self._tenant_id,
+                models.Source.id == source_id,
+                models.Source.sync_lease_id == lease_id,
+            )
+            .values(sync_lease_id=None, sync_lease_expires_at=None)
+        )
+        await self._session.execute(stmt)
+        await self._session.flush()
+
     async def delete(self, source_id: UUID) -> bool:
         """Delete the source **row** (tenant-scoped); ADR-0009 §5.
 
@@ -3157,15 +3233,24 @@ class ChunkRepository(_TenantScopedRepository):
         nothing belonging to tenant A. Used by :meth:`replace_for_document` to
         make re-ingestion idempotent (a re-run replaces, never duplicates).
         """
-        stmt = select(models.Chunk).where(
-            models.Chunk.tenant_id == self._tenant_id,
-            models.Chunk.document_id == document_id,
-        )
-        rows = (await self._session.execute(stmt)).scalars().all()
-        for row in rows:
-            await self._session.delete(row)
+        return await self._delete_document_chunks(document_id)
+
+    async def _delete_document_chunks(self, document_id: UUID) -> int:
+        """One set-based, tenant-scoped ``DELETE`` of a document's chunks (#872).
+
+        Never selects the rows, so neither vector column is read or decoded
+        just to be discarded. Database ``ON DELETE`` rules (citations cascade)
+        apply exactly as they did for row-at-a-time deletes, and the default
+        ORM synchronisation retires matching rows this session already holds.
+        """
         await self._session.flush()
-        return len(rows)
+        result = await self._session.execute(
+            delete(models.Chunk).where(
+                models.Chunk.tenant_id == self._tenant_id,
+                models.Chunk.document_id == document_id,
+            )
+        )
+        return int(result.rowcount or 0)
 
     async def replace_for_document(
         self, document_id: UUID, chunks: Sequence[ChunkInput]
@@ -3231,21 +3316,33 @@ class ChunkRepository(_TenantScopedRepository):
     ) -> list[Chunk]:
         """Implement the atomic chunk replacement after any ownership check."""
 
-        existing_stmt = (
-            select(models.Chunk)
-            .where(
-                models.Chunk.tenant_id == self._tenant_id,
-                models.Chunk.document_id == document_id,
-            )
-            .order_by(models.Chunk.ord.asc())
+        document_chunks = (
+            models.Chunk.tenant_id == self._tenant_id,
+            models.Chunk.document_id == document_id,
         )
-        existing = list((await self._session.execute(existing_stmt)).scalars().all())
+        # Only legacy rows need their full contents (#872): probe first, so the
+        # common re-ingestion never reads or decodes the vectors it discards.
+        has_legacy = bool(
+            (
+                await self._session.execute(
+                    select(
+                        select(models.Chunk.id)
+                        .where(*document_chunks, models.Chunk.legacy_embedding.is_not(None))
+                        .exists()
+                    )
+                )
+            ).scalar()
+        )
 
         # During the #346 cut-over, update deterministic chunks in place so the
         # old 1,024 vectors and stable chunk ids survive re-embedding.  If the
         # current chunker would reshape a legacy document, fail/rollback instead
         # of silently destroying the only rollback vector set.
-        if any(row.legacy_embedding is not None for row in existing):
+        if has_legacy:
+            existing_stmt = (
+                select(models.Chunk).where(*document_chunks).order_by(models.Chunk.ord.asc())
+            )
+            existing = list((await self._session.execute(existing_stmt)).scalars().all())
             same_shape = len(existing) == len(chunks) and all(
                 row.ord == ordinal
                 and row.text == chunk.text
@@ -3279,9 +3376,7 @@ class ChunkRepository(_TenantScopedRepository):
                 replacement_fingerprint=archive_context[1],
             )
 
-        for row in existing:
-            await self._session.delete(row)
-        await self._session.flush()
+        await self._delete_document_chunks(document_id)
         rows = [
             models.Chunk(
                 tenant_id=self._tenant_id,
@@ -3897,8 +3992,15 @@ class ChatSessionRepository(_TenantScopedRepository):
         await self._session.refresh(row)
         return _to_chat_session(row)
 
-    async def touch(self, session_id: UUID) -> None:
+    async def touch(self, session_id: UUID, *, auto_title: str | None = None) -> None:
         """Bump a session's ``updated_at`` so a new turn re-sorts it to the top.
+
+        ``auto_title`` (#379): when given, the SAME statement also titles the
+        session — but only if it is still untitled (``trim(title) = ''``) at write
+        time. The guard is a ``CASE`` evaluated against the row being updated, not
+        the copy the caller read earlier, so a rename that commits between the
+        send path's ownership read and this write is never clobbered, and the
+        auto-title adds no round trip.
 
         Tenant-scoped (INV-1). A no-op for a foreign/missing id. Used by the send
         path so an active conversation surfaces first in the session list.
@@ -3923,6 +4025,15 @@ class ChatSessionRepository(_TenantScopedRepository):
             .values(updated_at=datetime.now(UTC))
             .execution_options(synchronize_session="evaluate")
         )
+        if auto_title:
+            # ``fetch`` (not ``evaluate``): the CASE cannot be evaluated in Python,
+            # and an identity-map copy must not keep a stale (empty) title.
+            stmt = stmt.values(
+                title=case(
+                    (func.trim(models.ChatSession.title) == "", auto_title),
+                    else_=models.ChatSession.title,
+                )
+            ).execution_options(synchronize_session="fetch")
         await self._session.execute(stmt)
 
     async def delete(self, session_id: UUID) -> bool:
@@ -4074,6 +4185,24 @@ class SavedSearchRepository(_TenantScopedRepository):
 _MAX_TRANSCRIPT_SCAN_TURNS = 200
 
 
+def _newer_than_cursor(after_created_at: datetime, after_message_id: UUID) -> ColumnElement[bool]:
+    """Messages strictly newer than a rolling-summary coverage cursor (#416/#446).
+
+    The ``(created_at, id)`` order with a ±1s TOLERANCE window on the tie branch
+    (SQLite's server-default stamps are second-resolution strings while bound
+    params carry microseconds). Shared by :meth:`MessageRepository.list_for_session_after`
+    and the paged send-path read so the two can never drift apart.
+    """
+    window_start = after_created_at - timedelta(seconds=1)
+    return or_(
+        models.Message.created_at > after_created_at,
+        and_(
+            models.Message.created_at > window_start,
+            models.Message.id > after_message_id,
+        ),
+    )
+
+
 class MessageRepository(_TenantScopedRepository):
     """Messages within one tenant."""
 
@@ -4190,19 +4319,12 @@ class MessageRepository(_TenantScopedRepository):
         # SMALLER id than the boundary were covered by an earlier id-ordered
         # pass, so their exclusion is exact, not lossy. ``limit`` bounds the
         # fetch (the task's batch path must not materialize a whole backlog).
-        window_start = after_created_at - timedelta(seconds=1)
         stmt = (
             select(models.Message)
             .where(
                 models.Message.tenant_id == self._tenant_id,
                 models.Message.session_id == session_id,
-                or_(
-                    models.Message.created_at > after_created_at,
-                    and_(
-                        models.Message.created_at > window_start,
-                        models.Message.id > after_message_id,
-                    ),
-                ),
+                _newer_than_cursor(after_created_at, after_message_id),
             )
             # (created_at, id) — the SAME total order the CAS compares, so a
             # batch's last element is always the maximum the CAS will accept
@@ -4364,6 +4486,66 @@ class MessageRepository(_TenantScopedRepository):
         # content field); the clipped projection is strictly read-only.
         return matches[: max(1, limit)]
 
+    async def list_for_session_newest_first(
+        self,
+        session_id: UUID,
+        *,
+        limit: int,
+        before_id: UUID | None = None,
+        after_created_at: datetime | None = None,
+        after_message_id: UUID | None = None,
+    ) -> list[Message]:
+        """One page of a session's messages, NEWEST first (#428).
+
+        The bounded read behind the send path's history load: the caller pages
+        backwards from the newest turn and stops once the turns it holds already
+        exceed the model's input budget, instead of materialising the whole
+        session. Ordered by the ``(created_at, id)`` total order DESCENDING —
+        exactly the reverse of :meth:`list_for_session_page` /
+        :meth:`list_for_session_after` — so reversing the concatenated pages
+        yields their chronological order.
+
+        ``before_id`` is the previous page's last (oldest) id: rows strictly
+        older in that total order are returned, via the row-value comparison
+        ``(created_at, id) < (boundary_created_at, before_id)``. The boundary's
+        ``created_at`` is resolved by a scalar subquery (as in
+        :meth:`list_for_session_page`) so the comparison is exact on Postgres and
+        on SQLite's second-resolution stamps. An optional
+        ``(after_created_at, after_message_id)`` rolling-summary cursor applies
+        the SAME predicate as :meth:`list_for_session_after`, so a page never
+        reaches back past the summarized range. Tenant-scoped (INV-1).
+        """
+        conditions = [
+            models.Message.tenant_id == self._tenant_id,
+            models.Message.session_id == session_id,
+        ]
+        if after_created_at is not None and after_message_id is not None:
+            conditions.append(_newer_than_cursor(after_created_at, after_message_id))
+        if before_id is not None:
+            boundary_created_at = (
+                select(models.Message.created_at)
+                .where(
+                    models.Message.tenant_id == self._tenant_id,
+                    models.Message.id == before_id,
+                )
+                .scalar_subquery()
+            )
+            # A ROW-VALUE comparison, not the OR-expanded form: it is the shape
+            # Postgres and SQLite (>= 3.15) can turn into a single seek on a
+            # (session_id, created_at, id) index, so a deep page stays cheap.
+            conditions.append(
+                tuple_(models.Message.created_at, models.Message.id)
+                < tuple_(boundary_created_at, literal(before_id, models.Message.id.type))
+            )
+        stmt = (
+            select(models.Message)
+            .where(*conditions)
+            .order_by(models.Message.created_at.desc(), models.Message.id.desc())
+            .limit(limit)
+        )
+        rows = (await self._session.execute(stmt)).scalars().all()
+        return [_to_message(r) for r in rows]
+
     async def list_for_session(self, session_id: UUID) -> list[Message]:
         stmt = (
             select(models.Message)
@@ -4476,6 +4658,26 @@ class CitationView:
         )
 
 
+@dataclass(frozen=True, slots=True)
+class CitationInput:
+    """One citation to persist for an assistant message (INV-3, #529).
+
+    The plain inputs a :meth:`CitationRepository.add_many` write needs: the
+    cited chunk, the message-relative span, and the optional media provenance.
+    """
+
+    chunk_id: UUID
+    char_start: int
+    char_end: int
+    score: float | None = None
+    time_start_ms: int | None = None
+    time_end_ms: int | None = None
+    transcript_segment_id: UUID | None = None
+    speaker_id: str | None = None
+    speaker_name: str | None = None
+    handle: str | None = None
+
+
 class CitationRepository(_TenantScopedRepository):
     """Citations within one tenant (INV-3)."""
 
@@ -4494,19 +4696,114 @@ class CitationRepository(_TenantScopedRepository):
         speaker_name: str | None = None,
         handle: str | None = None,
     ) -> Citation:
+        (stored,) = await self.add_many(
+            message_id=message_id,
+            citations=[
+                CitationInput(
+                    chunk_id=chunk_id,
+                    char_start=char_start,
+                    char_end=char_end,
+                    score=score,
+                    time_start_ms=time_start_ms,
+                    time_end_ms=time_end_ms,
+                    transcript_segment_id=transcript_segment_id,
+                    speaker_id=speaker_id,
+                    speaker_name=speaker_name,
+                    handle=handle,
+                )
+            ],
+        )
+        return stored
+
+    async def add_many(
+        self, *, message_id: UUID, citations: Sequence[CitationInput]
+    ) -> list[Citation]:
+        """Validate and persist ``citations`` in one flush; return them in order.
+
+        Answer finalisation runs between the last streamed token and ``done``,
+        so it must not pay a round-trip per citation (#529). Every citation is
+        still validated against its source chunk/document (INV-3: tenant-owned
+        source, media span inside the chunk and transcript segment, matching
+        speaker) using one batched source lookup and at most one batched
+        transcript-segment lookup. Validation runs in input order and the first
+        invalid citation raises ``ValueError`` **before** any row is added, so a
+        rejected batch writes nothing. The valid rows are then added together
+        and flushed once — one ``INSERT`` on dialects with batched
+        ``RETURNING`` — and returned with their ids, in input order.
+        """
+        if not citations:
+            return []
+        chunk_ids = {citation.chunk_id for citation in citations}
+        sources = {
+            chunk.id: (chunk, document)
+            for chunk, document in (
+                await self._session.execute(
+                    select(models.Chunk, models.Document)
+                    .join(models.Document, models.Document.id == models.Chunk.document_id)
+                    .where(
+                        models.Chunk.tenant_id == self._tenant_id,
+                        models.Chunk.id.in_(chunk_ids),
+                        models.Document.tenant_id == self._tenant_id,
+                    )
+                )
+            ).tuples()
+        }
+        segment_ids = {
+            citation.transcript_segment_id
+            for citation in citations
+            if citation.transcript_segment_id is not None
+        }
+        segments: dict[UUID, models.TranscriptSegment] = {}
+        if segment_ids:
+            segments = {
+                segment.id: segment
+                for segment in (
+                    await self._session.execute(
+                        select(models.TranscriptSegment).where(
+                            models.TranscriptSegment.tenant_id == self._tenant_id,
+                            models.TranscriptSegment.id.in_(segment_ids),
+                        )
+                    )
+                ).scalars()
+            }
+        for citation in citations:
+            self._validate_citation(citation, sources, segments)
+        rows = [
+            models.Citation(
+                tenant_id=self._tenant_id,
+                message_id=message_id,
+                chunk_id=citation.chunk_id,
+                char_start=citation.char_start,
+                char_end=citation.char_end,
+                score=citation.score,
+                time_start_ms=citation.time_start_ms,
+                time_end_ms=citation.time_end_ms,
+                transcript_segment_id=citation.transcript_segment_id,
+                speaker_id=citation.speaker_id,
+                speaker_name=citation.speaker_name,
+                handle=citation.handle,
+            )
+            for citation in citations
+        ]
+        self._session.add_all(rows)
+        await self._session.flush()
+        return [_to_citation(row) for row in rows]
+
+    @staticmethod
+    def _validate_citation(
+        citation: CitationInput,
+        sources: dict[UUID, tuple[models.Chunk, models.Document]],
+        segments: dict[UUID, models.TranscriptSegment],
+    ) -> None:
+        """INV-3 checks for one citation against its prefetched source rows."""
+        time_start_ms = citation.time_start_ms
+        time_end_ms = citation.time_end_ms
+        transcript_segment_id = citation.transcript_segment_id
+        speaker_id = citation.speaker_id
+        speaker_name = citation.speaker_name
         if (time_start_ms is None) != (time_end_ms is None):
             raise ValueError("citation timestamp fields must be supplied as a pair")
-        source = (
-            await self._session.execute(
-                select(models.Chunk, models.Document)
-                .join(models.Document, models.Document.id == models.Chunk.document_id)
-                .where(
-                    models.Chunk.tenant_id == self._tenant_id,
-                    models.Chunk.id == chunk_id,
-                    models.Document.tenant_id == self._tenant_id,
-                )
-            )
-        ).one_or_none()
+        source = sources.get(citation.chunk_id)
         if source is None:
             raise ValueError("citation source chunk is not in the repository tenant")
         source_chunk, source_document = source
@@ -4543,16 +4840,8 @@ class CitationRepository(_TenantScopedRepository):
         ):
             raise ValueError("citation transcript segment does not match its source chunk")
         if transcript_segment_id is not None:
-            segment = (
-                await self._session.execute(
-                    select(models.TranscriptSegment).where(
-                        models.TranscriptSegment.tenant_id == self._tenant_id,
-                        models.TranscriptSegment.id == transcript_segment_id,
-                        models.TranscriptSegment.document_id == source_document.id,
-                    )
-                )
-            ).scalar_one_or_none()
-            if segment is None:
+            segment = segments.get(transcript_segment_id)
+            if segment is None or segment.document_id != source_document.id:
                 raise ValueError("citation transcript segment does not belong to the source")
             if (
                 time_start_ms is not None
@@ -4566,23 +4855,6 @@ class CitationRepository(_TenantScopedRepository):
             raise ValueError("citation speaker does not match its source chunk")
         if speaker_name is not None and speaker_name != source_chunk.speaker_name:
             raise ValueError("citation speaker name does not match its source chunk")
-        row = models.Citation(
-            tenant_id=self._tenant_id,
-            message_id=message_id,
-            chunk_id=chunk_id,
-            char_start=char_start,
-            char_end=char_end,
-            score=score,
-            time_start_ms=time_start_ms,
-            time_end_ms=time_end_ms,
-            transcript_segment_id=transcript_segment_id,
-            speaker_id=speaker_id,
-            speaker_name=speaker_name,
-            handle=handle,
-        )
-        self._session.add(row)
-        await self._session.flush()
-        return _to_citation(row)
 
     async def list_for_message(self, message_id: UUID) -> list[Citation]:
         stmt = (
@@ -5219,22 +5491,20 @@ class GroupRepository(_TenantScopedRepository):
 
         Returns an empty set for a user with no groups; an empty set narrows the
         allow-set to ownership plus user grants, i.e. it fails closed.
+
+        One round trip (#886): both branches are tenant-scoped and ``UNION``-ed;
+        ``uq_groups_tenant_system`` keeps the system branch to at most one row.
         """
-        stmt = select(models.GroupMember.group_id).where(
+        explicit = select(models.GroupMember.group_id.label("group_id")).where(
             models.GroupMember.tenant_id == self._tenant_id,
             models.GroupMember.user_id == user_id,
         )
-        explicit = set((await self._session.execute(stmt)).scalars().all())
-        system = await self._session.execute(
-            select(models.Group.id).where(
-                models.Group.tenant_id == self._tenant_id,
-                models.Group.kind == GroupKind.SYSTEM.value,
-            )
+        system = select(models.Group.id.label("group_id")).where(
+            models.Group.tenant_id == self._tenant_id,
+            models.Group.kind == GroupKind.SYSTEM.value,
         )
-        system_id = system.scalars().one_or_none()
-        if system_id is not None:
-            explicit.add(system_id)
-        return frozenset(explicit)
+        rows = await self._session.execute(union(explicit, system))
+        return frozenset(rows.scalars().all())
 
 
 class SecretRepository(_TenantScopedRepository):
@@ -6623,7 +6893,8 @@ class LlmUsageRepository(_TenantScopedRepository):
         only the winning answer scope qualifies — message-less scopes (a #413
         failover/salvage row, the suggestions row) never win this read, so it
         is NOT the answer's full spend (that is the SUM over its ``answer_id``
-        scopes; ADR-0016 §2.6 #759 amendment).
+        scopes; ADR-0016 §2.6 #759 amendment). A ``created_at`` tie resolves to
+        the later-inserted row: ids are time-ordered UUIDv7s (#439).
         """
         stmt = (
             select(models.LlmUsage)
@@ -7238,6 +7509,42 @@ class RunRepository(_TenantScopedRepository):
             update(models.Run)
             .where(*conditions)
             .values(**values)
+            .returning(models.Run)
+            .execution_options(populate_existing=True)
+        )
+        row = (await self._session.execute(stmt)).scalar_one_or_none()
+        return _to_run(row) if row is not None else None
+
+    async def cancel_active(
+        self,
+        run_id: UUID,
+        *,
+        statuses: Sequence[RunStatus],
+        finished_at: datetime,
+        error: RunError,
+    ) -> Run | None:
+        """Atomically close a still-cancellable run to the ``failed``+``cancelled`` terminal.
+
+        The owner Cancel control's compare-and-set (#376): one ``UPDATE … WHERE
+        status IN (statuses)``. A run that reached a terminal concurrently (the
+        worker finished, the reaper failed it, a second Cancel won) loses and
+        gets ``None``, untouched. Winning fences the worker exactly like the
+        reaper does: a queued run loses :meth:`mark_running`'s claim, a running
+        attempt loses its ``expected_status=RUNNING`` terminal write, so no late
+        transcript, finish audit or delivery lands. Tenant-scoped (INV-1).
+        """
+        stmt = (
+            update(models.Run)
+            .where(
+                models.Run.tenant_id == self._tenant_id,
+                models.Run.id == run_id,
+                models.Run.status.in_([s.value for s in statuses]),
+            )
+            .values(
+                status=RunStatus.FAILED.value,
+                finished_at=finished_at,
+                error=error.to_dict(),
+            )
             .returning(models.Run)
             .execution_options(populate_existing=True)
         )

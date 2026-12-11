@@ -1106,6 +1106,16 @@
   letter-spacing: -0.01em;
   color: var(--text);
 }
+/* #380: a /c/:sessionId the server answered 404 for (missing or not yours). */
+.lc-chat-empty__notice {
+  max-width: calc(360px * var(--fs));
+  padding: calc(8px * var(--space)) calc(12px * var(--space));
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  font-size: calc(13.5px * var(--fs));
+  line-height: 1.5;
+  color: var(--text);
+}
 .lc-chat-empty__sub {
   max-width: calc(360px * var(--fs));
   font-size: calc(13.5px * var(--fs));

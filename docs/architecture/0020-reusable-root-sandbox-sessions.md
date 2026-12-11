@@ -107,7 +107,11 @@ is one mistake away from nothing:
 `/health` is deliberately unauthenticated: it returns a constant, grants no capability,
 and discloses nothing a 401 from any other route would not — while gating it would make
 container liveness depend on auth configuration, so a mistyped token would read as "the
-runner is down" rather than "the runner is misconfigured".
+runner is down" rather than "the runner is misconfigured". It is the *only* open route:
+the runner serves no OpenAPI schema or docs (`openapi_url`, `docs_url` and `redoc_url`
+are all disabled, #561), because the schema route sits on the app outside the
+token-gated router and would hand the exact request format of the socket holder's
+endpoints to any unauthenticated caller.
 
 **Residual risk.** The secret is a bearer credential in an environment variable, shared
 by three services. It is not rotated automatically, and any process that can read the
@@ -124,6 +128,15 @@ tenant `allowed_packages`/`denied_packages` policy; `*` is the explicit allow-al
 and deny entries always win for a direct request. Dependencies resolved from an admitted
 top-level requirement are part of that grant. A rejected package denies the run before
 a container command executes.
+
+The deny list is also forwarded to the runner on every execution, so it can refuse a
+denied distribution anywhere in the resolved tree (#509). It therefore has a single
+grammar, the runner's (`app/sandbox/deny_list.py`, #565). The admin write refuses a
+blank entry, an entry over 300 characters, or more than 200 entries with a 422. A
+stored row that predates that check is sanitised at the run seam rather than failing
+every run: blank entries and canonical duplicates are dropped. If a real entry must be
+dropped, a run that installs packages is refused instead of resolving against a
+shortened list.
 
 For admitted requirements, the runner downloads binary distributions into its own
 temporary directory, copies them into the session, and runs `pip install --no-index`

@@ -262,7 +262,12 @@ def _attach_search_path(engine: object, schema: str) -> None:
 async def _attempt_seed_cleanup(
     original: BaseException, resource: str, cleanup: Callable[[], Awaitable[None]]
 ) -> None:
-    """Keep the setup failure primary and name any resource that may remain."""
+    """Keep the setup failure primary and name any resource that may remain.
+
+    An ordinary cleanup error only becomes a note. An interrupt raised BY cleanup
+    (Ctrl-C, ``SystemExit``, cancellation) is noted and then re-raised (#880):
+    swallowing it let the run carry on to the next test instead of stopping.
+    """
     try:
         await cleanup()
     except BaseException as cleanup_error:
@@ -270,6 +275,8 @@ async def _attempt_seed_cleanup(
         if isinstance(cleanup_error, httpx.HTTPStatusError):
             detail += f", status {cleanup_error.response.status_code}"
         original.add_note(f"Latency fixture cleanup failed for {resource}: {detail}")
+        if not isinstance(cleanup_error, Exception):
+            raise
 
 
 @asynccontextmanager

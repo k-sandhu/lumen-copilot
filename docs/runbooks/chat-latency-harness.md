@@ -108,8 +108,12 @@ search pipeline. If seeding fails before the app starts, the seeder cleans up
 its own schema and attempts to delete both exact search objects once
 index setup has started. This covers partial index setup and embedding
 failures. If a cleanup step also fails, the harness raises the original failure
-with a note identifying the cleanup step. Successful seeds pass ownership to
-the harness for its normal teardown.
+with a note identifying the cleanup step. An interrupt during cleanup (Ctrl-C,
+`SystemExit`, task cancellation) is noted on the original failure the same way
+but then stops the remaining cleanup and propagates, so the run halts. Later
+cleanup steps are skipped, so drop any leftover `lat_*` schema and `lumen-lat-*`
+index or `-hybrid` pipeline by hand. Successful seeds pass ownership to the
+harness for its normal teardown.
 
 ### Tuning (all optional, env-overridable)
 

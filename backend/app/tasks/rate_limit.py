@@ -27,9 +27,11 @@ blocking connection per call. Request-path callers arrived later — the
 ``web_search`` tool and MCP egress both admission-check inside a live chat turn —
 and that shape parks the serving event loop on a TCP connect plus ``INCR`` for
 every tool call. Those callers use :meth:`try_acquire_async`, which is
-non-blocking and **pools** its connection per event loop. Both methods count in
-the same keyspace with the same window, so a tenant's budget is shared however it
-is spent.
+non-blocking and **pools** its connection per event loop. Both methods of one
+limiter count in the same keyspace with the same window, so a tenant's budget is
+shared however it is spent. Distinct *limiters* (connector sync, run enqueue, MCP
+egress, web search) each pass their own ``key_prefix`` and never share a counter
+(#549).
 """
 
 from __future__ import annotations
@@ -149,6 +151,10 @@ class RedisFixedWindowRateLimiter:
         # namespace; other per-tenant limiters (run enqueue, web search) pass their
         # own distinct prefix so their windows do not collide (ADR-0015 §5).
         self._key_prefix = key_prefix
+        # The fail-open outage event names the limiter that failed open (#878): the
+        # keyspace's last segment (``source_sync``, ``run``, ``mcp``, ...), so an
+        # MCP or web-search outage is not logged as a connector-sync one.
+        self._outage_event = f"{key_prefix.rsplit(':', 1)[-1]}.rate_limit_unavailable"
         # The pooled async client and the loop it was built on. ``None`` until the
         # first async call, so construction stays I/O-free and loop-free and the
         # limiter can still be built at import/config time.
@@ -205,31 +211,43 @@ class RedisFixedWindowRateLimiter:
             # Same fail-open as the sync path: a transient counter-store outage
             # must not strand callers; the SSRF guard stays authoritative.
             _log.warning(
-                "source_sync.rate_limit_unavailable",
+                self._outage_event,
                 tenant_id=str(tenant_id),
                 error=type(exc).__name__,
             )
-            self._retire(client)
+            await self._retire(client)
             return True
         return count <= self._max_per_window
 
-    def _retire(self, client: Any) -> None:
-        """Drop a client that just failed, touching nobody else's.
+    async def _retire(self, client: Any) -> None:
+        """Drop **and close** a client that just failed, touching nobody else's.
 
         Strictly scoped so one failure cannot cascade: an injected client stays
         instance-local, and a pooled one is evicted only when the cache still
         holds *that exact* client for *this* loop. Without both checks a failing
         test fake could evict the real global client, and one loop's outage could
         drop a healthy client another loop had just installed.
+
+        The failed client is then closed on this — its owning — loop (#550).
+        Dropping it alone left its connections open until garbage collection, one
+        orphaned client per failure for the length of an outage. Closing is
+        best-effort: it must not turn the fail-open admission into an error. A
+        sibling call still in flight on the same client sees a ``RedisError`` and
+        fails open too, exactly as it would in the outage that retired it.
         """
+        if client is None:
+            return
         if self._pool is client:
             self._pool = None
             self._pool_loop = None
-        if client is None or self._async_client_factory is not None:
-            return
-        key = (self._redis_url, asyncio.get_running_loop())
-        if _ASYNC_POOLS.get(key) is client:
-            del _ASYNC_POOLS[key]
+        if self._async_client_factory is None:
+            key = (self._redis_url, asyncio.get_running_loop())
+            if _ASYNC_POOLS.get(key) is client:
+                del _ASYNC_POOLS[key]
+        try:
+            await client.aclose()
+        except Exception:  # noqa: BLE001 - best-effort release of an already-dead client
+            _log.debug("rate_limit.retired_client_close_failed")
 
     async def aclose(self) -> None:
         """Release this instance's injected client, if it built one (tests).
@@ -272,7 +290,7 @@ class RedisFixedWindowRateLimiter:
             # A transient counter-store outage must not strand syncs; admit and
             # let the fetch-time SSRF guard remain the authoritative control.
             _log.warning(
-                "source_sync.rate_limit_unavailable",
+                self._outage_event,
                 tenant_id=str(tenant_id),
                 error=type(exc).__name__,
             )

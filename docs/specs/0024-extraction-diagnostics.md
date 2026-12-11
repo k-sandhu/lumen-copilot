@@ -11,6 +11,9 @@ whitespace exceptions. Nonzero replacement/control counts are inspection
 warnings, not a quality gate.
 
 Probe DOCX/PPTX native tables and XLSX sheet grids behind lazy parser helpers.
+The parser collects the probe's native cell inventory during its own package
+load, so ingestion parses each OOXML package once; the probe reloads the bytes
+only when no inventory is supplied (#873). Both paths measure identical values.
 Resolve the DOCX main part and actual presentation slides through package
 relationships, including legally renamed parts; ignore unreferenced slide parts.
 Traverse DOCX row/cell content-control wrappers. Each nested table owns its own

@@ -848,6 +848,44 @@ async def test_patch_sandbox_policy_rejects_caps_above_the_config_ceiling(
     assert got.json()["is_default"] is True
 
 
+@pytest.mark.parametrize(
+    "denied",
+    [["urllib3", "   "], ["x" * 301], [f"pkg{i}" for i in range(201)]],
+    ids=["blank-row", "too-long", "too-many"],
+)
+async def test_patch_sandbox_policy_refuses_a_deny_list_the_runner_would_refuse(
+    client: AsyncClient, seeded: _Seeded, denied: list[str]
+) -> None:
+    """#565: the admin write accepted entries the runner 422s on EVERY execution.
+
+    Validated with the runner's own grammar (strip, 1..300 chars, <=200 entries), so
+    the admin is told at the write instead of every user's code run failing later.
+    """
+    token = await _login(client, seeded.admin_a_email)
+    resp = await client.patch(
+        "/api/v1/admin/sandbox-policy",
+        headers=_auth(token),
+        json=_sandbox_body(denied_packages=denied),
+    )
+    assert resp.status_code == 422, resp.text
+    assert "denied_packages" in resp.text
+    got = await client.get("/api/v1/admin/sandbox-policy", headers=_auth(token))
+    assert got.json()["is_default"] is True
+
+
+async def test_patch_sandbox_policy_stores_deny_entries_stripped(
+    client: AsyncClient, seeded: _Seeded
+) -> None:
+    token = await _login(client, seeded.admin_a_email)
+    resp = await client.patch(
+        "/api/v1/admin/sandbox-policy",
+        headers=_auth(token),
+        json=_sandbox_body(denied_packages=[" urllib3 ", "x" * 300]),
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["denied_packages"] == ["urllib3", "x" * 300]
+
+
 async def test_patch_sandbox_policy_strips_metadata_ip_from_egress(
     client: AsyncClient, seeded: _Seeded
 ) -> None:

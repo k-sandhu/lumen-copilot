@@ -31,8 +31,10 @@ Feature (`features/auth`):
 
 - `model/authStore.ts` — coarse session status (`unknown` | `authenticated` |
   `unauthenticated`) in Zustand. `model/PrincipalLifecycle.tsx` observes the token
-  holder and cancels queries, wipes credentials, and clears both query/mutation
-  caches before updating status on login, failed refresh, and logout. The user
+  holder and cancels queries, wipes credentials, resets principal-scoped UI state
+  (`lib/principalScopedState` — e.g. chat composer drafts, in memory and in
+  sessionStorage, #381), and clears both query/mutation caches before updating
+  status on login, failed refresh, and logout. The user
   _object_ is server state and lives in TanStack Query, not here.
 - `model/queries.ts` — `useCurrentUser` (`GET /auth/me`), `useLogin`, `useLogout`.
 - `model/useBootstrapSession.ts` — one boot-time silent refresh so a reload keeps
@@ -42,6 +44,17 @@ Feature (`features/auth`):
 - `components/RouteGuard.tsx` — unauthenticated → login; authenticated → children;
   bootstrapping → loading.
 - `components/CurrentUserMenu.tsx` — current user + sign out, in the shell header.
+- `model/capabilities.ts` — the typed frontend capability policy (#363): each
+  `Capability` (today `audit.view` → `admin`/`security`, mirroring the backend
+  `require_roles` gate) maps to the roles that may *discover* a surface. Unknown,
+  missing, or malformed roles hold no capability (least privilege, no flash).
+  Progressive disclosure only — the backend 403 (INV-5) stays the enforcement.
+- `components/RequireCapability.tsx` — route-level gate: principal loading →
+  neutral "Checking access…"; `/auth/me` error → fail-closed alert + Retry; wrong
+  role → one forbidden page (single focused `h1`, safe copy, link home, nothing
+  echoed from the URL); allowed → children. The gated screen and its queries do
+  not mount until the role is known. The shell rail and ⌘K palette hide
+  capability-gated items through the same policy (`routes/shell/navModel.ts`).
 
 ## Invariant honored
 
@@ -79,7 +92,8 @@ Credential inputs use explicit browser semantics:
   DOM and ephemeral submission holders. Authored field names, autocomplete and
   accessibility semantics survive cleanup. Reveal never uses the clipboard.
 
-Logout clears the local bearer, credential holders, and both caches synchronously
+Logout clears the local bearer, credential holders, principal-scoped UI state,
+and both caches synchronously
 before best-effort server revocation with the captured outgoing bearer. A
 subsequent login in the same tab loads fresh account data. Ordinary refresh keeps
 the same account's cache. Queued credential variables are discarded on a local

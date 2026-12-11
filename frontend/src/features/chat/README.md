@@ -9,7 +9,9 @@ dev and tests.
 ## Flow
 
 1. **Send** a user message → `POST /chat/sessions/{id}/messages` returns the
-   persisted user message + a `stream_id`.
+   persisted user message + a `stream_id`. The send also re-sorts the session
+   and, if it was untitled, auto-titles it server-side from its first user
+   message (#379), so a successful send invalidates the sidebar session list.
 2. **Subscribe** to that `stream_id` over the WS envelope at `/chat/<streamId>`:
    `start` → ( `delta`(token) | `event:tool_call` | `event:tool_result` |
    `event:citation` | `event:code_output` | `event:code_result` )\* →
@@ -52,7 +54,20 @@ Feature (`features/chat`):
 - `model/queries.ts` — TanStack Query hooks: sessions, messages, models, and the
   new/rename/delete/send mutations. Server data is **never** mirrored into Zustand.
 - `model/chatStore.ts` — Zustand UI-only state: active session, in-flight stream
-  id, per-turn model, citation viewer target (incl. the source freshness label).
+  id, per-turn model, citation viewer target (incl. the source freshness label),
+  and the unsent composer draft per session id (#381). The composer seeds from
+  and mirrors into `drafts[sessionId]`, so a draft survives switching chats and
+  leaving the page; sending (the composer empties) or deleting the session clears
+  it. Only `drafts` persists, to principal-scoped sessionStorage
+  (`lib/principalScopedState`), so it also survives a reload but is wiped on
+  logout or a principal switch and never outlives the tab.
+- `model/sessionRoute.ts` — the conversation URL (#380): `/c/:sessionId`
+  (`chatSessionPath`). The route element (`routes/App.tsx`) hands `ChatView` a
+  `SessionRoute` (URL session id + navigate), so a reload, bookmark, or shared
+  link reopens the conversation. Selecting or creating a chat pushes its URL,
+  deleting the open one returns to `/`, and `/` restores the chat still open in
+  the store (navigating away and back). `ChatView` takes no router hooks, so it
+  still renders store-only without a router.
 - `model/presentation.ts` — **pure** trust-signal derivation for the #89 re-skin:
   the retrieval-trace summary/steps (`buildRetrievalSummary`), relative-time +
   staleness, the model-badge label, the SourceInspector passage, and the
@@ -73,7 +88,9 @@ signal derived from data the turn already has:
 - **RetrievalTrace:** a collapsible "Looked at N sources · M passages · K
   excluded" built from the distinct cited sources, the retrieval-tool hit counts,
   and any excluded count — excluded candidates render muted (mission filter #4).
-- **FreshnessPill** on cited sources; a **model badge** on assistant answers
+- **No per-source date** on cited sources (#387): the citation wire carries no
+  document modified/indexed time, and the answer time must not stand in for it;
+  a **model badge** on assistant answers
   (friendly label from `GET /models`, falling back to the model id).
 - **Knowledge-mode chips** on the composer surface the grounding scope. For an
   assistant-bound session they show the session's server-authoritative
@@ -143,8 +160,10 @@ and moves live with the density axis. Class names are `lc-` prefixed.
   (`message_count`, `model`, `updated_at`) — never a fabricated "sources" count.
   `groupSessionsByDay` / `dayBucket` / `sessionMeta` are pure and unit-tested.
 - **Sources-used strip** renders each cited source as a numbered row (kit
-  `CitationChip` → opens the inspector) with a `FreshnessPill` and a
+  `CitationChip` → opens the inspector) — no date (see #387 above) — and a
   `PermissionPill` ("You have access" — honest by construction, INV-2).
+  A source redacted on read (#536) shows "Source no longer available" with a
+  `PermissionPill` of "No access" — never "You have access" (#566).
 - A calm **empty/no-session hero** replaces the bare prompt.
 
 The re-skin is **presentation-only** — no contract change, no new transport, and
@@ -160,7 +179,10 @@ behavior and accessible names are preserved; new pure helpers carry their own te
 - **INV-1/INV-2** (tenancy/permission): a cross-tenant or not-permitted session /
   message / document returns 404; the UI surfaces it as an actionable error
   (retry), never a blank pane. Covered in `api/chat.test.ts` and
-  `HistorySidebar.test.tsx`.
+  `HistorySidebar.test.tsx`. A `/c/:sessionId` link the server answers 404 for
+  falls back to the empty state with one notice ("This chat isn't available…")
+  that does not say whether the chat was deleted, never existed, or belongs to
+  someone else, and the id is dropped from the store (`routes/App.test.tsx`, #380).
 - **INV-8** (malformed input): a 422 from send surfaces as a typed error in the
   composer.
 

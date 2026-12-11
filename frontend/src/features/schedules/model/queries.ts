@@ -22,6 +22,7 @@ import {
   type UseQueryResult,
 } from '@tanstack/react-query';
 import {
+  ApiError,
   cancelRun,
   createSchedule,
   deleteSchedule,
@@ -217,11 +218,21 @@ export function useResumeRun() {
   });
 }
 
+/**
+ * Cancel a queued / running / escalated run (#376). On a 409 the run already
+ * finished (the worker or another tab won the race), so the detail is refetched to
+ * show its real terminal instead of a stale "Queued".
+ */
 export function useCancelRun() {
   const qc = useQueryClient();
   return useMutation<Run, unknown, string>({
     mutationFn: (id) => cancelRun(id),
     onSuccess: (updated) => applyRunResult(qc, updated),
+    onError: (error, id) => {
+      if (error instanceof ApiError && error.status === 409) {
+        void qc.invalidateQueries({ queryKey: runKeys.detail(id) });
+      }
+    },
   });
 }
 

@@ -69,6 +69,7 @@ from app.core.logging import get_logger
 from app.db.evidence_handles import HandleRepository, WebCitationRepository
 from app.db.repositories import (
     AuditEventRepository,
+    CitationInput,
     CitationRepository,
     LlmUsageRepository,
     MessageRepository,
@@ -471,6 +472,11 @@ class _StreamState:
     buffer: _TextCoalescer
     # Runs after the answer session has closed, including rollback/cancellation.
     resources: AsyncExitStack = field(default_factory=AsyncExitStack)
+    # The cancel watcher for this stream and its "armed" signal (#859): once the
+    # watcher's listener is confirmed and its durable check came back clear, any
+    # later Stop reaches it, so boundary checks need not poll the durable key.
+    cancel_watcher: asyncio.Task[None] | None = None
+    cancel_armed: asyncio.Event = field(default_factory=asyncio.Event)
     seq: int = 0
     # Set once a terminal (``done``/``error``) has been CONFIRMED published, so the
     # exactly-one-terminal contract holds even when two terminal paths race —
@@ -502,6 +508,11 @@ class _StreamState:
     # user cancellation persists. Cleared by ``_retract_answer`` with the
     # speculative text it discards.
     partial_answer: list[str] = field(default_factory=list)
+    # True once this answer has completed a tool round (#846). From then on, the
+    # first visible text of each speculative answer turn is published at once
+    # instead of being held for the coalesce deadline. Before any evidence, the
+    # deadline still debounces the tool-selection turn's classification.
+    answer_leads: bool = False
 
     def next_seq(self) -> int:
         s = self.seq
@@ -538,11 +549,15 @@ class _Usage:
     last_turn_prompt_tokens: int | None = None
 
     def add(self, usage: TokenUsage) -> None:
-        self.prompt_tokens += usage.prompt_tokens
-        self.completion_tokens += usage.completion_tokens
-        self.total_tokens += usage.total_tokens
-        self.cached_prompt_tokens += usage.cached_prompt_tokens
-        self.cache_write_tokens += usage.cache_write_tokens
+        # Clamped at the domain boundary (#426): the gateway sanitises vendor
+        # counts, but a scripted/future adapter's negative ``TokenUsage`` must
+        # not reach ``done.usage`` either — the ledger write clamps too, so the
+        # wire and stored views always agree.
+        self.prompt_tokens += max(0, usage.prompt_tokens)
+        self.completion_tokens += max(0, usage.completion_tokens)
+        self.total_tokens += max(0, usage.total_tokens)
+        self.cached_prompt_tokens += max(0, usage.cached_prompt_tokens)
+        self.cache_write_tokens += max(0, usage.cache_write_tokens)
         self.cost_usd = _sum_cost(self.cost_usd, usage.cost_usd)
         self.unpriced_calls += int(usage.cost_usd is None)
 
@@ -889,7 +904,15 @@ class ChatRuntime:
     async def _check_cancelled(self, state: _StreamState) -> None:
         if self._finalising_cancel or state.answer_committed:
             return
-        if self._cancel_requested or await self._backplane.is_cancelled(state.stream_id):
+        # #859: while the armed watcher is alive it delivers every Stop (via
+        # ``request_cancel``), so the durable poll is skipped. Before it arms
+        # (subscribe handshake), or once it has ended for any reason (Stop seen,
+        # Redis outage), every boundary polls the durable key as before.
+        watcher = state.cancel_watcher
+        watch_live = state.cancel_armed.is_set() and watcher is not None and not watcher.done()
+        if self._cancel_requested or (
+            not watch_live and await self._backplane.is_cancelled(state.stream_id)
+        ):
             self._cancel_requested = True
             raise asyncio.CancelledError
         self._check_answer_deadline()
@@ -897,7 +920,7 @@ class ChatRuntime:
     async def _watch_cancel(self, state: _StreamState) -> None:
         # Pub/sub interrupts in-flight provider/HTTP/tool awaits on any replica;
         # the durable key closes both pre-start and subscribe-handshake races.
-        await self._backplane.wait_cancel(state.stream_id)
+        await self._backplane.wait_cancel(state.stream_id, armed=state.cancel_armed)
         self.request_cancel()
 
     def _answer_deadline_at(self, seconds: float) -> float:
@@ -1050,6 +1073,7 @@ class ChatRuntime:
             self._loop_input_tokens = 0
             self._loop_output_tokens = 0
             watcher = asyncio.create_task(self._watch_cancel(state))
+            state.cancel_watcher = watcher
             deadline = (
                 self._answer_deadline_at(self._budgets.wall_clock_seconds)
                 if self._budgets.wall_clock_seconds is not None
@@ -1982,6 +2006,10 @@ class ChatRuntime:
             # (cross-replica path) discards the late results - they are never
             # folded into the transcript, persisted, or cited.
             await self._check_cancelled(state)
+            # Evidence is in hand, so the next turn is the likely answer. Its
+            # first visible text leads instead of waiting out the coalesce
+            # deadline (#846).
+            state.answer_leads = True
             for call, result in zip(turn_tool_calls, results, strict=True):
                 total_hits += result.hit_count
                 content = result.content
@@ -2533,6 +2561,7 @@ class ChatRuntime:
             suggestions = await self._run_followup_suggestions(
                 session_id=session_id,
                 assistant_message_id=assistant_message_id,
+                answer_model=route_state.model,
                 answer_route=route_state.route,
                 question=question,
                 answer_text=answer_text,
@@ -3169,6 +3198,7 @@ class ChatRuntime:
         *,
         session_id: UUID,
         assistant_message_id: UUID,
+        answer_model: str,
         answer_route: ModelRoute,
         question: str,
         answer_text: str,
@@ -3202,9 +3232,11 @@ class ChatRuntime:
                     # SUCCESS or MISS alike (R2-3 / #409): the tokens were spent the moment
                     # the completion returned, so an unparseable result must still account
                     # them (the old code RETURNED on a parse miss, dropping billed spend).
-                    # Its OWN scope, attributed to the ACTUAL suggestions model
-                    # (``route.model``, ADR-0016 §2.6) and recorded idempotently — never
-                    # folded onto the answer model's row. Missing usage and dispatched
+                    # Its OWN scope, attributed to the ACTUAL suggestions model and
+                    # recorded idempotently — never folded onto the answer model's row.
+                    # The ledger carries the PUBLIC id (#426, ADR-0016 §2.6): the
+                    # configured suggestions id, else the answer's — never the
+                    # resolved raw ``route.model``. Missing usage and dispatched
                     # failures remain visible as unpriced calls (ADR-0031).
                     if (
                         nicety_usage.total_tokens
@@ -3214,7 +3246,7 @@ class ChatRuntime:
                     ):
                         usage_repo = LlmUsageRepository(session, self._principal.tenant_id)
                         await usage_repo.record_suggestion_usage(
-                            model=route.model,
+                            model=self._suggestions_model or answer_model,
                             session_id=session_id,
                             answer_id=assistant_message_id,
                             prompt_tokens=nicety_usage.prompt_tokens,
@@ -3389,7 +3421,7 @@ class ChatRuntime:
                 if ev.usage is not None:
                     reported = True
                     usage.add(ev.usage)
-                    usage.last_turn_prompt_tokens = ev.usage.prompt_tokens
+                    usage.last_turn_prompt_tokens = max(0, ev.usage.prompt_tokens)
         finally:
             # Reap a still-pending next-event task and close the provider generator
             # on any early exit (a fault raised out of a seam, or cancellation),
@@ -3675,7 +3707,9 @@ class ChatRuntime:
         The message row uses the pre-minted ``assistant_message_id`` (the same id
         that rode ``start``) so the WS ``messageId`` and the stored row agree. Each
         citation persists with the **source** char span (deep-link to the document,
-        CC-11) and reloads carrying its row id for the citation events.
+        CC-11) and reloads carrying its row id for the citation events. All
+        citations are validated and written as one batch (one source lookup, one
+        flush — #529), returned in input order.
         ``question`` is set only for a clarifying-question turn (spec 0006 #429),
         persisting the structured payload the UI re-renders options from.
         """
@@ -3701,21 +3735,28 @@ class ChatRuntime:
             source_document_ids=sorted(sources, key=str) if provenance_known else None,
             limit_kind=limit_kind,
         )
+        # One validated batch write for every citation (#529): this runs between
+        # the last token and ``done``, so it must not cost a round-trip each.
+        rows = await citation_repo.add_many(
+            message_id=assistant_message_id,
+            citations=[
+                CitationInput(
+                    chunk_id=citation.chunk_id,
+                    char_start=citation.char_start,
+                    char_end=citation.char_end,
+                    score=citation.score,
+                    time_start_ms=citation.time_start_ms,
+                    time_end_ms=citation.time_end_ms,
+                    transcript_segment_id=citation.transcript_segment_id,
+                    speaker_id=citation.speaker_id,
+                    speaker_name=citation.speaker_name,
+                    handle=citation.handle,
+                )
+                for citation in citations
+            ],
+        )
         stored: list[GroundedCitation] = []
-        for citation in citations:
-            row = await citation_repo.add(
-                message_id=assistant_message_id,
-                chunk_id=citation.chunk_id,
-                char_start=citation.char_start,
-                char_end=citation.char_end,
-                score=citation.score,
-                time_start_ms=citation.time_start_ms,
-                time_end_ms=citation.time_end_ms,
-                transcript_segment_id=citation.transcript_segment_id,
-                speaker_id=citation.speaker_id,
-                speaker_name=citation.speaker_name,
-                handle=citation.handle,
-            )
+        for citation, row in zip(citations, rows, strict=True):
             stored.append(
                 GroundedCitation(
                     id=row.id,
@@ -4249,13 +4290,33 @@ class ChatRuntime:
 
         Text of a different :class:`_TextKind` (answer vs narration, or a new
         turn's narration) drains the buffer first, so two kinds never merge into
-        one envelope.
+        one envelope. After a tool round, the first visible answer text of a
+        speculative turn is published immediately rather than coalesced (#846).
         """
         if not chunk:
             return
         if state.buffer.kind is not None and state.buffer.kind != kind:
             await self._flush_text(state)
         ready = state.buffer.add(kind, chunk)
+        if (
+            ready is None
+            and kind == _ANSWER_TEXT
+            and state.answer_leads
+            and not state.answer_on_wire
+            and chunk.strip()
+        ):
+            # Leading edge (#846): once a tool round has run, the FIRST visible
+            # answer text of a speculative turn goes out now instead of waiting
+            # out the coalesce deadline. That wait added the whole deadline
+            # (40 ms by default) to the grounded answer's time-to-first-answer-
+            # token (#802). Only the first envelope changes. Later chunks coalesce
+            # exactly as before, and a retraction resets ``answer_on_wire`` so
+            # the next turn's first text leads again. The opening tool-selection
+            # turn keeps the deadline as its classification debounce: a short
+            # narration followed quickly by a tool fragment is still discarded
+            # silently rather than flashed and retracted. Whitespace-only chunks
+            # keep buffering, so the leading envelope always carries visible text.
+            ready = state.buffer.take()
         if ready is not None:
             await self._publish_text_envelope(state, kind, ready)
 

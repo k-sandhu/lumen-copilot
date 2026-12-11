@@ -46,7 +46,9 @@ from app.db.repositories import (
     UserRepository,
 )
 from app.db.tenant_context import bind_bypass, bind_tenant
+from app.domain.audit import AuditAction, AuditActor
 from app.domain.entities import AuditOutcome, Role, User
+from app.services.audit import AuditSink
 
 
 def _as_utc(value: datetime) -> datetime:
@@ -82,6 +84,17 @@ class AuthService:
 
     # --- internal helpers ---------------------------------------------------
 
+    def _audit(self, tenant_id: UUID) -> AuditSink:
+        """The one audit sink, scoped to the resolved tenant (INV-6, #720).
+
+        Every auth event goes through :meth:`AuditSink.emit`, so its envelope is
+        validated fail-closed like every other audit write: a malformed event
+        raises :class:`~app.domain.audit.AuditEnvelopeError` and nothing is
+        persisted. The sink flushes, never commits — the router owns the commit,
+        so the event lands atomically with the token write it records.
+        """
+        return AuditSink(AuditEventRepository(self._session, tenant_id))
+
     async def _issue_tokens(self, user: User) -> IssuedTokens:
         principal = Principal.from_user(user)
         access = mint_access_token(principal, self._settings)
@@ -101,8 +114,8 @@ class AuthService:
         *,
         email: str,
         password: str,
-        request_id: str | None = None,
-        source_ip: str | None = None,
+        request_id: str,
+        source_ip: str,
     ) -> IssuedTokens:
         """Verify credentials and issue an access + refresh token pair.
 
@@ -149,12 +162,12 @@ class AuthService:
         # RLS scope, not the broad bypass (#17, defense in depth).
         await bind_tenant(self._session, user.tenant_id)
         tokens = await self._issue_tokens(user)
-        await AuditEventRepository(self._session, user.tenant_id).record(
-            action="auth.login",
+        await self._audit(user.tenant_id).emit(
+            action=AuditAction.AUTH_LOGIN,
+            actor=AuditActor.user(user.id),
             resource_type="session",
             resource_id=str(user.id),
             outcome=AuditOutcome.ALLOWED,
-            actor_id=user.id,
             request_id=request_id,
             source_ip=source_ip,
         )
@@ -205,8 +218,8 @@ class AuthService:
         principal: Principal,
         *,
         raw_refresh_token: str | None,
-        request_id: str | None = None,
-        source_ip: str | None = None,
+        request_id: str,
+        source_ip: str,
     ) -> None:
         """Revoke the presented refresh token and audit the logout.
 
@@ -222,12 +235,12 @@ class AuthService:
             await RefreshTokenRepository(self._session, principal.tenant_id).revoke(
                 hash_refresh_token(raw_refresh_token)
             )
-        await AuditEventRepository(self._session, principal.tenant_id).record(
-            action="auth.logout",
+        await self._audit(principal.tenant_id).emit(
+            action=AuditAction.AUTH_LOGOUT,
+            actor=AuditActor.user(principal.user_id),
             resource_type="session",
             resource_id=str(principal.user_id),
             outcome=AuditOutcome.ALLOWED,
-            actor_id=principal.user_id,
             request_id=request_id,
             source_ip=source_ip,
         )
@@ -237,9 +250,9 @@ class AuthService:
         *,
         email: str,
         tenant_id: UUID | None,
+        request_id: str,
+        source_ip: str,
         actor_id: UUID | None = None,
-        request_id: str | None = None,
-        source_ip: str | None = None,
     ) -> None:
         """Audit a failed login (spec 0004 §2.4 ``auth.login_failed``).
 
@@ -248,13 +261,16 @@ class AuthService:
         the generic 401 still fires. A wrong password for a *known* account is
         attributed to that user's tenant.
         """
-        if tenant_id is None:
+        if tenant_id is None or actor_id is None:
             return
-        await AuditEventRepository(self._session, tenant_id).record(
-            action="auth.login_failed",
+        await self._audit(tenant_id).emit(
+            action=AuditAction.AUTH_LOGIN_FAILED,
+            actor=AuditActor.user(actor_id),
             resource_type="session",
+            # The envelope requires a resource id (spec 0004 §2.4): the account
+            # the attempt targeted — the same resource ``auth.login`` records.
+            resource_id=str(actor_id),
             outcome=AuditOutcome.DENIED,
-            actor_id=actor_id,
             request_id=request_id,
             source_ip=source_ip,
             metadata={"email": email},

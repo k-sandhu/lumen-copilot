@@ -19,7 +19,7 @@ import { AppShell } from './shell';
  * append-target stays retired).
  *
  * The layout route is pathless; its children keep their own absolute paths (`/`,
- * `/search`, `/documents`, `/audit`, `/admin`, and the dev pages `/docs/*`,
+ * `/c/:sessionId` (a chat by URL, #380), `/search`, `/documents`, `/audit`, `/admin`, and the dev pages `/docs/*`,
  * `/features`). Every one of them renders inside the shell's main; the chat
  * workspace keeps its own multi-pane layout there. A trailing `path: '*'`
  * catch-all renders the in-shell NotFoundPage so unknown URLs never leave a

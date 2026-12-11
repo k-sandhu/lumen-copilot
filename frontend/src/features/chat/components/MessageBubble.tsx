@@ -10,7 +10,8 @@
  * a "Sources used" strip where each cited source shows its number (kit
  * CitationChip → opens the SourceInspector), a FreshnessPill, and a
  * PermissionPill (honest by construction: the backend only returns sources the
- * caller may see — spec 0004 INV-2). A zero-citation answer still says so
+ * caller may see — spec 0004 INV-2 — and a source redacted on read shows
+ * "No access", never "You have access" — #566). A zero-citation answer still says so
  * honestly. Research-limit disclosures render the server's code-built sentence
  * directly beneath the answer (spec 0028, #833).
  *
@@ -33,9 +34,14 @@ import { artifactHref } from '@/features/artifacts';
 import { formatMediaTimestamp } from '@/lib/mediaTime';
 import type { ToolActivity as ToolActivityItem, CodeRunActivity } from '../model/streamReducer';
 
-/** Per-source freshness, keyed by documentId, derived by the parent. */
+/**
+ * Per-source freshness, keyed by documentId, derived by the parent. Only ever
+ * the DOCUMENT's own provenance (modified/indexed time) — never the answer's
+ * age, which beneath a filename reads as source freshness (#387, #120 GUARD).
+ * The chat wire carries no per-document date today, so the thread passes none.
+ */
 export interface SourceMeta {
-  /** Relative recency label, e.g. "2d ago". */
+  /** Relative recency label of the document itself, e.g. "2d ago". */
   freshness?: string;
   /** True when the source is past its freshness window (amber). */
   stale?: boolean;
@@ -329,8 +335,10 @@ function MessageBubbleComponent({
                             every READ, not just when the citation was written
                             (#536), so a source shown with its name is one this
                             user may still see — and one they may not comes back
-                            stripped, flagged, and rendered as unavailable. */}
-                        <PermissionPill level="granted" />
+                            stripped, flagged, and rendered as unavailable —
+                            with a "No access" pill, never the green granted one
+                            beside text saying the source is gone (#566). */}
+                        <PermissionPill level={group.redacted ? 'denied' : 'granted'} />
                       </li>
                     );
                   })}

@@ -13,6 +13,7 @@
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  ApiError,
   createChatSession,
   deleteChatSession,
   getChatSession,
@@ -90,10 +91,20 @@ export function useChatSessions() {
  * from history. A foreign id 404s like any other session read (INV-1/2).
  */
 export function useChatSession(sessionId: string | null) {
+  const fallbackRetry = useQueryClient().getDefaultOptions().queries?.retry;
   return useQuery<ChatSession>({
     queryKey: chatKeys.session(sessionId ?? '∅'),
     queryFn: ({ signal }) => getChatSession(sessionId as string, signal),
     enabled: sessionId !== null,
+    // A 404 is a definitive answer (missing or not the caller's — #380 shows the
+    // "not available" state for it); retrying only delays that. Every other
+    // error keeps the client's default retry policy.
+    retry: (failureCount, error) => {
+      if (error instanceof ApiError && error.status === 404) return false;
+      if (typeof fallbackRetry === 'function') return fallbackRetry(failureCount, error);
+      if (typeof fallbackRetry === 'number') return failureCount < fallbackRetry;
+      return fallbackRetry ?? failureCount < 3;
+    },
   });
 }
 
@@ -143,6 +154,11 @@ export function useDeleteSession() {
  * `stream_id` the caller subscribes to over WS. We optimistically nudge the
  * messages cache so the user's turn shows immediately; the authoritative
  * reload happens on stream `done`.
+ *
+ * The send also changes the session server-side: it is re-sorted to the head
+ * of the list and, if it was untitled, auto-titled from its first user message
+ * (#379). Invalidating the sidebar list (the only surface that renders the
+ * title) is what makes the new title appear without a reload.
  */
 export function useSendMessage(sessionId: string) {
   const qc = useQueryClient();
@@ -153,6 +169,7 @@ export function useSendMessage(sessionId: string) {
         const items = prev?.items ?? [];
         return { items: [...items, res.message], next_cursor: prev?.next_cursor ?? null };
       });
+      void qc.invalidateQueries({ queryKey: chatKeys.sessions() });
     },
   });
 }

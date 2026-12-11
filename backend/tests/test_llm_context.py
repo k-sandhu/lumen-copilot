@@ -25,8 +25,11 @@ from app.llm.context import (
     ContextBudget,
     ContextConfig,
     assemble_context,
+    estimate_message_tokens,
     fit_transcript,
+    history_token_floor,
     litellm_max_input_tokens,
+    litellm_token_counter,
 )
 
 # 1 token per character: exact, deterministic budgets in tests.
@@ -653,3 +656,56 @@ def test_forged_marker_suffix_cannot_opt_out_of_compaction() -> None:
     # suffix bought no exemption.
     assert len(result.content) < len(forged)
     assert result.content.startswith("A" * 100)
+
+
+# --- #428: the history-load floor is a true LOWER bound on a message's cost ---
+#
+# ``chat_service`` stops paging history once the summed floor exceeds the input
+# budget; that is only lossless if the floor never exceeds what the assembler
+# actually charges for the message, under EVERY tokenizer the counter seam may
+# use. Pinned against the real offline tokenizers (tiktoken o200k/cl100k, the
+# bundled Anthropic BPE, and the conservative byte fallback for unknown models)
+# over adversarial content: long runs the vocabularies merge into a single
+# token, unspaced CJK, decomposed accents, control characters, and emoji.
+_FLOOR_CORPUS = (
+    "",
+    "hi",
+    "The quick brown fox jumps over the lazy dog. " * 40,
+    "def f(x):\n    return {'a': [1, 2, 3]}  # comment\n" * 20,
+    "\u65e5\u672c\u8a9e\u306e\u30c6\u30ad\u30b9\u30c8" * 50,
+    "e\u0301te\u0301 cafe\u0301 na\u00efve r\u00e9sum\u00e9",
+    "a" * 3000,
+    (" " * 2000) + "x",
+    "- " * 600,
+    "-" * 1500,
+    ("\x00" * 50) + " b",
+    "e.g. foo-bar_baz 1234567 https://example.com/a?b=c&d=e x=1,y=2",
+    "\U0001f600 \U0001f389 emoji run \U0001f600\U0001f600\U0001f600",
+    "word\tword\nword\r\nword\u00a0word\u2028word\x1cword",
+    "  leading and trailing  ",
+)
+
+
+@pytest.mark.parametrize(
+    "model",
+    ["gpt-4o", "gpt-3.5-turbo", "anthropic/claude-opus-4.8", "unknown-provider/unknown-model"],
+)
+def test_history_token_floor_never_exceeds_the_assembled_message_cost(model: str) -> None:
+    count = litellm_token_counter(model)
+    empty = estimate_message_tokens([], counter=count)
+    for content in _FLOOR_CORPUS:
+        for role in (Role.USER, Role.ASSISTANT):
+            message = ChatMessage(role=role, content=content)
+            real = estimate_message_tokens([message], counter=count) - empty
+            assert history_token_floor(message) <= real, (model, role, content[:40])
+
+
+def test_history_token_floor_tracks_prose_closely() -> None:
+    # Not just a trivially-small bound: for ordinary prose the floor is within a
+    # small factor of the real cost, so paging actually bounds the load.
+    count = litellm_token_counter("gpt-4o")
+    message = ChatMessage(role=Role.USER, content="The quick brown fox jumps over it. " * 50)
+    real = estimate_message_tokens([message], counter=count) - estimate_message_tokens(
+        [], counter=count
+    )
+    assert history_token_floor(message) * 2 >= real

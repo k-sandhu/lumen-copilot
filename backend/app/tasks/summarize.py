@@ -519,16 +519,26 @@ async def _summarize(tenant_id: UUID, session_id: UUID) -> str:
             if call_tracker.dispatched:
                 # The provider may have billed an incomplete request. Commit
                 # its spend and refusal audit before the task rolls back.
-                await _refuse_summary(
-                    session,
-                    tenant_id,
-                    session_id,
-                    Completion(content="", model=route.model),
-                    route,
-                    covered=len(to_cover),
-                    reason="provider_request_incomplete",
-                )
-                await session.commit()
+                try:
+                    await _refuse_summary(
+                        session,
+                        tenant_id,
+                        session_id,
+                        Completion(content="", model=route.model),
+                        route,
+                        covered=len(to_cover),
+                        reason="provider_request_incomplete",
+                    )
+                    await session.commit()
+                except Exception as record_exc:  # noqa: BLE001 - never mask the original
+                    # #879: bookkeeping must not REPLACE the provider's error —
+                    # a cancellation would turn into an Exception the Celery
+                    # wrapper swallows. Interrupts raised by the write still win.
+                    log.warning(
+                        "summarize.refusal_record_failed",
+                        session_id=str(session_id),
+                        error_type=type(record_exc).__name__,
+                    )
             raise
         finally:
             call_tracker.finish()

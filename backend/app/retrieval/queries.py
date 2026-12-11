@@ -47,7 +47,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db import models
 from app.db.repositories import to_document
 from app.domain.entities import Document, DocumentStatus
-from app.domain.ingestion import SourceLocation
+from app.domain.ingestion import SourceLocation, reassemble_chunk_texts
 from app.retrieval.permissions import AllowSet
 from app.search.filters import acl_freshness_floor
 
@@ -737,6 +737,15 @@ async def list_documents(
     return [DocumentRow(document_id=did, document_name=name) for did, name in result.all()]
 
 
+@dataclass(frozen=True, slots=True)
+class _ChunkSpanRow:
+    """One chunk's text + source span, as read for whole-document reassembly."""
+
+    text: str
+    char_start: int
+    char_end: int
+
+
 async def load_document_text(
     session: AsyncSession,
     *,
@@ -747,8 +756,14 @@ async def load_document_text(
 ) -> DocumentTextRow | None:
     """Return a permitted document's reassembled text, or ``None`` (INV-2 → not found).
 
-    Checks the allow-set and assistant scope in the same query that reads text,
-    then concatenates chunks in ``ord`` order. Returns
+    Checks the allow-set and assistant scope in the same query that reads text.
+    The text is the retained parser output (``Document.source_text``) when the
+    document has one — the canonical source, byte-exact. Otherwise (documents
+    ingested before it was retained) the overlapping chunks are reassembled by
+    their stored ``char_start``/``char_end`` offsets so no overlap is repeated
+    (#719, spec 0009). The chunk join is conditional on ``source_text IS NULL``,
+    so a retained-text document reads ONE row and never touches its chunks.
+    Returns
     ``None`` when the document is missing, in another tenant, or owned by another
     user **without** an explicit grant to the requester (directly or via its
     collection) — the ``get_document`` tool maps that to "not found" (existence
@@ -756,12 +771,21 @@ async def load_document_text(
     (citable), so a granted document is retrievable by the grantee (INV-2).
     """
     stmt = (
-        select(models.Document.id, models.Document.filename, models.Chunk.text)
+        select(
+            models.Document.id,
+            models.Document.filename,
+            models.Document.source_text,
+            models.Chunk.text,
+            models.Chunk.char_start,
+            models.Chunk.char_end,
+        )
         .outerjoin(
             models.Chunk,
             and_(
                 models.Chunk.document_id == models.Document.id,
                 models.Chunk.tenant_id == allow_set.tenant_id,
+                # Retained text is canonical; only a legacy document reads chunks.
+                models.Document.source_text.is_(None),
             ),
         )
         .where(
@@ -777,12 +801,17 @@ async def load_document_text(
     rows = (await session.execute(stmt)).all()
     if not rows:
         return None
-    return DocumentTextRow(
-        document_id=document_id,
-        document_name=rows[0][1],
-        # The outer join preserves a permitted empty document's empty body.
-        text="".join(row[2] or "" for row in rows),
-    )
+    source_text = rows[0][2]
+    if source_text is not None:
+        text = source_text
+    else:
+        # The outer join preserves a permitted empty document as one NULL row.
+        text = reassemble_chunk_texts(
+            _ChunkSpanRow(text=row[3], char_start=row[4], char_end=row[5])
+            for row in rows
+            if row[3] is not None
+        )
+    return DocumentTextRow(document_id=document_id, document_name=rows[0][1], text=text)
 
 
 async def document_id_for_permitted_chunk(

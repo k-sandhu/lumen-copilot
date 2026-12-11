@@ -54,6 +54,22 @@ the entire completion and IDs already present in history. The first occurrence
 of an otherwise unused real ID is preserved. Events, results, approvals, audit
 and provider history all consume these same normalized IDs. Invocation rows keep
 their existing ordinal and argument-hash correlation; they have no call-ID column.
+An ID containing NUL or a lone surrogate counts as missing, because audit metadata
+(JSONB) cannot store it.
+
+The provider's tool **name** crosses the same boundary (#849). Every advertised
+wire name is at most 64 characters (`MAX_TOOL_NAME_CHARACTERS`; see
+`app/llm/tool_names.py`), so a name that is missing, blank or not a string, longer
+than 64 characters, or contains NUL or a lone surrogate cannot refer to a real
+tool. The gateway replaces it with the fixed `invalid_tool_name` (`INVALID_TOOL_NAME`).
+The runner then refuses that name through the existing unknown-tool
+(`tool_not_found`) path, with denied invocation/result audit. The raw name is not
+carried further. Without this check, a blank name failed the audit envelope's
+non-empty `resource_id` rule. A long or unstorable name failed the
+`tool_invocations.tool_name` (100), `audit_events.resource_id` (255) or JSONB
+writes on PostgreSQL. Either way the whole answer failed instead of the model
+reading a typed refusal. Valid unknown names of 64 characters or fewer are kept
+unchanged.
 
 The MCP adapter bounds remote tool results, including application errors,
 before it crosses into services. `DEFAULT_MCP_RESULT_CHARACTERS` is **12,000**:

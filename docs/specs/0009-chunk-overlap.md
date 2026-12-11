@@ -23,3 +23,15 @@ This changes newly ingested chunks only. Re-running ingestion replaces chunk
 IDs and offsets; historical citations referencing replaced chunks follow the
 existing deletion behavior. Search reindex copies existing chunks and does not
 rechunk them. Existing citation offsets are never rewritten in place.
+
+## Whole-document readers (#719)
+
+Because adjacent passages overlap, a whole-document read never concatenates
+chunk text. Readers (`get_document` / handle resolution via
+`retrieval.queries.load_document_text`, and `GET /documents/{id}/text`) return
+the retained parser output (`documents.source_text`) when present. Otherwise
+they reassemble the chunks in `ord` order by offset, appending only the part of
+each chunk past the furthest character already emitted
+(`domain.ingestion.reassemble_chunk_texts`). The result equals the source
+except for omitted blank windows. Rows whose span length differs from their
+text length cannot be trimmed safely and are concatenated unchanged.

@@ -9,6 +9,13 @@
  * delta/tool/citation live → on `done`, reload messages from the server. AC-4:
  * the sidebar lists/creates/renames/deletes sessions. AC-5: a WS error or
  * disconnect is terminal with a Retry; a zero-citation answer is shown honestly.
+ *
+ * #380: given a `sessionRoute` (from the route element), the open session is
+ * the one in the URL (`/c/:sessionId`), so a reload reopens it; selecting,
+ * creating, and deleting chats move the URL. `/` restores the last open chat.
+ * A session the server answers 404 for (missing, or not the caller's — the two
+ * are indistinguishable by design, INV-1/INV-2) falls back to the empty state
+ * with a notice. Without a `sessionRoute` the view is store-only, as before.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError } from '@/api';
@@ -22,6 +29,7 @@ import { availabilityFromEffectiveScope, modesFromEffectiveScope } from '../mode
 import { fromRestCitation, type UiCitation } from '../model/citation';
 import '../chat.css';
 import { useChatSession, useMessages, useSendMessage, useUpdateSession } from '../model/queries';
+import type { SessionRoute } from '../model/sessionRoute';
 import { useChatStream } from '../model/useChatStream';
 import { useQueryClient } from '@tanstack/react-query';
 import { chatKeys } from '../model/queries';
@@ -45,11 +53,30 @@ function defaultModelId(models: ChatModelInfo[] | undefined): string {
 const EMPTY_MODELS: ChatModelInfo[] = [];
 const EMPTY_MESSAGES: Message[] = [];
 
-export function ChatView() {
-  const activeSessionId = useChatStore((s) => s.activeSessionId);
+export interface ChatViewProps {
+  /** The URL binding for the open session (#380); omitted → store-only. */
+  sessionRoute?: SessionRoute;
+}
+
+function isNotFound(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 404;
+}
+
+export function ChatView({ sessionRoute }: ChatViewProps = {}) {
+  const storeSessionId = useChatStore((s) => s.activeSessionId);
   const openSession = useChatStore((s) => s.openSession);
   const closeSession = useChatStore((s) => s.closeSession);
-  const activeStreamId = useChatStore((s) => s.activeStreamId);
+  const clearDraft = useChatStore((s) => s.clearDraft);
+  const storeStreamId = useChatStore((s) => s.activeStreamId);
+  const routedSessionId = sessionRoute?.sessionId;
+  const navigateSession = sessionRoute?.navigate;
+  // The URL wins when routed; at `/` the store's last open session shows while
+  // the effect below moves the URL to it.
+  const activeSessionId = routedSessionId ?? storeSessionId;
+  // A stream id belongs to the store's session: during the one render where the
+  // URL has already moved on (browser back/forward), don't hand the previous
+  // conversation's stream to the next one.
+  const activeStreamId = storeSessionId === activeSessionId ? storeStreamId : null;
   const startStream = useChatStore((s) => s.startStream);
   const endStream = useChatStore((s) => s.endStream);
   const viewer = useChatStore((s) => s.viewer);
@@ -64,6 +91,30 @@ export function ChatView() {
 
   const models = useModels();
   const queryClient = useQueryClient();
+
+  // URL → store (#380). Runs when the URL's session changes: a deep link /
+  // reload / back-forward opens that session; `/` with a session still open in
+  // the store (navigating away and back) moves the URL to it.
+  useEffect(() => {
+    if (routedSessionId === undefined || !navigateSession) return;
+    const open = useChatStore.getState().activeSessionId;
+    if (routedSessionId !== null) {
+      if (routedSessionId !== open) openSession(routedSessionId);
+    } else if (open !== null) {
+      navigateSession(open, { replace: true });
+    }
+  }, [routedSessionId, navigateSession, openSession]);
+
+  // Missing or not the caller's (the server's non-disclosing 404): fall back to
+  // the empty state and forget the id so `/` does not bounce back to it. Same
+  // query key as the conversation's own session read — no extra request.
+  const sessionQuery = useChatSession(activeSessionId);
+  const unavailable = activeSessionId !== null && isNotFound(sessionQuery.error);
+  useEffect(() => {
+    if (unavailable && useChatStore.getState().activeSessionId === activeSessionId) {
+      closeSession();
+    }
+  }, [unavailable, activeSessionId, closeSession]);
 
   // Stable identity so nothing downstream of `ActiveSession` churns when this
   // component re-renders (#495 — the same rule the callbacks inside
@@ -93,10 +144,13 @@ export function ChatView() {
   const [historyOpen, setHistoryOpen] = useState(false);
   const openAndClose = useCallback(
     (id: string) => {
+      // Open in the store first (resets stream/viewer synchronously), then move
+      // the URL; the URL effect then finds them already in agreement.
       openSession(id);
+      if (navigateSession && id !== routedSessionId) navigateSession(id);
       setHistoryOpen(false);
     },
-    [openSession],
+    [openSession, navigateSession, routedSessionId],
   );
 
   return (
@@ -108,7 +162,10 @@ export function ChatView() {
             onSelect={openAndClose}
             onCreated={openAndClose}
             onDeleted={(id) => {
-              if (id === activeSessionId) closeSession();
+              clearDraft(id);
+              if (id !== activeSessionId) return;
+              closeSession();
+              navigateSession?.(null, { replace: true });
             }}
           />
         </ErrorBoundary>
@@ -139,7 +196,7 @@ export function ChatView() {
           </button>
         </div>
 
-        {activeSessionId ? (
+        {activeSessionId && !unavailable ? (
           <ErrorBoundary label="Conversation">
             <ActiveSession
               key={activeSessionId}
@@ -160,6 +217,13 @@ export function ChatView() {
               <Icon name="sparkles" />
             </div>
             <h2 className="lc-chat-empty__title">Ask across your work</h2>
+            {unavailable && (
+              // Deliberately one message for "deleted", "never existed", and
+              // "someone else's": the 404 does not say which (INV-1/INV-2).
+              <p role="status" className="lc-chat-empty__notice">
+                This chat isn’t available. It may have been deleted, or the link may be wrong.
+              </p>
+            )}
             <p className="lc-chat-empty__sub">
               Pick a chat from the sidebar or start a new one. Every answer is grounded in your
               permitted sources and cited so you can verify it.
@@ -340,6 +404,16 @@ function ActiveSession({
   // memo and re-renders the whole thread per token. Pinned by
   // `ChatViewRenderHygiene.test.tsx`, which drives deltas through this wiring.
   const sendMutate = send.mutate;
+
+  // The unsent composer text for THIS session (#381): read once on mount (the
+  // view remounts per session, key=sessionId) and written back on every change.
+  // Not a subscription — typing must not re-render the conversation.
+  const [initialDraft] = useState(() => useChatStore.getState().drafts[sessionId] ?? '');
+  const setDraft = useChatStore((s) => s.setDraft);
+  const onDraftChange = useCallback(
+    (text: string) => setDraft(sessionId, text),
+    [setDraft, sessionId],
+  );
   const updateSessionMutate = updateSession.mutate;
   const setDefaultPrefMutate = setDefaultPref.mutate;
 
@@ -745,6 +819,8 @@ function ActiveSession({
           pinnedDocuments={pinnedDocs}
           onPinDocument={pinDocument}
           onUnpinDocument={unpinDocument}
+          initialDraft={initialDraft}
+          onDraftChange={onDraftChange}
         />
       </div>
     </div>

@@ -45,6 +45,7 @@ known handle (text/name/id).
 
 from __future__ import annotations
 
+import asyncio
 import re
 from collections.abc import Sequence
 from datetime import datetime
@@ -191,6 +192,20 @@ class RetrievalService:
             acl_principals=allow_set.acl_principals,
         )
 
+    async def _embed_query(self, principal: Principal, query: str) -> list[float]:
+        """Embed the search query (the only model call on the search path).
+
+        The gateway returns a domain ``Embedding``, so no LiteLLM type crosses
+        the boundary.
+        """
+        embeddings = await self._gateway.embed(
+            [query],
+            # #395: opt into the query-embedding cache, namespaced by tenant so
+            # entries are never observable across principals.
+            cache_namespace=str(principal.tenant_id),
+        )
+        return embeddings[0].vector
+
     # --- core hybrid search -------------------------------------------------
 
     async def search(
@@ -270,34 +285,47 @@ class RetrievalService:
         source_ids: list[UUID] | None,
     ) -> tuple[list[RetrievedPassage], int]:
         """:meth:`search`'s body: the permitted passages plus the engine's raw hit count."""
-        allow_set = await self._resolve_allow_set(principal)
-        # Source scope (#581): resolve to permitted document ids in SQL before
-        # any model/engine call; an empty resolution (or empty intersection
-        # with pinned documents) is the strictest narrowing — no results,
-        # never a fall back to the unfiltered set.
-        effective_document_ids = document_ids
-        if source_ids is not None:
-            scoped = await queries.document_ids_for_sources(
-                self._session, allow_set=allow_set, source_ids=source_ids
-            )
-            if effective_document_ids is None:
-                effective_document_ids = scoped
-            else:
-                allowed_ids = set(scoped)
-                effective_document_ids = [d for d in effective_document_ids if d in allowed_ids]
-            if not effective_document_ids:
-                return [], 0
-        allow = await self._allow_filter(allow_set)
-
-        # Embed the query (the only model call; the gateway returns a domain
-        # Embedding — no LiteLLM type crosses the boundary).
-        embeddings = await self._gateway.embed(
-            [query],
-            # #395: opt into the query-embedding cache, namespaced by tenant so
-            # entries are never observable across principals.
-            cache_namespace=str(principal.tenant_id),
+        # #861: the query embedding depends only on the query text, so it starts
+        # NOW and overlaps the permission reads below (group membership + grants)
+        # instead of waiting behind them. It authorizes nothing. The allow-set
+        # and engine filter are built exactly as before and gate every result.
+        # A source-scoped search (#581) keeps the sequential order, because an
+        # empty scope must return before ANY model call.
+        embed_task = (
+            asyncio.create_task(self._embed_query(principal, query)) if source_ids is None else None
         )
-        query_vector = embeddings[0].vector
+        try:
+            allow_set = await self._resolve_allow_set(principal)
+            # Source scope (#581): resolve to permitted document ids in SQL before
+            # any model/engine call; an empty resolution (or empty intersection
+            # with pinned documents) is the strictest narrowing — no results,
+            # never a fall back to the unfiltered set.
+            effective_document_ids = document_ids
+            if source_ids is not None:
+                scoped = await queries.document_ids_for_sources(
+                    self._session, allow_set=allow_set, source_ids=source_ids
+                )
+                if effective_document_ids is None:
+                    effective_document_ids = scoped
+                else:
+                    allowed_ids = set(scoped)
+                    effective_document_ids = [d for d in effective_document_ids if d in allowed_ids]
+                if not effective_document_ids:
+                    return [], 0
+            allow = await self._allow_filter(allow_set)
+            query_vector = (
+                await embed_task
+                if embed_task is not None
+                else await self._embed_query(principal, query)
+            )
+        except BaseException:
+            # A failed or cancelled permission read must not strand the
+            # in-flight embedding. Cancel it and reap its outcome, then re-raise
+            # the original error.
+            if embed_task is not None:
+                embed_task.cancel()
+                await asyncio.gather(embed_task, return_exceptions=True)
+            raise
 
         store = self._search_store()
         # Latched per store instance (one HEAD on the first search per process):

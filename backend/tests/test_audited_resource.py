@@ -12,7 +12,7 @@ import pytest
 from app.auth.principal import Principal
 from app.core.config import get_settings
 from app.core.errors import ForbiddenError, NotFoundError
-from app.domain.entities import Role
+from app.domain.entities import Role, RunStatus
 from app.services import audit
 from app.services.assistants_service import AssistantsService
 from app.services.connector_oauth_service import ConnectorOAuthService
@@ -220,7 +220,9 @@ async def test_late_empty_mutation_never_asserts_or_audits_success(
         assistant_id=uuid4(),
         name="owned",
         owner_id=uuid4(),
-        status="ready",
+        # A cancellable run status for RunsControlService.cancel (#376); the
+        # other services ignore it.
+        status=RunStatus.QUEUED if owner is RunsControlService else "ready",
         type="web",
         enabled=method != "resume",
         cadence=None,
@@ -231,6 +233,8 @@ async def test_late_empty_mutation_never_asserts_or_audits_success(
         delete=AsyncMock(return_value=False),
         mark_queued=AsyncMock(return_value=None),
         mark_terminal=AsyncMock(return_value=None),
+        cancel_active=AsyncMock(return_value=None),
+        get=AsyncMock(return_value=None),
         reassign_owner=AsyncMock(),
         update_status=AsyncMock(return_value=None),
         update_health=AsyncMock(return_value=None),
@@ -248,6 +252,7 @@ async def test_late_empty_mutation_never_asserts_or_audits_success(
         _load_managed_or_404=AsyncMock(return_value=target),
         _get_or_404=AsyncMock(return_value=target),
         _load_escalated=AsyncMock(return_value=target),
+        _load_owned=AsyncMock(return_value=target),
         _visible=AsyncMock(return_value=target),
         _require_admin=AsyncMock(),
         _reject_if_system=lambda group: None,

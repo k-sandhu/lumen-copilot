@@ -6,9 +6,16 @@
  * mutations and passes the in-flight flag for THIS card so only it shows a busy
  * "Starting…" label.
  *
+ * Start availability comes from the shared `startAvailability` status policy
+ * (#600): a draft or disabled assistant renders Start chat disabled, with the
+ * visible reason tied to the button via `aria-describedby` — never an active
+ * control that fails only after the click. A draft's Edit link reads
+ * "Edit & publish" because the editor is where it gets published.
+ *
  * A11y: a labelled <article>; the card title is a heading; every action is a real
  * keyboard-reachable button. Long names/emails truncate rather than break layout.
  */
+import { useId } from 'react';
 import { Link } from 'react-router-dom';
 import { Card } from '@/components/Card';
 import { StatusBadge } from '@/components/StatusBadge';
@@ -20,6 +27,7 @@ import {
   modelLabel,
   ownerLabel,
   STATUS_LABEL,
+  startAvailability,
   statusTone,
 } from '../model/presentation';
 
@@ -32,8 +40,6 @@ interface AssistantCardProps {
   members: Member[] | undefined;
   /** True while THIS card's "Start chat" mutation is in flight. */
   starting: boolean;
-  /** Disable "Start chat" (e.g. a disabled assistant can't start a session). */
-  startDisabled?: boolean;
   onStart: (assistant: Assistant) => void;
   /** A per-card start error message (e.g. a 422/404 from create-session). */
   startError?: string | null;
@@ -44,7 +50,6 @@ export function AssistantCard({
   models,
   members,
   starting,
-  startDisabled = false,
   onStart,
   startError,
 }: AssistantCardProps) {
@@ -55,6 +60,8 @@ export function AssistantCard({
   const shownTools = tools.slice(0, MAX_TOOL_BADGES);
   const overflow = tools.length - shownTools.length;
   const certification = certificationBadge(assistant.certificationState);
+  const availability = startAvailability(assistant.status);
+  const reasonId = useId();
 
   return (
     <Card
@@ -164,8 +171,11 @@ export function AssistantCard({
       <div className="mt-auto flex items-center gap-2 pt-4">
         <button
           type="button"
-          onClick={() => onStart(assistant)}
-          disabled={starting || startDisabled}
+          onClick={() => {
+            if (availability.canStart) onStart(assistant);
+          }}
+          disabled={starting || !availability.canStart}
+          aria-describedby={availability.reason ? reasonId : undefined}
           className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-white hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-60"
         >
           <Icon name="message-square" className="shrink-0" />
@@ -176,9 +186,16 @@ export function AssistantCard({
           className="inline-flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-sm hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
         >
           <Icon name="pencil" className="shrink-0" />
-          Edit
+          {assistant.status === 'draft' ? 'Edit & publish' : 'Edit'}
         </Link>
       </div>
+
+      {availability.reason ? (
+        <p id={reasonId} className="mt-2 flex items-start gap-1.5 text-xs text-foreground-muted">
+          <Icon name="lock" className="mt-px shrink-0" />
+          <span>{availability.reason}</span>
+        </p>
+      ) : null}
 
       {startError ? (
         <p role="alert" className="mt-2 flex items-start gap-1.5 text-xs text-danger">

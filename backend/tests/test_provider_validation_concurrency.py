@@ -67,7 +67,7 @@ async def test_config_edit_waits_for_probe_then_invalidates_its_evidence(
         _require_admin=AsyncMock(),
         _providers=SimpleNamespace(get=get, set_discovery=persist, update=update),
         _resolve_api_key=AsyncMock(return_value=None),
-        _validate_base_url=lambda value: None,
+        _validate_base_url=AsyncMock(return_value=None),
         _discover_models=AsyncMock(return_value=row.discovered_models),
         _audit=SimpleNamespace(emit=AsyncMock()),
         _owner_id=row.owner_id,

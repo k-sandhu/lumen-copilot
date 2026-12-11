@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from unittest.mock import AsyncMock, MagicMock
 
 import httpx
@@ -86,3 +87,37 @@ async def test_seed_cleans_owned_fixtures_and_preserves_original_error(
         assert any("embedding clients" in note and "RuntimeError" in note for note in notes)
         assert all("unsafe-test-value" not in note for note in notes)
         assert any("503" in note for note in notes)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("interrupt", [KeyboardInterrupt, SystemExit, asyncio.CancelledError])
+async def test_interrupt_during_cleanup_is_noted_and_reraised(
+    interrupt: type[BaseException],
+) -> None:
+    """An interrupt raised BY cleanup wins (#880); an ordinary error is only a note.
+
+    Swallowing Ctrl-C / SystemExit / cancellation here let a failed seed keep
+    running its remaining cleanups and then surface as an ordinary test failure,
+    so the run carried on to the next test instead of stopping.
+    """
+    original = RuntimeError("synthetic seed failure")
+
+    async def cleanup() -> None:
+        raise interrupt()
+
+    with pytest.raises(interrupt):
+        await harness._attempt_seed_cleanup(original, "seed schema", cleanup)
+
+    assert any("seed schema" in note and interrupt.__name__ in note for note in original.__notes__)
+
+
+@pytest.mark.asyncio
+async def test_ordinary_cleanup_error_stays_a_note_on_the_original() -> None:
+    original = RuntimeError("synthetic seed failure")
+
+    async def cleanup() -> None:
+        raise OSError("cleanup failed")
+
+    await harness._attempt_seed_cleanup(original, "seed schema", cleanup)
+
+    assert original.__notes__ == ["Latency fixture cleanup failed for seed schema: OSError"]

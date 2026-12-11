@@ -2,6 +2,7 @@
 import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
 import { fileURLToPath, URL } from 'node:url';
+import { devServerWatchOptions } from './vite.watch';
 
 // --- Developer-only pages build-time gate (issue #40) ---------------------
 // The /docs and /features pages render internal docs/ADRs/specs (the docs
@@ -54,6 +55,12 @@ export default defineConfig(({ mode }) => {
   // the production default; the OFF build is proven by `dist-no-dev-pages.test.ts`.
   const devPagesEnabled =
     mode === 'test' && rawDevPagesFlag === undefined ? true : parseDevPagesFlag(rawDevPagesFlag);
+  // Dev-server file watching (#845; see vite.watch.ts). Same precedence as above:
+  // an explicit process env (compose `env_file`, the shell) wins over a `.env` file.
+  const watch = devServerWatchOptions({
+    VITE_USE_POLLING: process.env.VITE_USE_POLLING ?? env.VITE_USE_POLLING,
+    VITE_POLL_INTERVAL: process.env.VITE_POLL_INTERVAL ?? env.VITE_POLL_INTERVAL,
+  });
 
   return {
     plugins: [react()],
@@ -65,10 +72,10 @@ export default defineConfig(({ mode }) => {
     build: {
       rollupOptions: {
         output: {
-          // #494: isolate the markdown + syntax-highlight rendering pipeline into
-          // its OWN chunk so it is not part of the entry chunk. react-markdown,
-          // the unified/remark/rehype/micromark/mdast/hast ecosystem, and
-          // highlight.js are heavy and only needed by content-rendering screens
+          // #494: isolate the markdown rendering pipeline into its OWN chunk so
+          // it is not part of the entry chunk. react-markdown and the
+          // unified/remark/rehype/micromark/mdast/hast ecosystem are heavy and
+          // only needed by content-rendering screens
           // (chat, search, artifacts, schedules, docs) — all lazy routes. These
           // packages are markdown-exclusive leaves (no app-code imports), so
           // co-locating them cannot introduce an app-level circular chunk.
@@ -85,12 +92,40 @@ export default defineConfig(({ mode }) => {
             if (/[\\/]node_modules[\\/](?:\.pnpm[\\/])?(react|react-dom|scheduler)[\\/]/.test(id)) {
               return 'react-vendor';
             }
+            // #910: the syntax highlighter gets its OWN group, tested BEFORE the
+            // markdown group (whose `rehype[-\w]*` would otherwise claim
+            // rehype-highlight). lib/markdown.tsx reaches it only through a
+            // dynamic import, so this chunk loads on the first language-tagged
+            // code fence instead of with every markdown screen.
             if (
-              /[\\/]node_modules[\\/](?:\.pnpm[\\/])?(react-markdown|remark[-\w]*|rehype[-\w]*|micromark[-\w]*|mdast[-\w]*|hast[-\w]*|unist[-\w]*|unified|vfile[-\w]*|property-information|hastscript|space-separated-tokens|comma-separated-tokens|character-entities[-\w]*|decode-named-character-reference|stringify-entities|parse-entities|trim-lines|longest-streak|zwitch|markdown-table|html-url-attributes|html-void-elements|web-namespaces|devlop|ccount|highlight\.js)[\\/]/.test(
+              /[\\/]node_modules[\\/](?:\.pnpm[\\/])?(highlight\.js|lowlight|rehype-highlight)[\\/]/.test(
+                id,
+              )
+            ) {
+              return 'highlight';
+            }
+            if (
+              /[\\/]node_modules[\\/](?:\.pnpm[\\/])?(react-markdown|remark[-\w]*|rehype[-\w]*|micromark[-\w]*|mdast[-\w]*|hast[-\w]*|unist[-\w]*|unified|vfile[-\w]*|property-information|hastscript|space-separated-tokens|comma-separated-tokens|character-entities[-\w]*|decode-named-character-reference|stringify-entities|parse-entities|trim-lines|longest-streak|zwitch|markdown-table|html-url-attributes|html-void-elements|web-namespaces|devlop|ccount)[\\/]/.test(
                 id,
               )
             ) {
               return 'markdown';
+            }
+            // #912: stable third-party code on the first-paint path gets its own
+            // long-cacheable `vendor` chunk. The entry chunk's hash changes on
+            // every app edit; while these libraries rode inside it, each deploy
+            // made returning users re-download ~49 kB gzip of unchanged code.
+            // This is an explicit ALLOWLIST of packages the entry needs anyway
+            // (router, server-state, the Radix tooltip stack the shell mounts):
+            // a manual chunk downloads as a unit, so a lazy-only package added
+            // here (e.g. @radix-ui/react-scroll-area) would move onto first
+            // paint. `buildguards/vendor-chunk.test.ts` pins both properties.
+            if (
+              /[\\/]node_modules[\\/](?:\.pnpm[\\/])?(react-router|react-router-dom|@remix-run[\\/]router|@tanstack[\\/](?:react-query|query-core)|zustand|@floating-ui[\\/][\w-]+|@radix-ui[\\/](?:react-tooltip|react-popper|react-dismissable-layer|react-portal|react-presence|react-primitive|react-slot|react-compose-refs|react-context|primitive|react-use-[\w-]+|react-id|react-arrow|react-visually-hidden))[\\/]/.test(
+                id,
+              )
+            ) {
+              return 'vendor';
             }
             return undefined;
           },
@@ -108,8 +143,8 @@ export default defineConfig(({ mode }) => {
       // Allow reading the bundled docs that live above the Vite root (see repoRoot).
       fs: { allow: [repoRoot] },
       // Polling makes file watching reliable across the Docker bind-mount on
-      // Windows/macOS hosts.
-      watch: { usePolling: true },
+      // Windows/macOS hosts; interval, opt-out and ignores are env-driven (#845).
+      watch,
       proxy: {
         '/health': { target: proxyTarget, changeOrigin: true },
         '/api': { target: proxyTarget, changeOrigin: true },

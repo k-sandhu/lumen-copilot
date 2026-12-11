@@ -63,7 +63,23 @@ Feature (`features/search`):
   pinned composer + the TWO-COLUMN body (filter sidebar left, answer + results
   right, #118) and implements **every** state: initial / loading / error
   (actionable retry) / empty / success. The composer is pinned; the results pane
-  scrolls independently.
+  scrolls independently and **vertically only** (`ScrollArea horizontal={false}`,
+  #364): below `md` the two columns stack into one, and with no horizontal axis
+  a wide child can no longer stretch the pane past a mobile viewport, so answer
+  and snippet text wraps (`break-words`) instead of clipping. Pinned by
+  `SearchScreen.layout.test.tsx` and the browser width check in
+  `tests/e2e/mobile-search.spec.ts`.
+  **Save search** (results toolbar) confirms a successful
+  save inline in a polite live region (#385) — `Saved “<name>” ✓` plus a pointer
+  to the Saved searches list; the confirmation is keyed on the query + filters it
+  saved, so a new search never inherits it.
+- `components/SavedSearchesPanel.tsx` (#385) — the discoverable home for saved
+  searches, on the search screen's **initial** state. Each row shows the name, the
+  saved query and its recorded scope (collection by name, source, type) with **Run**
+  (the same apply path as the typeahead: query AND recorded filters) and **Delete**
+  (`DELETE /saved-searches/{id}`; refreshes the list the typeahead also reads).
+  Loading / error (retry) / empty (explains how to save) / success are all handled.
+  Shows the first `GET /saved-searches` page (server default limit) — no load-more.
 - `components/SearchPage.tsx` — the `/search` screen body. The app shell (#110)
   owns the chrome and the layout route owns the auth gate, so this just nests the
   `SearchScreen` through the shared shell-aware `PageChrome` (like Audit/Admin) —

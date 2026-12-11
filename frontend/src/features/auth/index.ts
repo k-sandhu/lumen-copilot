@@ -6,6 +6,8 @@
 export { RouteGuard } from './components/RouteGuard';
 export { LoginScreen } from './components/LoginScreen';
 export { CurrentUserMenu } from './components/CurrentUserMenu';
+export { RequireCapability } from './components/RequireCapability';
+export { hasCapability, CAPABILITY_ROLES, type Capability } from './model/capabilities';
 export { useAuthStore } from './model/authStore';
 export type { AuthStatus } from './model/authStore';
 export { useCurrentUser, useLogin, useLogout, currentUserQueryKey } from './model/queries';

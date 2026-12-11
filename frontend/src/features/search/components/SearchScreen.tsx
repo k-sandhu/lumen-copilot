@@ -5,7 +5,7 @@
  * permission-trim notice, and implements every async state (frontend/AGENTS.md
  * "every state, not just success"):
  *
- *   initial  → a prompt to search (no query submitted yet)
+ *   initial  → a prompt to search + the saved-searches list (#385)
  *   loading  → skeleton rows while the search runs
  *   error    → an actionable message with retry (401/422 surfaced distinctly)
  *   empty    → "no results" for a submitted query that matched nothing
@@ -27,7 +27,7 @@
  */
 import { useMemo, useState } from 'react';
 import { ApiError } from '@/api';
-import type { SearchResult } from '@/api';
+import type { SavedSearch, SearchResult } from '@/api';
 import { ScrollArea } from '@/components/ScrollArea';
 import { Icon } from '@/ui';
 import { useCreateSavedSearch, useSearch, useSearchCollections } from '../model/queries';
@@ -37,6 +37,7 @@ import { ResultPreviewDrawer } from './ResultPreviewDrawer';
 import { validMediaTimeSpan } from '@/lib/mediaTime';
 import { SearchResultRow } from './SearchResultRow';
 import { SearchFilters, type SearchFilterState } from './SearchFilters';
+import { SavedSearchesPanel } from './SavedSearchesPanel';
 import { TrimNotice } from './TrimNotice';
 
 /** The document a clicked result opened (#375), or null while none is open. */
@@ -78,6 +79,22 @@ export function SearchScreen() {
   });
   const collections = useSearchCollections();
   const data = query.data;
+  const collectionNames = useMemo(
+    () => Object.fromEntries((collections.data?.items ?? []).map((c) => [c.id, c.name])),
+    [collections.data],
+  );
+
+  // Applying a saved search (typeahead or the saved list, #385) re-runs `/search`
+  // with its query AND its recorded filters (spec 0005 §2).
+  const applySaved = (s: SavedSearch) => {
+    setDraft(s.query);
+    setFilters({
+      ...(s.collection_id ? { collectionId: s.collection_id } : {}),
+      ...(s.source ? { source: s.source } : {}),
+      ...(s.type ? { type: s.type } : {}),
+    });
+    setSubmitted(s.query.trim());
+  };
 
   const results = useMemo(() => data?.results ?? [], [data]);
 
@@ -130,15 +147,7 @@ export function SearchScreen() {
               setDraft(q);
               setSubmitted(q.trim());
             }}
-            onApplySaved={(s) => {
-              setDraft(s.query);
-              setFilters({
-                ...(s.collection_id ? { collectionId: s.collection_id } : {}),
-                ...(s.source ? { source: s.source } : {}),
-                ...(s.type ? { type: s.type } : {}),
-              });
-              setSubmitted(s.query.trim());
-            }}
+            onApplySaved={applySaved}
             busy={hasQuery && (isLoading || query.isFetching)}
           />
         </div>
@@ -147,11 +156,13 @@ export function SearchScreen() {
       <p role="status" aria-live="polite" className="sr-only">
         {announcement}
       </p>
-      {/* Independently scrollable results pane. */}
-      <ScrollArea viewportClassName="px-6 py-6">
+      {/* Independently scrollable results pane — vertical only (#364): a
+          horizontal axis would let one wide child stretch the pane past a
+          mobile viewport and clip the answer, chips and inspector. */}
+      <ScrollArea horizontal={false} viewportClassName="px-6 py-6">
         <div className="mx-auto w-full max-w-5xl">
           {!hasQuery ? (
-            <InitialState />
+            <InitialState collectionNames={collectionNames} onRunSaved={applySaved} />
           ) : isLoading ? (
             <LoadingState />
           ) : isError ? (
@@ -275,7 +286,12 @@ function ResultsToolbar({
         permission-trimmed
         {filtered ? ' · filtered' : ''}
       </p>
-      <SaveSearchControl query={query} filters={filters} />
+      {/* Keyed on the search it would save, so a confirmation never outlives it. */}
+      <SaveSearchControl
+        key={JSON.stringify([query, filters.collectionId, filters.source, filters.type])}
+        query={query}
+        filters={filters}
+      />
     </div>
   );
 }
@@ -283,12 +299,15 @@ function ResultsToolbar({
 /**
  * "Save search" — names the current query + filters into a saved search. Inline
  * (a button that expands to a small name field), so the user never leaves the
- * results. Applying a saved search later re-runs the same /search (the typeahead).
+ * results. A successful save is confirmed inline (#385) and points at where it
+ * now lives; applying it later re-runs the same /search (the saved list on the
+ * search home, or the typeahead).
  */
 function SaveSearchControl({ query, filters }: { query: string; filters: SearchFilterState }) {
   const create = useCreateSavedSearch();
   const [open, setOpen] = useState(false);
   const [name, setName] = useState('');
+  const [savedName, setSavedName] = useState<string | null>(null);
 
   if (!query.trim()) return null;
 
@@ -305,9 +324,10 @@ function SaveSearchControl({ query, filters }: { query: string; filters: SearchF
         ...(filters.type ? { type: filters.type } : {}),
       },
       {
-        onSuccess: () => {
+        onSuccess: (saved) => {
           setOpen(false);
           setName('');
+          setSavedName(saved.name);
         },
       },
     );
@@ -315,14 +335,28 @@ function SaveSearchControl({ query, filters }: { query: string; filters: SearchF
 
   if (!open) {
     return (
-      <button
-        type="button"
-        onClick={() => setOpen(true)}
-        className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-border px-2.5 py-1 text-xs font-medium text-foreground-muted hover:bg-surface-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-      >
-        <Icon name="list" className="h-3.5 w-3.5" />
-        Save search
-      </button>
+      <div className="flex shrink-0 items-center gap-2">
+        {/* Polite live region so the confirmation is announced, not just shown. */}
+        <span role="status" aria-live="polite" className="text-xs text-ok">
+          {savedName ? (
+            <>
+              Saved “{savedName}” <span aria-hidden="true">✓</span>
+              <span className="text-foreground-muted"> · listed under Saved searches</span>
+            </>
+          ) : null}
+        </span>
+        <button
+          type="button"
+          onClick={() => {
+            setSavedName(null);
+            setOpen(true);
+          }}
+          className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-border px-2.5 py-1 text-xs font-medium text-foreground-muted hover:bg-surface-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+        >
+          <Icon name="list" className="h-3.5 w-3.5" />
+          Save search
+        </button>
+      </div>
     );
   }
 
@@ -363,14 +397,25 @@ function SaveSearchControl({ query, filters }: { query: string; filters: SearchF
   );
 }
 
-function InitialState() {
+function InitialState({
+  collectionNames,
+  onRunSaved,
+}: {
+  collectionNames: Readonly<Record<string, string>>;
+  onRunSaved: (saved: SavedSearch) => void;
+}) {
   return (
-    <div className="flex flex-col items-center gap-2 py-16 text-center text-foreground-muted">
-      <Icon name="search" aria-hidden="true" />
-      <p className="text-sm">Search across your connected sources and uploaded documents.</p>
-      <p className="text-xs">
-        Results are permission-trimmed — you only ever see what you can access.
-      </p>
+    <div className="flex flex-col items-center gap-8 py-12">
+      <div className="flex flex-col items-center gap-2 text-center text-foreground-muted">
+        <Icon name="search" aria-hidden="true" />
+        <p className="text-sm">Search across your connected sources and uploaded documents.</p>
+        <p className="text-xs">
+          Results are permission-trimmed — you only ever see what you can access.
+        </p>
+      </div>
+      <div className="w-full max-w-2xl">
+        <SavedSearchesPanel collectionNames={collectionNames} onRun={onRunSaved} />
+      </div>
     </div>
   );
 }

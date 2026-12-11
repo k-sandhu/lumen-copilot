@@ -2,7 +2,9 @@
  * Sanitized markdown renderer — the ONE markdown pipeline for the app
  * (frontend/AGENTS.md "Rendered, never raw"). Model/markdown output ALWAYS goes
  * through this: react-markdown + remark-gfm (tables, lists, strikethrough) +
- * rehype-sanitize (XSS-safe) + rehype-highlight (code highlighting).
+ * rehype-sanitize (XSS-safe) + rehype-highlight (code highlighting). The
+ * highlighter is loaded lazily (#910, `markdownHighlightLoader.ts`): code blocks
+ * render plain first and re-render highlighted once it arrives.
  *
  * NEVER `dangerouslySetInnerHTML` raw content. Only lightly used today (the rail
  * welcome note), but it establishes the pattern the chat UI will reuse for
@@ -23,15 +25,14 @@ import { Link } from 'react-router-dom';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeSanitize, { defaultSchema } from 'rehype-sanitize';
-import rehypeHighlight from 'rehype-highlight';
 import type { Options as SanitizeSchema } from 'rehype-sanitize';
-// The highlight.js theme for the code blocks rehype-highlight marks up. It lives
-// HERE, not in `main.tsx` (FE-9): the entry importing it made the entry chunk
-// statically import the `markdown` chunk — the theme's id matches that
-// manualChunks group — which put the whole pipeline back on the first-paint path
-// (#494 AC-5). Co-located with the renderer, it loads with the pipeline that
-// needs it, exactly once (module singleton).
-import 'highlight.js/styles/github-dark.css';
+// rehype-highlight + highlight.js + its github-dark theme are NOT imported here
+// (#910): they live in `markdownHighlight.ts`, reached only through the dynamic
+// import in `markdownHighlightLoader.ts`, so the ~52 kB-gzip highlighter is not
+// part of the `markdown` chunk every content screen downloads. Never import the
+// theme from `main.tsx` either (FE-9: that put the pipeline on first paint).
+import type { Highlighter } from './markdownHighlight';
+import { useSyntaxHighlighter } from './markdownHighlightLoader';
 import { cn } from './cn';
 import { blockKey, splitStreamingBlocks } from './markdownBlocks';
 
@@ -230,10 +231,13 @@ function CodeBlock({ children, ...rest }: ComponentPropsWithoutRef<'pre'>) {
  */
 const MarkdownPipeline = memo(function MarkdownPipeline({
   source,
+  highlighter,
   resolveInternalLink,
   resolveCitationHandle,
 }: {
   source: string;
+  /** rehype-highlight once lazily loaded (#910); `null` renders code plain. */
+  highlighter: Highlighter | null;
   resolveInternalLink?: (href: string) => string | null;
   resolveCitationHandle?: MarkdownProps['resolveCitationHandle'];
 }) {
@@ -241,7 +245,9 @@ const MarkdownPipeline = memo(function MarkdownPipeline({
     <Markdown
       // Order matters: sanitize AFTER gfm/highlight so their output is also cleaned.
       remarkPlugins={[remarkGfm, remarkEvidenceHandles]}
-      rehypePlugins={[rehypeHighlight, [rehypeSanitize, schema]]}
+      rehypePlugins={
+        highlighter ? [highlighter, [rehypeSanitize, schema]] : [[rehypeSanitize, schema]]
+      }
       components={{
         a: ({ children: linkChildren, href, node }) => {
           const marker = href?.match(/^#lc-evidence:(S[1-9][0-9]*|W[1-9][0-9]*)$/);
@@ -300,10 +306,12 @@ const MarkdownPipeline = memo(function MarkdownPipeline({
  */
 function StreamingMarkdownBody({
   source,
+  highlighter,
   resolveInternalLink,
   resolveCitationHandle,
 }: {
   source: string;
+  highlighter: Highlighter | null;
   resolveInternalLink?: (href: string) => string | null;
   resolveCitationHandle?: MarkdownProps['resolveCitationHandle'];
 }) {
@@ -324,6 +332,7 @@ function StreamingMarkdownBody({
           {i > 0 && '\n'}
           <MarkdownPipeline
             source={block.source}
+            highlighter={highlighter}
             resolveInternalLink={resolveInternalLink}
             resolveCitationHandle={resolveCitationHandle}
           />
@@ -350,6 +359,9 @@ function MarkdownViewComponent({
   // trailing tokens are dropped. `MarkdownPipeline` is memoized on `source`, so the
   // parse only fires when the (deferred) source actually changes.
   const source = useDeferredValue(children);
+  // #910: null until the lazily-loaded highlighter arrives (requested only once a
+  // language-tagged fence appears); then every block re-renders highlighted once.
+  const highlighter = useSyntaxHighlighter(children);
   return (
     <div className={`prose-md ${className ?? ''}`.trim()}>
       {streaming ? (
@@ -358,12 +370,14 @@ function MarkdownViewComponent({
         // to a one-shot render (AC-3), so the hand-off is seamless.
         <StreamingMarkdownBody
           source={children}
+          highlighter={highlighter}
           resolveInternalLink={resolveInternalLink}
           resolveCitationHandle={resolveCitationHandle}
         />
       ) : (
         <MarkdownPipeline
           source={source}
+          highlighter={highlighter}
           resolveInternalLink={resolveInternalLink}
           resolveCitationHandle={resolveCitationHandle}
         />

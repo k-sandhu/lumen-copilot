@@ -24,17 +24,16 @@ import { queryClient } from './queryClient';
 import { router } from './routes/router';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { TooltipProvider } from './components/Tooltip';
-import { syncThemeToDom } from './stores/ui';
 import { applyStoredAppearance } from './ui';
 import { installAuthRefresh } from './api';
 import { PrincipalLifecycle } from './features/auth';
 
-// Reflect the persisted/system theme onto <html> before first paint.
-syncThemeToDom();
-// Activate the persisted appearance (theme + mode + accent + density) globally
-// before first paint so BOTH token layers resolve correctly on every screen —
-// including the pre-auth login screen, which previously had no [data-mode] (#130,
-// #134).
+// Activate the persisted appearance (theme + mode + accent + density) globally so
+// BOTH token layers resolve correctly on every screen — including the pre-auth
+// login screen (#130, #134). The visible pre-paint theme/mode were already set by
+// the inline #lumen-appearance-boot script in index.html; this is the single
+// engine that owns them from here on, pinned to resolve identically (#382). The
+// old second writer (stores/ui.ts `lumen.theme`) is gone.
 applyStoredAppearance();
 
 // Wire the silent-refresh handler into the api/ client so any 401 triggers one

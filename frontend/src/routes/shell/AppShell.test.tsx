@@ -24,8 +24,10 @@ const ME = {
   created_at: '2026-06-18T00:00:00Z',
 };
 
+let meRoles: string[] = ['member'];
+
 function meResponse(): Response {
-  return new Response(JSON.stringify(ME), {
+  return new Response(JSON.stringify({ ...ME, roles: meRoles }), {
     status: 200,
     headers: { 'Content-Type': 'application/json' },
   });
@@ -58,7 +60,8 @@ function renderShell(initialPath = '/') {
 
 beforeEach(() => {
   setAccessToken('jwt');
-  vi.spyOn(globalThis, 'fetch').mockResolvedValue(meResponse());
+  meRoles = ['member'];
+  vi.spyOn(globalThis, 'fetch').mockImplementation(() => Promise.resolve(meResponse()));
 });
 afterEach(() => {
   vi.restoreAllMocks();
@@ -80,17 +83,53 @@ describe('AppShell', () => {
     expect(screen.getByText('search screen')).toBeInTheDocument();
   });
 
-  it('groups the workspace + administration nav items', () => {
+  it('groups the workspace + administration nav items', async () => {
+    meRoles = ['admin'];
     renderShell();
     const rail = screen.getByRole('navigation', { name: /primary/i });
+    expect(await within(rail).findByText('Audit log')).toBeInTheDocument();
     for (const label of ['Assistant', 'Search', 'Documents', 'Audit log', 'Admin']) {
       expect(within(rail).getByText(label)).toBeInTheDocument();
     }
   });
 
-  it('highlights the active route (aria-current)', () => {
+  it('hides Audit log from a member in the rail and the palette (#363)', async () => {
+    const user = userEvent.setup();
+    renderShell();
+    // Wait for /auth/me to land so the absence is the resolved-role answer.
+    await screen.findByText('Northwind');
+    const rail = screen.getByRole('navigation', { name: /primary/i });
+    expect(within(rail).queryByText('Audit log')).toBeNull();
+    expect(within(rail).getByText('Search')).toBeInTheDocument();
+    await user.keyboard('{Control>}k{/Control}');
+    const dialog = await screen.findByRole('dialog', { name: /command palette/i });
+    expect(within(dialog).getByText('Go to Search')).toBeInTheDocument();
+    expect(within(dialog).queryByText('Go to Audit log')).toBeNull();
+  });
+
+  it('never flashes Audit log before the principal has resolved (#363)', () => {
+    meRoles = ['admin'];
+    renderShell();
+    // First paint: /auth/me is still in flight → least privilege.
+    const rail = screen.getByRole('navigation', { name: /primary/i });
+    expect(within(rail).queryByText('Audit log')).toBeNull();
+  });
+
+  it('offers Audit log in the palette for a security reviewer (#363)', async () => {
+    meRoles = ['security'];
+    const user = userEvent.setup();
+    renderShell();
+    const rail = screen.getByRole('navigation', { name: /primary/i });
+    await within(rail).findByText('Audit log');
+    await user.keyboard('{Control>}k{/Control}');
+    const dialog = await screen.findByRole('dialog', { name: /command palette/i });
+    expect(within(dialog).getByText('Go to Audit log')).toBeInTheDocument();
+  });
+
+  it('highlights the active route (aria-current)', async () => {
+    meRoles = ['admin'];
     renderShell('/audit');
-    const active = screen.getByRole('link', { name: /audit log/i });
+    const active = await screen.findByRole('link', { name: /audit log/i });
     expect(active).toHaveAttribute('aria-current', 'page');
     // a different link is not current
     expect(screen.getByRole('link', { name: /^search$/i })).not.toHaveAttribute('aria-current');
