@@ -130,6 +130,24 @@ def test_offline_ingestion_locations_migration_round_trips(
     assert "alter table documents drop column source_text;" in down
 
 
+def test_offline_source_sync_lease_migration_round_trips(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """0056 adds the nullable per-source sync lease pair (#476) and reverses."""
+    from alembic import command
+
+    cfg = _alembic_config("postgresql+asyncpg://u:p@localhost/db")
+    command.upgrade(cfg, "0055_answer_limit:0056_source_sync_lease", sql=True)
+    up = capsys.readouterr().out.lower()
+    assert "alter table sources add column sync_lease_id uuid;" in up
+    assert "alter table sources add column sync_lease_expires_at timestamp with time zone;" in up
+
+    command.downgrade(cfg, "0056_source_sync_lease:0055_answer_limit", sql=True)
+    down = capsys.readouterr().out.lower()
+    assert "alter table sources drop column sync_lease_expires_at;" in down
+    assert "alter table sources drop column sync_lease_id;" in down
+
+
 def test_metadata_covers_every_mvp_table() -> None:
     """The ORM registry and the spec-0004 table list agree."""
     assert set(Base.metadata.tables) == _ALL_TABLES
@@ -180,7 +198,9 @@ def test_migration_chain_is_linear_single_head() -> None:
     one-element list is the offline form of the ``alembic heads`` == 1 acceptance.
     """
     script = ScriptDirectory.from_config(_alembic_config())
-    assert list(script.get_heads()) == ["0055_answer_limit"]
+    assert list(script.get_heads()) == ["0056_source_sync_lease"]
+    lease = script.get_revision("0056_source_sync_lease")
+    assert lease is not None and lease.down_revision == "0055_answer_limit"
     limit = script.get_revision("0055_answer_limit")
     assert limit is not None and limit.down_revision == "0054_billed_cost"
     billed = script.get_revision("0054_billed_cost")

@@ -767,8 +767,14 @@ async def test_page_complete_retry_cannot_satisfy_a_source_wide_stale_stamp(
             )
         ]
     }
+    # Driving the replay directly: hold the source's sync lease as the task
+    # would (#476), since every page/terminal commit is fenced on it.
+    lease = sync_source_module._SyncLease(seeded.tenant_id, seeded.source_id, uuid.uuid4(), 900)
     async with db_session.session_scope() as session:
-        source = await SourceRepository(session, seeded.tenant_id).get(seeded.source_id)
+        sources = SourceRepository(session, seeded.tenant_id)
+        assert await lease.claim(sources)
+        source = await sources.get(seeded.source_id)
+        await session.commit()
     assert source is not None
     result = await sync_source_module._sync_incremental(
         seeded.tenant_id,
@@ -780,7 +786,9 @@ async def test_page_complete_retry_cannot_satisfy_a_source_wide_stale_stamp(
         gateway=_FakeGateway(),  # type: ignore[arg-type]
         collection_id=seeded.collection_id,
         enforce_acl=True,
+        lease=lease,
     )
+    await lease.release()
 
     after = await _rows(seeded)
     assert after["reported"].acl_synced_at is not None  # re-examined for real
@@ -1368,3 +1376,251 @@ async def test_sweep_routes_stranded_direct_media_to_bounded_queue(
     monkeypatch.setattr(poll_module, "enqueue_ingestion", _record_enqueue)
     assert await poll_module._sweep_stranded(_settings()) == 1
     assert enqueued == [(seeded.tenant_id, media.id, True)]
+
+
+# --- per-source mutual exclusion: the sync lease (#476) -----------------------
+
+
+async def _audit_rows(seeded: _Seeded, action: str) -> list[models.AuditEvent]:
+    async with db_session.session_scope() as session:
+        return list(
+            (
+                await session.execute(
+                    select(models.AuditEvent).where(
+                        models.AuditEvent.tenant_id == seeded.tenant_id,
+                        models.AuditEvent.action == action,
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+
+
+async def test_concurrent_sync_of_the_same_source_is_skipped_and_audited(
+    sqlite_engine: None, connector: FakeAclConnector
+) -> None:
+    """Regression (#476): two workers must never run one source at once.
+
+    Run A is parked inside the connector fetch; run B for the SAME source then
+    starts (a double enqueue / the beat racing an on-demand sync). B must skip
+    deterministically — never reach the connector, never touch the source's
+    status/cursor — and record why (a ``source.synced`` ``denied`` audit with
+    ``reason=sync_in_progress``). A then finishes normally and frees the lease.
+    """
+    seeded = await _seed()
+    connector.full_result = FullSyncResult(
+        docs=(_doc("a", principals=["tenant"]),), baseline_cursor="cur-1"
+    )
+    entered, release = asyncio.Event(), asyncio.Event()
+    plain_sync = connector.sync
+
+    async def _gated_sync(source: Source, run: ConnectorRun) -> FullSyncResult:
+        if not entered.is_set():  # only run A parks; anything else runs through
+            entered.set()
+            await release.wait()
+        return await plain_sync(source, run)
+
+    connector.sync = _gated_sync  # type: ignore[method-assign]
+
+    first = asyncio.create_task(_run(seeded))
+    await asyncio.wait_for(entered.wait(), timeout=5)
+    try:
+        second = await asyncio.wait_for(_run(seeded), timeout=5)
+        assert second.error == "sync_in_progress"  # type: ignore[attr-defined]
+        assert connector.sync_calls == 0  # B never fetched
+        mid = await _source_row(seeded)
+        assert mid.status == SourceStatus.SYNCING.value  # A's claim, untouched by B
+        assert mid.sync_cursor is None
+        [skipped] = await _audit_rows(seeded, "source.synced")
+        assert skipped.outcome == "denied"
+        assert skipped.resource_id == str(seeded.source_id)
+        assert skipped.event_metadata["reason"] == "sync_in_progress"
+    finally:
+        release.set()
+    result = await asyncio.wait_for(first, timeout=5)
+    assert result.status is SourceStatus.READY  # type: ignore[attr-defined]
+    assert connector.sync_calls == 1
+    after = await _source_row(seeded)
+    assert after.sync_cursor == "cur-1"
+    assert after.sync_lease_id is None  # released at the end of the run
+
+
+async def test_run_whose_lease_was_taken_over_cannot_publish_a_terminal(
+    sqlite_engine: None, connector: FakeAclConnector, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Regression (#476): the issue's interleaving cannot publish healthy.
+
+    1. run **A** replays a complete page and is about to run its terminal;
+       its terminal proof (``count_stale_acl``) found nothing stale;
+    2. A stalls past its lease; run **B** takes the source over and commits a
+       cascade stale-stamp (``acl_synced_at = NULL`` on ``d1``);
+    3. B dies before its own terminal;
+    4. A resumes. Before #476 it wrote READY + a fresh source-level
+       ``acl_synced_at`` over B's stamp. Now its terminal is fenced on the
+       lease it no longer holds, so it publishes nothing.
+
+    SQLite cannot interleave B's commit *inside* A's terminal transaction, so
+    step 1's "proof ran before B's stamp committed" is modelled by pinning A's
+    proof result to the zero it saw.
+    """
+    seeded = await _seed()
+    connector.full_result = FullSyncResult(
+        docs=(
+            _doc("d1", principals=["tenant"], scopes=["fold"]),
+            _doc("d2", principals=["tenant"]),
+        ),
+        baseline_cursor="cur-1",
+    )
+    assert (await _run(seeded)).status is SourceStatus.READY  # type: ignore[attr-defined]
+    healthy_at = (await _source_row(seeded)).acl_synced_at
+    assert healthy_at is not None
+
+    a_parked, release_a = asyncio.Event(), asyncio.Event()
+
+    async def _changes(source: Source, cursor: str, run: ConnectorRun) -> AsyncIterator[SyncPage]:
+        if cursor == "cur-1":  # run A: one complete page, then stall pre-terminal
+            yield SyncPage(upserts=(), deleted_external_ids=frozenset(), next_cursor="cur-2")
+            a_parked.set()
+            await release_a.wait()
+            return
+        # run B (resumes from A's committed cursor): a container permission
+        # change stale-stamps d1 ... then the worker dies before its terminal.
+        yield SyncPage(
+            upserts=(),
+            deleted_external_ids=frozenset(),
+            next_cursor="cur-3",
+            stale_scope_ids=frozenset({"fold"}),
+        )
+        raise RuntimeError("worker B died")
+
+    connector.fetch_changes = _changes  # type: ignore[method-assign]
+
+    # A's terminal proof saw a clean mirror (it ran before B's stamp landed).
+    monkeypatch.setattr(DocumentRepository, "count_stale_acl", _zero_stale)
+    # The lease clock; ``raising=False`` keeps this test meaningful pre-#476.
+    skew = {"offset": timedelta(0)}
+    monkeypatch.setattr(
+        sync_source_module,
+        "_utcnow",
+        lambda: datetime.now(UTC) + skew["offset"],
+        raising=False,
+    )
+
+    first = asyncio.create_task(_run(seeded))
+    await asyncio.wait_for(a_parked.wait(), timeout=5)
+    try:
+        # A has stalled past its lease: B runs a day later on the lease clock.
+        skew["offset"] = timedelta(days=1)
+        with pytest.raises(RuntimeError, match="worker B died"):
+            await asyncio.wait_for(_run(seeded), timeout=5)
+        assert (await _rows(seeded))["d1"].acl_synced_at is None  # B's stamp committed
+    finally:
+        skew["offset"] = timedelta(0)
+        release_a.set()
+    result = await asyncio.wait_for(first, timeout=5)
+
+    assert result.status is not SourceStatus.READY  # type: ignore[attr-defined]
+    assert result.error == "sync_lease_lost"  # type: ignore[attr-defined]
+    source = await _source_row(seeded)
+    assert source.status != SourceStatus.READY.value
+    assert source.acl_synced_at == healthy_at  # no fresh health over the stamp
+    assert (await _rows(seeded))["d1"].acl_synced_at is None
+
+
+async def _zero_stale(self: DocumentRepository, source_id: uuid.UUID) -> int:
+    return 0
+
+
+async def _set_lease(seeded: _Seeded, *, expires_at: datetime) -> uuid.UUID:
+    holder = uuid.uuid4()
+    async with db_session.session_scope() as session:
+        row = (
+            await session.execute(select(models.Source).where(models.Source.id == seeded.source_id))
+        ).scalar_one()
+        row.sync_lease_id = holder
+        row.sync_lease_expires_at = expires_at
+        await session.commit()
+    return holder
+
+
+async def test_live_lease_held_elsewhere_skips_without_touching_the_source(
+    sqlite_engine: None, connector: FakeAclConnector
+) -> None:
+    seeded = await _seed()
+    holder = await _set_lease(seeded, expires_at=datetime.now(UTC) + timedelta(minutes=5))
+    result = await _run(seeded)
+    assert result.error == "sync_in_progress"  # type: ignore[attr-defined]
+    assert connector.sync_calls == 0
+    source = await _source_row(seeded)
+    assert source.status == SourceStatus.PENDING.value
+    assert source.sync_lease_id == holder  # the holder's lease is not disturbed
+
+
+async def test_expired_lease_of_a_crashed_worker_is_taken_over(
+    sqlite_engine: None, connector: FakeAclConnector
+) -> None:
+    """Crash recovery: a worker that died holding the lease blocks the source
+    only until its lease expires; the next run then takes over."""
+    seeded = await _seed()
+    await _set_lease(seeded, expires_at=datetime.now(UTC) - timedelta(seconds=1))
+    connector.full_result = FullSyncResult(
+        docs=(_doc("a", principals=["tenant"]),), baseline_cursor="cur-1"
+    )
+    result = await _run(seeded)
+    assert result.status is SourceStatus.READY  # type: ignore[attr-defined]
+    assert connector.sync_calls == 1
+    assert (await _source_row(seeded)).sync_lease_id is None
+
+
+async def test_lease_is_released_after_a_failed_run(
+    sqlite_engine: None, connector: FakeAclConnector
+) -> None:
+    seeded = await _seed()
+
+    async def _broken(source: Source, run: ConnectorRun) -> FullSyncResult:
+        raise ConnectorError("drive is down", code="drive_api_error")
+
+    connector.sync = _broken  # type: ignore[method-assign]
+    result = await _run(seeded)
+    assert result.status is SourceStatus.ERROR  # type: ignore[attr-defined]
+    source = await _source_row(seeded)
+    assert source.status == SourceStatus.ERROR.value
+    assert source.sync_lease_id is None
+    # ...so the very next run is not mistaken for a concurrent one.
+    connector.sync = FakeAclConnector.sync.__get__(connector)  # type: ignore[method-assign]
+    assert (await _run(seeded)).status is SourceStatus.READY  # type: ignore[attr-defined]
+
+
+async def test_terminal_redrive_yields_to_a_live_run(
+    sqlite_engine: None, connector: FakeAclConnector
+) -> None:
+    """The Celery terminal-only redrive (an earlier delivery's ``error`` that
+    could not commit) must not overwrite a newer run that now holds the source."""
+    seeded = await _seed()
+    await _set_lease(seeded, expires_at=datetime.now(UTC) + timedelta(minutes=5))
+    result = await sync_source_module._fail_under_lease(  # type: ignore[attr-defined]
+        seeded.tenant_id, seeded.source_id, "fetch failed: earlier delivery", None
+    )
+    assert result.error == "sync_in_progress"
+    source = await _source_row(seeded)
+    assert source.status == SourceStatus.PENDING.value
+    assert source.last_error is None
+
+
+async def test_terminal_redrive_reclaims_its_own_unreleased_lease(
+    sqlite_engine: None, connector: FakeAclConnector
+) -> None:
+    """The DB outage that failed a run's terminal write can also fail its lease
+    release. The redrive carries that run's lease id, so it re-claims rather
+    than yield to its own dead run (which would strand the source ``syncing``)."""
+    seeded = await _seed()
+    own = await _set_lease(seeded, expires_at=datetime.now(UTC) + timedelta(minutes=5))
+    result = await sync_source_module._fail_under_lease(
+        seeded.tenant_id, seeded.source_id, "fetch failed: earlier delivery", None, lease_id=own
+    )
+    assert result.status is SourceStatus.ERROR
+    source = await _source_row(seeded)
+    assert source.status == SourceStatus.ERROR.value
+    assert source.last_error == "fetch failed: earlier delivery"
+    assert source.sync_lease_id is None  # claimed and released in one transaction

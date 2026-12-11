@@ -767,6 +767,12 @@ revocation-to-enforcement bound — shorten it and stalled syncs hide content
 sooner; lengthen it and a revoked share stays visible longer. And the sync poll
 interval (`CONNECTOR_SYNC_INTERVAL_MINUTES`, default 60).
 
+The framework runs **at most one sync per source at a time** (a fenced lease on
+the `sources` row, ADR-0009 amendment #476; `CONNECTOR_SYNC_LEASE_SECONDS`,
+default 900), so your `sync`/`fetch_changes` never race themselves over one
+source. A second sync requested while one is running is skipped and audited
+(`source.synced`, `outcome=denied`, `reason=sync_in_progress`), not queued.
+
 ## 9. Where things live
 
 | Concern | File |

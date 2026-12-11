@@ -1781,6 +1781,79 @@ class SourceRepository(_TenantScopedRepository):
         await self._session.execute(stmt)
         await self._session.flush()
 
+    # --- the per-source sync lease (#476) -------------------------------------
+
+    async def claim_sync_lease(
+        self, source_id: UUID, lease_id: UUID, *, now: datetime, expires_at: datetime
+    ) -> bool:
+        """Take the source's sync lease if free, lapsed, or already ``lease_id``'s.
+
+        The guard and the write are a single conditional ``UPDATE … RETURNING``:
+        under Postgres a competing claimer blocks on the row lock and then
+        re-evaluates the guard against the committed winner, so two runs can
+        never both succeed. ``False`` = another run holds a live lease (or the
+        source is not in this tenant).
+        """
+        stmt = (
+            update(models.Source)
+            .where(
+                models.Source.tenant_id == self._tenant_id,
+                models.Source.id == source_id,
+                or_(
+                    models.Source.sync_lease_id.is_(None),
+                    models.Source.sync_lease_expires_at.is_(None),
+                    models.Source.sync_lease_expires_at <= now,
+                    # Re-entrant: the terminal redrive reclaims its own run's
+                    # lease (which the same DB outage may have left held).
+                    models.Source.sync_lease_id == lease_id,
+                ),
+            )
+            .values(sync_lease_id=lease_id, sync_lease_expires_at=expires_at)
+            .returning(models.Source.id)
+        )
+        claimed = (await self._session.execute(stmt)).scalar_one_or_none()
+        await self._session.flush()
+        return claimed is not None
+
+    async def renew_sync_lease(
+        self, source_id: UUID, lease_id: UUID, *, expires_at: datetime
+    ) -> bool:
+        """Extend the lease iff ``lease_id`` still holds it — the fence.
+
+        Called at the start of every committing step of a run, in that step's
+        own transaction: ``False`` means the lease was taken over after it
+        lapsed, and the caller must abandon the step (its transaction then
+        writes nothing). Not time-guarded on purpose: a holder whose lease
+        lapsed but was *not* taken over may safely carry on.
+        """
+        stmt = (
+            update(models.Source)
+            .where(
+                models.Source.tenant_id == self._tenant_id,
+                models.Source.id == source_id,
+                models.Source.sync_lease_id == lease_id,
+            )
+            .values(sync_lease_expires_at=expires_at)
+            .returning(models.Source.id)
+        )
+        renewed = (await self._session.execute(stmt)).scalar_one_or_none()
+        await self._session.flush()
+        return renewed is not None
+
+    async def release_sync_lease(self, source_id: UUID, lease_id: UUID) -> None:
+        """Free the lease iff ``lease_id`` holds it (never another run's)."""
+        stmt = (
+            update(models.Source)
+            .where(
+                models.Source.tenant_id == self._tenant_id,
+                models.Source.id == source_id,
+                models.Source.sync_lease_id == lease_id,
+            )
+            .values(sync_lease_id=None, sync_lease_expires_at=None)
+        )
+        await self._session.execute(stmt)
+        await self._session.flush()
+
     async def delete(self, source_id: UUID) -> bool:
         """Delete the source **row** (tenant-scoped); ADR-0009 §5.
 

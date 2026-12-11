@@ -718,12 +718,18 @@ def test_source_task_preflight_retries_then_terminalizes_with_safe_code(
     terminal_calls: list[tuple[uuid.UUID, uuid.UUID, str]] = []
 
     async def _terminalize(
-        tid: uuid.UUID, sid: uuid.UUID, reason: str, *, indexed_count: int = 0
+        tid: uuid.UUID,
+        sid: uuid.UUID,
+        reason: str,
+        indexed_count: int | None,
+        *,
+        lease_id: uuid.UUID | None = None,
     ) -> SyncResult:
         terminal_calls.append((tid, sid, reason))
-        return SyncResult(sid, SourceStatus.ERROR, indexed_count, reason)
+        return SyncResult(sid, SourceStatus.ERROR, indexed_count or 0, reason)
 
-    monkeypatch.setattr(sync_source_module, "_fail", _terminalize)
+    # The terminal redrive seam: `_fail` under its own source lease (#476).
+    monkeypatch.setattr(sync_source_module, "_fail_under_lease", _terminalize)
     exhausted = _FakeSourceTask(retries=2)
     result = _sync_source_wrapper(exhausted, str(tenant_id), str(source_id))
 

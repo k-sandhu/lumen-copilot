@@ -6,7 +6,12 @@ composes the connector framework with the **existing ingestion pipeline** (#21,
 ``app.tasks.ingest``) — no parse/chunk/embed/index logic is duplicated here:
 
 1. **Resolve** the source (tenant-scoped) and its connector (auto-discovered).
-2. **Mark** the source ``syncing``.
+2. **Claim** the source's sync lease and mark it ``syncing`` (#476): at most
+   one run owns a source at a time. A run that finds a live lease held by
+   another run **skips** — it never fetches or writes — and is audited
+   (``source.synced`` ``outcome=denied``, ``reason=sync_in_progress``). Every
+   committing step of the owning run renews the lease in its own transaction
+   (the fence), so a run whose lapsed lease was taken over publishes nothing.
 3. **Fetch** via the connector (the web connector's SSRF-guarded fetch), yielding
    :class:`~app.connectors.base.FetchedDoc` passages of readable text.
 4. **Reconcile** idempotently: delete the documents the previous sync produced for
@@ -29,11 +34,13 @@ and ``owner_id``. The connector re-runs the full SSRF guard on every fetch hop
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import NoReturn
 from urllib.parse import urlsplit, urlunsplit
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx
 import structlog
@@ -112,7 +119,109 @@ _TEXT_MIME = "text/plain"
 # mirror that is still partly unrecovered.
 ACL_MIRROR_INCOMPLETE = "acl_mirror_incomplete"
 
+# The per-source sync lease (#476). A run that finds the source held by another
+# live run returns SYNC_IN_PROGRESS without touching it; a run whose lapsed
+# lease was taken over abandons with SYNC_LEASE_LOST, writing nothing further.
+SYNC_IN_PROGRESS = "sync_in_progress"
+SYNC_LEASE_LOST = "sync_lease_lost"
+
 log = structlog.get_logger(__name__)
+
+
+def _utcnow() -> datetime:
+    """The lease clock (a seam so tests can model a stalled run)."""
+    return datetime.now(UTC)
+
+
+class _SyncLeaseLost(Exception):
+    """This run's lapsed source lease was taken over by another run (#476)."""
+
+
+@dataclass(frozen=True, slots=True)
+class _SyncLease:
+    """One run's hold on a source (#476, ADR-0009 amendment).
+
+    The lease is a fenced row lease on ``sources`` rather than a Postgres
+    advisory lock or a Redis lock: it survives connection pooling, needs no
+    dedicated connection held for a multi-minute sync, recovers from a crashed
+    worker by expiry, and — the part a bare mutex does not give — lets every
+    commit *prove* it still owns the source. :meth:`fence` runs at the start of
+    each committing transaction: under Postgres the renewing ``UPDATE`` takes
+    the source's row lock, so a would-be claimer blocks until that transaction
+    ends and then sees the renewed expiry. A heartbeat keeps the lease alive
+    through long connector calls, so it only has to outlast a stalled event
+    loop, not a whole sync.
+    """
+
+    tenant_id: UUID
+    source_id: UUID
+    lease_id: UUID
+    seconds: int
+
+    def expiry(self) -> datetime:
+        return _utcnow() + timedelta(seconds=self.seconds)
+
+    async def claim(self, sources: SourceRepository) -> bool:
+        now = _utcnow()
+        return await sources.claim_sync_lease(
+            self.source_id,
+            self.lease_id,
+            now=now,
+            expires_at=now + timedelta(seconds=self.seconds),
+        )
+
+    async def fence(self, sources: SourceRepository) -> None:
+        """Renew inside the caller's transaction, or abandon it.
+
+        Raises:
+            _SyncLeaseLost: another run holds the source now; the caller's
+                transaction rolls back and the run stops.
+        """
+        if not await sources.renew_sync_lease(
+            self.source_id, self.lease_id, expires_at=self.expiry()
+        ):
+            raise _SyncLeaseLost(str(self.source_id))
+
+    async def checkpoint(self) -> None:
+        """A standalone fence before a step that commits in its own sessions."""
+        async with tenant_session_scope(self.tenant_id) as session:
+            await self.fence(SourceRepository(session, self.tenant_id))
+
+    async def heartbeat(self) -> None:
+        """Renew every third of the lease until cancelled or taken over."""
+        interval = max(self.seconds / 3, 1.0)
+        while True:
+            await asyncio.sleep(interval)
+            try:
+                async with tenant_session_scope(self.tenant_id) as session:
+                    held = await SourceRepository(session, self.tenant_id).renew_sync_lease(
+                        self.source_id, self.lease_id, expires_at=self.expiry()
+                    )
+            except SQLAlchemyError as exc:
+                # A blip: the next beat retries; the fence still guards commits.
+                log.warning(
+                    "source_sync.lease_heartbeat_failed",
+                    source_id=str(self.source_id),
+                    error=type(exc).__name__,
+                )
+                continue
+            if not held:
+                log.warning("source_sync.lease_lost", source_id=str(self.source_id))
+                return
+
+    async def release(self) -> None:
+        """Free the lease (only ever our own); best-effort — it lapses anyway."""
+        try:
+            async with tenant_session_scope(self.tenant_id) as session:
+                await SourceRepository(session, self.tenant_id).release_sync_lease(
+                    self.source_id, self.lease_id
+                )
+        except SQLAlchemyError as exc:
+            log.warning(
+                "source_sync.lease_release_failed",
+                source_id=str(self.source_id),
+                error=type(exc).__name__,
+            )
 
 
 @dataclass(frozen=True, slots=True)
@@ -128,13 +237,18 @@ class SyncResult:
 class SourceFinalizationError(DependencyError):
     """A terminal transaction needs redrive with its original safe outcome."""
 
-    def __init__(self, reason: str, indexed_count: int | None) -> None:
+    def __init__(
+        self, reason: str, indexed_count: int | None, *, lease_id: UUID | None = None
+    ) -> None:
         super().__init__(
             "Source terminal state is awaiting the database.",
             code="source_finalize_database_error",
         )
         self.reason = reason
         self.indexed_count = indexed_count
+        # The run's sync lease (#476), carried into the redrive so it can
+        # reclaim a lease the failed run could not release (same DB outage).
+        self.lease_id = lease_id
 
 
 def _safe_filename(title: str, index: int) -> str:
@@ -180,29 +294,107 @@ async def sync_source_async(
     returns (no raise) — a recorded terminal state, never a crash. The status
     machine: claim → ``syncing`` (committed first so a crash mid-run is visible),
     then ``ready`` (with counts) or ``error`` (with reason).
+
+    **One run per source (#476).** The claim takes the source's sync lease in
+    the same transaction that marks it ``syncing``, and the source is read
+    *after* the claim, so ``acl_resync_required``/the cursor are the state the
+    previous owner committed. A concurrent run finds the lease held and returns
+    ``SYNC_IN_PROGRESS`` without fetching or writing anything but its audit
+    event; if this run's lease lapses and is taken over, its next fenced commit
+    raises internally and the run returns ``SYNC_LEASE_LOST`` having published
+    nothing further.
     """
     log = structlog.get_logger(__name__)
+    lease = _SyncLease(tenant_id, source_id, uuid4(), settings.connector_sync_lease_seconds)
 
-    # --- Phase 1: resolve the source + connector, claim it as `syncing`. -----
+    # --- Phase 1: claim the source's lease, then resolve it as `syncing`. ----
+    skipped: SyncResult | None = None
     async with tenant_session_scope(tenant_id) as session:
         sources = SourceRepository(session, tenant_id)
+        claimed = await lease.claim(sources)
         source = await sources.get(source_id)
         if source is None:
             # Deleted (or never existed in this tenant) — idempotent no-op.
             return SyncResult(source_id, SourceStatus.ERROR, 0, "source not found")
-        owner_id = source.owner_id
-        source_type = source.type
-        config = dict(source.config)
-        await sources.update_status(source_id, status=SourceStatus.SYNCING)
+        if claimed:
+            await sources.update_status(source_id, status=SourceStatus.SYNCING)
+        else:
+            # Another live run owns this source: skip deterministically and
+            # leave its status/cursor alone, but record why (mission filter 4).
+            await AuditSink(AuditEventRepository(session, tenant_id)).emit(
+                action=AuditAction.SOURCE_SYNCED,
+                actor=AuditActor.system(),
+                resource_type="source",
+                resource_id=str(source_id),
+                outcome=AuditOutcome.DENIED,
+                request_id="source-sync-task",
+                source_ip="system",
+                metadata={"type": source.type, "reason": SYNC_IN_PROGRESS},
+            )
+            skipped = SyncResult(source_id, source.status, source.indexed_count, SYNC_IN_PROGRESS)
+    if skipped is not None:
+        log.info("source_sync.skipped_in_progress", source_id=str(source_id))
+        return skipped
+
+    heartbeat = asyncio.create_task(lease.heartbeat())
+    try:
+        return await _sync_claimed(
+            tenant_id,
+            source,
+            lease,
+            settings=settings,
+            object_store=object_store,
+            gateway=gateway,
+        )
+    except _SyncLeaseLost:
+        log.warning("source_sync.abandoned_lease_lost", source_id=str(source_id))
+        return SyncResult(source_id, SourceStatus.SYNCING, 0, SYNC_LEASE_LOST)
+    except SourceFinalizationError as exc:
+        # The terminal write could not commit — and the release below may fail
+        # for the same reason. The redrive inherits this lease so it can always
+        # reclaim it rather than yield to its own dead run.
+        exc.lease_id = lease.lease_id
+        raise
+    finally:
+        heartbeat.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await heartbeat
+        await lease.release()
+
+
+async def _sync_claimed(
+    tenant_id: UUID,
+    source: Source,
+    lease: _SyncLease,
+    *,
+    settings: Settings,
+    object_store: ObjectStore,
+    gateway: LLMGateway,
+) -> SyncResult:
+    """The body of one sync, run only while ``lease`` is held (#476).
+
+    Every committing transaction below starts with ``lease.fence`` (or a
+    ``lease.checkpoint`` before a step with its own sessions).
+
+    Raises:
+        _SyncLeaseLost: the lease was taken over; nothing further was written.
+    """
+    log = structlog.get_logger(__name__)
+    source_id = source.id
+    owner_id = source.owner_id
+    source_type = source.type
+    config = dict(source.config)
 
     try:
         connector = get_connector(source_type)
     except UnknownConnectorError:
-        return await _fail(tenant_id, source_id, f"unknown connector type {source_type!r}")
+        return await _fail(
+            tenant_id, source_id, f"unknown connector type {source_type!r}", lease=lease
+        )
 
     collection_id = _resolve_collection_id(config)
     if collection_id is None:
-        return await _fail(tenant_id, source_id, "source has no backing collection")
+        return await _fail(tenant_id, source_id, "source has no backing collection", lease=lease)
 
     # --- Phase 2: fetch via the connector (re-runs the full SSRF guard). ------
     # ``source`` is a frozen, detached domain entity — safe to hand the connector
@@ -221,9 +413,9 @@ async def sync_source_async(
             connector, source, tenant_id=tenant_id, settings=settings, acl_context=acl_context
         )
     except OAuthGrantDeadError:
-        return await _fail_reauthorize(tenant_id, source_id, source_type=source_type)
+        return await _fail_reauthorize(tenant_id, source_id, source_type=source_type, lease=lease)
     except OAuthExchangeError as exc:
-        return await _fail(tenant_id, source_id, f"token refresh failed: {exc.code}")
+        return await _fail(tenant_id, source_id, f"token refresh failed: {exc.code}", lease=lease)
 
     baseline_cursor: str | None = None
     try:
@@ -251,17 +443,20 @@ async def sync_source_async(
                     gateway=gateway,
                     collection_id=collection_id,
                     enforce_acl=enforce_acl,
+                    lease=lease,
                 )
             except CursorExpiredError:
                 # HTTP 410: clear the cursor and fall through to a full resync
                 # in this same run (ADR-0019 §3).
                 log.info("source_sync.cursor_expired", source_id=str(source_id))
                 async with tenant_session_scope(tenant_id) as session:
-                    await SourceRepository(session, tenant_id).set_sync_cursor(source_id, None)
+                    sources = SourceRepository(session, tenant_id)
+                    await lease.fence(sources)
+                    await sources.set_sync_cursor(source_id, None)
             except ConnectorError as exc:
                 # Pages committed so far (mutations + cursor) stand — the next
                 # run resumes from the last committed token (never a skip).
-                return await _fail(tenant_id, source_id, f"fetch failed: {exc.detail}")
+                return await _fail(tenant_id, source_id, f"fetch failed: {exc.detail}", lease=lease)
 
         try:
             sync_result = await connector.sync(source, run)
@@ -270,7 +465,7 @@ async def sync_source_async(
                 baseline_cursor = sync_result.baseline_cursor
         except ConnectorError as exc:
             # Includes UrlBlockedError (SSRF) — a permanent rejection of this source.
-            return await _fail(tenant_id, source_id, f"fetch failed: {exc.detail}")
+            return await _fail(tenant_id, source_id, f"fetch failed: {exc.detail}", lease=lease)
     finally:
         await run.http.aclose()
 
@@ -280,6 +475,7 @@ async def sync_source_async(
     failed = 0
     orphaned_keys: list[str] = []
     async with tenant_session_scope(tenant_id) as session:
+        await lease.fence(SourceRepository(session, tenant_id))
         documents = DocumentRepository(session, tenant_id)
         prior = await documents.list_for_source(source_id)
         for stale in prior:
@@ -335,6 +531,8 @@ async def sync_source_async(
             )
 
     for index, fetched_doc in enumerate(fetched):
+        # Each document commits in its own sessions: prove ownership first.
+        await lease.checkpoint()
         try:
             outcome = await _ingest_one(
                 tenant_id,
@@ -374,12 +572,14 @@ async def sync_source_async(
             source_id,
             f"{failed} of {len(fetched)} fetched document(s) failed to ingest",
             indexed_count=indexed,
+            lease=lease,
         )
 
     # --- Phase 4: advance the source to ready. -------------------------------
     now = datetime.now(UTC)
     async with tenant_session_scope(tenant_id) as session:
         sources = SourceRepository(session, tenant_id)
+        await lease.fence(sources)
         await sources.update_status(
             source_id,
             status=SourceStatus.READY,
@@ -606,6 +806,7 @@ async def _sync_incremental(
     gateway: LLMGateway,
     collection_id: UUID,
     enforce_acl: bool,
+    lease: _SyncLease,
 ) -> SyncResult:
     """Drain the connector's change pages with per-page atomic commits (ADR-0019 §3).
 
@@ -647,10 +848,15 @@ async def _sync_incremental(
     propagates by update-by-query in the same run; the Postgres hydration
     re-check remains the enforcing backstop (ADR-0010 §4).
 
+    Every page transaction and the terminal transaction open with
+    ``lease.fence`` (#476): a run whose lapsed lease another run took over can
+    neither commit a page nor publish health over that run's work.
+
     Raises:
         CursorExpiredError: the provider rejected the cursor (HTTP 410) — the
             caller clears it and falls back to a full resync.
         ConnectorError: a replay fault; pages already committed stand.
+        _SyncLeaseLost: the lease was taken over; nothing further was written.
     """
     fetch_changes = get_fetch_changes(connector)
     assert fetch_changes is not None  # capability checked by the caller  # noqa: S101
@@ -678,6 +884,7 @@ async def _sync_incremental(
             async with tenant_session_scope(tenant_id) as session:
                 documents = DocumentRepository(session, tenant_id)
                 sources = SourceRepository(session, tenant_id)
+                await lease.fence(sources)
 
                 # 1. Identity deletions (reconcile by external id, not wholesale).
                 for external_id in sorted(page.deleted_external_ids):
@@ -877,11 +1084,15 @@ async def _sync_incremental(
     # rows that are still denied.)
     unrecovered = incomplete_run or source.acl_resync_required
     async with tenant_session_scope(tenant_id) as session:
+        sources = SourceRepository(session, tenant_id)
+        # The fence comes FIRST: under Postgres it row-locks the source until
+        # this transaction ends, so no other run can claim it between the
+        # mirror proof below and the health this transaction publishes.
+        await lease.fence(sources)
         documents = DocumentRepository(session, tenant_id)
         source_documents = await documents.list_for_source(source_id)
         indexed = sum(1 for document in source_documents if document.status is DocumentStatus.READY)
         failed_documents = len(source_documents) - indexed
-        sources = SourceRepository(session, tenant_id)
 
         if not unrecovered and not failed_documents and enforce_acl:
             # Attest FIRST — a complete, gap-free replay proves the documents it
@@ -1046,7 +1257,9 @@ async def _reclaim_objects(
             )
 
 
-async def _fail_reauthorize(tenant_id: UUID, source_id: UUID, *, source_type: str) -> SyncResult:
+async def _fail_reauthorize(
+    tenant_id: UUID, source_id: UUID, *, source_type: str, lease: _SyncLease
+) -> SyncResult:
     """Fail a sync closed on a dead OAuth grant (ADR-0019 §1).
 
     Marks the source ``error`` with the ``reauthorize_required`` sentinel and
@@ -1057,7 +1270,9 @@ async def _fail_reauthorize(tenant_id: UUID, source_id: UUID, *, source_type: st
     see no rows under the FORCE-RLS deployment role).
     """
     async with tenant_session_scope(tenant_id) as session:
-        await SourceRepository(session, tenant_id).update_status(
+        sources = SourceRepository(session, tenant_id)
+        await lease.fence(sources)
+        await sources.update_status(
             source_id,
             status=SourceStatus.ERROR,
             indexed_count=0,
@@ -1083,8 +1298,12 @@ async def _fail(
     reason: str,
     *,
     indexed_count: int | None = 0,
+    lease: _SyncLease,
 ) -> SyncResult:
     """Mark a source ``error`` with ``reason`` (own transaction). ADR-0009 §4.
+
+    Fenced on ``lease`` (#476): a run that lost its source never overwrites
+    the new owner's state (:class:`_SyncLeaseLost` propagates instead).
 
     A post-reconciliation failure supplies the actual Ready count (default zero).
     ``None`` denotes pre-claim failure: no documents were reconciled, so read and
@@ -1094,6 +1313,7 @@ async def _fail(
     """
     try:
         async with tenant_session_scope(tenant_id) as session:
+            await lease.fence(SourceRepository(session, tenant_id))
             if indexed_count is None:
                 source = await SourceRepository(session, tenant_id).get(source_id)
                 indexed_count = source.indexed_count if source is not None else 0
@@ -1106,6 +1326,57 @@ async def _fail(
             )
     except SQLAlchemyError as exc:
         raise SourceFinalizationError(reason, indexed_count) from exc
+    return SyncResult(source_id, SourceStatus.ERROR, indexed_count, reason)
+
+
+async def _fail_under_lease(
+    tenant_id: UUID,
+    source_id: UUID,
+    reason: str,
+    indexed_count: int | None,
+    *,
+    lease_id: UUID | None = None,
+) -> SyncResult:
+    """The Celery terminal-only redrive, under the source lease (#476).
+
+    An earlier delivery could not commit its ``error``; by the time this runs a
+    newer sync may own the source, and that run publishes the terminal state.
+    So the redrive is ONE transaction that claims the lease (yielding with
+    ``SYNC_IN_PROGRESS`` to a live run), writes ``error`` exactly as
+    :func:`_fail` does, and releases the lease again — the claim never
+    outlives the write, whatever fails. ``lease_id`` is the failed run's own
+    lease: re-claiming it is allowed, so a lease that run could not release
+    (the same database outage) never makes the redrive yield to a dead run.
+
+    Raises:
+        SourceFinalizationError: the database is still unavailable; carries
+            the count once it has been read (``None`` = preservation intent).
+    """
+    lease = _SyncLease(
+        tenant_id, source_id, lease_id or uuid4(), get_settings().connector_sync_lease_seconds
+    )
+    try:
+        async with tenant_session_scope(tenant_id) as session:
+            sources = SourceRepository(session, tenant_id)
+            if not await lease.claim(sources):
+                live = await sources.get(source_id)
+                if live is None:
+                    return SyncResult(source_id, SourceStatus.ERROR, 0, "source not found")
+                log.info("source_sync.redrive_yielded_to_live_run", source_id=str(source_id))
+                return SyncResult(source_id, live.status, live.indexed_count, SYNC_IN_PROGRESS)
+            if indexed_count is None:
+                source = await sources.get(source_id)
+                indexed_count = source.indexed_count if source is not None else 0
+            await sources.update_status(
+                source_id,
+                status=SourceStatus.ERROR,
+                indexed_count=indexed_count,
+                last_error=reason,
+                set_last_error=True,
+            )
+            await sources.release_sync_lease(source_id, lease.lease_id)
+    except SQLAlchemyError as exc:
+        raise SourceFinalizationError(reason, indexed_count, lease_id=lease.lease_id) from exc
     return SyncResult(source_id, SourceStatus.ERROR, indexed_count, reason)
 
 
@@ -1183,6 +1454,7 @@ def sync_source(
     *,
     terminal_error: str | None = None,
     terminal_indexed_count: int | None = 0,
+    terminal_lease_id: str | None = None,
 ) -> dict[str, object]:
     """Celery entrypoint: sync one connected source (the sync wrapper).
 
@@ -1203,7 +1475,13 @@ def sync_source(
         # path, so never acknowledge an uncommitted outcome (R3-001).
         return _as_dict(
             _finalize_source_failure(
-                self, tid, sid, terminal_error, terminal_indexed_count, settings=settings
+                self,
+                tid,
+                sid,
+                terminal_error,
+                terminal_indexed_count,
+                settings=settings,
+                lease_id=UUID(terminal_lease_id) if terminal_lease_id else None,
             )
         )
     object_store = ObjectStore(settings)
@@ -1252,10 +1530,13 @@ def _finalize_source_failure(
     indexed_count: int | None,
     *,
     settings: Settings,
+    lease_id: UUID | None = None,
 ) -> SyncResult:
     """Commit the terminal outcome or schedule its independent redrive."""
     try:
-        return run_task(_fail(tenant_id, source_id, reason, indexed_count=indexed_count))
+        return run_task(
+            _fail_under_lease(tenant_id, source_id, reason, indexed_count, lease_id=lease_id)
+        )
     except SourceFinalizationError as exc:
         _retry_source_finalization(task, exc, settings=settings)
 
@@ -1274,6 +1555,7 @@ def _retry_source_finalization(
         kwargs={
             "terminal_error": failure.reason,
             "terminal_indexed_count": failure.indexed_count,
+            "terminal_lease_id": str(failure.lease_id) if failure.lease_id else None,
         },
     ) from failure
 
@@ -1361,6 +1643,8 @@ def enqueue_source_sync(
 
 
 __all__ = [
+    "SYNC_IN_PROGRESS",
+    "SYNC_LEASE_LOST",
     "SyncResult",
     "enqueue_source_sync",
     "sync_source",
