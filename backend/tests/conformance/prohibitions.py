@@ -298,6 +298,7 @@ ALLOWED_DEPLOYMENT_CONFIG: frozenset[str] = frozenset(
         "ingestion_chunk_overlap",
         "ingestion_chunk_size",
         "ingestion_embed_batch_size",
+        "ingestion_embed_concurrency",
         "ingestion_max_retries",
         "ingestion_retry_backoff_seconds",
         "jwt_algorithm",
