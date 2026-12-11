@@ -3157,15 +3157,24 @@ class ChunkRepository(_TenantScopedRepository):
         nothing belonging to tenant A. Used by :meth:`replace_for_document` to
         make re-ingestion idempotent (a re-run replaces, never duplicates).
         """
-        stmt = select(models.Chunk).where(
-            models.Chunk.tenant_id == self._tenant_id,
-            models.Chunk.document_id == document_id,
-        )
-        rows = (await self._session.execute(stmt)).scalars().all()
-        for row in rows:
-            await self._session.delete(row)
+        return await self._delete_document_chunks(document_id)
+
+    async def _delete_document_chunks(self, document_id: UUID) -> int:
+        """One set-based, tenant-scoped ``DELETE`` of a document's chunks (#872).
+
+        Never selects the rows, so neither vector column is read or decoded
+        just to be discarded. Database ``ON DELETE`` rules (citations cascade)
+        apply exactly as they did for row-at-a-time deletes, and the default
+        ORM synchronisation retires matching rows this session already holds.
+        """
         await self._session.flush()
-        return len(rows)
+        result = await self._session.execute(
+            delete(models.Chunk).where(
+                models.Chunk.tenant_id == self._tenant_id,
+                models.Chunk.document_id == document_id,
+            )
+        )
+        return int(result.rowcount or 0)
 
     async def replace_for_document(
         self, document_id: UUID, chunks: Sequence[ChunkInput]
@@ -3231,21 +3240,33 @@ class ChunkRepository(_TenantScopedRepository):
     ) -> list[Chunk]:
         """Implement the atomic chunk replacement after any ownership check."""
 
-        existing_stmt = (
-            select(models.Chunk)
-            .where(
-                models.Chunk.tenant_id == self._tenant_id,
-                models.Chunk.document_id == document_id,
-            )
-            .order_by(models.Chunk.ord.asc())
+        document_chunks = (
+            models.Chunk.tenant_id == self._tenant_id,
+            models.Chunk.document_id == document_id,
         )
-        existing = list((await self._session.execute(existing_stmt)).scalars().all())
+        # Only legacy rows need their full contents (#872): probe first, so the
+        # common re-ingestion never reads or decodes the vectors it discards.
+        has_legacy = bool(
+            (
+                await self._session.execute(
+                    select(
+                        select(models.Chunk.id)
+                        .where(*document_chunks, models.Chunk.legacy_embedding.is_not(None))
+                        .exists()
+                    )
+                )
+            ).scalar()
+        )
 
         # During the #346 cut-over, update deterministic chunks in place so the
         # old 1,024 vectors and stable chunk ids survive re-embedding.  If the
         # current chunker would reshape a legacy document, fail/rollback instead
         # of silently destroying the only rollback vector set.
-        if any(row.legacy_embedding is not None for row in existing):
+        if has_legacy:
+            existing_stmt = (
+                select(models.Chunk).where(*document_chunks).order_by(models.Chunk.ord.asc())
+            )
+            existing = list((await self._session.execute(existing_stmt)).scalars().all())
             same_shape = len(existing) == len(chunks) and all(
                 row.ord == ordinal
                 and row.text == chunk.text
@@ -3279,9 +3300,7 @@ class ChunkRepository(_TenantScopedRepository):
                 replacement_fingerprint=archive_context[1],
             )
 
-        for row in existing:
-            await self._session.delete(row)
-        await self._session.flush()
+        await self._delete_document_chunks(document_id)
         rows = [
             models.Chunk(
                 tenant_id=self._tenant_id,
