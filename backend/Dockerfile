@@ -32,17 +32,24 @@ RUN chmod +x /bin/uv
 
 WORKDIR /app
 
-# Install dependencies from pyproject.toml — the SINGLE source of truth for
-# versions (no duplicated list to drift). Resolve to a locked set first, then
-# install with `--system` into the image's site-packages (NOT a .venv under
-# /app), so the compose bind-mount of source over /app keeps the deps reachable.
-# This layer is cached until pyproject.toml changes, not on every source edit.
+# Install EXACTLY the dependency set in uv.lock (#946), the same set CI tests
+# with `uv sync --locked`. Never re-resolve here: a build-time resolve picks up
+# whatever PyPI serves that day (kombu 5.7.0 on 2026-12-11, which refuses the
+# pinned redis-py 5.2.1 and crash-loops the worker).
+#   --locked           fail the build if pyproject.toml drifted from uv.lock
+#                      (re-lock with `uv lock` and commit both).
+#   --no-emit-project  runtime deps only; the app source is COPY'd below and
+#                      runs from WORKDIR. No extras, so the dev extra stays out.
+#   --require-hashes   every wheel/sdist must match the hash recorded in the lock.
+# Deps go into the image's site-packages with `--system` (NOT a .venv under
+# /app), so the compose bind-mount of source over /app keeps them reachable.
+# This layer is cached until pyproject.toml or uv.lock changes.
 # --compile-bytecode (#845): write site-packages .pyc at build time. Without it
 # the image ships no bytecode and every cold start recompiles from source
 # (`import litellm` alone took 15-20 s), which stalled the first request.
-COPY pyproject.toml README.md ./
-RUN uv pip compile pyproject.toml --output-file /tmp/requirements.txt \
- && uv pip install --system --no-cache --compile-bytecode --requirement /tmp/requirements.txt
+COPY pyproject.toml uv.lock README.md ./
+RUN uv export --locked --no-emit-project --format requirements-txt --output-file /tmp/requirements.txt \
+ && uv pip install --system --no-cache --compile-bytecode --require-hashes --requirement /tmp/requirements.txt
 
 # Copy the application source. In compose this is overlaid by the bind-mount;
 # baked in for non-mounted (e.g. CI/prod) use of the same image (WORKDIR /app is
