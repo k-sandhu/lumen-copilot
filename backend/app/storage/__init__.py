@@ -22,6 +22,7 @@ from app.storage.object_store import (
     StoredObject,
     StoredObjectMetadata,
     UploadedPart,
+    aclose_object_store_clients,
 )
 
 __all__ = [
@@ -30,4 +31,5 @@ __all__ = [
     "StoredObject",
     "StoredObjectMetadata",
     "UploadedPart",
+    "aclose_object_store_clients",
 ]

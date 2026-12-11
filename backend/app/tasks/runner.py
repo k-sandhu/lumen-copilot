@@ -19,7 +19,8 @@ loop that created it. The next task starts from a clean, lazily-rebuilt engine.
 The gateway's OpenAI embedding transports follow the same rule (#780):
 ``aclose_embedding_clients`` retires only this task loop's owned clients before
 it closes. This does not clear LiteLLM's process-global caches or close a client
-belonging to another active loop.
+belonging to another active loop. The object store's long-lived S3 clients
+(#528) are retired the same way by ``aclose_object_store_clients``.
 
 This is fix option 1 from #140 (dispose-per-run); the alternatives — a single
 persistent worker loop, or ``NullPool`` — are heavier and recorded there.
@@ -34,6 +35,7 @@ from typing import TypeVar
 from app.db.session import dispose_engine
 from app.llm import aclose_embedding_clients
 from app.sandbox.accounting import aclose_sandbox_accounting_pools
+from app.storage import aclose_object_store_clients
 
 _T = TypeVar("_T")
 
@@ -55,6 +57,8 @@ def run_task(coro: Coroutine[object, object, _T]) -> _T:
             await aclose_sandbox_accounting_pools()
             # Provider transports are owned by this loop, just like DB/Redis.
             await aclose_embedding_clients()
+            # The object store's long-lived S3 clients are loop-bound too (#528).
+            await aclose_object_store_clients()
             await dispose_engine()
             # Same rule for the rate limiter's pooled Redis client (#527): a
             # headless tool run (MCP / web search) can open one on this loop, and
