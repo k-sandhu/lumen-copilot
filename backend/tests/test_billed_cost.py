@@ -408,6 +408,7 @@ async def test_cancelled_suggestion_is_recorded_separately(cost_ctx: _Ctx) -> No
         runtime._run_followup_suggestions(
             session_id=cost_ctx.session_id,
             assistant_message_id=uuid4(),
+            answer_model="suggestions",
             answer_route=ModelRoute(model="suggestions"),
             question="q",
             answer_text="a",

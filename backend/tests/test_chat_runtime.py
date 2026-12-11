@@ -7989,3 +7989,201 @@ async def test_shared_budgets_cap_tool_turns_for_looping_model(ctx: _Ctx) -> Non
     # Total model calls never exceed tool turns + forced synthesis (+1 length
     # continuation allowance documented in the budgets module).
     assert gateway.calls <= 2 + 1 + 1
+
+
+# --- #426: the llm_usage ledger's model id + non-negative usage ----------------
+
+
+async def test_routed_provider_usage_rows_carry_public_ids_never_credentials(
+    ctx: _Ctx,
+) -> None:
+    """#426: a per-tenant ``provider:`` route sends the RAW id upstream with the
+    provider's key/base URL, but every ``llm_usage`` row — the answer's AND the
+    suggestions nicety's — records the PUBLIC model id (the same id ``done``,
+    ``messages.model`` and the audit record carry, and the one the session-usage
+    meter reports, contracts ``SessionUsage.model``). The resolved key and base
+    URL never reach the ledger."""
+    from app.services.provider_models import ModelRoute
+
+    answer_public = "provider:00000000-0000-0000-0000-0000000000a1:vendor/frontier"
+    sugg_public = "provider:00000000-0000-0000-0000-0000000000b2:vendor/fast"
+    secret_key = "sk-live-NEVER-PERSIST-426"
+    secret_base = "https://llm.secret-426.example/v1"
+    routes = {
+        answer_public: ModelRoute(
+            model="vendor/frontier", api_key=secret_key, api_base=secret_base
+        ),
+        sugg_public: ModelRoute(model="vendor/fast", api_key=secret_key, api_base=secret_base),
+    }
+
+    async def resolver(_session: AsyncSession, model_id: str) -> ModelRoute:
+        return routes.get(model_id, ModelRoute(model=model_id))
+
+    gateway = _ScriptedGateway(
+        [
+            [
+                StreamEvent(text="Routed answer."),
+                StreamEvent(
+                    finish_reason="stop",
+                    usage=TokenUsage(prompt_tokens=50, completion_tokens=5, total_tokens=55),
+                ),
+            ]
+        ],
+        chat_completion=Completion(
+            content='["Next?"]',
+            model="vendor/fast",
+            usage=TokenUsage(prompt_tokens=7, completion_tokens=3, total_tokens=10),
+        ),
+    )
+    backplane = InMemoryBackplane()
+    stream_id = uuid.uuid4().hex
+    consumer = asyncio.create_task(_drain(backplane, stream_id))
+    await asyncio.sleep(0)
+    runtime = _runtime(
+        ctx,
+        gateway=gateway,
+        retrieval=_FakeRetrieval([]),
+        backplane=backplane,
+        suggestions_enabled=True,
+        suggestions_model=sugg_public,
+        model_route_resolver=resolver,
+    )
+    await runtime.run(
+        stream_id=stream_id,
+        session_id=ctx.session_id,
+        question="q",
+        model=answer_public,
+        history=[],
+        collection_ids=None,
+    )
+    envs = await asyncio.wait_for(consumer, timeout=2.0)
+    done = next(e for e in envs if e["type"] == "done")
+    assert cast("dict[str, object]", done["data"])["model"] == answer_public
+
+    rows = await _usage_rows(ctx)
+    answer_rows = [r for r in rows if r.message_id is not None]
+    sugg_rows = [r for r in rows if r.message_id is None]
+    assert len(answer_rows) == 1 and len(sugg_rows) == 1
+    assert answer_rows[0].model == answer_public
+    assert sugg_rows[0].model == sugg_public
+    for row in rows:
+        dumped = repr(row)
+        assert secret_key not in dumped
+        assert secret_base not in dumped
+        assert "secret-426" not in dumped
+
+
+async def test_negative_provider_usage_is_clamped_on_the_wire_and_the_row(ctx: _Ctx) -> None:
+    """#426 (moderate): a scripted/future adapter yielding a NEGATIVE
+    ``TokenUsage`` must not reach ``done.usage`` — the accumulator clamps at
+    the domain boundary so the wire view and the (already clamped) stored row
+    agree. Window occupancy is clamped too."""
+    gateway = _ScriptedGateway(
+        [
+            [
+                StreamEvent(text="Answer."),
+                StreamEvent(
+                    finish_reason="stop",
+                    usage=TokenUsage(
+                        prompt_tokens=-40,
+                        completion_tokens=-3,
+                        total_tokens=-43,
+                        cached_prompt_tokens=-1,
+                        cache_write_tokens=-2,
+                    ),
+                ),
+            ]
+        ]
+    )
+    backplane = InMemoryBackplane()
+    stream_id = uuid.uuid4().hex
+    consumer = asyncio.create_task(_drain(backplane, stream_id))
+    await asyncio.sleep(0)
+    runtime = _runtime(ctx, gateway=gateway, retrieval=_FakeRetrieval([]), backplane=backplane)
+    await runtime.run(
+        stream_id=stream_id,
+        session_id=ctx.session_id,
+        question="q",
+        model="anthropic/claude-opus-4.8",
+        history=[],
+        collection_ids=None,
+    )
+    envs = await asyncio.wait_for(consumer, timeout=2.0)
+    done = next(e for e in envs if e["type"] == "done")
+    usage = cast("dict[str, object]", cast("dict[str, object]", done["data"])["usage"])
+    assert usage["promptTokens"] == 0
+    assert usage["completionTokens"] == 0
+    assert usage["totalTokens"] == 0
+    assert usage["cachedPromptTokens"] == 0
+    assert usage["cacheWriteTokens"] == 0
+
+    rows = await _usage_rows(ctx)
+    assert len(rows) == 1
+    row = rows[0]
+    assert (row.prompt_tokens, row.completion_tokens, row.total_tokens) == (0, 0, 0)
+    assert (row.cached_prompt_tokens, row.cache_write_tokens) == (0, 0)
+    assert row.context_prompt_tokens == 0
+
+
+async def test_forced_synthesis_answer_writes_exactly_one_usage_row(ctx: _Ctx) -> None:
+    """#426 test gap: an answer that exhausts its tool budget and is force-
+    synthesised is still ONE answer scope — one message-bearing ledger row."""
+    passage = _passage(ctx.document_id, ctx.chunk_id, "taxes.pdf")
+    gateway = _ScriptedGateway(
+        [_tool_turn("Searching. ", "c1")],
+        synthesis=[StreamEvent(text="Final."), StreamEvent(finish_reason="stop")],
+    )
+    backplane = InMemoryBackplane()
+    stream_id = uuid.uuid4().hex
+    consumer = asyncio.create_task(_drain(backplane, stream_id))
+    await asyncio.sleep(0)
+    runtime = _runtime(
+        ctx,
+        gateway=gateway,
+        retrieval=_FakeRetrieval([passage]),
+        backplane=backplane,
+        default_max_tool_turns=1,
+    )
+    await runtime.run(
+        stream_id=stream_id,
+        session_id=ctx.session_id,
+        question="q",
+        model="anthropic/claude-opus-4.8",
+        history=[],
+        collection_ids=None,
+    )
+    envs = await asyncio.wait_for(consumer, timeout=2.0)
+    assert envs[-1]["type"] == "done"
+    assert gateway.synthesis_calls == 1
+
+    rows = await _usage_rows(ctx)
+    assert len(rows) == 1
+    assert rows[0].message_id is not None
+
+
+async def test_no_sources_fallback_answer_writes_exactly_one_usage_row(ctx: _Ctx) -> None:
+    """#426 test gap: the NO_SOURCES_FALLBACK path (the model produced no text)
+    still persists an answer, so it records exactly one usage row for it."""
+    from app.services.prompts.grounded_answer import NO_SOURCES_FALLBACK
+
+    gateway = _ScriptedGateway([[StreamEvent(finish_reason="stop")]])  # no text → fallback
+    backplane = InMemoryBackplane()
+    stream_id = uuid.uuid4().hex
+    consumer = asyncio.create_task(_drain(backplane, stream_id))
+    await asyncio.sleep(0)
+    runtime = _runtime(ctx, gateway=gateway, retrieval=_FakeRetrieval([]), backplane=backplane)
+    await runtime.run(
+        stream_id=stream_id,
+        session_id=ctx.session_id,
+        question="q",
+        model="anthropic/claude-opus-4.8",
+        history=[],
+        collection_ids=None,
+    )
+    envs = await asyncio.wait_for(consumer, timeout=2.0)
+    assert envs[-1]["type"] == "done"
+    assert _effective_answer(envs) == NO_SOURCES_FALLBACK
+
+    rows = await _usage_rows(ctx)
+    assert len(rows) == 1
+    assert rows[0].message_id is not None
