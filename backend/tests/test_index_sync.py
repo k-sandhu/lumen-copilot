@@ -786,3 +786,104 @@ async def test_list_ids_page_is_keyset_resumable(sqlite_engine: None) -> None:
     assert page1[0] == existing[0]
     assert page1[0] not in page2
     assert set(page1) | set(page2) == set(existing)
+
+
+# --- #850: ingestion publishes the generation it persisted, no re-read --------
+
+
+async def test_ingest_indexes_the_persisted_generation_without_re_reading_chunks(
+    sqlite_engine: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#850: no chunk re-select (vectors and all) between persist and publish.
+
+    The fenced write already returned the rows it inserted; re-reading every
+    vector from Postgres cost ~1.7 s of decode per 640 chunks. The document row
+    — attempt CAS and the mirrored ACL (INV-2) — is still read fresh, so the
+    engine copy carries the document's current ACL fields.
+    """
+    from datetime import UTC, datetime
+
+    synced_at = datetime(2026, 12, 1, tzinfo=UTC)
+    async with db_session.session_scope() as session:
+        tenant = await TenantRepository(session).create(name="Acme")
+        user = await UserRepository(session, tenant.id).create(
+            email="acl@acme.test", password_hash="h", roles=[Role.MEMBER]
+        )
+        coll = await CollectionRepository(session, tenant.id).create(owner_id=user.id, name="c")
+        doc = await DocumentRepository(session, tenant.id).create(
+            owner_id=user.id,
+            collection_id=coll.id,
+            filename="f.txt",
+            mime_type="text/plain",
+            size_bytes=1,
+            storage_key="k",
+            acl_enforced=True,
+            acl_principals=["user:b@acme.test", "group:eng"],
+            acl_synced_at=synced_at,
+            acl_scope_ids=["drive:1"],
+            status=DocumentStatus.PENDING,
+        )
+    tenant_id, doc_id = tenant.id, doc.id
+    objects = _FakeObjectStore()
+    objects.put(str(tenant_id), "k", b"hello indexed world " * 30)
+    store = _FakeIndexStore()
+
+    original_list = ChunkRepository.list_for_document
+    reads: list[uuid.UUID] = []
+
+    async def _counting_list(self: ChunkRepository, document_id: uuid.UUID) -> object:
+        reads.append(document_id)
+        return await original_list(self, document_id)
+
+    monkeypatch.setattr(ChunkRepository, "list_for_document", _counting_list)
+
+    result = await ingest_document_async(
+        tenant_id,
+        doc_id,
+        settings=_settings(INGESTION_CHUNK_SIZE="120", INGESTION_CHUNK_OVERLAP="20"),
+        object_store=objects,  # type: ignore[arg-type]
+        gateway=_FakeGateway(),  # type: ignore[arg-type]
+        search_store=store,  # type: ignore[arg-type]
+    )
+
+    assert result.status is DocumentStatus.READY and result.chunk_count > 1
+    assert reads == []
+    [batch] = store.upserts
+    async with db_session.session_scope() as session:
+        stored = await original_list(ChunkRepository(session, tenant_id), doc_id)
+    # Exactly the committed generation: ids, order, text, spans, vectors.
+    assert [(c.chunk_id, c.ord, c.text, c.char_start, c.char_end) for c in batch] == [
+        (c.id, c.ord, c.text, c.char_start, c.char_end) for c in stored
+    ]
+    assert [c.embedding for c in batch] == [c.embedding for c in stored]
+    assert all(c.ingestion_attempt == 1 for c in batch)
+    # INV-2: the ACL mirror rides from the freshly read document row.
+    assert all(c.acl_enforced is True for c in batch)
+    assert all(set(c.acl_principals) == {"user:b@acme.test", "group:eng"} for c in batch)
+    assert all(c.acl_scope_ids == ("drive:1",) for c in batch)
+    assert all(c.acl_synced_at is not None for c in batch)
+    assert all(c.owner_id == user.id and c.collection_id == coll.id for c in batch)
+
+
+async def test_supplied_chunks_require_the_fenced_ingestion_path(sqlite_engine: None) -> None:
+    """Generic repair/backfill must read Postgres; a foreign generation is refused."""
+    tenant_id, _, _, doc_id = await _seed(chunk_texts=["alpha"])
+    _, _, _, other_doc_id = await _seed(chunk_texts=["beta"])
+    async with db_session.session_scope() as session:
+        own = await ChunkRepository(session, tenant_id).list_for_document(doc_id)
+    store = _FakeIndexStore()
+
+    with pytest.raises(ValueError, match="expected_attempt"):
+        await sync_document_index_async(
+            tenant_id, doc_id, settings=_settings(), store=store, chunks=own
+        )
+    with pytest.raises(ValueError, match="another document"):
+        await sync_document_index_async(
+            tenant_id,
+            other_doc_id,
+            settings=_settings(),
+            store=store,
+            expected_attempt=0,
+            chunks=own,
+        )
+    assert store.upserts == []

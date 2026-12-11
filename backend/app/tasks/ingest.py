@@ -44,6 +44,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import Counter
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -67,7 +68,13 @@ from app.db.repositories import (
 )
 from app.db.session import tenant_session_scope
 from app.domain.audit import AuditAction, AuditActor
-from app.domain.entities import AuditOutcome, DocumentKind, DocumentStatus, TranscriptionCheckpoint
+from app.domain.entities import (
+    AuditOutcome,
+    Chunk,
+    DocumentKind,
+    DocumentStatus,
+    TranscriptionCheckpoint,
+)
 from app.domain.ingestion import ExtractionOutcome, native_outcome
 from app.domain.llm import Embedding, Transcription, TranscriptionWord
 from app.ingestion import DocumentParseError, chunk_text, parse_document_with_locations
@@ -469,6 +476,7 @@ async def _ingest_claimed_document(
             expected_attempt=attempt,
             settings=settings,
             store=search_store,
+            chunks=persisted,
         )
         if not published:
             return IngestionResult(document_id, DocumentStatus.FAILED, 0, "attempt superseded")
@@ -551,12 +559,15 @@ async def _ingest_claimed_document(
 
     if persisted is None:
         return IngestionResult(document_id, DocumentStatus.FAILED, 0, "attempt superseded")
+    # Publish exactly the generation the fenced write returned (#850): no
+    # re-select of every vector. The document row is still read fresh inside.
     published = await _sync_index(
         tenant_id,
         document_id,
         expected_attempt=attempt,
         settings=settings,
         store=search_store,
+        chunks=persisted,
     )
     if not published:
         return IngestionResult(document_id, DocumentStatus.FAILED, 0, "attempt superseded")
@@ -1001,8 +1012,12 @@ async def _sync_index(
     expected_attempt: int,
     settings: Settings,
     store: OpenSearchStore | None,
+    chunks: Sequence[Chunk] | None = None,
 ) -> bool:
     """Sync one document's index entries; translate engine faults to retryable.
+
+    ``chunks`` is the generation this attempt's fenced write just returned;
+    passing it skips re-selecting every row and vector from Postgres (#850).
 
     :class:`DependencyError` (engine unreachable / rejected) becomes
     :class:`IngestionError` so the Celery wrapper's existing transient-fault
@@ -1017,6 +1032,7 @@ async def _sync_index(
             store=store,
             refresh=True,
             require_search_visibility=True,
+            chunks=chunks,
         )
         return not result.superseded
     except DependencyError as exc:
