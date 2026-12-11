@@ -5,7 +5,9 @@ This is the **only** importer of ``litellm`` (ADR-0004). It exposes ``chat`` /
 leaks a vendor object upward. Notable behaviours:
 
 * **No network at import time.** ``litellm`` is imported lazily inside the call
-  methods, so importing this module (tests, app boot) never reaches out.
+  methods, so importing this module (tests, app boot) never reaches out. The
+  API lifespan pre-imports it off the event loop (``warmup.py``, #845), and the
+  image pins LiteLLM's bundled cost map so that import makes no network call.
 * **No-ops gracefully without a key.** When ``OPENROUTER_API_KEY`` is blank
   (the default in ``.env.example``), the gateway raises a typed, mapped error
   on use rather than crashing the process — the backend boots LLM-less.

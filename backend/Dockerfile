@@ -10,10 +10,18 @@ COPY --from=mwader/static-ffmpeg:7.1.1 /ffmpeg /usr/local/bin/ffmpeg
 COPY --from=mwader/static-ffmpeg:7.1.1 /ffprobe /usr/local/bin/ffprobe
 
 # Faster, quieter Python in a container.
+# PYTHONDONTWRITEBYTECODE only stops RUNTIME .pyc writes (e.g. into the
+# ./backend bind mount); the dependencies' bytecode is compiled at build time
+# below (#845), so imports never recompile from source on a cold start.
+# LITELLM_LOCAL_MODEL_COST_MAP (#845): LiteLLM otherwise fetches its model
+# cost/context-window map from GitHub on import (5 s timeout, then the bundled
+# copy). Use the copy bundled with the pinned LiteLLM: no network on import, and
+# the map stays pinned with the dependency. Override with =False in .env.
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
-    UV_PROJECT_ENVIRONMENT=/tmp/lumen-dev-venv
+    UV_PROJECT_ENVIRONMENT=/tmp/lumen-dev-venv \
+    LITELLM_LOCAL_MODEL_COST_MAP=True
 
 # uv: fast resolver/installer. Pinned copy from the official distroless image.
 COPY --from=ghcr.io/astral-sh/uv:0.5.11 /uv /bin/uv-real
@@ -29,9 +37,12 @@ WORKDIR /app
 # install with `--system` into the image's site-packages (NOT a .venv under
 # /app), so the compose bind-mount of source over /app keeps the deps reachable.
 # This layer is cached until pyproject.toml changes, not on every source edit.
+# --compile-bytecode (#845): write site-packages .pyc at build time. Without it
+# the image ships no bytecode and every cold start recompiles from source
+# (`import litellm` alone took 15-20 s), which stalled the first request.
 COPY pyproject.toml README.md ./
 RUN uv pip compile pyproject.toml --output-file /tmp/requirements.txt \
- && uv pip install --system --no-cache --requirement /tmp/requirements.txt
+ && uv pip install --system --no-cache --compile-bytecode --requirement /tmp/requirements.txt
 
 # Copy the application source. In compose this is overlaid by the bind-mount;
 # baked in for non-mounted (e.g. CI/prod) use of the same image (WORKDIR /app is

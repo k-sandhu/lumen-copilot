@@ -75,6 +75,10 @@ _TEST_ENV = {
     # still outlives task-drain assertions). The enqueue seam has its own
     # coverage; offline answers skip it.
     "CHAT_SUMMARY_ENABLED": "false",
+    # #845: the API lifespan imports litellm in a worker thread before serving.
+    # Off for the offline suite so every lifespan-driven test does not pay (and
+    # wait on) that import; tests/test_llm_warmup.py opts back in explicitly.
+    "LLM_WARMUP_TIMEOUT_SECONDS": "0",
 }
 
 
