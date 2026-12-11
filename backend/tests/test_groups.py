@@ -169,6 +169,45 @@ async def test_system_group_membership_is_derived_not_stored(
     assert await groups.group_ids_for_user(user) == frozenset({system.id})
 
 
+async def test_membership_resolution_is_one_statement_and_tenant_scoped(
+    session: AsyncSession, two_tenants: tuple[uuid.UUID, uuid.UUID]
+) -> None:
+    """#886: explicit groups + the derived system group in ONE round trip.
+
+    The allow-set hot path runs this on every retrieval chokepoint call, so it
+    must stay one statement. Tenant B's system group and groups stay invisible
+    (INV-1), and the result is unchanged from the two-query form.
+    """
+    from sqlalchemy import event
+
+    tenant_a, tenant_b = two_tenants
+    owner = await _make_user(session, tenant_a, "owner@x.test")
+    member = await _make_user(session, tenant_a, "member@x.test")
+    groups_a = GroupRepository(session, tenant_a)
+    system_a, _ = await groups_a.ensure_system_group()
+    explicit = await groups_a.create(name="Finance", created_by=owner)
+    await groups_a.add_member(group_id=explicit.id, user_id=member, added_by=owner)
+    other_b = await _make_user(session, tenant_b, "b@x.test")
+    groups_b = GroupRepository(session, tenant_b)
+    await groups_b.ensure_system_group()
+    await groups_b.create(name="Finance", created_by=other_b)
+
+    statements: list[str] = []
+
+    def _record(*args: object) -> None:
+        statements.append(str(args[2]))
+
+    engine = session.bind.sync_engine  # type: ignore[union-attr]
+    event.listen(engine, "before_cursor_execute", _record)
+    try:
+        resolved = await groups_a.group_ids_for_user(member)
+    finally:
+        event.remove(engine, "before_cursor_execute", _record)
+
+    assert resolved == frozenset({system_a.id, explicit.id})
+    assert len(statements) == 1, statements
+
+
 async def test_ensure_system_group_is_idempotent(
     session: AsyncSession, two_tenants: tuple[uuid.UUID, uuid.UUID]
 ) -> None:
