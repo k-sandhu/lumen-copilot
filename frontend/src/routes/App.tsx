@@ -1,5 +1,5 @@
 /**
- * Chat screen element for `/` (issue #110). The app shell (brand + top bar + nav
+ * Chat screen element for `/` and `/c/:sessionId` (issue #110, #380). The app shell (brand + top bar + nav
  * rail) and the auth gate now live in the LAYOUT route (`routes/router.tsx`), so
  * this is just the chat workspace that renders into the shell's main `<Outlet/>`.
  *
@@ -9,15 +9,31 @@
  * scrollable panes". The previous bare header, theme toggle, and floating
  * NavOverlay are gone: the shell supersedes them.
  */
+import { useCallback, useMemo } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
-import { ChatView } from '@/features/chat';
+import { ChatView, chatSessionPath, type SessionRoute } from '@/features/chat';
 
-/** Route element for `/` — the chat workspace inside the app shell. */
+/**
+ * Route element for `/` and `/c/:sessionId` — the chat workspace inside the app
+ * shell. Binds the URL's session id to the view (#380) so a reload, bookmark, or
+ * shared link reopens the same conversation.
+ */
 export function App() {
+  const { sessionId } = useParams<{ sessionId?: string }>();
+  const navigate = useNavigate();
+  const goToSession = useCallback<SessionRoute['navigate']>(
+    (id, options) => navigate(id === null ? '/' : chatSessionPath(id), options),
+    [navigate],
+  );
+  const sessionRoute = useMemo<SessionRoute>(
+    () => ({ sessionId: sessionId ?? null, navigate: goToSession }),
+    [sessionId, goToSession],
+  );
   return (
     <div className="flex h-full min-h-0 flex-1 bg-surface text-foreground">
       <ErrorBoundary label="Chat">
-        <ChatView />
+        <ChatView sessionRoute={sessionRoute} />
       </ErrorBoundary>
     </div>
   );

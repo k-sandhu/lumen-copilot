@@ -50,6 +50,10 @@ describe('route auto-discovery (import.meta.glob)', () => {
   it('keeps the chat shell at the index route', () => {
     expect(featureRoutes[0]?.path).toBe('/');
   });
+
+  it("includes a feature's extra routes — chat's /c/:sessionId deep link (#380)", () => {
+    expect(featureRoutes.map((r) => r.path)).toContain('/c/:sessionId');
+  });
 });
 
 describe('nav auto-discovery (import.meta.glob)', () => {

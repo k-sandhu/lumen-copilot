@@ -1,7 +1,8 @@
 /**
  * Chat feature route (ADR-0008 §3, issue #79).
  *
- * The chat workspace owns `/` — the app shell. The shell component lives in
+ * The chat workspace owns `/` and `/c/:sessionId` (#380, one conversation by
+ * URL) — the app shell. The shell component lives in
  * `routes/App.tsx` (it composes header + chat + the discovered nav); this module
  * only declares the route descriptor so `routes/discovery.ts` can auto-assemble
  * the router. `order: 0` keeps the index route first.
@@ -21,15 +22,24 @@
 import { lazy, Suspense } from 'react';
 import { RouteFallback } from '@/routes/RouteFallback';
 import type { FeatureRoute } from '@/routes/types';
+import { CHAT_SESSION_ROUTE } from './model/sessionRoute';
 
 const App = lazy(() => import('@/routes/App').then((m) => ({ default: m.App })));
 
+const element = (
+  <Suspense fallback={<RouteFallback label="chat" />}>
+    <App />
+  </Suspense>
+);
+
 export const route: FeatureRoute = {
   path: '/',
-  element: (
-    <Suspense fallback={<RouteFallback label="chat" />}>
-      <App />
-    </Suspense>
-  ),
+  element,
   order: 0,
 };
+
+/**
+ * One conversation by URL (#380): `/c/:sessionId` renders the same chat
+ * workspace with that session open, so a reload or a bookmark restores it.
+ */
+export const routes: FeatureRoute[] = [{ path: CHAT_SESSION_ROUTE, element, order: 0 }];
