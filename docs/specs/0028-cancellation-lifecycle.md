@@ -29,6 +29,12 @@ The endpoint records a durable cancel key and publishes a cancel notification on
 the existing backplane. A producer watcher subscribes before checking that key,
 so cancellation interrupts an in-flight provider or tool await on any serving
 replica and also survives a signal sent before the producer watcher starts.
+The runtime also checks cancellation at fixed boundaries between awaits. Once the
+watcher's subscription is confirmed and its own durable check came back clear,
+it is armed: from then on every Stop reaches it, so those boundary checks use its
+local signal and skip the durable key read. Before the watcher arms (the
+subscribe handshake), or after it has ended for any reason, including a backplane
+outage, every boundary re-reads the durable key (#859).
 The local stream registry addresses active tasks by stream id and prunes completed
 entries; completion checks across replicas use the terminal retained in replay.
 

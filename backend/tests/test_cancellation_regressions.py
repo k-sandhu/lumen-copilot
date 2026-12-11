@@ -512,8 +512,8 @@ async def test_stop_racing_final_commit_keeps_completed_answer_and_usage(
         return session
 
     class _ObservedBackplane(InMemoryBackplane):
-        async def wait_cancel(self, stream_id: str) -> None:
-            await super().wait_cancel(stream_id)
+        async def wait_cancel(self, stream_id: str, *, armed: asyncio.Event | None = None) -> None:
+            await super().wait_cancel(stream_id, armed=armed)
             remote_observed.set()
 
     outcome_records: list[dict[str, Any]] = []
@@ -610,8 +610,8 @@ async def test_shutdown_drains_user_cancellation_finalizer_before_producer_exits
         return session
 
     class _ObservedBackplane(InMemoryBackplane):
-        async def wait_cancel(self, stream_id: str) -> None:
-            await super().wait_cancel(stream_id)
+        async def wait_cancel(self, stream_id: str, *, armed: asyncio.Event | None = None) -> None:
+            await super().wait_cancel(stream_id, armed=armed)
             remote_observed.set()
 
     gateway = _ParkedGateway()

@@ -510,6 +510,53 @@ async def test_redis_cancel_interrupts_live_subscription_on_other_replica(
     await replica.aclose()
 
 
+async def test_redis_wait_cancel_arms_only_after_confirmed_subscribe_and_clear_check(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#859: ``armed`` means every later Stop reaches this listener."""
+    producer, _server = _fake_backplane()
+    replica = RedisBackplane("redis://unused/0", client_factory=producer._client_factory)
+    order: list[str] = []
+    original_confirmed = producer._await_subscribe_confirmed
+    original_is_cancelled = producer.is_cancelled
+
+    async def confirmed(pubsub: object) -> None:
+        await original_confirmed(pubsub)
+        order.append("confirmed")
+
+    async def durable_check(stream_id: str) -> bool:
+        order.append("durable-check")
+        return await original_is_cancelled(stream_id)
+
+    monkeypatch.setattr(producer, "_await_subscribe_confirmed", confirmed)
+    monkeypatch.setattr(producer, "is_cancelled", durable_check)
+    armed = asyncio.Event()
+
+    async def watch() -> None:
+        await producer.wait_cancel("remote", armed=armed)
+        order.append("stopped")
+
+    waiting = asyncio.create_task(watch())
+    await asyncio.wait_for(armed.wait(), timeout=30)
+    assert order == ["confirmed", "durable-check"]
+    await replica.signal_cancel("remote")
+    await asyncio.wait_for(waiting, timeout=30)
+    assert order[-1] == "stopped"
+    await producer.aclose()
+    await replica.aclose()
+
+
+async def test_redis_wait_cancel_never_arms_when_stop_preceded_it() -> None:
+    producer, _server = _fake_backplane()
+    replica = RedisBackplane("redis://unused/0", client_factory=producer._client_factory)
+    await replica.signal_cancel("remote")
+    armed = asyncio.Event()
+    await asyncio.wait_for(producer.wait_cancel("remote", armed=armed), timeout=30)
+    assert not armed.is_set()
+    await producer.aclose()
+    await replica.aclose()
+
+
 async def test_settled_terminal_is_readable_on_other_replica() -> None:
     producer, _server = _fake_backplane()
     replica = RedisBackplane("redis://unused/0", client_factory=producer._client_factory)
