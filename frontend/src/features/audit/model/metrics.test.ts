@@ -129,6 +129,25 @@ describe('eventsToCsv', () => {
     expect(csv).toContain('"a,""b"""');
   });
 
+  it('neutralizes spreadsheet formula injection in cell values (#588)', () => {
+    const csv = eventsToCsv([
+      ev({ id: 'evt_3', actor: '=HYPERLINK("http://x","y")', resource_id: '+1+1' }),
+      ev({ id: 'evt_4', actor: '-2+3', resource_id: '@SUM(A1)' }),
+      ev({ id: 'evt_5', actor: '\tcmd', resource_id: '\rcmd' }),
+    ]);
+    const [, r3, r4, r5] = csv.split('\r\n');
+    // Leading = + - @ TAB CR are prefixed with an apostrophe so the cell is text.
+    expect(r3).toContain(`"'=HYPERLINK(""http://x"",""y"")"`);
+    expect(r3).toContain(",'+1+1,");
+    expect(r4).toContain(",'-2+3,");
+    expect(r4).toContain(",'@SUM(A1),");
+    expect(r5).toContain(",'\tcmd,");
+    // A value containing CR is still quoted (RFC 4180) after neutralizing.
+    expect(csv).toContain(`"'\rcmd"`);
+    // Ordinary values (ISO timestamps, emails, ids) are untouched.
+    expect(r3).toContain(',2026-06-19T10:00:00Z,');
+  });
+
   it('renders just the header for an empty page', () => {
     expect(eventsToCsv([])).toBe(
       'id,ts,actor,tenant_id,event_type,resource_id,decision,candidates_allowed,candidates_excluded',

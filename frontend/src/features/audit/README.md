@@ -26,7 +26,8 @@ components/
   AuditFilters.tsx        → actor / event-type / resource / time-window form
   AuditKpis.tsx           → client-side KPI tiles (events / denied / cited)
   AuditSegmented.tsx      → client-side segment filter over the fetched page
-  ExportButton.tsx        → client-side CSV export of the visible rows
+  ExportButton.tsx        → client-side CSV export of the visible rows, with
+                            pending / success (live region) / error + retry
   LedgerFooter.tsx        → tamper-evident "Append-only ledger" footer
 model/
   queries.ts              → TanStack Query over api/audit (cursor pagination)
@@ -44,6 +45,20 @@ unit the cursor contract serves); the wireframe's "Avg latency" tile is
 **omitted** because the frozen `AuditEvent` carries no latency field. The
 footer states only what the contract guarantees (append-only), not a retention
 SLA the MVP backend doesn't enforce.
+
+### CSV export (#588)
+
+The frozen contract has **no server export endpoint**, so the export serializes
+the rows visible on the current page (bounded by the page size, 50) — the
+button's accessible description says so. One click → one browser download named
+`lumen-audit-YYYY-MM-DD-HH-MM-SS.csv` (UTC, never derived from event content).
+The button shows `Exporting…` while pending, a polite live region announces
+`Exported N events to <filename>`, and a failure to start the download renders
+an alert with Retry. Cells beginning with `= + - @ TAB CR` are prefixed with an
+apostrophe so spreadsheets open them as text (CSV/formula injection). The object
+URL is revoked once, after the download is handed off (or on unmount). UTF-8, no
+BOM. Covered by `ExportButton.test.tsx`, `metrics.test.ts`, and the Playwright
+download test `tests/e2e/audit-export.spec.ts`.
 
 ## States (frontend/AGENTS.md "every state, not just success")
 
