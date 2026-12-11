@@ -156,8 +156,10 @@ export function SearchScreen() {
       <p role="status" aria-live="polite" className="sr-only">
         {announcement}
       </p>
-      {/* Independently scrollable results pane. */}
-      <ScrollArea viewportClassName="px-6 py-6">
+      {/* Independently scrollable results pane — vertical only (#364): a
+          horizontal axis would let one wide child stretch the pane past a
+          mobile viewport and clip the answer, chips and inspector. */}
+      <ScrollArea horizontal={false} viewportClassName="px-6 py-6">
         <div className="mx-auto w-full max-w-5xl">
           {!hasQuery ? (
             <InitialState collectionNames={collectionNames} onRunSaved={applySaved} />

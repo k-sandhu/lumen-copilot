@@ -82,7 +82,7 @@ export function SearchResultRow({ result, onOpen }: SearchResultRowProps) {
             ) : null}
           </header>
 
-          <p className="mt-2 text-sm leading-relaxed text-foreground-muted">
+          <p className="mt-2 break-words text-sm leading-relaxed text-foreground-muted">
             {passage.runs.map((run, i) =>
               run.highlight ? (
                 <mark key={i} className="rounded bg-accent/20 text-foreground">
