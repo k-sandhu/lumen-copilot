@@ -4,6 +4,10 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="light dark" />
+    <!-- #367: real icons so browsers never 404 on /favicon.ico. Files in public/
+         are served at the site root (dev) and copied into dist (build). -->
+    <link rel="icon" href="/favicon.ico" sizes="32x32" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <title>Lumen Copilot</title>
     <!--
       #382: apply the persisted appearance BEFORE first paint. The app bundle is a
