@@ -2807,8 +2807,9 @@ paths:
   # (re-enqueue), cancels it (acknowledge + close), or reroutes it (reassign to another
   # owner, re-enqueue as them — INV-2, the reroute never widens access). Owner-scoped:
   # a run in another tenant / owned by another user is 404 (existence non-disclosure).
-  # Acting on a run that is NOT escalated is 409 (illegal transition, INV-8). Each
-  # action is audited (run.resumed / run.cancelled / run.rerouted).
+  # Resuming/rerouting a run that is NOT escalated is 409 (illegal transition, INV-8).
+  # Cancel also closes a queued or running run (#376); cancelling a finished run is
+  # 409. Each action is audited (run.resumed / run.cancelled / run.rerouted).
   /runs/{runId}/resume:
     parameters:
       - { $ref: "#/components/parameters/RunId" }
@@ -2836,13 +2837,18 @@ paths:
       - { $ref: "#/components/parameters/RunId" }
     post:
       operationId: cancelRun
-      summary: Cancel an escalated run — acknowledge and close it.
+      summary: Cancel a queued, running or escalated run — close it.
       description: >
-        The owner cancels an **escalated** run (E7-5): it is closed to a permanent
-        terminal with a `cancelled` reason in `error` and is not re-enqueued. Returns
-        the closed run. Not escalated → **409** (INV-8); not visible/owned → **404**.
-        An escalated run is never silently dropped — cancel is an explicit, audited
-        (`run.cancelled`) human decision.
+        The owner cancels a **queued**, **running** or **escalated** run (E7-5, #376):
+        it is closed to a permanent `failed` terminal with a `cancelled` reason in
+        `error` (and `finished_at` set) and is not re-enqueued. Returns the closed run.
+        Closing a queued/running run uses the same atomic compare-and-set as the
+        stale-run reaper, so the worker is fenced: a later claim or terminal write
+        loses and no late transcript, audit or delivery lands. It does not interrupt
+        a tool call that is already executing. A run that already finished (incl.
+        concurrently) → **409** `run_not_cancellable` (INV-8); not visible/owned →
+        **404**. Cancel is always an explicit, audited (`run.cancelled`, with
+        `from_status`) human decision.
       tags: [runs]
       responses:
         "200":

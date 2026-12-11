@@ -7443,6 +7443,42 @@ class RunRepository(_TenantScopedRepository):
         row = (await self._session.execute(stmt)).scalar_one_or_none()
         return _to_run(row) if row is not None else None
 
+    async def cancel_active(
+        self,
+        run_id: UUID,
+        *,
+        statuses: Sequence[RunStatus],
+        finished_at: datetime,
+        error: RunError,
+    ) -> Run | None:
+        """Atomically close a still-cancellable run to the ``failed``+``cancelled`` terminal.
+
+        The owner Cancel control's compare-and-set (#376): one ``UPDATE … WHERE
+        status IN (statuses)``. A run that reached a terminal concurrently (the
+        worker finished, the reaper failed it, a second Cancel won) loses and
+        gets ``None``, untouched. Winning fences the worker exactly like the
+        reaper does: a queued run loses :meth:`mark_running`'s claim, a running
+        attempt loses its ``expected_status=RUNNING`` terminal write, so no late
+        transcript, finish audit or delivery lands. Tenant-scoped (INV-1).
+        """
+        stmt = (
+            update(models.Run)
+            .where(
+                models.Run.tenant_id == self._tenant_id,
+                models.Run.id == run_id,
+                models.Run.status.in_([s.value for s in statuses]),
+            )
+            .values(
+                status=RunStatus.FAILED.value,
+                finished_at=finished_at,
+                error=error.to_dict(),
+            )
+            .returning(models.Run)
+            .execution_options(populate_existing=True)
+        )
+        row = (await self._session.execute(stmt)).scalar_one_or_none()
+        return _to_run(row) if row is not None else None
+
     async def _get_row(self, run_id: UUID) -> models.Run | None:
         stmt = select(models.Run).where(
             models.Run.tenant_id == self._tenant_id,

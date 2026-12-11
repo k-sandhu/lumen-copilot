@@ -3,7 +3,9 @@
  * inputs, the persisted transcript (tool calls + deltas), the grounded citations
  * (click a chip → the kit SourceInspector), output artifacts, and — for a
  * failed/escalated run — the typed error/escalation reason prominently, never a
- * blank pane (AC-3).
+ * blank pane (AC-3). A queued/running run offers Cancel (with confirm) and, once it
+ * has sat far longer than a run normally takes, an honest "possibly stalled" cue
+ * instead of reading as healthy (#376); an owner-cancelled run reads as cancelled.
  *
  * Reuses the design kit: RetrievalTrace (the transcript disclosure),
  * CitationChip + SourceInspector (the citations), StatusDot (status). The
@@ -27,11 +29,15 @@ import {
   RUN_STATUS_TONE,
   TRIGGER_LABEL,
   formatDateTime,
+  isCancellable,
+  isCancelled,
   isFailureOrEscalation,
   isTerminal,
+  runStallCue,
 } from '../model/presentation';
 import { assembleAnswer, citationToPassage, toTranscript, traceSummary } from '../model/transcript';
 import { EscalationActions } from './EscalationActions';
+import { RunCancelControl } from './RunCancelControl';
 import { ErrorState, SkeletonRows } from './StateViews';
 import { DocumentPreviewBody } from '@/components/DocumentPreviewBody';
 
@@ -68,6 +74,10 @@ function RunBody({ run, live }: { run: Run; live: boolean }) {
   const transcript = useMemo(() => toTranscript(run.steps), [run.steps]);
   const citations = run.citations ?? [];
   const flagged = isFailureOrEscalation(run.status);
+  const cancelled = isCancelled(run);
+  // Re-derived on every render; a non-terminal run polls every few seconds
+  // (useRun), so the age stays current without a timer of its own.
+  const stall = runStallCue(run);
   const selectedMediaSpan = selected
     ? validMediaTimeSpan(selected.time_start_ms, selected.time_end_ms)
     : null;
@@ -119,9 +129,22 @@ function RunBody({ run, live }: { run: Run; live: boolean }) {
               ) : null}
             </div>
             <dl className="flex flex-wrap gap-x-6 gap-y-1 text-xs text-foreground-muted">
+              <Meta label="Queued" value={formatDateTime(run.created_at)} />
               <Meta label="Started" value={formatDateTime(run.started_at)} />
               <Meta label="Finished" value={formatDateTime(run.finished_at)} />
             </dl>
+            {/* A stuck run must not read as healthy (#376): an age-based cue. */}
+            {stall ? (
+              <p
+                role="status"
+                aria-label="Possibly stalled"
+                className="flex items-start gap-1.5 rounded-md border border-warn/50 bg-warn/10 p-3 text-sm text-warn"
+              >
+                <Icon name="clock" className="mt-0.5 shrink-0" />
+                <span>{stall}</span>
+              </p>
+            ) : null}
+            {isCancellable(run.status) ? <RunCancelControl run={run} /> : null}
           </header>
 
           {/* Failure / escalation surfaced first (AC-3) — never a blank pane. */}
@@ -129,18 +152,22 @@ function RunBody({ run, live }: { run: Run; live: boolean }) {
             <section
               role="alert"
               className={
-                run.status === 'failed'
-                  ? 'space-y-1 rounded-lg border border-danger/50 bg-danger/10 p-4'
-                  : 'space-y-1 rounded-lg border border-warn/50 bg-warn/10 p-4'
+                cancelled
+                  ? 'space-y-1 rounded-lg border border-border bg-surface-muted p-4'
+                  : run.status === 'failed'
+                    ? 'space-y-1 rounded-lg border border-danger/50 bg-danger/10 p-4'
+                    : 'space-y-1 rounded-lg border border-warn/50 bg-warn/10 p-4'
               }
             >
               <p
-                className={`flex items-center gap-1.5 text-sm font-semibold ${run.status === 'failed' ? 'text-danger' : 'text-warn'}`}
+                className={`flex items-center gap-1.5 text-sm font-semibold ${cancelled ? 'text-foreground' : run.status === 'failed' ? 'text-danger' : 'text-warn'}`}
               >
-                <Icon name="alert-triangle" className="shrink-0" />
-                {run.status === 'failed'
-                  ? 'This run failed'
-                  : 'This run was escalated — it needs a human'}
+                <Icon name={cancelled ? 'x' : 'alert-triangle'} className="shrink-0" />
+                {cancelled
+                  ? 'This run was cancelled'
+                  : run.status === 'failed'
+                    ? 'This run failed'
+                    : 'This run was escalated — it needs a human'}
               </p>
               {run.error ? (
                 <>
@@ -182,7 +209,11 @@ function RunBody({ run, live }: { run: Run; live: boolean }) {
             <h2 className="text-sm font-medium">Output</h2>
             {answer ? (
               <MarkdownView className="text-sm">{answer}</MarkdownView>
-            ) : run.status === 'queued' || run.status === 'running' ? (
+            ) : run.status === 'queued' ? (
+              <p className="text-sm text-foreground-muted">
+                Waiting for a worker to start this run — no output yet.
+              </p>
+            ) : run.status === 'running' ? (
               <p className="text-sm text-foreground-muted">The run is still producing output…</p>
             ) : (
               <p className="text-sm text-foreground-muted">This run produced no text output.</p>

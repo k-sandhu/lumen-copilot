@@ -5,7 +5,7 @@
  * prominently — never a blank pane (AC-3).
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { renderWithQuery } from '@/test/renderWithQuery';
@@ -13,10 +13,11 @@ import { ApiError } from '@/api';
 import type { Run } from '@/api';
 
 const getRun = vi.fn<() => Promise<Run>>();
+const cancelRun = vi.fn<(id: string) => Promise<Run>>();
 
 vi.mock('@/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/api')>();
-  return { ...actual, getRun: () => getRun() };
+  return { ...actual, getRun: () => getRun(), cancelRun: (id: string) => cancelRun(id) };
 });
 
 vi.mock('@/components/DocumentPreviewBody', () => ({
@@ -83,7 +84,28 @@ function render(id = 'r1') {
   );
 }
 
-beforeEach(() => getRun.mockReset());
+beforeEach(() => {
+  getRun.mockReset();
+  cancelRun.mockReset();
+});
+
+const minutesAgo = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
+
+/** A run queued 12 days ago that no worker ever picked up (#376). */
+const STUCK_QUEUED: Run = {
+  id: 'r4',
+  assistant_id: 'a1',
+  trigger: 'schedule',
+  status: 'queued',
+  created_at: new Date(Date.now() - 12 * 24 * 60 * 60_000).toISOString(),
+};
+
+const CANCELLED: Run = {
+  ...STUCK_QUEUED,
+  status: 'failed',
+  finished_at: new Date().toISOString(),
+  error: { code: 'cancelled', message: 'The run was cancelled by its owner.' },
+};
 
 describe('RunDetail', () => {
   it('renders a loading skeleton', () => {
@@ -151,6 +173,95 @@ describe('RunDetail', () => {
     expect(within(alert).getByText(/this run failed/i)).toBeInTheDocument();
     expect(within(alert).getByText(/temporarily unavailable/i)).toBeInTheDocument();
     expect(within(alert).getByText(/model_unavailable/i)).toBeInTheDocument();
+  });
+
+  it('says a fresh queued run is waiting for a worker, not "producing output" (#376)', async () => {
+    getRun.mockResolvedValue({ ...STUCK_QUEUED, created_at: minutesAgo(1) });
+    render('r4');
+    expect(await screen.findByText(/waiting for a worker/i)).toBeInTheDocument();
+    expect(screen.queryByText(/still producing output/i)).not.toBeInTheDocument();
+    // Fresh: no stall cue.
+    expect(screen.queryByText(/may not be running/i)).not.toBeInTheDocument();
+  });
+
+  it('flags a long-queued run as possibly stalled, with its age (#376)', async () => {
+    getRun.mockResolvedValue(STUCK_QUEUED);
+    render('r4');
+    const cue = await screen.findByRole('status', { name: /possibly stalled/i });
+    expect(cue).toHaveTextContent(/queued for 12 days/i);
+    expect(cue).toHaveTextContent(/worker may not be running/i);
+  });
+
+  it('flags a long-running run as possibly stuck (#376)', async () => {
+    getRun.mockResolvedValue({
+      ...STUCK_QUEUED,
+      status: 'running',
+      started_at: minutesAgo(3 * 60),
+    });
+    render('r4');
+    const cue = await screen.findByRole('status', { name: /possibly stalled/i });
+    expect(cue).toHaveTextContent(/running for 3 hours/i);
+  });
+
+  it('cancels a queued run only after confirmation, then shows it cancelled (#376)', async () => {
+    getRun.mockResolvedValueOnce(STUCK_QUEUED).mockResolvedValue(CANCELLED);
+    let settle: (run: Run) => void = () => {};
+    cancelRun.mockReturnValue(new Promise<Run>((resolve) => (settle = resolve)));
+    const user = userEvent.setup();
+    render('r4');
+
+    await user.click(await screen.findByRole('button', { name: /^cancel run$/i }));
+    // Nothing is sent until the owner confirms.
+    expect(cancelRun).not.toHaveBeenCalled();
+    const confirm = screen.getByRole('group', { name: /cancel this run\?/i });
+    // "Keep run" backs out without a request.
+    await user.click(within(confirm).getByRole('button', { name: /keep run/i }));
+    expect(cancelRun).not.toHaveBeenCalled();
+    expect(screen.queryByRole('group', { name: /cancel this run\?/i })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /^cancel run$/i }));
+    await user.click(
+      within(screen.getByRole('group', { name: /cancel this run\?/i })).getByRole('button', {
+        name: /yes, cancel run/i,
+      }),
+    );
+    expect(cancelRun).toHaveBeenCalledWith('r4');
+    // Pending: the confirm button is busy + disabled (no double submit).
+    expect(screen.getByRole('button', { name: /cancelling/i })).toBeDisabled();
+
+    settle(CANCELLED);
+    const alert = await screen.findByRole('alert');
+    expect(within(alert).getByText(/this run was cancelled/i)).toBeInTheDocument();
+    // A closed run offers no Cancel control.
+    expect(screen.queryByRole('button', { name: /^cancel run$/i })).not.toBeInTheDocument();
+  });
+
+  it('shows an inline error and refreshes when the run already finished (409) (#376)', async () => {
+    let refreshed: (run: Run) => void = () => {};
+    getRun
+      .mockResolvedValueOnce(STUCK_QUEUED)
+      .mockReturnValue(new Promise<Run>((resolve) => (refreshed = resolve)));
+    cancelRun.mockRejectedValue(new ApiError('conflict', 409));
+    const user = userEvent.setup();
+    render('r4');
+
+    await user.click(await screen.findByRole('button', { name: /^cancel run$/i }));
+    await user.click(screen.getByRole('button', { name: /yes, cancel run/i }));
+
+    // The conflict is explained inline, never a silent no-op…
+    expect(await screen.findByRole('alert')).toHaveTextContent(/already finished/i);
+    // …and the detail refetches so it can show the run's real (finished) state.
+    await waitFor(() => expect(getRun.mock.calls.length).toBeGreaterThanOrEqual(2));
+    refreshed({ ...SUCCEEDED, id: 'r4' });
+    expect(await screen.findByText(/the answer is grounded/i)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /cancel run/i })).not.toBeInTheDocument();
+  });
+
+  it('offers no Cancel control on a finished run (#376)', async () => {
+    getRun.mockResolvedValue(SUCCEEDED);
+    render();
+    await screen.findByText(/the answer is grounded/i);
+    expect(screen.queryByRole('button', { name: /cancel run/i })).not.toBeInTheDocument();
   });
 
   it('surfaces an ESCALATED run as needing a human (AC-3)', async () => {
