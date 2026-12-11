@@ -165,6 +165,35 @@
   color: var(--text);
 }
 
+/* ---- run-inbox bell (#595): a link with an unread badge ---------------- */
+.lc-topbar__inbox {
+  position: relative;
+}
+.lc-topbar__inbox:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.lc-topbar__inbox[aria-current='page'] {
+  background: var(--surface-3);
+  color: var(--text);
+}
+.lc-topbar__badge {
+  position: absolute;
+  top: 2px;
+  right: 1px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accent-contrast);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 16px;
+  text-align: center;
+  pointer-events: none;
+}
+
 /* ---- omni bar (opens the command palette) ----------------------------- */
 .lc-omni {
   flex: 1;
