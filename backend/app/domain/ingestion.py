@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 from typing import Literal, Protocol, cast
 
@@ -141,9 +141,27 @@ class SourceLocation:
 
 
 @dataclass(frozen=True, slots=True)
+class NativeTableInventory:
+    """Native table cells the parser already walked, for the coverage probe (#873).
+
+    ``regions`` counts the native table regions (OOXML tables; worksheets that
+    hold at least one value) and ``cells`` lists their non-blank cell values in
+    document order. It feeds only the extraction-diagnostics probe, which
+    persists counts and never the cell text.
+    """
+
+    regions: int
+    cells: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class ParsedDocument:
     text: str
     locations: tuple[SourceLocation, ...] = ()
+    # Present when the parser could walk the native tables during its one
+    # package load; ``None`` makes the probe reload the bytes itself. Kept out
+    # of the repr so cell text never reaches a log line.
+    native_tables: NativeTableInventory | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         if any(location.char_end > len(self.text) for location in self.locations):

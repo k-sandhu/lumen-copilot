@@ -23,9 +23,16 @@ work with no network and no I/O beyond the in-memory bytes it is handed.
 from __future__ import annotations
 
 import io
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Iterator
+from typing import Any
+from xml.etree import ElementTree
 
-from app.domain.ingestion import LocationKind, ParsedDocument, SourceLocation
+from app.domain.ingestion import (
+    LocationKind,
+    NativeTableInventory,
+    ParsedDocument,
+    SourceLocation,
+)
 
 # Upload-allowlist MIME types (kept in lockstep with #22's
 # ``Settings.upload_allowed_content_types`` default; the task validates against
@@ -44,6 +51,9 @@ SUPPORTED_MIME_TYPES: frozenset[str] = frozenset({_PDF, _DOCX, _PPTX, _XLSX, _TX
 _DOCX_MAX_OUTPUT_CHARS = 2_000_000
 _DOCX_MAX_WORK_UNITS = 100_000
 _DOCX_MAX_TABLE_DEPTH = 32
+
+_WORD_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+_DRAWING_NS = "http://schemas.openxmlformats.org/drawingml/2006/main"
 
 
 def _render_parts(
@@ -82,6 +92,86 @@ class UnsupportedMimeTypeError(DocumentParseError):
     """The document's declared MIME type has no parser (outside the allowlist)."""
 
 
+# --- Native table inventory (#873) -------------------------------------------
+# The extraction-diagnostics probe (spec 0024) measures how many native table
+# cells the rendered text omits. The parser already holds the loaded package,
+# so it walks the cells here — once — instead of the probe reloading the bytes.
+
+
+def _owned_elements(
+    parent: ElementTree.Element, tag: str, *, boundaries: set[str]
+) -> Iterator[ElementTree.Element]:
+    """Traverse wrappers while keeping nested table content with its owner."""
+    for child in parent:
+        if child.tag == tag:
+            yield child
+        elif child.tag not in boundaries:
+            yield from _owned_elements(child, tag, boundaries=boundaries)
+
+
+def ooxml_table_inventory(parts: Iterable[bytes], *, presentation: bool) -> NativeTableInventory:
+    """Count the table regions and non-blank cell texts of DOCX/PPTX part XML.
+
+    ``parts`` are the serialized document/slide parts the native library
+    resolved through package relationships (legal producers need not use the
+    conventional ``document.xml`` / ``slideN.xml`` names). Raises whatever the
+    XML walk raises; callers map that to their own typed error.
+    """
+    namespace = _DRAWING_NS if presentation else _WORD_NS
+    regions = 0
+    cells: list[str] = []
+    table_tag = f"{{{namespace}}}tbl"
+    text_tags = {
+        f"{{{namespace}}}t",
+        f"{{{namespace}}}br",
+        f"{{{namespace}}}cr",
+        f"{{{namespace}}}tab",
+    }
+    for root in [ElementTree.fromstring(part) for part in parts]:
+        for table in root.iter(table_tag):
+            regions += 1
+            for row in _owned_elements(table, f"{{{namespace}}}tr", boundaries={table_tag}):
+                for cell in _owned_elements(row, f"{{{namespace}}}tc", boundaries={table_tag}):
+                    paragraphs = []
+                    for paragraph in _owned_elements(
+                        cell, f"{{{namespace}}}p", boundaries={table_tag}
+                    ):
+                        fragments = [
+                            element.text or "" if element.tag == f"{{{namespace}}}t" else " "
+                            for element in paragraph.iter()
+                            if element.tag in text_tags
+                        ]
+                        paragraphs.append("".join(fragments))
+                    text = " ".join(paragraphs)
+                    if text.strip():
+                        cells.append(text)
+    return NativeTableInventory(regions, tuple(cells))
+
+
+def _inspect_ooxml_tables(
+    parts: Callable[[], list[bytes]], *, presentation: bool
+) -> NativeTableInventory:
+    """Walk the parser's already-loaded parts, failing as the probe always did."""
+    try:
+        return ooxml_table_inventory(parts(), presentation=presentation)
+    except Exception as exc:  # noqa: BLE001 — fail closed on untrusted native bytes
+        raise DocumentParseError(f"could not inspect native content: {type(exc).__name__}") from exc
+
+
+def sheet_probe_value(formula: Any, cached: Any) -> str | None:
+    """A worksheet cell's probe text: the formula cache, else the formula/value.
+
+    ``formula`` comes from the ``data_only=False`` workbook and ``cached`` from
+    the ``data_only=True`` one. Blank values are not cells for the probe.
+    """
+    value = cached.value if formula.data_type == "f" else formula.value
+    if value is None and formula.data_type == "f":
+        value = formula.value
+    if value is not None and str(value).strip():
+        return str(value)
+    return None
+
+
 def _parse_text(data: bytes) -> str:
     """Decode plain text / markdown bytes as UTF-8 (lenient on stray bytes).
 
@@ -117,7 +207,7 @@ def _parse_pdf(data: bytes, *, locations: list[SourceLocation] | None = None) ->
         raise DocumentParseError(f"could not parse PDF: {type(exc).__name__}") from exc
 
 
-def _parse_docx(data: bytes) -> str:
+def _parse_docx(data: bytes, *, tables: list[NativeTableInventory] | None = None) -> str:
     """Extract paragraphs and labelled table rows in body order (spec 0010)."""
     import docx
     from docx.document import Document as DocxDocument
@@ -236,10 +326,17 @@ def _parse_docx(data: bytes) -> str:
         raise
     except Exception as exc:  # noqa: BLE001 — untrusted bytes; mapped to a typed error
         raise DocumentParseError(f"could not parse DOCX: {type(exc).__name__}") from exc
+    if tables is not None:
+        tables.append(_inspect_ooxml_tables(lambda: [document.part.blob], presentation=False))
     return "".join(output)
 
 
-def _parse_pptx(data: bytes, *, locations: list[SourceLocation] | None = None) -> str:
+def _parse_pptx(
+    data: bytes,
+    *,
+    locations: list[SourceLocation] | None = None,
+    tables: list[NativeTableInventory] | None = None,
+) -> str:
     """Extract numbered slides, grouped text, tables and existing notes."""
     from pptx import Presentation
     from pptx.shapes.autoshape import Shape
@@ -298,10 +395,21 @@ def _parse_pptx(data: bytes, *, locations: list[SourceLocation] | None = None) -
             )
     except Exception as exc:  # noqa: BLE001 — untrusted bytes; mapped to a typed error
         raise DocumentParseError(f"could not parse PPTX: {type(exc).__name__}") from exc
+    if tables is not None:
+        tables.append(
+            _inspect_ooxml_tables(
+                lambda: [slide.part.blob for slide in presentation.slides], presentation=True
+            )
+        )
     return _render_parts(parts, kind="slide", separator="\n", locations=locations)
 
 
-def _parse_xlsx(data: bytes, *, locations: list[SourceLocation] | None = None) -> str:
+def _parse_xlsx(
+    data: bytes,
+    *,
+    locations: list[SourceLocation] | None = None,
+    tables: list[NativeTableInventory] | None = None,
+) -> str:
     """Render sheet names, labelled coordinates, formats and formula caches."""
     import zipfile
     from xml.etree import ElementTree
@@ -328,6 +436,10 @@ def _parse_xlsx(data: bytes, *, locations: list[SourceLocation] | None = None) -
             formulas = load_workbook(io.BytesIO(data), read_only=True, data_only=False)
             try:
                 parts: list[tuple[str, str, bool]] = []
+                # The probe's view of every value, covered merge cells and
+                # skipped rows included (#873: the probe reuses this walk).
+                probe_cells: list[str] = []
+                probe_regions = 0
                 with zipfile.ZipFile(io.BytesIO(data)) as archive:
                     for worksheet, formula_sheet in zip(
                         workbook.worksheets, formulas.worksheets, strict=True
@@ -378,10 +490,17 @@ def _parse_xlsx(data: bytes, *, locations: list[SourceLocation] | None = None) -
                                 element.clear()
                         rows: list[str] = []
                         headers: list[str] = []
+                        sheet_has_probe_cells = False
                         for number, (row, formula_row) in enumerate(
                             zip(worksheet.iter_rows(), formula_sheet.iter_rows(), strict=True),
                             start=1,
                         ):
+                            if tables is not None:
+                                for cached, formula_cell in zip(row, formula_row, strict=True):
+                                    probe_text = sheet_probe_value(formula_cell, cached)
+                                    if probe_text is not None:
+                                        probe_cells.append(probe_text)
+                                        sheet_has_probe_cells = True
                             # Keep rectangles rather than expanding potentially
                             # large merges into a set of individual coordinates.
                             covered = [
@@ -440,12 +559,15 @@ def _parse_xlsx(data: bytes, *, locations: list[SourceLocation] | None = None) -
                             parts.append((worksheet.title, "\n".join(heading + rows), bool(rows)))
                         else:
                             parts.append((worksheet.title, "", False))
+                        probe_regions += sheet_has_probe_cells
             finally:
                 formulas.close()
         finally:
             workbook.close()
     except Exception as exc:  # noqa: BLE001 — untrusted bytes; mapped to a typed error
         raise DocumentParseError(f"could not parse XLSX: {type(exc).__name__}") from exc
+    if tables is not None:
+        tables.append(NativeTableInventory(probe_regions, tuple(probe_cells)))
     return _render_parts(parts, kind="sheet", separator="\n\n", locations=locations)
 
 
@@ -479,15 +601,22 @@ def parse_document(data: bytes, *, mime_type: str) -> str:
 
 
 def parse_document_with_locations(data: bytes, *, mime_type: str) -> ParsedDocument:
-    """Extract once, retaining native source-part locations (spec 0015)."""
+    """Extract once, retaining native source-part locations (spec 0015).
+
+    OOXML formats also return the native table inventory walked during the same
+    package load, so the diagnostics probe need not reload the bytes (#873).
+    """
     normalized = mime_type.split(";", 1)[0].strip().lower()
     locations: list[SourceLocation] = []
+    tables: list[NativeTableInventory] = []
     if normalized == _PDF:
         text = _parse_pdf(data, locations=locations)
+    elif normalized == _DOCX:
+        text = _parse_docx(data, tables=tables)
     elif normalized == _PPTX:
-        text = _parse_pptx(data, locations=locations)
+        text = _parse_pptx(data, locations=locations, tables=tables)
     elif normalized == _XLSX:
-        text = _parse_xlsx(data, locations=locations)
+        text = _parse_xlsx(data, locations=locations, tables=tables)
     else:
         text = parse_document(data, mime_type=mime_type)
-    return ParsedDocument(text, tuple(locations))
+    return ParsedDocument(text, tuple(locations), tables[0] if tables else None)
