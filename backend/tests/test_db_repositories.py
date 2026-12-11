@@ -15,13 +15,16 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime
 
 import pytest
 import pytest_asyncio
+from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
 
 from app.core.config import CANONICAL_EMBEDDING_DIMENSIONS
+from app.db import models
 from app.db.repositories import (
     AuditEventRepository,
     ChatSessionRepository,
@@ -256,6 +259,15 @@ async def test_chat_session_messages_and_citations(
         content="X is ...",
         model="anthropic/claude-opus-4.8",
     )
+    # Real turns land in separate transactions; SQLite's 1s server stamps can
+    # collide, and ties order by random uuid4 id under the (session_id,
+    # created_at, id) index (#864). Give the two turns their real, distinct times.
+    for second, row_id in enumerate((user_msg.id, asst_msg.id)):
+        await session.execute(
+            update(models.Message)
+            .where(models.Message.id == row_id)
+            .values(created_at=datetime(2026, 1, 1, 0, 0, second, tzinfo=UTC))
+        )
     history = await messages.list_for_session(chat.id)
     assert [m.id for m in history] == [user_msg.id, asst_msg.id]  # oldest → newest
 

@@ -198,7 +198,10 @@ def test_migration_chain_is_linear_single_head() -> None:
     one-element list is the offline form of the ``alembic heads`` == 1 acceptance.
     """
     script = ScriptDirectory.from_config(_alembic_config())
-    assert list(script.get_heads()) == ["0056_source_sync_lease"]
+    assert list(script.get_heads()) == ["0057_message_history_index"]
+    history_index = script.get_revision("0057_message_history_index")
+    assert history_index is not None
+    assert history_index.down_revision == "0056_source_sync_lease"
     lease = script.get_revision("0056_source_sync_lease")
     assert lease is not None and lease.down_revision == "0055_answer_limit"
     limit = script.get_revision("0055_answer_limit")
@@ -1330,7 +1333,7 @@ async def test_live_upgrade_then_downgrade_round_trip() -> None:
         async with engine.connect() as conn:
             names = set(await conn.run_sync(lambda c: inspect(c).get_table_names()))
             assert await conn.scalar(text("SELECT version_num FROM alembic_version")) == (
-                "0055_answer_limit"
+                "0057_message_history_index"
             )
             historical = (
                 await conn.execute(
