@@ -118,7 +118,12 @@ def _status_code(http_status: int) -> str:
 
 
 def _resolve_pinned(url: str, *, stage: str) -> tuple[str, str, str]:
-    """Resolve + IP-pin ``url``; return ``(pinned_url, host, netloc)``."""
+    """Resolve + IP-pin ``url``; return ``(pinned_url, host, netloc)``.
+
+    **Blocking** (``socket.getaddrinfo`` via ``resolve_safe_ip``): call it from a
+    thread, never inline on an event loop. :func:`_probe` — the only caller —
+    does that (#548).
+    """
     try:
         parts = urlsplit(url)
         host = parts.hostname or ""
@@ -175,7 +180,11 @@ async def _probe(
         # staying inside the individual read timeout. Never buffer an unbounded
         # response before checking its size (including decompressed bytes).
         async with asyncio.timeout(timeout_seconds):
-            pinned, host, netloc = _resolve_pinned(url, stage=stage)
+            # Off the event loop: discovery/test-connection run on the request
+            # path, and an inline getaddrinfo would park the serving loop for the
+            # whole lookup (#548, as #524 did for the web fetcher). Same guard,
+            # same pin; it now also sits inside the probe's total deadline.
+            pinned, host, netloc = await asyncio.to_thread(_resolve_pinned, url, stage=stage)
             async with client.stream(
                 method,
                 pinned,

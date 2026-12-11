@@ -32,7 +32,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from app.net.egress import EgressBlockedError, pin_url_to_ip, resolve_safe_ip
+from app.net.egress import EgressBlockedError, pin_url_to_ip, resolve_safe_ip_async
 
 # MCP endpoints carry credentials, so — unlike the web connector's http/https —
 # only https is accepted for a remote server (ADR-0012 §4).
@@ -81,9 +81,12 @@ class _SsrfGuardTransport(httpx.AsyncBaseTransport):
             raise McpEgressBlockedError("MCP endpoint URL has no host")
 
         # Resolve-all / reject-any + range check (shared predicate). A blocked
-        # target — on this hop or a redirect that landed here — is refused.
+        # target — on this hop or a redirect that landed here — is refused. The
+        # lookup runs on a thread: this transport serves live chat turns, and an
+        # inline getaddrinfo would park the whole event loop per hop (#548). The
+        # IP it returns is still the one the connection is pinned to below.
         try:
-            safe_ip = resolve_safe_ip(host)
+            safe_ip = await resolve_safe_ip_async(host)
         except EgressBlockedError as exc:
             raise McpEgressBlockedError(str(exc)) from exc
 
