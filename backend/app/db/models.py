@@ -804,7 +804,11 @@ class Message(TenantScopedMixin, TimestampMixin, Base):
     """One turn in a chat session (oldest → newest by ``created_at``)."""
 
     __tablename__ = "messages"
-    __table_args__ = (Index("ix_messages_session_id", "session_id"),)
+    # Paged history reads filter on session_id and order by (created_at, id), in
+    # either direction (#864, migration 0057). The leading session_id column
+    # also covers plain session lookups and the chat_sessions cascade, which is
+    # why it replaces the old single-column ix_messages_session_id.
+    __table_args__ = (Index("ix_messages_session_created_id", "session_id", "created_at", "id"),)
 
     id: Mapped[uuid.UUID] = _pk()
     session_id: Mapped[uuid.UUID] = mapped_column(
