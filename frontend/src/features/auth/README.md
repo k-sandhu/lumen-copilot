@@ -42,6 +42,17 @@ Feature (`features/auth`):
 - `components/RouteGuard.tsx` — unauthenticated → login; authenticated → children;
   bootstrapping → loading.
 - `components/CurrentUserMenu.tsx` — current user + sign out, in the shell header.
+- `model/capabilities.ts` — the typed frontend capability policy (#363): each
+  `Capability` (today `audit.view` → `admin`/`security`, mirroring the backend
+  `require_roles` gate) maps to the roles that may *discover* a surface. Unknown,
+  missing, or malformed roles hold no capability (least privilege, no flash).
+  Progressive disclosure only — the backend 403 (INV-5) stays the enforcement.
+- `components/RequireCapability.tsx` — route-level gate: principal loading →
+  neutral "Checking access…"; `/auth/me` error → fail-closed alert + Retry; wrong
+  role → one forbidden page (single focused `h1`, safe copy, link home, nothing
+  echoed from the URL); allowed → children. The gated screen and its queries do
+  not mount until the role is known. The shell rail and ⌘K palette hide
+  capability-gated items through the same policy (`routes/shell/navModel.ts`).
 
 ## Invariant honored
 

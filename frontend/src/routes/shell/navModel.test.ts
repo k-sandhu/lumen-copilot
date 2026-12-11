@@ -38,14 +38,16 @@ const DISCOVERED_ROUTES = [
   // note: no /sources route — it should render disabled
 ];
 
+const ADMIN = ['admin'] as const;
+
 describe('buildRailGroups', () => {
   it('renders exactly the two groups, in order', () => {
-    const groups = buildRailGroups(DISCOVERED_NAV, DISCOVERED_ROUTES);
+    const groups = buildRailGroups(DISCOVERED_NAV, DISCOVERED_ROUTES, ADMIN);
     expect(groups.map((g) => g.label)).toEqual([...RAIL_GROUPS]);
   });
 
   it('groups every shipped screen: Workspace (chat→artifacts) and Administration (sources→admin) (#374)', () => {
-    const groups = buildRailGroups(DISCOVERED_NAV, DISCOVERED_ROUTES);
+    const groups = buildRailGroups(DISCOVERED_NAV, DISCOVERED_ROUTES, ADMIN);
     const workspace = groups.find((g) => g.label === 'Workspace');
     const admin = groups.find((g) => g.label === 'Administration');
     expect(workspace?.links.map((l) => l.to)).toEqual([
@@ -61,7 +63,7 @@ describe('buildRailGroups', () => {
   });
 
   it('excludes the developer pages (/docs, /features) from the rail', () => {
-    const groups = buildRailGroups(DISCOVERED_NAV, DISCOVERED_ROUTES);
+    const groups = buildRailGroups(DISCOVERED_NAV, DISCOVERED_ROUTES, ADMIN);
     const allTargets = groups.flatMap((g) => g.links.map((l) => l.to));
     expect(allTargets).not.toContain('/docs');
     expect(allTargets).not.toContain('/features');
@@ -70,7 +72,7 @@ describe('buildRailGroups', () => {
   });
 
   it('resolves labels from the discovered nav, falling back to the shell default', () => {
-    const groups = buildRailGroups(DISCOVERED_NAV, DISCOVERED_ROUTES);
+    const groups = buildRailGroups(DISCOVERED_NAV, DISCOVERED_ROUTES, ADMIN);
     const links = groups.flatMap((g) => g.links);
     // resolved from discovery
     expect(links.find((l) => l.to === '/audit')?.label).toBe('Audit log');
@@ -82,7 +84,7 @@ describe('buildRailGroups', () => {
   });
 
   it('flags a path with no backing route as unavailable (Sources, pending #20/#27)', () => {
-    const groups = buildRailGroups(DISCOVERED_NAV, DISCOVERED_ROUTES);
+    const groups = buildRailGroups(DISCOVERED_NAV, DISCOVERED_ROUTES, ADMIN);
     const links = groups.flatMap((g) => g.links);
     expect(links.find((l) => l.to === '/sources')?.available).toBe(false);
     // every real screen is available
@@ -92,9 +94,31 @@ describe('buildRailGroups', () => {
 
   it('treats a splat route (/docs/*) as backing its root for availability', () => {
     // /admin is backed by an exact route; confirm the splat-normalization path too
-    const groups = buildRailGroups(DISCOVERED_NAV, [{ path: '/admin/*' }]);
+    const groups = buildRailGroups(DISCOVERED_NAV, [{ path: '/admin/*' }], ADMIN);
     const admin = groups.flatMap((g) => g.links).find((l) => l.to === '/admin');
     expect(admin?.available).toBe(true);
+  });
+});
+
+describe('capability-gated rail items (#363)', () => {
+  const targets = (roles: readonly string[] | null | undefined): string[] =>
+    buildRailGroups(DISCOVERED_NAV, DISCOVERED_ROUTES, roles).flatMap((g) =>
+      g.links.map((l) => l.to),
+    );
+
+  it('omits Audit log for a member', () => {
+    expect(targets(['member'])).not.toContain('/audit');
+    // Ungated screens are unaffected.
+    expect(targets(['member'])).toContain('/search');
+  });
+
+  it('omits Audit log while the principal is unknown (least privilege, no flash)', () => {
+    expect(targets(null)).not.toContain('/audit');
+    expect(targets(undefined)).not.toContain('/audit');
+  });
+
+  it.each([['admin'], ['security']])('shows Audit log for %s', (role) => {
+    expect(targets([role])).toContain('/audit');
   });
 });
 
