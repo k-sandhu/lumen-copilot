@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from enum import Enum
-from typing import Literal, cast
+from typing import Literal, Protocol, cast
 
 LocationKind = Literal["page", "slide", "sheet"]
 TableProbe = Literal["native_tables", "sheet_cells", "unavailable"]
@@ -161,3 +161,50 @@ class ParsedDocument:
             and location.char_start < end
             and start < location.char_end
         )
+
+
+class ChunkSpan(Protocol):
+    """The span shape reassembly needs — satisfied by the domain ``Chunk``, the
+    chunker's ``TextChunk``, and a ``(text, char_start, char_end)`` row view."""
+
+    @property
+    def text(self) -> str: ...
+    @property
+    def char_start(self) -> int: ...
+    @property
+    def char_end(self) -> int: ...
+
+
+def reassemble_chunk_texts(chunks: Iterable[ChunkSpan]) -> str:
+    """Rebuild a document's text from its stored, overlapping chunks (#244, #719).
+
+    Chunks are produced by a sliding window with **overlap** (spec 0009:
+    ``chunk.text == source[char_start:char_end]``, adjacent chunks sharing
+    ``overlap`` chars), so naive concatenation would duplicate every overlap.
+    Walk the chunks in document order and append only the part of each chunk
+    past the furthest character already emitted.
+
+    This reproduces the parser output **except for whitespace-only windows the
+    chunker deliberately drops** (``chunking.chunk_text`` skips a window whose
+    ``strip()`` is empty), so a long run of blank lines between two paragraphs
+    is collapsed. Callers that hold the retained parser output
+    (``Document.source_text``) should prefer it; this is the fallback for
+    documents ingested before that column was populated.
+
+    Offsets are only trusted when EVERY chunk's span length equals its text
+    length (the chunker's invariant). Rows that violate it (hand-built or
+    pre-offset data) cannot be trimmed safely, so they are concatenated as-is —
+    duplicated overlap beats silently dropped text. Pure.
+    """
+    ordered = list(chunks)
+    if any(chunk.char_end - chunk.char_start != len(chunk.text) for chunk in ordered):
+        return "".join(chunk.text for chunk in ordered)
+    parts: list[str] = []
+    prev_end = 0
+    for chunk in ordered:
+        if chunk.char_end <= prev_end:
+            continue  # fully covered by what we already emitted
+        skip = max(prev_end - chunk.char_start, 0)
+        parts.append(chunk.text[skip:])
+        prev_end = chunk.char_end
+    return "".join(parts)

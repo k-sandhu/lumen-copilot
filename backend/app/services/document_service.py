@@ -33,9 +33,7 @@ from __future__ import annotations
 
 import base64
 import binascii
-from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import Protocol
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -49,7 +47,7 @@ from app.db.repositories import (
 )
 from app.domain.audit import AuditAction, AuditActor
 from app.domain.entities import AuditOutcome, Document, DocumentStatus, Role
-from app.domain.ingestion import ExtractionDiagnostics
+from app.domain.ingestion import ExtractionDiagnostics, reassemble_chunk_texts
 from app.retrieval.permissions import AllowSet
 from app.retrieval.queries import get_permitted_document, permitted_document_ids
 from app.services.audit import AuditSink, PermissionDeniedContext, audited_resource
@@ -106,45 +104,6 @@ class DocumentText:
     text: str
     chunk_count: int
     truncated: bool
-
-
-class _ChunkSpan(Protocol):
-    """The span shape reassembly needs — satisfied by both the domain
-    :class:`~app.domain.entities.Chunk` and the chunker's ``TextChunk``."""
-
-    @property
-    def text(self) -> str: ...
-    @property
-    def char_start(self) -> int: ...
-    @property
-    def char_end(self) -> int: ...
-
-
-def reassemble_chunk_texts(chunks: Iterable[_ChunkSpan]) -> str:
-    """Rebuild the document's readable text from its stored chunks.
-
-    Chunks are produced by a sliding window with **overlap** (``chunk.text ==
-    source[char_start:char_end]``, adjacent chunks sharing ``overlap`` chars —
-    ``app.ingestion.chunking``), so naive concatenation would duplicate every
-    overlap. Walk the chunks in document order and append only the part of each
-    chunk past the furthest character already emitted.
-
-    This reproduces the parser output **except for whitespace-only windows the
-    chunker deliberately drops** (``chunking.chunk_text`` skips a window whose
-    ``strip()`` is empty), so a long run of blank lines between two paragraphs is
-    collapsed. That is exactly what a human-readable text preview wants — it is
-    NOT a byte-exact inverse of the original file. Pure; unit-tested against the
-    real chunker for both the lossless case and the dropped-blank-run case.
-    """
-    parts: list[str] = []
-    prev_end = 0
-    for chunk in chunks:
-        if chunk.char_end <= prev_end:
-            continue  # fully covered by what we already emitted
-        skip = max(prev_end - chunk.char_start, 0)
-        parts.append(chunk.text[skip:])
-        prev_end = chunk.char_end
-    return "".join(parts)
 
 
 # --- Cursor codec (opaque; carries the boundary row id) ---------------------

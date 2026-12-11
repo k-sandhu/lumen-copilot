@@ -55,6 +55,7 @@ from app.domain.entities import (
     Role,
 )
 from app.domain.llm import Embedding
+from app.ingestion.chunking import chunk_text
 from app.retrieval import RetrievalService
 from app.search import IndexedChunk, OpenSearchStore, SearchAllowFilter, SearchHit
 from tests._db_helpers import copy_sqlite_schema
@@ -278,6 +279,136 @@ async def test_get_document_returns_reassembled_text(
     assert text is not None
     assert text.document_name == "report.txt"
     assert text.text == "Hello world."  # chunks concatenated in ord order
+
+
+# --- #719: whole-document reads must not duplicate chunk overlaps -----------
+#
+# Chunks are overlapping windows (spec 0009: ``source[char_start:char_end] ==
+# text``, adjacent chunks share ``overlap`` chars). A whole-document read must
+# return the source, not the concatenation (which repeats every overlap).
+
+
+async def _seed_real_chunked_document(
+    session: AsyncSession,
+    *,
+    tenant_id: uuid.UUID,
+    source: str,
+    chunk_size: int = 1200,
+    overlap: int = 200,
+    retain_source_text: bool = False,
+) -> tuple[uuid.UUID, uuid.UUID, int]:
+    """Chunk ``source`` with the REAL chunker and persist; return (user, doc, n_chunks)."""
+    user = await UserRepository(session, tenant_id).create(
+        email=f"{uuid.uuid4().hex[:8]}@x.test", password_hash="h", roles=[Role.MEMBER]
+    )
+    coll = await CollectionRepository(session, tenant_id).create(owner_id=user.id, name="C")
+    documents = DocumentRepository(session, tenant_id)
+    doc = await documents.create(
+        owner_id=user.id,
+        collection_id=coll.id,
+        filename="long.txt",
+        mime_type="text/plain",
+        size_bytes=len(source),
+        storage_key="k",
+        acl_enforced=False,
+        status=DocumentStatus.READY,
+    )
+    pieces = chunk_text(source, chunk_size=chunk_size, overlap=overlap)
+    await ChunkRepository(session, tenant_id).replace_for_document(
+        doc.id,
+        [
+            ChunkInput(
+                text=p.text,
+                char_start=p.char_start,
+                char_end=p.char_end,
+                embedding_fingerprint=_TEST_FP,
+            )
+            for p in pieces
+        ],
+    )
+    if retain_source_text:
+        await documents.set_extraction(doc.id, text=source, locations=())
+    return user.id, doc.id, len(pieces)
+
+
+def _multi_chunk_source() -> str:
+    # Sentences, then one long unbroken token so a window boundary is forced to
+    # the hard edge INSIDE a word, then a short tail so the last chunk is short.
+    prose = "Lumen answers grounded questions with citations. " * 30
+    return prose + ("x" * 1500) + " The end."
+
+
+async def test_get_document_does_not_duplicate_chunk_overlaps(
+    session: AsyncSession, two_tenants: tuple[uuid.UUID, uuid.UUID]
+) -> None:
+    """#719: legacy documents (no retained source text) are reassembled by offsets."""
+    tenant_a, _ = two_tenants
+    source = _multi_chunk_source()
+    user, doc, n_chunks = await _seed_real_chunked_document(
+        session, tenant_id=tenant_a, source=source
+    )
+    assert n_chunks >= 3  # really multi-chunk, overlapping, with a short tail
+    pieces = chunk_text(source, chunk_size=1200, overlap=200)
+    assert len(pieces[-1].text) < 1200
+    assert any(
+        source[p.char_end - 1].isalnum() and source[p.char_end].isalnum() for p in pieces[:-1]
+    ), "fixture must include a boundary that falls inside a word"
+
+    svc = RetrievalService(session, gateway=_FakeGateway())
+    got = await svc.get_document(principal=_principal(user, tenant_a), document_id=doc)
+    assert got is not None
+    assert got.text == source
+
+
+async def test_get_document_single_chunk_document_is_unchanged(
+    session: AsyncSession, two_tenants: tuple[uuid.UUID, uuid.UUID]
+) -> None:
+    tenant_a, _ = two_tenants
+    source = "One short paragraph that fits in a single chunk."
+    user, doc, n_chunks = await _seed_real_chunked_document(
+        session, tenant_id=tenant_a, source=source
+    )
+    assert n_chunks == 1
+    svc = RetrievalService(session, gateway=_FakeGateway())
+    got = await svc.get_document(principal=_principal(user, tenant_a), document_id=doc)
+    assert got is not None
+    assert got.text == source
+
+
+async def test_get_document_prefers_retained_source_text(
+    session: AsyncSession, two_tenants: tuple[uuid.UUID, uuid.UUID]
+) -> None:
+    """The retained parser output is canonical: byte-exact even across a blank
+    window the chunker drops (which offset reassembly cannot recover)."""
+    tenant_a, _ = two_tenants
+    source = "First paragraph." + ("\n" * 60) + "Second paragraph."
+    user, doc, _ = await _seed_real_chunked_document(
+        session,
+        tenant_id=tenant_a,
+        source=source,
+        chunk_size=20,
+        overlap=0,
+        retain_source_text=True,
+    )
+    svc = RetrievalService(session, gateway=_FakeGateway())
+    got = await svc.get_document(principal=_principal(user, tenant_a), document_id=doc)
+    assert got is not None
+    assert got.text == source
+
+
+async def test_get_document_resolution_by_handle_is_deduplicated(
+    session: AsyncSession, two_tenants: tuple[uuid.UUID, uuid.UUID]
+) -> None:
+    """The name/chunk-handle resolver shares the same reader (#719)."""
+    tenant_a, _ = two_tenants
+    source = _multi_chunk_source()
+    user, _doc, _ = await _seed_real_chunked_document(session, tenant_id=tenant_a, source=source)
+    svc = RetrievalService(session, gateway=_FakeGateway())
+    resolved = await svc.resolve_document_text(
+        principal=_principal(user, tenant_a), handle="long.txt"
+    )
+    assert resolved.document is not None
+    assert resolved.document.text == source
 
 
 async def test_get_document_denies_other_user_same_tenant(
