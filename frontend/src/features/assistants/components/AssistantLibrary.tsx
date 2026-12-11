@@ -13,7 +13,9 @@
  * "Start chat" is the critical flow (AC-2): POST /chat/sessions with the
  * assistant_id, then open that session in the chat store and navigate to `/`. A
  * 404/422 from create-session surfaces inline on the originating card (not a
- * crash — AC-5).
+ * crash — AC-5). Only a published assistant offers an enabled Start (the shared
+ * `startAvailability` policy, #600); a 422 `assistant_not_published` means the
+ * listed status went stale, so the library is reloaded to show the real one.
  */
 import { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
@@ -22,8 +24,8 @@ import type { Assistant, AssistantStatus } from '@/api';
 import { useChatStore } from '@/features/chat/controls';
 import { ScrollArea } from '@/components/ScrollArea';
 import { Icon } from '@/ui';
-import { useMutation } from '@tanstack/react-query';
-import { useAssistants, useMembers, useModels } from '../model/queries';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { assistantKeys, useAssistants, useMembers, useModels } from '../model/queries';
 import { STATUS_LABEL } from '../model/presentation';
 import { AssistantCard } from './AssistantCard';
 
@@ -41,6 +43,7 @@ export function AssistantLibrary() {
   const models = useModels();
   const members = useMembers();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
 
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState<StatusFilter>('all');
@@ -69,11 +72,17 @@ export function AssistantLibrary() {
         useChatStore.getState().openSession(session.id);
         navigate('/');
       },
-      onError: (error) =>
+      onError: (error) => {
         setStartError({
           id: assistant.id,
           message: startChatErrorMessage(error),
-        }),
+        });
+        // Stale status (#600): the card said published but the server no longer
+        // agrees — reload the library so the card shows the real status + reason.
+        if (error instanceof ApiError && error.problem?.code === 'assistant_not_published') {
+          void queryClient.invalidateQueries({ queryKey: assistantKeys.list() });
+        }
+      },
       onSettled: () => setStartingId(null),
     });
   };
@@ -231,7 +240,6 @@ function Body({
             models={models}
             members={members}
             starting={startingId === assistant.id}
-            startDisabled={assistant.status === 'disabled'}
             startError={startError?.id === assistant.id ? startError.message : null}
             onStart={onStart}
           />

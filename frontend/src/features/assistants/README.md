@@ -6,6 +6,14 @@ an assistant-bound session, opens it in the shared chat store with the assistant
 knowledge modes, and navigates to the chat route. Failed starts remain on the
 originating card with an actionable error.
 
+Start availability has one status policy, `startAvailability` in
+`model/presentation.ts` (#600), mirroring the server rule that only a `published`
+assistant can start a session. A `draft` or `disabled` card renders Start chat
+disabled — no request can fire — with the visible reason linked through
+`aria-describedby`; a draft's Edit link reads "Edit & publish". If the server still
+rejects a start with `assistant_not_published` (the listed status went stale), the
+library is refetched so the card shows the real status and reason.
+
 ## Loading boundaries (#531)
 
 The editor imports `ModelPicker` and the library imports `useChatStore` from

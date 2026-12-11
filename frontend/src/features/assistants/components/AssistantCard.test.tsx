@@ -104,9 +104,41 @@ describe('AssistantCard', () => {
     expect(onStart).toHaveBeenCalledWith(expect.objectContaining({ id: 'a1' }));
   });
 
-  it('disables Start chat for a disabled assistant', () => {
-    renderCard({ assistant: makeAssistant({ status: 'disabled' }), startDisabled: true });
-    expect(screen.getByRole('button', { name: /start chat/i })).toBeDisabled();
+  it('disables Start chat for a disabled assistant, with an associated reason', () => {
+    renderCard({ assistant: makeAssistant({ status: 'disabled' }) });
+    const start = screen.getByRole('button', { name: /start chat/i });
+    expect(start).toBeDisabled();
+    expect(start).toHaveAccessibleDescription(/disabled/i);
+  });
+
+  it('never offers an actionable Start chat for a draft (#600)', async () => {
+    const onStart = vi.fn();
+    const user = userEvent.setup();
+    renderCard({ assistant: makeAssistant({ status: 'draft' }), onStart });
+    const start = screen.getByRole('button', { name: /start chat/i });
+    expect(start).toBeDisabled();
+    // The reason is visible AND programmatically associated with the control.
+    expect(start).toHaveAccessibleDescription(/publish/i);
+    expect(screen.getByText(/publish this assistant/i)).toBeVisible();
+    // Neither mouse nor keyboard can fire the start (no illegal request).
+    await user.click(start);
+    start.focus();
+    await user.keyboard('{Enter}');
+    await user.keyboard(' ');
+    expect(onStart).not.toHaveBeenCalled();
+    // The direct path to publishing is the editor.
+    expect(screen.getByRole('link', { name: /edit & publish/i })).toHaveAttribute(
+      'href',
+      '/assistants/a1',
+    );
+  });
+
+  it('a published assistant has no blocked reason and an enabled Start chat', () => {
+    renderCard();
+    const start = screen.getByRole('button', { name: /start chat/i });
+    expect(start).toBeEnabled();
+    expect(start).not.toHaveAccessibleDescription();
+    expect(screen.getByRole('link', { name: /^edit$/i })).toBeInTheDocument();
   });
 
   it('renders a per-card start error', () => {

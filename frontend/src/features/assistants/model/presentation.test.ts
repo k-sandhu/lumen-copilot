@@ -9,6 +9,7 @@ import {
   modelLabel,
   ownerLabel,
   shortId,
+  startAvailability,
   statusTone,
 } from './presentation';
 
@@ -22,6 +23,24 @@ describe('statusTone', () => {
     expect(statusTone('published')).toBe('ok');
     expect(statusTone('draft')).toBe('pending');
     expect(statusTone('disabled')).toBe('danger');
+  });
+});
+
+describe('startAvailability (#600)', () => {
+  it('only a published assistant can start a chat', () => {
+    expect(startAvailability('published')).toEqual({ canStart: true, reason: null });
+  });
+
+  it('blocks a draft with a reason that points at publishing', () => {
+    const draft = startAvailability('draft');
+    expect(draft.canStart).toBe(false);
+    expect(draft.reason).toMatch(/publish/i);
+  });
+
+  it('blocks a disabled assistant with its own reason', () => {
+    const disabled = startAvailability('disabled');
+    expect(disabled.canStart).toBe(false);
+    expect(disabled.reason).toMatch(/disabled/i);
   });
 });
 
