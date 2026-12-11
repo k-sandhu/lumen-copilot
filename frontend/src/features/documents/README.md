@@ -55,12 +55,15 @@ Feature (`features/documents`):
   field on the wire), and `visibility` (the Visibility column, derived from the **real** INV-2
   owner-only invariant — the MVP backend carries no Confidential/Team/Org taxonomy,
   so we never fabricate one). No I/O — unit-tested directly.
-- `components/CollectionsSidebar.tsx` — list / create / rename / delete (AC-1).
+- `components/CollectionsSidebar.tsx` — list / create / rename / delete (AC-1), under
+  an **All documents** entry (#383). All documents is the default landing scope
+  (`selectedId === undefined`) — the page never auto-picks the first collection. A
+  selected collection that disappears (deleted) falls back to All documents.
 - `components/DocumentUpload.tsx` — document/audio/video drag-drop + picker, bounded
   queues, aggregate progress, phase labels, pre-finalization cancel,
   resume/start-again, and typed
   per-file outcomes.
-- `components/DocumentList.tsx` — per-collection **table** to the documents.html
+- `components/DocumentList.tsx` — all-documents or per-collection **table** to the documents.html
   wireframe (#119): columns Name + file-type badge, Collection, Visibility (kit
   `PermissionPill`), Owner, Updated (kit `FreshnessPill`), Status — every column
   backed by a real document field. Filters by status / filename `q`, opens the
@@ -68,6 +71,14 @@ Feature (`features/documents`):
   inline (AC-3 / AC-4). A non-ready row is not openable (no bytes to preview yet).
   The row is a `role="button"`, so the Delete action stops **both** click and
   keyboard (Enter/Space) propagation — activating Delete never also opens the viewer.
+  With no `collectionId` it is the **All documents** scope (#383): one unscoped
+  `GET /documents` page, owner/permission-filtered server-side exactly like a
+  collection-scoped page (INV-1/INV-2), with each row's Collection column resolved
+  from `collectionNames`. The panel's scope heading (`h2`) and the table caption read
+  "All documents" or the collection name. Pagination is unchanged — the first page
+  only, as for a collection (load-more is #274). Uploads still need a chosen
+  collection; in the All scope the upload zone asks for one but keeps every
+  in-flight upload visible.
 - `components/DocumentViewer.tsx` — a right-side **drawer** (#89 re-skin) that
   surfaces the metadata grid, the parse → chunk → embed → ready **ingestion trace**
   (kit `StatusDot`), and — when opened on a citation — the cited passage (kit

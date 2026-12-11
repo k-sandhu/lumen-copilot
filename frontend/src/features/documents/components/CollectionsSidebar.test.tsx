@@ -6,6 +6,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { QueryClientProvider } from '@tanstack/react-query';
 import { renderWithQuery } from '@/test/renderWithQuery';
 import { CollectionsSidebar } from './CollectionsSidebar';
 
@@ -67,6 +68,37 @@ describe('CollectionsSidebar', () => {
     renderWithQuery(<CollectionsSidebar selectedId={undefined} onSelect={onSelect} />);
     await user.click(await screen.findByText('Acme contracts'));
     expect(onSelect).toHaveBeenCalledWith('col-1');
+  });
+
+  it('offers an "All documents" scope above the collections (#383)', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      jsonResponse({ items: [collection()], next_cursor: null }),
+    );
+    const onSelect = vi.fn();
+    const user = userEvent.setup();
+    const { rerender, queryClient } = renderWithQuery(
+      <CollectionsSidebar selectedId={undefined} onSelect={onSelect} />,
+    );
+    // Available immediately — the scope does not depend on the collections load.
+    const all = screen.getByRole('button', { name: 'All documents' });
+    expect(all).toHaveAttribute('aria-current', 'true');
+    const row = await screen.findByRole('button', { name: /^Acme contracts/ });
+    expect(row).not.toHaveAttribute('aria-current');
+
+    rerender(
+      <QueryClientProvider client={queryClient}>
+        <CollectionsSidebar selectedId="col-1" onSelect={onSelect} />
+      </QueryClientProvider>,
+    );
+    expect(screen.getByRole('button', { name: 'All documents' })).not.toHaveAttribute(
+      'aria-current',
+    );
+    expect(screen.getByRole('button', { name: /^Acme contracts/ })).toHaveAttribute(
+      'aria-current',
+      'true',
+    );
+    await user.click(screen.getByRole('button', { name: 'All documents' }));
+    expect(onSelect).toHaveBeenCalledWith(undefined);
   });
 
   it('creates a collection via POST /collections (AC-1)', async () => {

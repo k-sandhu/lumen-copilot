@@ -9,8 +9,17 @@ vi.mock('@/features/auth', async (importOriginal) => ({
   useCurrentUser: () => ({ data: { id: 'u1' } }),
 }));
 vi.mock('./DocumentList', () => ({
-  DocumentList: ({ collectionId }: { collectionId: string }) => (
-    <div>Document list: {collectionId}</div>
+  DocumentList: ({
+    collectionId,
+    collectionNames,
+  }: {
+    collectionId?: string;
+    collectionNames?: Readonly<Record<string, string>>;
+  }) => (
+    <div>
+      Document list: {collectionId ?? 'all'}
+      {collectionNames && ` names: ${Object.values(collectionNames).join(',')}`}
+    </div>
   ),
 }));
 vi.mock('./DocumentUpload', () => ({
@@ -34,14 +43,41 @@ function mockCollections() {
 }
 afterEach(() => vi.restoreAllMocks());
 
+it('lands on the All documents scope, not an arbitrary first collection (#383)', async () => {
+  mockCollections();
+  renderWithQuery(<DocumentsPanel />);
+  // Every document the caller can see, with collection names for the column.
+  expect(await screen.findByText(/Document list: all names: Policies,Other/)).toBeInTheDocument();
+  expect(screen.getByRole('heading', { level: 2, name: 'All documents' })).toBeInTheDocument();
+  // Uploads still need an explicit target collection.
+  expect(screen.getByText('Upload target: none')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: /Choose collection/ })).toHaveTextContent(
+    'All documents',
+  );
+  const allRow = screen.getByRole('button', { name: 'All documents' });
+  expect(allRow).toHaveAttribute('aria-current', 'true');
+
+  // Collection scoping stays a filter, and the heading follows the scope.
+  const user = userEvent.setup();
+  await user.click(screen.getByRole('button', { name: /^Other/ }));
+  expect(screen.getByText('Document list: c2', { exact: false })).toBeInTheDocument();
+  expect(screen.getByRole('heading', { level: 2, name: 'Other' })).toBeInTheDocument();
+  expect(screen.getByText('Upload target: c2')).toBeInTheDocument();
+
+  // …and the All documents entry widens it back.
+  await user.click(screen.getByRole('button', { name: 'All documents' }));
+  expect(screen.getByText(/Document list: all/)).toBeInTheDocument();
+  expect(screen.getByRole('heading', { level: 2, name: 'All documents' })).toBeInTheDocument();
+});
+
 it('offers a labelled disclosure and preserves selection/upload target with focus return', async () => {
   mockCollections();
   renderWithQuery(<DocumentsPanel />);
-  await screen.findByText('Document list: c1');
+  await screen.findByText(/Document list: all/);
   const user = userEvent.setup();
   const trigger = screen.getByRole('button', { name: /Choose collection/ });
   expect(trigger).toHaveAttribute('aria-expanded', 'false');
-  expect(trigger).toHaveTextContent('Policies');
+  expect(trigger).toHaveTextContent('All documents');
   const panel = document.getElementById(trigger.getAttribute('aria-controls')!);
   expect(panel).toHaveClass('hidden', 'md:flex');
   await user.click(trigger);
@@ -50,7 +86,7 @@ it('offers a labelled disclosure and preserves selection/upload target with focu
   expect(trigger).toHaveFocus();
   expect(trigger).toHaveAttribute('aria-expanded', 'false');
   expect(trigger).toHaveTextContent('Other');
-  expect(screen.getByText('Document list: c2')).toBeInTheDocument();
+  expect(screen.getByText('Document list: c2', { exact: false })).toBeInTheDocument();
   expect(screen.getByText('Upload target: c2')).toBeInTheDocument();
   await user.click(trigger);
   await user.keyboard('{Escape}');

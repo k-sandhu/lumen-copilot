@@ -85,12 +85,17 @@ describe('useDocuments', () => {
     expect(fetchSpy).toHaveBeenCalledTimes(2);
   });
 
-  it('is disabled until a collection is selected (no "all documents" view)', () => {
-    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+  it('lists ALL documents with one unscoped request when no collection is selected (#383)', async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(json({ items: [doc('d1', 'alpha.txt')], next_cursor: null }));
     const { result } = renderHook(() => useDocuments({ collectionId: undefined }), {
       wrapper: wrapper(),
     });
-    expect(result.current.fetchStatus).toBe('idle');
-    expect(fetchSpy).not.toHaveBeenCalled();
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    const url = String(fetchSpy.mock.calls[0]?.[0]);
+    expect(url).toMatch(/\/documents$/);
+    expect(result.current.data?.items.map((d) => d.filename)).toEqual(['alpha.txt']);
   });
 });

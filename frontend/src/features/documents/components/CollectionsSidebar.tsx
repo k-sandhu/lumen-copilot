@@ -3,6 +3,11 @@
  * /collections endpoints. Every async state is implemented (loading / error /
  * empty / success), errors are actionable retries, and destructive actions
  * confirm. Selecting a collection drives the document list to its right.
+ *
+ * An "All documents" scope (#383) sits above the collections and is the default
+ * landing selection (`selectedId === undefined`): collection scoping is a filter
+ * the user opts into, not an arbitrary first pick. It renders independently of
+ * the collections load so it is reachable while that list loads or fails.
  */
 import { useEffect, useRef, useState } from 'react';
 import { ApiError } from '@/api';
@@ -18,8 +23,10 @@ import {
 import type { Collection } from '@/api';
 
 interface CollectionsSidebarProps {
+  /** The selected collection, or `undefined` for the "All documents" scope. */
   selectedId: string | undefined;
-  onSelect: (id: string) => void;
+  /** Select a collection, or `undefined` to widen back to all documents. */
+  onSelect: (id: string | undefined) => void;
 }
 
 export function CollectionsSidebar({ selectedId, onSelect }: CollectionsSidebarProps) {
@@ -34,6 +41,10 @@ export function CollectionsSidebar({ selectedId, onSelect }: CollectionsSidebarP
 
       <div className="min-h-0 flex-1">
         <ScrollArea viewportClassName="px-2 py-2">
+          <AllDocumentsRow
+            selected={selectedId === undefined}
+            onSelect={() => onSelect(undefined)}
+          />
           <CollectionsBody query={query} selectedId={selectedId} onSelect={onSelect} />
         </ScrollArea>
       </div>
@@ -46,6 +57,25 @@ export function CollectionsSidebar({ selectedId, onSelect }: CollectionsSidebarP
 }
 
 type CollectionsQuery = ReturnType<typeof useCollections>;
+
+/** The unscoped "All documents" entry (#383) — the default landing scope. */
+function AllDocumentsRow({ selected, onSelect }: { selected: boolean; onSelect: () => void }) {
+  return (
+    <div className="mb-1 border-b border-border pb-1">
+      <button
+        type="button"
+        onClick={onSelect}
+        aria-current={selected ? 'true' : undefined}
+        className={cn(
+          'flex w-full items-center rounded-md px-2 py-1.5 text-left text-sm',
+          selected ? 'bg-accent/15 font-medium' : 'hover:bg-surface-muted',
+        )}
+      >
+        All documents
+      </button>
+    </div>
+  );
+}
 
 function CollectionsBody({
   query,
@@ -286,7 +316,9 @@ function CreateCollectionForm() {
       </div>
       {create.isError && (
         <p role="alert" className="text-xs text-danger">
-          {create.error instanceof ApiError ? create.error.displayMessage : 'Could not create the collection.'}
+          {create.error instanceof ApiError
+            ? create.error.displayMessage
+            : 'Could not create the collection.'}
         </p>
       )}
     </form>

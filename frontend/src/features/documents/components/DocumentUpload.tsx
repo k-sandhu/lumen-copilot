@@ -26,9 +26,11 @@ export function DocumentUpload({ collectionId }: DocumentUploadProps) {
   const remove = useUploadStore((s) => s.remove);
 
   const disabled = !collectionId;
+  // A collection scope shows its own uploads; the "All documents" scope (#383,
+  // no collection) shows every upload so widening the view never hides one.
   const entries = collectionId
     ? Object.values(uploads).filter((u) => u.collectionId === collectionId)
-    : [];
+    : Object.values(uploads);
   const hasFinished = entries.some((u) => !isActiveUpload(u.state));
 
   function handleFiles(fileList: FileList | null) {

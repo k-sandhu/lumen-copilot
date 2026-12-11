@@ -6,7 +6,7 @@ export const FILENAME_DEBOUNCE_MS = 250;
 
 export function useFilenameFilter(
   draft: string,
-  collectionId: string,
+  collectionId: string | undefined,
   status: DocumentStatus | 'all',
 ): string | undefined {
   const normalized = draft.trim();
