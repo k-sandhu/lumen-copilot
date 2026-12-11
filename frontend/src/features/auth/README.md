@@ -31,8 +31,10 @@ Feature (`features/auth`):
 
 - `model/authStore.ts` — coarse session status (`unknown` | `authenticated` |
   `unauthenticated`) in Zustand. `model/PrincipalLifecycle.tsx` observes the token
-  holder and cancels queries, wipes credentials, and clears both query/mutation
-  caches before updating status on login, failed refresh, and logout. The user
+  holder and cancels queries, wipes credentials, resets principal-scoped UI state
+  (`lib/principalScopedState` — e.g. chat composer drafts, in memory and in
+  sessionStorage, #381), and clears both query/mutation caches before updating
+  status on login, failed refresh, and logout. The user
   _object_ is server state and lives in TanStack Query, not here.
 - `model/queries.ts` — `useCurrentUser` (`GET /auth/me`), `useLogin`, `useLogout`.
 - `model/useBootstrapSession.ts` — one boot-time silent refresh so a reload keeps
@@ -90,7 +92,8 @@ Credential inputs use explicit browser semantics:
   DOM and ephemeral submission holders. Authored field names, autocomplete and
   accessibility semantics survive cleanup. Reveal never uses the clipboard.
 
-Logout clears the local bearer, credential holders, and both caches synchronously
+Logout clears the local bearer, credential holders, principal-scoped UI state,
+and both caches synchronously
 before best-effort server revocation with the captured outgoing bearer. A
 subsequent login in the same tab loads fresh account data. Ordinary refresh keeps
 the same account's cache. Queued credential variables are discarded on a local

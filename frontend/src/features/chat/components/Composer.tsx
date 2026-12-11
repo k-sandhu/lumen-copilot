@@ -2,7 +2,10 @@
  * The pinned chat composer (AC-1): a growing textarea + the model picker +
  * send/stop. Enter sends, Shift+Enter inserts a newline. While an answer is
  * streaming, Send becomes Stop (cancellable streams — frontend/AGENTS.md). The
- * input is local UI state (draft), so it lives here, not in a server cache.
+ * input is local UI state (draft), so it lives here, not in a server cache. It
+ * is seeded from `initialDraft` and mirrored out through `onDraftChange` so the
+ * parent can keep it per session across navigation (#381); the composer stays
+ * the owner while mounted, so a streaming answer never re-renders it.
  *
  * Trust-signal re-skin (#89): a knowledge-mode control surfaces WHAT the next
  * answer may draw on (the wireframe composer). #221 (epic E3-12) evolves it into
@@ -88,6 +91,10 @@ export interface ComposerProps {
   onPinDocument?: (doc: PinnedDocument) => void;
   /** Remove a pinned document (its pill's ×). */
   onUnpinDocument?: (id: string) => void;
+  /** The unsent text to restore on mount (#381); read once. */
+  initialDraft?: string;
+  /** Called with the current draft whenever it changes (`''` after a send). */
+  onDraftChange?: (draft: string) => void;
 }
 
 function ComposerComponent({
@@ -112,8 +119,16 @@ function ComposerComponent({
   pinnedDocuments = [],
   onPinDocument,
   onUnpinDocument,
+  initialDraft = '',
+  // Aliased: `onDraftChange` is also the textarea's local change handler below.
+  onDraftChange: reportDraft,
 }: ComposerProps) {
-  const [draft, setDraft] = useState('');
+  const [draft, setDraft] = useState(initialDraft);
+  // Mirror every change (typing, ghost accept, history recall, mention pick,
+  // send → '') out to the parent's per-session store (#381).
+  useEffect(() => {
+    reportDraft?.(draft);
+  }, [draft, reportDraft]);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   // Bash-style history recall (spec 0006 AC-5): the index into historyEntries
   // currently shown (null = not navigating), plus the stashed in-progress draft

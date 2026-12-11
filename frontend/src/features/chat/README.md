@@ -54,7 +54,13 @@ Feature (`features/chat`):
 - `model/queries.ts` — TanStack Query hooks: sessions, messages, models, and the
   new/rename/delete/send mutations. Server data is **never** mirrored into Zustand.
 - `model/chatStore.ts` — Zustand UI-only state: active session, in-flight stream
-  id, per-turn model, citation viewer target (incl. the source freshness label).
+  id, per-turn model, citation viewer target (incl. the source freshness label),
+  and the unsent composer draft per session id (#381). The composer seeds from
+  and mirrors into `drafts[sessionId]`, so a draft survives switching chats and
+  leaving the page; sending (the composer empties) or deleting the session clears
+  it. Only `drafts` persists, to principal-scoped sessionStorage
+  (`lib/principalScopedState`), so it also survives a reload but is wiped on
+  logout or a principal switch and never outlives the tab.
 - `model/sessionRoute.ts` — the conversation URL (#380): `/c/:sessionId`
   (`chatSessionPath`). The route element (`routes/App.tsx`) hands `ChatView` a
   `SessionRoute` (URL session id + navigate), so a reload, bookmark, or shared

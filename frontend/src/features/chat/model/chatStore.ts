@@ -2,9 +2,22 @@
  * Chat UI state (Zustand) — ONLY genuine client-side state (frontend/AGENTS.md).
  * Server data (sessions, messages, models) lives in TanStack Query and is NEVER
  * mirrored here. This holds: which session is open, the in-flight answer stream
- * id, the per-turn model override, and the citation viewer target.
+ * id, the per-turn model override, the citation viewer target, and the unsent
+ * composer draft per session (#381).
+ *
+ * Only the drafts are persisted — to principal-scoped sessionStorage, so a typed
+ * question survives in-app navigation AND a reload, but is wiped on logout or a
+ * principal switch (`lib/principalScopedState`) and never outlives the tab.
  */
 import { create } from 'zustand';
+import { createJSONStorage, persist } from 'zustand/middleware';
+import {
+  principalScopedSessionStorage,
+  registerPrincipalScopedReset,
+} from '@/lib/principalScopedState';
+
+/** The (principal-scoped) sessionStorage name the drafts persist under. */
+export const CHAT_DRAFTS_STORAGE_KEY = 'chat-drafts';
 
 /**
  * What the citation viewer is currently showing (AC-2 click-through). It carries
@@ -57,6 +70,11 @@ interface ChatUiState {
    * aside slot); null when closed.
    */
   panel: 'context' | 'artifacts' | null;
+  /**
+   * Unsent composer text per session id (#381). Absent ⇒ empty. Cleared when the
+   * draft is sent (the composer empties) or the session is deleted.
+   */
+  drafts: Readonly<Record<string, string>>;
 
   /**
    * Open a session. Its knowledge scope is NOT client state (#581): the
@@ -72,36 +90,85 @@ interface ChatUiState {
   closeViewer: () => void;
   openPanel: (panel: 'context' | 'artifacts') => void;
   closePanel: () => void;
+  /** Record a session's unsent composer text; `''` removes it. */
+  setDraft: (sessionId: string, text: string) => void;
+  /** Drop a session's draft (e.g. the session was deleted). */
+  clearDraft: (sessionId: string) => void;
 }
 
-export const useChatStore = create<ChatUiState>((set) => ({
-  activeSessionId: null,
-  activeStreamId: null,
-  pendingModel: null,
-  viewer: null,
-  panel: null,
+type PersistedDrafts = Pick<ChatUiState, 'drafts'>;
 
-  // Opening a session ends any in-flight stream and clears the viewer.
-  openSession: (sessionId) =>
-    set({
-      activeSessionId: sessionId,
-      activeStreamId: null,
-      viewer: null,
-      panel: null,
-    }),
-  closeSession: () =>
-    set({
+function withoutKey(drafts: Readonly<Record<string, string>>, key: string) {
+  if (!(key in drafts)) return drafts;
+  const next = { ...drafts };
+  delete next[key];
+  return next;
+}
+
+/** Accept only a plain `{ [sessionId]: string }` from storage; anything else ⇒ `{}`. */
+function sanitizeDrafts(value: unknown): Record<string, string> {
+  if (typeof value !== 'object' || value === null) return {};
+  const drafts = (value as { drafts?: unknown }).drafts;
+  if (typeof drafts !== 'object' || drafts === null || Array.isArray(drafts)) return {};
+  const clean: Record<string, string> = {};
+  for (const [id, text] of Object.entries(drafts)) {
+    if (typeof text === 'string' && text !== '') clean[id] = text;
+  }
+  return clean;
+}
+
+export const useChatStore = create<ChatUiState>()(
+  persist<ChatUiState, [], [], PersistedDrafts>(
+    (set) => ({
       activeSessionId: null,
       activeStreamId: null,
+      pendingModel: null,
       viewer: null,
       panel: null,
+      drafts: {},
+
+      // Opening a session ends any in-flight stream and clears the viewer.
+      openSession: (sessionId) =>
+        set({
+          activeSessionId: sessionId,
+          activeStreamId: null,
+          viewer: null,
+          panel: null,
+        }),
+      closeSession: () =>
+        set({
+          activeSessionId: null,
+          activeStreamId: null,
+          viewer: null,
+          panel: null,
+        }),
+      startStream: (streamId) => set({ activeStreamId: streamId }),
+      endStream: () => set({ activeStreamId: null }),
+      setPendingModel: (model) => set({ pendingModel: model }),
+      // Viewer and panel share the single aside slot — opening one closes the other.
+      openViewer: (target) => set({ viewer: target, panel: null }),
+      closeViewer: () => set({ viewer: null }),
+      openPanel: (panel) => set({ panel, viewer: null }),
+      closePanel: () => set({ panel: null }),
+      setDraft: (sessionId, text) =>
+        set((state) =>
+          text === ''
+            ? { drafts: withoutKey(state.drafts, sessionId) }
+            : state.drafts[sessionId] === text
+              ? state
+              : { drafts: { ...state.drafts, [sessionId]: text } },
+        ),
+      clearDraft: (sessionId) => set((state) => ({ drafts: withoutKey(state.drafts, sessionId) })),
     }),
-  startStream: (streamId) => set({ activeStreamId: streamId }),
-  endStream: () => set({ activeStreamId: null }),
-  setPendingModel: (model) => set({ pendingModel: model }),
-  // Viewer and panel share the single aside slot — opening one closes the other.
-  openViewer: (target) => set({ viewer: target, panel: null }),
-  closeViewer: () => set({ viewer: null }),
-  openPanel: (panel) => set({ panel, viewer: null }),
-  closePanel: () => set({ panel: null }),
-}));
+    {
+      name: CHAT_DRAFTS_STORAGE_KEY,
+      storage: createJSONStorage(() => principalScopedSessionStorage()),
+      partialize: (state) => ({ drafts: state.drafts }),
+      merge: (persisted, current) => ({ ...current, drafts: sanitizeDrafts(persisted) }),
+    },
+  ),
+);
+
+// A principal transition (logout / switch user) wipes every draft in memory;
+// the shared reset then removes the persisted copy (#381).
+registerPrincipalScopedReset(() => useChatStore.setState({ drafts: {} }));
