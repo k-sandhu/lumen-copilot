@@ -50,6 +50,7 @@ from app.domain.code_execution import (
 )
 from app.domain.entities import AuditOutcome, TenantSandboxPolicy
 from app.sandbox.accounting import AccountingUnavailable, RedisSandboxAccounting, SandboxAccounting
+from app.sandbox.deny_list import DenyListError, validate_denied_packages
 from app.services.audit import AuditSink
 
 # The cloud-metadata IP an SSRF/escape attempt targets for credentials. It is **never**
@@ -325,6 +326,13 @@ class SandboxPolicyService:
             )
         self._require_positive("daily_runtime_cap_s", daily_runtime_cap_s)
         self._require_positive("max_concurrency", max_concurrency)
+        # The runner validates every deny entry on EVERY execute request (#565): an
+        # entry it would refuse, stored here, would 422 every code run in the tenant.
+        # Same grammar as the run seam, from the one shared module.
+        try:
+            denied_packages = validate_denied_packages(denied_packages)
+        except DenyListError as exc:
+            raise ValidationError(str(exc), code="invalid_sandbox_policy") from exc
 
         runtime_ceil, memory_ceil, daily_ceil, conc_ceil = _config_ceiling(self._settings)
         # Above-ceiling is REJECTED, not silently clamped (#589): an admin who

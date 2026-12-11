@@ -54,6 +54,11 @@ from app.sandbox.accounting import (
     SandboxAccounting,
 )
 from app.sandbox.admission import AdmissionLease, AdmissionOwnership
+from app.sandbox.deny_list import (
+    DENIED_PACKAGE_MAX_CHARS,
+    DENIED_PACKAGES_MAX_ENTRIES,
+    runner_deny_list,
+)
 from app.sandbox.runner import SandboxRunner
 from app.sandbox.spec import EffectiveLimits, RunResult, RunSpec, SandboxSessionSpec, StagedInput
 from app.services.artifacts_service import ArtifactLinks, ArtifactsService
@@ -773,6 +778,20 @@ class SandboxService:
         # Overrides the reason's stock operator sentence in the audit when the
         # refusal knows something more specific (which package, and why).
         operator_detail: str | None = None
+        # Only what the runner can accept is forwarded (#565): it validates every
+        # deny entry on every execute request, so one bad legacy row would otherwise
+        # fail every run in the tenant — including runs that install nothing.
+        deny_list = runner_deny_list(policy.denied_packages)
+        if deny_list.skipped:
+            log.warning(
+                "sandbox.deny_list_entries_skipped",
+                skipped=deny_list.skipped,
+                incomplete=deny_list.incomplete,
+                detail=(
+                    "the tenant's stored denied_packages has entries the sandbox runner "
+                    "would refuse; re-save the sandbox policy to correct it"
+                ),
+            )
         if not policy.enabled:
             reason = policy.disabled_reason or SANDBOX_REASON_TENANT_DISABLED
             denial = sandbox_reason_public_message(reason)
@@ -791,6 +810,19 @@ class SandboxService:
                     denied=policy.denied_packages,
                     preinstalled=self._settings.sandbox_preinstalled_packages,
                 )
+                if packages and deny_list.incomplete:
+                    # The runner checks the RESOLVED tree against the deny list
+                    # (#509), and this one had real entries it cannot accept (a
+                    # legacy row, #565). Installing against a shortened list would
+                    # silently weaken deny-wins, so the install is refused instead —
+                    # naming the policy as the thing to fix.
+                    raise PackagePolicyError(
+                        "Packages cannot be installed: this tenant's package deny list "
+                        "has entries the code sandbox cannot enforce (over "
+                        f"{DENIED_PACKAGE_MAX_CHARS} characters, or more than "
+                        f"{DENIED_PACKAGES_MAX_ENTRIES} entries). An administrator must "
+                        "correct the sandbox policy's denied packages."
+                    )
             except PackagePolicyError as exc:
                 reason = SANDBOX_REASON_PACKAGE_DENIED
                 # The package refusal names the offending distribution and the
@@ -1025,7 +1057,9 @@ class SandboxService:
             # The runner re-applies these to the RESOLVED tree (#509): this layer only
             # ever saw the top-level request, and `pip install` takes the whole
             # wheelhouse, so a denied distribution could arrive as a dependency.
-            denied_packages=policy.denied_packages,
+            # Sanitised to what the runner accepts (#565); admission above already
+            # refused any install whose list had to lose a real entry.
+            denied_packages=runner_deny_list(policy.denied_packages).entries,
             wall_clock_seconds=limits.wall_clock_seconds,
             inputs=inputs,
             env=(("LUMEN_OUTPUT_DIR", f"/workspace/.lumen/runs/{run.id}/output"),),
