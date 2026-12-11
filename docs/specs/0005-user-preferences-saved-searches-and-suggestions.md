@@ -154,7 +154,9 @@ the `retrieval/` permission filter; `completion`/`saved_search` suggestions read
   empty, error — is handled; it degrades to the current submit-to-search if `suggest`
   fails.
 - **Saved searches.** A "Save this search" action (name it) and a list to apply or
-  delete; applying one sets the query + filters and runs the search.
+  delete; applying one sets the query + filters and runs the search. A successful
+  save is confirmed inline, and the list is shown on the search page's initial
+  (no-query) state as well as in the combobox's "Saved searches" group (#385).
 - **Recent history.** Surfaced in the combobox under a "Recent" group with a clear
   action wired to `DELETE /search/recent`.
 
