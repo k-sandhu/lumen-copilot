@@ -503,6 +503,28 @@ def estimate_message_tokens(
     )
 
 
+def history_token_floor(message: ChatMessage) -> int:
+    """A tokenizer-independent LOWER bound on what :func:`assemble_context` charges
+    for ``message`` (#428).
+
+    The assembler charges ``count(wire) + _MESSAGE_FRAMING_TOKENS``. The wire text
+    is ``json.dumps`` output with the default ``ensure_ascii``, so it is pure
+    ASCII whose only whitespace is the plain space (newlines, tabs, control and
+    non-ASCII characters are all escaped). Every tokenizer the counter seam can
+    use — regex-pretokenized BPE (tiktoken o200k/cl100k, the bundled Anthropic
+    byte-level BPE), whitespace-split SentencePiece, and the conservative
+    one-token-per-byte fallback — never emits a token spanning a space between
+    two non-space characters, so the number of space-separated words in the
+    wire text is a floor on its token count. For prose that floor is ~75 % of the
+    real cost; for unspaced or highly-compressible text it is loose but still
+    safe. ``chat_service`` pages history newest-first and stops once the summed
+    floors exceed the input budget: past that point the assembler would already
+    have trimmed every older turn, so the bounded load assembles the identical
+    prompt. Pinned against the real offline tokenizers in the tests.
+    """
+    return len(_message_wire_text(message).split()) + _MESSAGE_FRAMING_TOKENS
+
+
 def _message_wire_text(message: ChatMessage) -> str:
     """Serialize one message to the EXACT wire shape the gateway sends, for counting.
 
@@ -948,6 +970,7 @@ __all__ = [
     "assemble_context",
     "estimate_message_tokens",
     "fit_transcript",
+    "history_token_floor",
     "litellm_max_input_tokens",
     "litellm_token_counter",
     "memoizing_token_counter",

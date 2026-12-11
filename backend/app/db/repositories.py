@@ -39,8 +39,10 @@ from sqlalchemy import (
     cast,
     delete,
     func,
+    literal,
     or_,
     select,
+    tuple_,
     update,
 )
 from sqlalchemy.dialects.postgresql import JSONB
@@ -4182,6 +4184,24 @@ class SavedSearchRepository(_TenantScopedRepository):
 _MAX_TRANSCRIPT_SCAN_TURNS = 200
 
 
+def _newer_than_cursor(after_created_at: datetime, after_message_id: UUID) -> ColumnElement[bool]:
+    """Messages strictly newer than a rolling-summary coverage cursor (#416/#446).
+
+    The ``(created_at, id)`` order with a ±1s TOLERANCE window on the tie branch
+    (SQLite's server-default stamps are second-resolution strings while bound
+    params carry microseconds). Shared by :meth:`MessageRepository.list_for_session_after`
+    and the paged send-path read so the two can never drift apart.
+    """
+    window_start = after_created_at - timedelta(seconds=1)
+    return or_(
+        models.Message.created_at > after_created_at,
+        and_(
+            models.Message.created_at > window_start,
+            models.Message.id > after_message_id,
+        ),
+    )
+
+
 class MessageRepository(_TenantScopedRepository):
     """Messages within one tenant."""
 
@@ -4298,19 +4318,12 @@ class MessageRepository(_TenantScopedRepository):
         # SMALLER id than the boundary were covered by an earlier id-ordered
         # pass, so their exclusion is exact, not lossy. ``limit`` bounds the
         # fetch (the task's batch path must not materialize a whole backlog).
-        window_start = after_created_at - timedelta(seconds=1)
         stmt = (
             select(models.Message)
             .where(
                 models.Message.tenant_id == self._tenant_id,
                 models.Message.session_id == session_id,
-                or_(
-                    models.Message.created_at > after_created_at,
-                    and_(
-                        models.Message.created_at > window_start,
-                        models.Message.id > after_message_id,
-                    ),
-                ),
+                _newer_than_cursor(after_created_at, after_message_id),
             )
             # (created_at, id) — the SAME total order the CAS compares, so a
             # batch's last element is always the maximum the CAS will accept
@@ -4471,6 +4484,66 @@ class MessageRepository(_TenantScopedRepository):
         # Do not mutate an identity-mapped ORM message (or depend on a cached raw
         # content field); the clipped projection is strictly read-only.
         return matches[: max(1, limit)]
+
+    async def list_for_session_newest_first(
+        self,
+        session_id: UUID,
+        *,
+        limit: int,
+        before_id: UUID | None = None,
+        after_created_at: datetime | None = None,
+        after_message_id: UUID | None = None,
+    ) -> list[Message]:
+        """One page of a session's messages, NEWEST first (#428).
+
+        The bounded read behind the send path's history load: the caller pages
+        backwards from the newest turn and stops once the turns it holds already
+        exceed the model's input budget, instead of materialising the whole
+        session. Ordered by the ``(created_at, id)`` total order DESCENDING —
+        exactly the reverse of :meth:`list_for_session_page` /
+        :meth:`list_for_session_after` — so reversing the concatenated pages
+        yields their chronological order.
+
+        ``before_id`` is the previous page's last (oldest) id: rows strictly
+        older in that total order are returned, via the row-value comparison
+        ``(created_at, id) < (boundary_created_at, before_id)``. The boundary's
+        ``created_at`` is resolved by a scalar subquery (as in
+        :meth:`list_for_session_page`) so the comparison is exact on Postgres and
+        on SQLite's second-resolution stamps. An optional
+        ``(after_created_at, after_message_id)`` rolling-summary cursor applies
+        the SAME predicate as :meth:`list_for_session_after`, so a page never
+        reaches back past the summarized range. Tenant-scoped (INV-1).
+        """
+        conditions = [
+            models.Message.tenant_id == self._tenant_id,
+            models.Message.session_id == session_id,
+        ]
+        if after_created_at is not None and after_message_id is not None:
+            conditions.append(_newer_than_cursor(after_created_at, after_message_id))
+        if before_id is not None:
+            boundary_created_at = (
+                select(models.Message.created_at)
+                .where(
+                    models.Message.tenant_id == self._tenant_id,
+                    models.Message.id == before_id,
+                )
+                .scalar_subquery()
+            )
+            # A ROW-VALUE comparison, not the OR-expanded form: it is the shape
+            # Postgres and SQLite (>= 3.15) can turn into a single seek on a
+            # (session_id, created_at, id) index, so a deep page stays cheap.
+            conditions.append(
+                tuple_(models.Message.created_at, models.Message.id)
+                < tuple_(boundary_created_at, literal(before_id, models.Message.id.type))
+            )
+        stmt = (
+            select(models.Message)
+            .where(*conditions)
+            .order_by(models.Message.created_at.desc(), models.Message.id.desc())
+            .limit(limit)
+        )
+        rows = (await self._session.execute(stmt)).scalars().all()
+        return [_to_message(r) for r in rows]
 
     async def list_for_session(self, session_id: UUID) -> list[Message]:
         stmt = (
