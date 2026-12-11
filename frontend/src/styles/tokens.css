@@ -24,7 +24,9 @@
    expresses sizes as calc(px * var(--fs|--space)) so the density axis moves the
    whole kit at once. To add a theme, copy a [data-theme][data-mode] block pair
    below and set its neutrals + --c-accent; the derived shades and every screen
-   follow automatically. (src/styles/tokens.test.ts guards the invariants.)
+   follow automatically. (src/styles/tokens.test.ts guards the invariants;
+   src/styles/accentContrast.test.ts requires every theme x mode accent to clear
+   WCAG AA 4.5:1 as small text on each surface it sits on — #779.)
    ============================================================================ */
 
 :root {
@@ -205,7 +207,9 @@
   --c-border: 227 229 234;
   --c-foreground: 21 23 28;
   --c-foreground-muted: 89 95 107;
-  --c-accent: 2 132 199;
+  /* #779: darkened from 2 132 199 so small accent text clears WCAG AA 4.5:1 on
+     every light surface (pinned by accentContrast.test.ts). */
+  --c-accent: 2 109 165;
   /* kit full-color vars, derived from the triples above */
   --surface: rgb(var(--c-surface));
   --surface-2: rgb(var(--c-surface-muted));
@@ -252,7 +256,9 @@
   --c-border: 228 221 204;
   --c-foreground: 31 28 20;
   --c-foreground-muted: 106 100 83;
-  --c-accent: 156 122 30;
+  /* #779: darkened from 156 122 30 so small accent text clears WCAG AA 4.5:1 on
+     every light surface (pinned by accentContrast.test.ts). */
+  --c-accent: 124 97 24;
   /* kit full-color vars, derived from the triples above */
   --surface: rgb(var(--c-surface));
   --surface-2: rgb(var(--c-surface-muted));
@@ -346,7 +352,9 @@
   --c-border: 240 221 206;
   --c-foreground: 36 23 18;
   --c-foreground-muted: 122 92 78;
-  --c-accent: 224 86 31;
+  /* #779: darkened from 224 86 31 so small accent text clears WCAG AA 4.5:1 on
+     every light surface (pinned by accentContrast.test.ts). */
+  --c-accent: 173 66 24;
   /* kit full-color vars, derived from the triples above */
   --surface: rgb(var(--c-surface));
   --surface-2: rgb(var(--c-surface-muted));
@@ -393,7 +401,9 @@
   --c-border: 220 232 220;
   --c-foreground: 20 25 20;
   --c-foreground-muted: 86 101 90;
-  --c-accent: 21 128 61;
+  /* #779: darkened from 21 128 61 so small accent text clears WCAG AA 4.5:1 on
+     every light surface (pinned by accentContrast.test.ts). */
+  --c-accent: 20 120 57;
   /* kit full-color vars, derived from the triples above */
   --surface: rgb(var(--c-surface));
   --surface-2: rgb(var(--c-surface-muted));

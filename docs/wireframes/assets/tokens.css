@@ -116,7 +116,7 @@
 [data-theme="graphite"][data-mode="light"] {
   --bg: #f3f4f6; --surface: #ffffff; --surface-2: #f7f8fa; --surface-3: #eceef1;
   --surface-inset: #f2f3f5; --border: #e3e5ea; --border-strong: #cfd2da;
-  --text: #15171c; --text-muted: #595f6b; --text-subtle: #888e9a; --accent: #0284c7;
+  --text: #15171c; --text-muted: #595f6b; --text-subtle: #888e9a; --accent: #026da5;
 }
 [data-theme="graphite"][data-mode="dark"] {
   --bg: #0a0c11; --surface: #12151d; --surface-2: #161a23; --surface-3: #1d222e;
@@ -128,7 +128,7 @@
 [data-theme="meridian"][data-mode="light"] {
   --bg: #f4f1e9; --surface: #fdfcf8; --surface-2: #f3efe5; --surface-3: #eae4d6;
   --surface-inset: #f1ede2; --border: #e4ddcc; --border-strong: #d0c6ad;
-  --text: #1f1c14; --text-muted: #6a6453; --text-subtle: #968d77; --accent: #9c7a1e;
+  --text: #1f1c14; --text-muted: #6a6453; --text-subtle: #968d77; --accent: #7c6118;
 }
 [data-theme="meridian"][data-mode="dark"] {
   --bg: #14130c; --surface: #1c1a10; --surface-2: #232013; --surface-3: #2d2917;
@@ -152,7 +152,7 @@
 [data-theme="sunset"][data-mode="light"] {
   --bg: #fbf0ea; --surface: #fffaf6; --surface-2: #fbeee5; --surface-3: #f6e0d3;
   --surface-inset: #fdf2ec; --border: #f0ddce; --border-strong: #e2c0a8;
-  --text: #241712; --text-muted: #7a5c4e; --text-subtle: #a98d7c; --accent: #e0561f;
+  --text: #241712; --text-muted: #7a5c4e; --text-subtle: #a98d7c; --accent: #ad4218;
 }
 [data-theme="sunset"][data-mode="dark"] {
   --bg: #170d0a; --surface: #211210; --surface-2: #281613; --surface-3: #341c17;
@@ -164,7 +164,7 @@
 [data-theme="forest"][data-mode="light"] {
   --bg: #ecf2ec; --surface: #ffffff; --surface-2: #f3f8f3; --surface-3: #e6efe6;
   --surface-inset: #f1f6f1; --border: #dce8dc; --border-strong: #c2d6c2;
-  --text: #141914; --text-muted: #56655a; --text-subtle: #86988a; --accent: #15803d;
+  --text: #141914; --text-muted: #56655a; --text-subtle: #86988a; --accent: #147839;
 }
 [data-theme="forest"][data-mode="dark"] {
   --bg: #08110b; --surface: #101a13; --surface-2: #15211a; --surface-3: #1c2c22;
