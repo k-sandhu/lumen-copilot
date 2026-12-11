@@ -443,5 +443,33 @@ describe('MessageBubble', () => {
     expect(button).toBeDisabled();
     await userEvent.click(button);
     expect(onOpenCitation).not.toHaveBeenCalled();
+
+    // The access pill must never contradict the redaction (#566): a source the
+    // reader can no longer retrieve is "No access", never "You have access".
+    const row = screen.getByText('Source no longer available').closest('li');
+    expect(row).not.toBeNull();
+    const pill = within(row as HTMLElement).getByRole('status');
+    expect(pill).toHaveAccessibleName('Permission: No access');
+    expect(pill).toHaveClass('lc-perm--denied');
+    expect(within(row as HTMLElement).queryByText('You have access')).not.toBeInTheDocument();
+  });
+
+  it('keeps "You have access" on a readable source beside a redacted one (#566)', () => {
+    render(
+      <MessageBubble
+        role="assistant"
+        content="Mixed sources."
+        citations={[CITATION, REDACTED_CITATION]}
+        onOpenCitation={() => {}}
+      />,
+    );
+    const readable = screen.getByText('Q4 strategy.pdf').closest('li') as HTMLElement;
+    const revoked = screen.getByText('Source no longer available').closest('li') as HTMLElement;
+    expect(within(readable).getByRole('status')).toHaveAccessibleName(
+      'Permission: You have access',
+    );
+    expect(within(revoked).getByRole('status')).toHaveAccessibleName('Permission: No access');
+    // Exactly one granted pill on the strip — the revoked row adds none.
+    expect(screen.getAllByText('You have access')).toHaveLength(1);
   });
 });

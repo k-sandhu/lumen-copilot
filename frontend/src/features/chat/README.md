@@ -145,6 +145,8 @@ and moves live with the density axis. Class names are `lc-` prefixed.
 - **Sources-used strip** renders each cited source as a numbered row (kit
   `CitationChip` → opens the inspector) with a `FreshnessPill` and a
   `PermissionPill` ("You have access" — honest by construction, INV-2).
+  A source redacted on read (#536) shows "Source no longer available" with a
+  `PermissionPill` of "No access" — never "You have access" (#566).
 - A calm **empty/no-session hero** replaces the bare prompt.
 
 The re-skin is **presentation-only** — no contract change, no new transport, and
