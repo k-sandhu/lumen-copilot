@@ -61,6 +61,15 @@ const PIPELINE_MARKERS = [
   'node_modules/micromark',
 ] as const;
 
+// #910: the syntax highlighter is a further split — it must not even ride in the
+// `markdown` chunk; it is fetched by a dynamic import the first time a rendered
+// source has a language-tagged code fence (lib/markdownHighlightLoader.ts).
+const HIGHLIGHT_MARKERS = [
+  'node_modules/highlight.js',
+  'node_modules/lowlight',
+  'node_modules/rehype-highlight',
+] as const;
+
 /** Rollup warning codes that flag a module cycle. */
 const CYCLE_WARNING_CODES = ['CIRCULAR_DEPENDENCY', 'CYCLIC_CROSS_CHUNK_REEXPORT'];
 
@@ -72,6 +81,11 @@ function moduleIdsOf(chunk: Rollup.OutputChunk): string[] {
 function pipelineMarkersIn(chunk: Rollup.OutputChunk): string[] {
   const ids = moduleIdsOf(chunk);
   return PIPELINE_MARKERS.filter((m) => ids.some((id) => id.includes(m)));
+}
+
+function highlightMarkersIn(chunk: Rollup.OutputChunk): string[] {
+  const ids = moduleIdsOf(chunk);
+  return HIGHLIGHT_MARKERS.filter((m) => ids.some((id) => id.includes(m)));
 }
 
 describe('markdown/highlight pipeline is off the first-paint path (#494 AC-5)', () => {
@@ -87,8 +101,13 @@ describe('markdown/highlight pipeline is off the first-paint path (#494 AC-5)', 
    * `import()` boundaries #494 introduced.
    */
   function entryStaticClosure(): Rollup.OutputChunk[] {
+    return entry ? staticClosureOf(entry.fileName) : [];
+  }
+
+  /** `fileName` plus every chunk it reaches through STATIC imports. */
+  function staticClosureOf(start: string): Rollup.OutputChunk[] {
     const seen = new Set<string>();
-    const stack = entry ? [entry.fileName] : [];
+    const stack = byFile.has(start) ? [start] : [];
     while (stack.length > 0) {
       const fileName = stack.pop() as string;
       if (seen.has(fileName)) continue;
@@ -182,6 +201,38 @@ describe('markdown/highlight pipeline is off the first-paint path (#494 AC-5)', 
       (c) => named !== undefined && [...c.imports, ...c.dynamicImports].includes(named.fileName),
     );
     expect(importers.length).toBeGreaterThan(0);
+  });
+
+  it('the highlighter is NOT in the markdown renderer’s static import closure (#910)', () => {
+    // Every chunk a content screen must download to render markdown at all: the
+    // chunk that owns `lib/markdown.tsx` plus its transitive STATIC imports
+    // (which include the `markdown` vendor chunk). highlight.js was ~51% of the
+    // gzip bytes there; it is now behind a dynamic import.
+    const owner = chunks.find((c) =>
+      moduleIdsOf(c).some((id) => id.endsWith('/src/lib/markdown.tsx')),
+    );
+    expect(owner).toBeDefined();
+    const offenders = staticClosureOf(owner?.fileName ?? '')
+      .filter((c) => highlightMarkersIn(c).length > 0)
+      .map((c) => `${c.fileName} (name=${c.name}) → ${highlightMarkersIn(c).join(', ')}`);
+    expect(offenders).toEqual([]);
+  });
+
+  it('the highlighter IS emitted in its own chunk, reached only by a dynamic import (#910)', () => {
+    const holders = chunks.filter((c) => highlightMarkersIn(c).length > 0);
+    // Non-vacuity: one dedicated chunk holds all of it (still shipped, not dropped).
+    expect(holders.map((c) => c.name)).toEqual(['highlight']);
+    const [highlight] = holders;
+    expect(highlightMarkersIn(highlight as Rollup.OutputChunk)).toEqual([...HIGHLIGHT_MARKERS]);
+    // Only the tiny `lib/markdownHighlight.ts` wrapper chunk imports it
+    // statically, and that wrapper is itself reached ONLY via `import()` — so
+    // the highlighter is downloaded on demand, never with a static parent.
+    const staticImporters = chunks.filter((c) => c.imports.includes(highlight?.fileName ?? ''));
+    expect(staticImporters.length).toBeGreaterThan(0);
+    for (const wrapper of staticImporters) {
+      expect(chunks.filter((c) => c.imports.includes(wrapper.fileName))).toEqual([]);
+      expect(chunks.some((c) => c.dynamicImports.includes(wrapper.fileName))).toBe(true);
+    }
   });
 
   it('the build reports no circular dependency between app source modules (FE-9)', () => {
