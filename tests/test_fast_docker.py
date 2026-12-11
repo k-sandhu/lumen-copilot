@@ -1,6 +1,7 @@
 """Compose and Nginx config contracts for the local fast runtime (issue #649)."""
 
 import json
+import re
 import shlex
 import subprocess
 import unittest
@@ -24,6 +25,7 @@ def nginx_directives(config: str) -> list[tuple[int, list[str]]]:
     """Read directive arguments and scope depth, ignoring comments and quotes."""
     lexer = shlex.shlex(config, posix=True, punctuation_chars="{};")
     lexer.whitespace_split = True
+    lexer.escape = ""  # Nginx keeps unquoted backslashes, e.g. a regex \.
     directives = []
     depth = 0
     words: list[str] = []
@@ -46,6 +48,52 @@ def nginx_directives(config: str) -> list[tuple[int, list[str]]]:
     return directives
 
 
+def server_locations(config: str) -> list[tuple[str, str, dict[str, list[list[str]]]]]:
+    """Return (modifier, pattern, directives) for each location of the one server."""
+    locations: list[tuple[str, str, dict[str, list[list[str]]]]] = []
+    servers = 0
+    current: dict[str, list[list[str]]] | None = None
+    for depth, words in nginx_directives(config):
+        if depth == 0:
+            servers += words[0] == "server"
+            current = None
+        elif depth == 1:
+            current = None
+            if words[0] == "location":
+                modifier, pattern = (words[1], words[2]) if len(words) == 3 else ("", words[1])
+                current = {}
+                locations.append((modifier, pattern, current))
+        else:
+            assert (
+                current is not None and words[0] != "location"
+            ), "nested locations are outside this matcher's model"
+            current.setdefault(words[0], []).append(words[1:])
+    assert servers == 1, "expected exactly one server block"
+    return locations
+
+
+def select_location(
+    locations: list[tuple[str, str, dict[str, list[list[str]]]]], uri: str
+) -> dict[str, list[list[str]]]:
+    """Nginx location selection: exact, longest prefix (^~ stops), regex, prefix."""
+    prefix = None
+    for modifier, pattern, body in locations:
+        if modifier == "=" and uri == pattern:
+            return body
+        if modifier in ("", "^~") and uri.startswith(pattern):
+            if prefix is None or len(pattern) > len(prefix[1]):
+                prefix = (modifier, pattern, body)
+    if prefix is not None and prefix[0] == "^~":
+        return prefix[2]
+    for modifier, pattern, body in locations:
+        if modifier in ("~", "~*"):
+            flags = re.IGNORECASE if modifier == "~*" else 0
+            if re.search(pattern, uri, flags):
+                return body
+    assert prefix is not None, f"no location matches {uri}"
+    return prefix[2]
+
+
 class NginxLoggingContract(unittest.TestCase):
     def test_request_logs_are_suppressed_in_every_context(self) -> None:
         configs = sorted((ROOT / "frontend").glob("nginx*.conf"))
@@ -64,6 +112,64 @@ class NginxLoggingContract(unittest.TestCase):
                         self.assertEqual(
                             args[0], destination, f"{name} enabled at scope depth {depth}"
                         )
+
+
+class NginxStaticFallbackContract(unittest.TestCase):
+    """Issue #918: only navigations fall back to the SPA shell; files 404."""
+
+    def setUp(self) -> None:
+        config = ROOT / "frontend" / "nginx.fast.conf"
+        self.locations = server_locations(config.read_text(encoding="utf-8"))
+
+    def fallback(self, uri: str) -> str:
+        body = select_location(self.locations, uri)
+        self.assertNotIn("proxy_pass", body, f"{uri} must be served statically")
+        (try_files,) = body["try_files"]
+        return try_files[-1]
+
+    def test_missing_static_files_are_real_404s(self) -> None:
+        for uri in (
+            "/assets/index-StaleHash.js",
+            "/assets/index-StaleHash.css",
+            "/assets/nested/font.woff2",
+            "/favicon.ico",
+            "/robots.txt",
+            "/manifest.webmanifest",
+            "/logo.svg",
+            "/LOGO.PNG",
+            "/runs/main.js",
+            "/index-StaleHash.js.map",
+            "/config.json",
+        ):
+            with self.subTest(uri=uri):
+                self.assertEqual(self.fallback(uri), "=404")
+
+    def test_navigation_routes_keep_the_spa_fallback(self) -> None:
+        for uri in (
+            "/",
+            "/runs",
+            "/runs/7f3c2a90-1b2c-4d5e-8f90-123456789abc",
+            "/assistants/new",
+            "/settings",
+            "/docs/specs/0001-open-decisions",
+            "/features/sourcemap",  # an unescaped regex "." would 404 this
+            "/unknown/route",
+        ):
+            with self.subTest(uri=uri):
+                self.assertEqual(self.fallback(uri), "/index.html")
+
+    def test_hashed_assets_keep_their_long_lived_cache(self) -> None:
+        body = select_location(self.locations, "/assets/index-Abc123.js")
+        headers = [" ".join(args) for args in body.get("add_header", [])]
+        self.assertTrue(
+            any(h.startswith("Cache-Control") and "immutable" in h for h in headers),
+            "a static-extension rule must not shadow the /assets/ cache policy",
+        )
+
+    def test_backend_paths_still_proxy_even_with_file_extensions(self) -> None:
+        for uri in ("/api/v1/export.json", "/health", "/ws/chat"):
+            with self.subTest(uri=uri):
+                self.assertIn("proxy_pass", select_location(self.locations, uri))
 
 
 class FastDockerContract(unittest.TestCase):
