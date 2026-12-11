@@ -66,9 +66,10 @@ from app.domain.entities import (
     MessageRole,
     ToolInvocation,
 )
+from app.domain.llm import ChatMessage, Role
 from app.domain.session_title import derive_session_title
 from app.domain.summary import stored_summary_text
-from app.llm.context import ContextConfig, input_budget_for_model
+from app.llm.context import ContextConfig, history_token_floor, input_budget_for_model
 from app.realtime.backplane import Backplane, StreamOwner
 from app.retrieval.permissions import AllowSet
 from app.services.assistant_runtime import AssistantRunConfig, assemble_run_config
@@ -92,12 +93,23 @@ _DEFAULT_LIMIT = 20
 log = get_logger(__name__)
 
 # History is no longer pre-sliced to a fixed count here (#424 re-review): the
-# already-loaded prior messages are handed WHOLE to the runtime's token-budgeted
-# context assembler (ADR-0016 §1 / #410), which keeps as many recent turns as the
-# model's input window allows and trims the rest oldest-first, *logging* what it
-# drops. A fixed slice here would silently discard turns that would have fit.
-# (The unbounded ``list_for_session`` load is pre-existing; token-budget-driven
-# reverse paging of that query is a separate optimisation — issue #428.)
+# prior messages are handed to the runtime's token-budgeted context assembler
+# (ADR-0016 §1 / #410), which keeps as many recent turns as the model's input
+# window allows and trims the rest oldest-first, *logging* what it drops. A
+# fixed slice here would silently discard turns that would have fit.
+#
+# The LOAD is bounded by that same budget (#428): history is read newest-first
+# in pages and the read stops once the turns already held provably exceed the
+# model's whole input budget (``history_token_floor`` is a lower bound on what
+# the assembler charges per turn). Every older turn would be trimmed by the
+# assembler anyway, so the assembled prompt is identical — the assembler stays
+# the semantic limiter; this only bounds the query and the memory.
+# Page sizes for that read: the first page covers ordinary sessions in ONE
+# query; later pages double (capped) so a long session needs few round trips
+# while over-fetch past the stop point stays bounded by one page.
+_HISTORY_FIRST_PAGE = 100
+_HISTORY_MAX_PAGE = 400
+_PROMPT_ROLES = {MessageRole.USER: Role.USER, MessageRole.ASSISTANT: Role.ASSISTANT}
 
 
 @dataclass(frozen=True, slots=True)
@@ -530,15 +542,7 @@ class ChatService:
         # window. The response's ``model`` is the id the budget was computed
         # for, in its public form.
         source_model = last.model if last is not None else session.model
-        parsed = parse_provider_model_id(source_model)
-        budget_model = parsed[1] if parsed is not None else source_model
-        budget, window_known = input_budget_for_model(
-            budget_model,
-            ContextConfig(
-                fallback_max_input_tokens=self._settings.context_fallback_max_input_tokens,
-                output_headroom_tokens=self._settings.context_output_headroom_tokens,
-            ),
-        )
+        budget, window_known = self._answer_input_budget(source_model)
         return SessionUsageView(
             model=source_model,
             totals=totals,
@@ -762,13 +766,11 @@ class ChatService:
                 summary_row.covers_through_created_at,
                 summary_row.covers_through_message_id,
             )
-            prior = await self._messages.list_for_session_after(
-                session_id,
-                after_created_at=summary_row.covers_through_created_at,
-                after_message_id=summary_row.covers_through_message_id,
-            )
-        else:
-            prior = await self._messages.list_for_session(session_id)
+        prior = await self._load_history(
+            session_id,
+            model=resolved_model,
+            after=compaction_cursor,
+        )
         user_message = await self._messages.add(
             session_id=session_id,
             role=MessageRole.USER,
@@ -809,6 +811,70 @@ class ChatService:
             return None
         first = next((m.content for m in prior if m.role is MessageRole.USER), content)
         return derive_session_title(first) or None
+
+    async def _load_history(
+        self,
+        session_id: UUID,
+        *,
+        model: str,
+        after: tuple[datetime, UUID] | None,
+    ) -> list[Message]:
+        """The prior turns the assembler can use, oldest → newest, loaded in bounded pages.
+
+        Pages newest-first (``list_for_session_newest_first``) and stops as soon
+        as the summed :func:`history_token_floor` of the user/assistant turns held
+        exceeds the model's input budget — the SAME budget
+        ``assemble_context`` applies for this model. Because each floor is a
+        lower bound on the turn's real assembled cost, the assembler would trim
+        every older turn regardless, so the result assembles the identical prompt
+        while never materialising the rest of a long session. A session within
+        budget is returned whole (one query when it fits in the first page). ``after``
+        is the rolling-summary coverage cursor (#416): only newer turns qualify.
+        """
+        budget, _known = self._answer_input_budget(model)
+        newest_first: list[Message] = []
+        floor = 0
+        before_id: UUID | None = None
+        page_size = _HISTORY_FIRST_PAGE
+        while True:
+            page = await self._messages.list_for_session_newest_first(
+                session_id,
+                limit=page_size,
+                before_id=before_id,
+                after_created_at=after[0] if after is not None else None,
+                after_message_id=after[1] if after is not None else None,
+            )
+            for message in page:
+                newest_first.append(message)
+                role = _PROMPT_ROLES.get(message.role)
+                if role is None:
+                    continue  # never projected into the prompt; costs nothing there
+                floor += history_token_floor(ChatMessage(role=role, content=message.content))
+                if floor > budget:
+                    newest_first.reverse()
+                    return newest_first
+            if len(page) < page_size:
+                newest_first.reverse()
+                return newest_first
+            before_id = page[-1].id
+            page_size = min(page_size * 2, _HISTORY_MAX_PAGE)
+
+    def _answer_input_budget(self, model: str) -> tuple[int, bool]:
+        """The input-token budget answers for ``model`` are assembled under — ``(budget, known)``.
+
+        Resolves a per-tenant ``provider:`` id to its RAW model id first, exactly
+        like the runtime's route (#434 finding 3), so the window lookup matches
+        the one ``assemble_context`` performs. Shared with :meth:`session_usage`.
+        """
+        parsed = parse_provider_model_id(model)
+        budget_model = parsed[1] if parsed is not None else model
+        return input_budget_for_model(
+            budget_model,
+            ContextConfig(
+                fallback_max_input_tokens=self._settings.context_fallback_max_input_tokens,
+                output_headroom_tokens=self._settings.context_output_headroom_tokens,
+            ),
+        )
 
     async def _resolve_custom_instructions(self) -> str | None:
         """The asking user's stored custom instructions for this turn, or ``None``.
