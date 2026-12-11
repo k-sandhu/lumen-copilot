@@ -14,6 +14,15 @@
  * (AC-5). Every async surface (detail, member roster, scope lists) has its own
  * loading/empty/error state — no blank panes (AC-3).
  *
+ * Server-head sync (#587): the form is local state seeded from the head, so a
+ * change to the head made OUTSIDE this form — a rollback from the version panel
+ * re-applying an older version's config — must reach it. When the head's config
+ * changes and the form has no unsaved edits, the form reloads from the new head and
+ * says so (polite live region). With unsaved edits it never resets or saves
+ * silently: a conflict alert blocks Save/Publish until the user chooses to load the
+ * latest version (discarding their edits) or keep their edits (re-applied on top of
+ * the new head, field by field).
+ *
  * A11y: labelled inputs, a describedby error wiring on the name field, managed
  * focus to the first invalid field on a failed save; keyboard-navigable throughout.
  */
@@ -39,6 +48,8 @@ import {
   canPublish,
   emptyForm,
   formFromAssistant,
+  formConfigKey,
+  sameFormConfig,
   toCreateBody,
   toUpdateBody,
   type AssistantFormState,
@@ -129,12 +140,72 @@ function EditorForm({
   const [saved, setSaved] = useState(false);
   const nameRef = useRef<HTMLInputElement>(null);
 
-  const set = <K extends keyof AssistantFormState>(key: K, value: AssistantFormState[K]) => {
-    setForm((f) => ({ ...f, [key]: value }));
+  // --- Server-head sync (#587) ---------------------------------------------
+  // `baseline` is the server config the local edits are relative to; the form is
+  // dirty when it would save something different. `seenServerKey` tracks the last
+  // head config this form reconciled, so a NEW head (rollback, another tab's save
+  // refetched) is handled exactly once — during render, so no frame ever renders
+  // (or saves) the stale form against the new head.
+  const serverForm = current ? formFromAssistant(current) : null;
+  const serverKey = serverForm ? formConfigKey(serverForm) : null;
+  const [baseline, setBaseline] = useState<AssistantFormState>(initial);
+  const [seenServerKey, setSeenServerKey] = useState<string | null>(serverKey);
+  const [conflict, setConflict] = useState<AssistantFormState | null>(null);
+  const [resynced, setResynced] = useState<string | null>(null);
+
+  if (serverForm !== null && serverKey !== seenServerKey) {
+    setSeenServerKey(serverKey);
+    if (sameFormConfig(serverForm, baseline)) {
+      // The head is back to what the edits are based on — nothing to reconcile.
+      setConflict(null);
+    } else if (sameFormConfig(serverForm, form)) {
+      // The head now equals the local form (our own save echoing back).
+      setBaseline(serverForm);
+      setConflict(null);
+    } else if (!sameFormConfig(form, baseline)) {
+      // Unsaved local edits vs a changed head: never reset or save silently.
+      setConflict(serverForm);
+    } else {
+      // Clean form: follow the new head.
+      setForm(serverForm);
+      setBaseline(serverForm);
+      setConflict(null);
+      setSaved(false);
+      setResynced(
+        current?.version != null
+          ? `The editor now shows the latest saved configuration (v${current.version}).`
+          : 'The editor now shows the latest saved configuration.',
+      );
+    }
+  }
+
+  const loadLatest = () => {
+    if (conflict === null) return;
+    setForm(conflict);
+    setBaseline(conflict);
+    setConflict(null);
+    setResynced(null);
     setSaved(false);
   };
 
+  const keepMyEdits = () => {
+    if (conflict === null) return;
+    // Re-apply only the fields the user changed on top of the NEW head — an
+    // untouched field follows the head rather than resurrecting its old value.
+    setForm(reapplyEdits(form, baseline, conflict));
+    setBaseline(conflict);
+    setConflict(null);
+    setResynced(null);
+  };
+
+  const set = <K extends keyof AssistantFormState>(key: K, value: AssistantFormState[K]) => {
+    setForm((f) => ({ ...f, [key]: value }));
+    setSaved(false);
+    setResynced(null);
+  };
+
   const busy = create.isPending || update.isPending || publish.isPending;
+  const blocked = busy || conflict !== null;
 
   const validateName = (): boolean => {
     if (form.name.trim().length === 0) {
@@ -161,6 +232,7 @@ function EditorForm({
   };
 
   const handleSave = () => {
+    if (conflict !== null) return;
     setFormError(null);
     if (!validateName()) return;
 
@@ -180,7 +252,7 @@ function EditorForm({
   };
 
   const handlePublish = () => {
-    if (assistantId === null) return;
+    if (assistantId === null || conflict !== null) return;
     setFormError(null);
     if (!validateName()) return;
     // Persist the head first so the published version freezes the latest edits,
@@ -228,6 +300,21 @@ function EditorForm({
         <p role="status" className="rounded-md border border-ok/40 bg-ok/10 p-3 text-sm text-ok">
           Saved.
         </p>
+      ) : null}
+      {resynced ? (
+        <p
+          role="status"
+          className="rounded-md border border-accent/40 bg-accent/10 p-3 text-sm text-foreground"
+        >
+          {resynced}
+        </p>
+      ) : null}
+      {conflict ? (
+        <HeadConflict
+          version={current?.version ?? null}
+          onLoadLatest={loadLatest}
+          onKeep={keepMyEdits}
+        />
       ) : null}
 
       {/* --- Identity --- */}
@@ -359,7 +446,7 @@ function EditorForm({
       <div className="flex flex-wrap items-center gap-2 border-t border-border pt-4">
         <button
           type="submit"
-          disabled={busy}
+          disabled={blocked}
           className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-white hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-60"
         >
           <Icon name="check" className="shrink-0" />
@@ -370,7 +457,7 @@ function EditorForm({
           <button
             type="button"
             onClick={handlePublish}
-            disabled={busy || !publishable}
+            disabled={blocked || !publishable}
             title={
               publishable
                 ? undefined
@@ -476,6 +563,78 @@ function DraftAdvisories({ advisory }: { advisory: DraftAdvisory }) {
       ) : null}
     </div>
   );
+}
+
+/**
+ * The head changed on the server while the form had unsaved edits (#587). An inline
+ * alert: Save/Publish stay disabled until one of the two explicit choices is made,
+ * so a stale form can't overwrite the new head by accident.
+ */
+function HeadConflict({
+  version,
+  onLoadLatest,
+  onKeep,
+}: {
+  version: number | null;
+  onLoadLatest: () => void;
+  onKeep: () => void;
+}) {
+  return (
+    <section
+      role="alert"
+      aria-labelledby="assistant-head-conflict-title"
+      className="space-y-2 rounded-md border border-warn/40 bg-warn/10 p-3 text-sm"
+    >
+      <p
+        id="assistant-head-conflict-title"
+        className="flex items-center gap-1.5 font-medium text-warn"
+      >
+        <Icon name="alert-triangle" className="shrink-0" aria-hidden="true" />
+        This assistant changed on the server
+      </p>
+      <p className="text-foreground">
+        {version != null
+          ? `The saved configuration is now v${version} (for example after a rollback), `
+          : 'The saved configuration changed (for example after a rollback), '}
+        but you have unsaved edits. Saving and publishing are paused until you choose.
+      </p>
+      <div className="flex flex-wrap gap-2">
+        <button
+          type="button"
+          onClick={onLoadLatest}
+          className="rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-white hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+        >
+          Load the latest version (discard my edits)
+        </button>
+        <button
+          type="button"
+          onClick={onKeep}
+          className="rounded-md border border-border bg-surface px-3 py-1.5 text-sm hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+        >
+          Keep my edits
+        </button>
+      </div>
+    </section>
+  );
+}
+
+/**
+ * Field-wise re-application of local edits onto a new server head: a field the
+ * user changed (vs the baseline they started from) keeps their value; every other
+ * field takes the new head's value.
+ */
+function reapplyEdits(
+  form: AssistantFormState,
+  baseline: AssistantFormState,
+  head: AssistantFormState,
+): AssistantFormState {
+  const next: AssistantFormState = { ...head };
+  (Object.keys(form) as (keyof AssistantFormState)[]).forEach((key) => {
+    if (JSON.stringify(form[key]) !== JSON.stringify(baseline[key])) {
+      (next as unknown as Record<string, unknown>)[key] = form[key];
+    }
+  });
+  return next;
 }
 
 function EditorHeader({ current, isNew }: { current: Assistant | null; isNew: boolean }) {
