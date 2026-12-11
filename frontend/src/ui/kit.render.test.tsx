@@ -7,7 +7,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import { render, screen, within } from '@testing-library/react';
-import { applyAppearance } from './theme/mode';
+import { applyAppearance } from './theme/appearance';
 import {
   PermissionPill,
   FreshnessPill,
@@ -47,7 +47,7 @@ function Kit() {
 
 describe('trust kit renders in both modes', () => {
   it.each(['light', 'dark'] as const)('mounts under [data-mode="%s"]', (mode) => {
-    applyAppearance(mode);
+    applyAppearance({ theme: 'aurora', mode, accent: null, density: 'cozy' });
     expect(document.documentElement.getAttribute('data-mode')).toBe(mode);
 
     render(<Kit />);

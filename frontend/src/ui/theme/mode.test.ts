@@ -1,10 +1,9 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import {
-  THEME_NAME,
   readStoredMode,
+  retireLegacyModeKey,
   storeMode,
   resolveMode,
-  applyAppearance,
   systemPrefersDark,
   subscribeToSystem,
 } from './mode';
@@ -66,16 +65,30 @@ describe('theme/mode', () => {
     expect(resolveMode('system')).toBe('light');
   });
 
-  it('reflects appearance onto <html>: data-theme, data-mode, and the .dark class', () => {
-    applyAppearance('dark');
-    const root = document.documentElement;
-    expect(root.getAttribute('data-theme')).toBe(THEME_NAME);
-    expect(root.getAttribute('data-mode')).toBe('dark');
-    expect(root.classList.contains('dark')).toBe(true);
+  it('prefers lumen.mode over the retired lumen.theme key (#382)', () => {
+    localStorage.setItem('lumen.mode', 'system');
+    localStorage.setItem('lumen.theme', 'dark');
+    expect(readStoredMode()).toBe('system');
+  });
 
-    applyAppearance('light');
-    expect(root.getAttribute('data-mode')).toBe('light');
-    expect(root.classList.contains('dark')).toBe(false);
+  it('falls back to a legacy explicit lumen.theme only when lumen.mode is unset', () => {
+    localStorage.setItem('lumen.theme', 'dark');
+    expect(readStoredMode()).toBe('dark');
+    localStorage.setItem('lumen.theme', 'purple');
+    expect(readStoredMode()).toBe('system');
+  });
+
+  it('retireLegacyModeKey migrates once then removes the legacy key', () => {
+    localStorage.setItem('lumen.theme', 'light');
+    retireLegacyModeKey();
+    expect(localStorage.getItem('lumen.mode')).toBe('light');
+    expect(localStorage.getItem('lumen.theme')).toBeNull();
+    // idempotent, and never overwrites an authoritative lumen.mode
+    localStorage.setItem('lumen.mode', 'dark');
+    localStorage.setItem('lumen.theme', 'light');
+    retireLegacyModeKey();
+    expect(localStorage.getItem('lumen.mode')).toBe('dark');
+    expect(localStorage.getItem('lumen.theme')).toBeNull();
   });
 
   it('subscribeToSystem notifies on OS change and unsubscribes cleanly', () => {

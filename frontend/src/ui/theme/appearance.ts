@@ -18,6 +18,7 @@
  */
 import {
   resolveMode,
+  retireLegacyModeKey,
   storeMode,
   subscribeToSystem,
   readStoredMode,
@@ -294,14 +295,20 @@ export function applyAppearance(state: AppearanceState): void {
 // Zustand store. Read via useAppearance (useSyncExternalStore).
 let current: AppearanceState | null = null;
 const listeners = new Set<() => void>();
-let systemWired = false;
+let unwireSystem: (() => void) | null = null;
 
-function wireSystemOnce(): void {
-  if (systemWired || typeof window === 'undefined') return;
-  systemWired = true;
-  // When the OS scheme flips and the preference is "system", re-resolve + notify.
-  subscribeToSystem(() => {
+/**
+ * (Re)subscribe to OS color-scheme changes. When the OS flips and the preference
+ * is "system", re-apply and publish a NEW snapshot object — useSyncExternalStore
+ * bails out on an identical reference, so reusing `current` left every label
+ * (panel, page chrome) showing the old mode while <html> had flipped (#382).
+ */
+function wireSystem(): void {
+  if (typeof window === 'undefined') return;
+  unwireSystem?.();
+  unwireSystem = subscribeToSystem(() => {
     if (current?.mode === 'system') {
+      current = { ...current };
       applyAppearance(current);
       listeners.forEach((l) => l());
     }
@@ -329,11 +336,17 @@ export function subscribeAppearance(listener: () => void): () => void {
   };
 }
 
-/** Apply the persisted appearance. Call once at boot, before first paint. */
+/**
+ * Apply the persisted appearance. Call once at boot. The visible pre-paint result
+ * comes from the inline #lumen-appearance-boot script in index.html (the module
+ * bundle is deferred, so it runs after the stylesheet could paint); this call
+ * MUST resolve identically — appearanceBoot.test.ts pins the two together (#382).
+ */
 export function applyStoredAppearance(): AppearanceState {
+  retireLegacyModeKey();
   current = readAppearance();
   applyAppearance(current);
-  wireSystemOnce();
+  wireSystem();
   return current;
 }
 

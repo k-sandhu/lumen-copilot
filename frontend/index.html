@@ -5,6 +5,45 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="light dark" />
     <title>Lumen Copilot</title>
+    <!--
+      #382: apply the persisted appearance BEFORE first paint. The app bundle is a
+      deferred module, so without this the stylesheet paints the default (light)
+      tokens first and a dark-mode user sees a flash. This is a pre-paint copy of
+      src/ui/theme/appearance.ts (readAppearance → resolveMode → applyAppearance:
+      theme + mode + .dark only); src/ui/theme/appearanceBoot.test.ts executes it
+      and fails if it ever resolves differently from the engine.
+    -->
+    <script id="lumen-appearance-boot">
+      (function () {
+        var root = document.documentElement;
+        var themes = ['aurora', 'graphite', 'meridian', 'indigo', 'sunset', 'forest', 'slate'];
+        var mode = 'system';
+        var theme = null;
+        try {
+          var store = window.localStorage;
+          theme = store.getItem('lumen.themeName');
+          mode = store.getItem('lumen.mode');
+          if (mode !== 'light' && mode !== 'dark' && mode !== 'system') {
+            mode = store.getItem('lumen.theme');
+            if (mode !== 'light' && mode !== 'dark') mode = 'system';
+          }
+        } catch (e) {
+          mode = 'system';
+        }
+        if (themes.indexOf(theme) < 0) theme = 'aurora';
+        if (mode === 'system') {
+          try {
+            mode = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+          } catch (e) {
+            mode = 'light';
+          }
+        }
+        root.setAttribute('data-theme', theme);
+        root.setAttribute('data-mode', mode);
+        if (mode === 'dark') root.classList.add('dark');
+        else root.classList.remove('dark');
+      })();
+    </script>
   </head>
   <body class="h-full">
     <div id="root" class="h-full"></div>

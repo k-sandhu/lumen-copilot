@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { useUiStore } from '@/stores/ui';
+import { useAppearance } from '@/ui/theme/useAppearance';
 import { useInAppShell } from '@/routes/shell/ShellContext';
 
 interface PageChromeProps {
@@ -23,8 +23,11 @@ interface PageChromeProps {
  * back-to-app link + theme toggle, as before.
  */
 export function PageChrome({ title, actions, onToggleNav, navOpen, children }: PageChromeProps) {
-  const theme = useUiStore((s) => s.theme);
-  const toggleTheme = useUiStore((s) => s.toggleTheme);
+  // One source of truth for appearance (#382): the toggle reads the RENDERED mode
+  // from the appearance engine and writes back through it (lumen.mode), so the
+  // label, <html>, and the next reload can never disagree.
+  const { resolved, setMode } = useAppearance();
+  const toggleTheme = () => setMode(resolved === 'dark' ? 'light' : 'dark');
   const inShell = useInAppShell();
 
   // Inside the shell the chrome is redundant — render only the body, filling the
@@ -66,7 +69,7 @@ export function PageChrome({ title, actions, onToggleNav, navOpen, children }: P
             aria-label="Toggle color theme"
             className="rounded-md border border-border px-2 py-1 text-sm hover:bg-surface-muted"
           >
-            {theme === 'dark' ? '☾ Dark' : '☀ Light'}
+            {resolved === 'dark' ? '☾ Dark' : '☀ Light'}
           </button>
         </div>
       </header>
