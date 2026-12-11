@@ -138,7 +138,7 @@ async def login(
     tokens = await service.login(
         email=body.email,
         password=body.password,
-        request_id=extract_request_id(request),
+        request_id=extract_request_id(request) or "unknown",
         source_ip=request.client.host if request.client else "unknown",
     )
     await session.commit()
@@ -161,7 +161,7 @@ async def refresh(
     service = AuthService(session, settings)
     tokens = await service.refresh(
         raw_refresh_token=refresh_token,
-        request_id=extract_request_id(request),
+        request_id=extract_request_id(request) or "unknown",
         source_ip=request.client.host if request.client else "unknown",
     )
     await session.commit()
@@ -183,7 +183,7 @@ async def logout(
     await service.logout(
         principal,
         raw_refresh_token=refresh_token,
-        request_id=extract_request_id(request),
+        request_id=extract_request_id(request) or "unknown",
         source_ip=request.client.host if request.client else "unknown",
     )
     await session.commit()

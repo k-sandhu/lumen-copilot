@@ -1517,11 +1517,13 @@ async def test_no_address_at_all_is_unknown_and_not_a_contradictory_client(
 ) -> None:
     """The regression that round 2 caught: absent is not the same as "a client".
 
-    `record(source_ip=None)` is not hypothetical — `/auth/login`, `/auth/refresh` and
-    `/auth/logout` call the repository DIRECTLY (bypassing the sink, and so bypassing
-    the envelope's non-empty check), passing `request.client.host if request.client
-    else ...`. `request.client` is None whenever uvicorn is bound to a UNIX socket
-    behind nginx, which is the same AF_UNIX topology `unknown` was introduced for.
+    `record(source_ip=None)` was not hypothetical — `/auth/login`, `/auth/refresh` and
+    `/auth/logout` used to call the repository DIRECTLY (bypassing the sink, and so
+    bypassing the envelope's non-empty check), passing `request.client.host if
+    request.client else ...`. They go through the sink since #720; the repository
+    stays correct for any direct caller regardless. `request.client` is None whenever
+    uvicorn is bound to a UNIX socket behind nginx, which is the same AF_UNIX topology
+    `unknown` was introduced for.
 
     The first version of this change inferred the origin from "no sentinel was
     returned", which absent input satisfies just as a real address does — so it wrote
@@ -1534,9 +1536,8 @@ async def test_no_address_at_all_is_unknown_and_not_a_contradictory_client(
     `scope["client"]` — so the suite never once exercised the branch production takes.
     """
     # Deliberately NOT through `AuditSink.emit`: the envelope refuses an empty
-    # `source_ip`, so the sink would mask this. `AuthService` calls the repository
-    # directly — that is the unguarded path production actually takes, and the reason
-    # this survived a round of review.
+    # `source_ip`, so the sink would mask this. The repository is the last line for
+    # any direct caller (this survived a round of review when `AuthService` was one).
     repo = AuditEventRepository(session, (await TenantRepository(session).create(name="Acme")).id)
     event = await repo.record(
         actor_id=None,
