@@ -214,5 +214,61 @@ class FastDockerContract(unittest.TestCase):
         self.assertNotIn("dev", frontend.get("command") or [])
 
 
+class NginxStaticDeliveryContract(unittest.TestCase):
+    """Issue #926: precompressed, long-cached hashed assets; revalidated shell."""
+
+    def setUp(self) -> None:
+        config = (ROOT / "frontend" / "nginx.fast.conf").read_text(encoding="utf-8")
+        self.directives = nginx_directives(config)
+
+    def server(self, name: str) -> list[list[str]]:
+        return [words[1:] for depth, words in self.directives if depth == 1 and words[0] == name]
+
+    def location(self, path: str) -> list[list[str]]:
+        """Directives of the server location whose last argument is ``path``."""
+        body: list[list[str]] | None = None
+        for depth, words in self.directives:
+            if depth == 1:
+                if body is not None:
+                    return body
+                if words[0] == "location" and words[-1] == path:
+                    body = []
+            elif depth == 2 and body is not None:
+                body.append(words)
+        self.assertIsNotNone(body, f"no location for {path}")
+        return body or []
+
+    def test_precompressed_files_are_served_with_dynamic_gzip_as_fallback(self) -> None:
+        self.assertIn(["on"], self.server("gzip_static"))
+        self.assertIn(["on"], self.server("gzip"))
+        self.assertIn(["on"], self.server("gzip_vary"))
+        (types,) = self.server("gzip_types")
+        for mime in ("text/css", "application/javascript", "application/json", "image/svg+xml"):
+            self.assertIn(mime, types)
+
+    def test_sendfile_responses_coalesce_headers_and_body(self) -> None:
+        self.assertIn(["on"], self.server("tcp_nopush"))
+
+    def test_hashed_assets_get_one_immutable_year_long_cache_header(self) -> None:
+        body = self.location("/assets/")
+        cache = [w[1:] for w in body if w[0] == "add_header" and w[1].lower() == "cache-control"]
+        self.assertEqual(cache, [["Cache-Control", "public, max-age=31536000, immutable"]])
+        self.assertNotIn("expires", [w[0] for w in body], "one Cache-Control line, no Expires")
+
+    def test_spa_shell_is_always_revalidated(self) -> None:
+        body = self.location("/")
+        self.assertIn(["add_header", "Cache-Control", "no-cache"], body)
+
+    def test_build_stage_precompresses_text_assets_at_max_level(self) -> None:
+        lines = (ROOT / "frontend" / "Dockerfile.fast").read_text(encoding="utf-8")
+        build, runtime = lines.split("FROM nginx", 1)
+        after_build = build.split("RUN pnpm build", 1)[1]
+        self.assertRegex(after_build, r"RUN find dist ")
+        self.assertIn("gzip -9 -c", after_build)
+        for ext in ("js", "css", "html", "svg", "json"):
+            self.assertIn(f"-name '*.{ext}'", after_build)
+        self.assertIn("COPY --from=build /repo/frontend/dist/ /usr/share/nginx/html/", runtime)
+
+
 if __name__ == "__main__":
     unittest.main()
