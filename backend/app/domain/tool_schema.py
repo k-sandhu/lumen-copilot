@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 from copy import deepcopy
+from functools import lru_cache
 from typing import Any
 
 from jsonschema import Draft202012Validator
@@ -162,11 +164,57 @@ def schema_error(schema: dict[str, Any]) -> str | None:
         return (
             "Tool schema uses an unsupported remote reference; ask an administrator to repair it."
         )
+    if not metaschema_valid(schema):
+        return "Tool schema is invalid; ask an administrator to repair it."
+    return None
+
+
+#: Bound on remembered metaschema verdicts (#851). Generous for the static tool
+#: registry plus every tenant's MCP schemas; a miss only costs a re-validation.
+_METASCHEMA_MEMO_SIZE = 1024
+
+
+def metaschema_valid(schema: Any) -> bool:
+    """Whether ``schema`` passes Draft 2020-12 metaschema validation, memoized (#851).
+
+    ``Draft202012Validator.check_schema`` costs milliseconds per tool schema. Every
+    model turn projects every advertised tool (assembly, refit, the pre-dispatch
+    estimate and the gateway payload), and every tool call validates its arguments.
+    Re-running it each time put tens of milliseconds per projection on the
+    time-to-first-token path (#802). The verdict is a pure function of the schema's
+    JSON content, so it is remembered under its exact canonical JSON text. A
+    schema mutated in place gets a different key and is validated again. Only a
+    boolean verdict is cached, never schema or tenant data. A schema without a
+    lossless JSON form (non-string keys, tuples, NaN) is validated directly and
+    never cached.
+    """
+    canonical = _canonical_json(schema)
+    if canonical is None:
+        return _check_metaschema(schema)
+    return _metaschema_valid_json(canonical)
+
+
+def _canonical_json(schema: Any) -> str | None:
+    try:
+        text = json.dumps(schema, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    except (TypeError, ValueError):
+        return None
+    # Only a lossless round trip may share a verdict: ``json.dumps`` silently
+    # coerces non-string keys and tuples, which would alias distinct schemas.
+    return text if json.loads(text) == schema else None
+
+
+@lru_cache(maxsize=_METASCHEMA_MEMO_SIZE)
+def _metaschema_valid_json(canonical: str) -> bool:
+    return _check_metaschema(json.loads(canonical))
+
+
+def _check_metaschema(schema: Any) -> bool:
     try:
         Draft202012Validator.check_schema(schema)
     except SchemaError:
-        return "Tool schema is invalid; ask an administrator to repair it."
-    return None
+        return False
+    return True
 
 
 def _local_schema(node: dict[str, Any], root: dict[str, Any]) -> dict[str, Any]:
@@ -246,7 +294,8 @@ def validate_arguments(arguments: dict[str, Any], schema: dict[str, Any]) -> str
         return configuration_error
     try:
         closed = _closed(schema)
-        Draft202012Validator.check_schema(closed)
+        if not metaschema_valid(closed):
+            return "Tool schema is invalid; ask an administrator to repair it."
         errors = list(Draft202012Validator(closed, registry=Registry()).iter_errors(arguments))
     except SchemaError:
         return "Tool schema is invalid; ask an administrator to repair it."
