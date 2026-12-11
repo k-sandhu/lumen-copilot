@@ -69,6 +69,7 @@ from app.core.logging import get_logger
 from app.db.evidence_handles import HandleRepository, WebCitationRepository
 from app.db.repositories import (
     AuditEventRepository,
+    CitationInput,
     CitationRepository,
     LlmUsageRepository,
     MessageRepository,
@@ -3675,7 +3676,9 @@ class ChatRuntime:
         The message row uses the pre-minted ``assistant_message_id`` (the same id
         that rode ``start``) so the WS ``messageId`` and the stored row agree. Each
         citation persists with the **source** char span (deep-link to the document,
-        CC-11) and reloads carrying its row id for the citation events.
+        CC-11) and reloads carrying its row id for the citation events. All
+        citations are validated and written as one batch (one source lookup, one
+        flush — #529), returned in input order.
         ``question`` is set only for a clarifying-question turn (spec 0006 #429),
         persisting the structured payload the UI re-renders options from.
         """
@@ -3701,21 +3704,28 @@ class ChatRuntime:
             source_document_ids=sorted(sources, key=str) if provenance_known else None,
             limit_kind=limit_kind,
         )
+        # One validated batch write for every citation (#529): this runs between
+        # the last token and ``done``, so it must not cost a round-trip each.
+        rows = await citation_repo.add_many(
+            message_id=assistant_message_id,
+            citations=[
+                CitationInput(
+                    chunk_id=citation.chunk_id,
+                    char_start=citation.char_start,
+                    char_end=citation.char_end,
+                    score=citation.score,
+                    time_start_ms=citation.time_start_ms,
+                    time_end_ms=citation.time_end_ms,
+                    transcript_segment_id=citation.transcript_segment_id,
+                    speaker_id=citation.speaker_id,
+                    speaker_name=citation.speaker_name,
+                    handle=citation.handle,
+                )
+                for citation in citations
+            ],
+        )
         stored: list[GroundedCitation] = []
-        for citation in citations:
-            row = await citation_repo.add(
-                message_id=assistant_message_id,
-                chunk_id=citation.chunk_id,
-                char_start=citation.char_start,
-                char_end=citation.char_end,
-                score=citation.score,
-                time_start_ms=citation.time_start_ms,
-                time_end_ms=citation.time_end_ms,
-                transcript_segment_id=citation.transcript_segment_id,
-                speaker_id=citation.speaker_id,
-                speaker_name=citation.speaker_name,
-                handle=citation.handle,
-            )
+        for citation, row in zip(citations, rows, strict=True):
             stored.append(
                 GroundedCitation(
                     id=row.id,
