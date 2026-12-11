@@ -63,7 +63,13 @@ Feature (`features/search`):
   pinned composer + the TWO-COLUMN body (filter sidebar left, answer + results
   right, #118) and implements **every** state: initial / loading / error
   (actionable retry) / empty / success. The composer is pinned; the results pane
-  scrolls independently. **Save search** (results toolbar) confirms a successful
+  scrolls independently and **vertically only** (`ScrollArea horizontal={false}`,
+  #364): below `md` the two columns stack into one, and with no horizontal axis
+  a wide child can no longer stretch the pane past a mobile viewport, so answer
+  and snippet text wraps (`break-words`) instead of clipping. Pinned by
+  `SearchScreen.layout.test.tsx` and the browser width check in
+  `tests/e2e/mobile-search.spec.ts`.
+  **Save search** (results toolbar) confirms a successful
   save inline in a polite live region (#385) — `Saved “<name>” ✓` plus a pointer
   to the Saved searches list; the confirmation is keyed on the query + filters it
   saved, so a new search never inherits it.
