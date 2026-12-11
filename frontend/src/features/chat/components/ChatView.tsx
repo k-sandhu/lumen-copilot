@@ -66,6 +66,7 @@ export function ChatView({ sessionRoute }: ChatViewProps = {}) {
   const storeSessionId = useChatStore((s) => s.activeSessionId);
   const openSession = useChatStore((s) => s.openSession);
   const closeSession = useChatStore((s) => s.closeSession);
+  const clearDraft = useChatStore((s) => s.clearDraft);
   const storeStreamId = useChatStore((s) => s.activeStreamId);
   const routedSessionId = sessionRoute?.sessionId;
   const navigateSession = sessionRoute?.navigate;
@@ -161,6 +162,7 @@ export function ChatView({ sessionRoute }: ChatViewProps = {}) {
             onSelect={openAndClose}
             onCreated={openAndClose}
             onDeleted={(id) => {
+              clearDraft(id);
               if (id !== activeSessionId) return;
               closeSession();
               navigateSession?.(null, { replace: true });
@@ -402,6 +404,16 @@ function ActiveSession({
   // memo and re-renders the whole thread per token. Pinned by
   // `ChatViewRenderHygiene.test.tsx`, which drives deltas through this wiring.
   const sendMutate = send.mutate;
+
+  // The unsent composer text for THIS session (#381): read once on mount (the
+  // view remounts per session, key=sessionId) and written back on every change.
+  // Not a subscription — typing must not re-render the conversation.
+  const [initialDraft] = useState(() => useChatStore.getState().drafts[sessionId] ?? '');
+  const setDraft = useChatStore((s) => s.setDraft);
+  const onDraftChange = useCallback(
+    (text: string) => setDraft(sessionId, text),
+    [setDraft, sessionId],
+  );
   const updateSessionMutate = updateSession.mutate;
   const setDefaultPrefMutate = setDefaultPref.mutate;
 
@@ -807,6 +819,8 @@ function ActiveSession({
           pinnedDocuments={pinnedDocs}
           onPinDocument={pinDocument}
           onUnpinDocument={unpinDocument}
+          initialDraft={initialDraft}
+          onDraftChange={onDraftChange}
         />
       </div>
     </div>
