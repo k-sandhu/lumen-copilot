@@ -1295,3 +1295,196 @@ async def test_withholding_a_passage_is_audited(
         assert withheld[0].metadata["permitted_documents"] == 0
         # Counts only — the trail must never carry the text it just withheld.
         assert "TOP SECRET" not in str(withheld[0].metadata)
+
+
+# --- #379: auto-title an untitled session from its first user message --------
+
+
+async def test_send_auto_titles_an_untitled_session_from_the_first_message(
+    world_and_factory: tuple[_World, async_sessionmaker[AsyncSession]],
+) -> None:
+    """An untitled session takes its title from the first user message (#379)."""
+    world, factory = world_and_factory
+    async with factory() as session:
+        svc = _service(session, tenant_id=world.tenant_a, owner_id=world.alice)
+        created = await svc.create_session(title=None, model=None)
+        await session.commit()
+        assert created.session.title == ""
+        await svc.send_message(
+            created.session.id,
+            content="  What is the 2024\nstandard deduction?  ",
+            model=None,
+            backplane=InMemoryBackplane(),
+        )
+        await session.commit()
+        view = await svc.get_session(created.session.id)
+    assert view is not None
+    assert view.session.title == "What is the 2024 standard deduction?"
+
+
+async def test_send_does_not_retitle_after_the_first_exchange(
+    world_and_factory: tuple[_World, async_sessionmaker[AsyncSession]],
+) -> None:
+    """The auto-title is set once; later turns never replace it."""
+    world, factory = world_and_factory
+    async with factory() as session:
+        svc = _service(session, tenant_id=world.tenant_a, owner_id=world.alice)
+        created = await svc.create_session(title=None, model=None)
+        await session.commit()
+        for content in ("first question", "a follow-up on something else"):
+            await svc.send_message(
+                created.session.id, content=content, model=None, backplane=InMemoryBackplane()
+            )
+            await session.commit()
+        view = await svc.get_session(created.session.id)
+    assert view is not None
+    assert view.session.title == "first question"
+
+
+async def test_send_never_overwrites_a_user_set_title(
+    world_and_factory: tuple[_World, async_sessionmaker[AsyncSession]],
+) -> None:
+    """A title given at create time or by a rename is the user's — never replaced."""
+    world, factory = world_and_factory
+    async with factory() as session:
+        svc = _service(session, tenant_id=world.tenant_a, owner_id=world.alice)
+        named = await svc.create_session(title="Q3 planning", model=None)
+        renamed = await svc.create_session(title=None, model=None)
+        await svc.update_session(renamed.session.id, title="My rename", model=None)
+        await session.commit()
+        for sid in (named.session.id, renamed.session.id):
+            await svc.send_message(
+                sid, content="something unrelated", model=None, backplane=InMemoryBackplane()
+            )
+            await session.commit()
+        named_view = await svc.get_session(named.session.id)
+        renamed_view = await svc.get_session(renamed.session.id)
+    assert named_view is not None and named_view.session.title == "Q3 planning"
+    assert renamed_view is not None and renamed_view.session.title == "My rename"
+
+
+async def test_send_titles_a_legacy_untitled_session_from_its_earliest_user_turn(
+    world_and_factory: tuple[_World, async_sessionmaker[AsyncSession]],
+) -> None:
+    """A pre-existing untitled session with history is titled from its FIRST user
+    message (the conversation's opening question), not from the turn being sent."""
+    world, factory = world_and_factory
+    async with factory() as session:
+        svc = _service(session, tenant_id=world.tenant_a, owner_id=world.alice)
+        created = await svc.create_session(title=None, model=None)
+        repo = MessageRepository(session, world.tenant_a)
+        await repo.add(
+            session_id=created.session.id, role=MessageRole.USER, content="opening question"
+        )
+        await repo.add(session_id=created.session.id, role=MessageRole.ASSISTANT, content="ans")
+        await session.commit()
+        await svc.send_message(
+            created.session.id, content="newer turn", model=None, backplane=InMemoryBackplane()
+        )
+        await session.commit()
+        view = await svc.get_session(created.session.id)
+    assert view is not None
+    assert view.session.title == "opening question"
+
+
+async def test_send_with_a_blank_message_leaves_the_session_untitled(
+    world_and_factory: tuple[_World, async_sessionmaker[AsyncSession]],
+) -> None:
+    world, factory = world_and_factory
+    async with factory() as session:
+        svc = _service(session, tenant_id=world.tenant_a, owner_id=world.alice)
+        created = await svc.create_session(title=None, model=None)
+        await session.commit()
+        await svc.send_message(
+            created.session.id, content=" \n\t ", model=None, backplane=InMemoryBackplane()
+        )
+        await session.commit()
+        view = await svc.get_session(created.session.id)
+    assert view is not None
+    assert view.session.title == ""
+
+
+async def test_auto_title_rides_the_single_touch_update(
+    world_and_factory: tuple[_World, async_sessionmaker[AsyncSession]],
+) -> None:
+    """#379 adds no round trip: an untitled send still executes the #492 budget of
+    six statements — the title is written by the same single ``touch`` UPDATE."""
+    world, factory = world_and_factory
+    async with factory() as session:
+        svc = _service(session, tenant_id=world.tenant_a, owner_id=world.alice)
+        created = await svc.create_session(title=None, model=None)
+        await session.commit()
+        with _record_statements(session) as log:
+            result = await svc.send_message(
+                created.session.id, content="hi", model=None, backplane=InMemoryBackplane()
+            )
+        await session.commit()
+    assert result is not None
+    assert log.verbs.count("UPDATE") == 1, log.statements
+    assert len(log.verbs) == 6, log.statements
+
+
+async def test_touch_auto_title_never_overwrites_a_title_set_concurrently(
+    world_and_factory: tuple[_World, async_sessionmaker[AsyncSession]],
+) -> None:
+    """The untitled check rides the UPDATE itself, so a rename that lands between
+    the send's session read and its touch is not clobbered by the auto-title."""
+    world, factory = world_and_factory
+    async with factory() as session:
+        repo = ChatSessionRepository(session, world.tenant_a)
+        created = await repo.create(owner_id=world.alice, model="anthropic/claude-opus-4.8")
+        await session.commit()
+        # A concurrent rename committed after the send loaded the (untitled) row.
+        await session.execute(
+            sa_update(db_models.ChatSession)
+            .where(db_models.ChatSession.id == created.id)
+            .values(title="Renamed meanwhile")
+        )
+        await session.commit()
+        await repo.touch(created.id, auto_title="auto title")
+        await session.commit()
+        after = await repo.get(created.id)
+    assert after is not None
+    assert after.title == "Renamed meanwhile"
+
+
+async def test_touch_auto_title_is_a_noop_across_tenants(
+    world_and_factory: tuple[_World, async_sessionmaker[AsyncSession]],
+) -> None:
+    """INV-1: a tenant-A repository cannot auto-title a tenant-B session."""
+    world, factory = world_and_factory
+    async with factory() as session:
+        b_session = await ChatSessionRepository(session, world.tenant_b).create(
+            owner_id=world.carol, model="anthropic/claude-opus-4.8"
+        )
+        await session.commit()
+        await ChatSessionRepository(session, world.tenant_a).touch(
+            b_session.id, auto_title="injected"
+        )
+        await session.commit()
+        after = await ChatSessionRepository(session, world.tenant_b).get(b_session.id)
+    assert after is not None
+    assert after.title == ""
+
+
+async def test_send_to_other_owner_untitled_session_does_not_title_it(
+    world_and_factory: tuple[_World, async_sessionmaker[AsyncSession]],
+) -> None:
+    """INV-2: a same-tenant non-owner's send is a 404 and writes no title."""
+    world, factory = world_and_factory
+    async with factory() as session:
+        bob_session = await ChatSessionRepository(session, world.tenant_a).create(
+            owner_id=world.bob, model="anthropic/claude-opus-4.8"
+        )
+        await session.commit()
+        svc = _service(session, tenant_id=world.tenant_a, owner_id=world.alice)
+        assert (
+            await svc.send_message(
+                bob_session.id, content="hijack", model=None, backplane=InMemoryBackplane()
+            )
+            is None
+        )
+        await session.commit()
+        after = await ChatSessionRepository(session, world.tenant_a).get(bob_session.id)
+    assert after is not None
+    assert after.title == ""

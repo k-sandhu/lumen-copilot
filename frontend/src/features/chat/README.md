@@ -9,7 +9,9 @@ dev and tests.
 ## Flow
 
 1. **Send** a user message → `POST /chat/sessions/{id}/messages` returns the
-   persisted user message + a `stream_id`.
+   persisted user message + a `stream_id`. The send also re-sorts the session
+   and, if it was untitled, auto-titles it server-side from its first user
+   message (#379), so a successful send invalidates the sidebar session list.
 2. **Subscribe** to that `stream_id` over the WS envelope at `/chat/<streamId>`:
    `start` → ( `delta`(token) | `event:tool_call` | `event:tool_result` |
    `event:citation` | `event:code_output` | `event:code_result` )\* →

@@ -143,6 +143,11 @@ export function useDeleteSession() {
  * `stream_id` the caller subscribes to over WS. We optimistically nudge the
  * messages cache so the user's turn shows immediately; the authoritative
  * reload happens on stream `done`.
+ *
+ * The send also changes the session server-side: it is re-sorted to the head
+ * of the list and, if it was untitled, auto-titled from its first user message
+ * (#379). Invalidating the sidebar list (the only surface that renders the
+ * title) is what makes the new title appear without a reload.
  */
 export function useSendMessage(sessionId: string) {
   const qc = useQueryClient();
@@ -153,6 +158,7 @@ export function useSendMessage(sessionId: string) {
         const items = prev?.items ?? [];
         return { items: [...items, res.message], next_cursor: prev?.next_cursor ?? null };
       });
+      void qc.invalidateQueries({ queryKey: chatKeys.sessions() });
     },
   });
 }
