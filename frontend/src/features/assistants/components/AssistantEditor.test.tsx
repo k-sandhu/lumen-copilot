@@ -13,7 +13,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { screen, within, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { renderWithQuery } from '@/test/renderWithQuery';
 import { setAccessToken, clearAccessToken } from '@/api';
 import type {
@@ -540,5 +540,51 @@ describe('AssistantEditor — rollback re-syncs the form (#587)', () => {
     expect(await screen.findByText('Saved.')).toBeInTheDocument();
     expect(screen.queryByRole('alert', { name: /changed on the server/i })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: /^save$/i })).toBeEnabled();
+  });
+});
+
+describe('AssistantEditor — delete workflow (#601)', () => {
+  it("offers the owner a Delete for a never-published draft and returns to the library", async () => {
+    let deletes = 0;
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      if (url.includes('/auth/me')) {
+        return Promise.resolve(
+          json({
+            id: 'u1',
+            email: 'ada@acme.com',
+            tenant_id: 't1',
+            tenant_name: 'Acme',
+            roles: ['member'],
+            created_at: '2026-07-01T00:00:00Z',
+          }),
+        );
+      }
+      if (url.match(/\/assistants\/a1$/) && method === 'DELETE') {
+        deletes += 1;
+        return Promise.resolve(new Response(null, { status: 204 }));
+      }
+      if (url.match(/\/assistants\/a1$/) && method === 'GET') {
+        return Promise.resolve(json(makeAssistant({ owner: 'u1' })));
+      }
+      return Promise.resolve(json({ items: [], next_cursor: null }));
+    });
+    const user = userEvent.setup();
+    renderWithQuery(
+      <MemoryRouter initialEntries={['/assistants/a1']}>
+        <Routes>
+          <Route path="/assistants/a1" element={<AssistantEditor assistantId="a1" />} />
+          <Route path="/assistants" element={<h1>Assistant library</h1>} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    await user.click(await screen.findByRole('button', { name: /delete draft/i }));
+    const dialog = await screen.findByRole('alertdialog', { name: /benefits helper/i });
+    await user.click(within(dialog).getByRole('button', { name: /^delete draft$/i }));
+
+    expect(await screen.findByRole('heading', { name: /assistant library/i })).toBeInTheDocument();
+    expect(deletes).toBe(1);
   });
 });

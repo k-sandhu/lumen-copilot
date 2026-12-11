@@ -59,6 +59,7 @@ import { ToolAllowlist } from './ToolAllowlist';
 import { OwnerPickers } from './OwnerPickers';
 import { VersionHistory } from './VersionHistory';
 import { TestPanel } from './TestPanel';
+import { DeleteAssistant } from './DeleteAssistant';
 
 /**
  * Advisory notes the conversational builder (#213) attaches to a pre-filled draft:
@@ -503,6 +504,10 @@ function EditorForm({
         <VersionHistory assistant={current} members={members.data?.items} />
       </div>
     ) : null}
+
+    {/* Delete (#601) — owner/admin only; a never-published draft is deletable,
+        a published one explains why not. Renders nothing for anyone else. */}
+    {!isNew && current ? <DeleteAssistant assistant={current} /> : null}
     </div>
   );
 }

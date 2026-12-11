@@ -214,12 +214,24 @@ export function useTestAssistant(id: string) {
   return { ...mutation, cancel };
 }
 
-/** Delete an assistant head (204). Refreshes the library. */
+/**
+ * Delete an assistant (204, #601). Refreshes the library and any assistant picker
+ * (everything under `assistantKeys.list()`), and marks the deleted assistant's own
+ * detail + version queries stale WITHOUT refetching them: the editor that issued the
+ * delete is still mounted when this settles, and re-reading the now-deleted head
+ * would only flash a 404 before the caller navigates away. A later visit to the
+ * same URL fetches afresh (and gets the honest 404).
+ */
 export function useDeleteAssistant() {
   const qc = useQueryClient();
   return useMutation<void, unknown, string>({
     mutationFn: (id) => deleteAssistant(id),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: assistantKeys.all }),
+    onSuccess: async (_void, id) => {
+      await qc.cancelQueries({ queryKey: assistantKeys.detail(id) });
+      void qc.invalidateQueries({ queryKey: assistantKeys.detail(id), refetchType: 'none' });
+      void qc.invalidateQueries({ queryKey: assistantKeys.versions(id), refetchType: 'none' });
+      void qc.invalidateQueries({ queryKey: assistantKeys.list() });
+    },
   });
 }
 
