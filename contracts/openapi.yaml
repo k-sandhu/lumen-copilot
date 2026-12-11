@@ -5438,7 +5438,9 @@ components:
     GdriveMyDriveConfig:
       type: object
       additionalProperties: false
-      description: Sync the connected account's entire My Drive (no ids permitted).
+      description: >-
+        Sync the files the connected account owns (its My Drive); items other
+        people shared with the account are excluded (#475). No ids permitted.
       required: [mode]
       properties:
         mode: { type: string, enum: [my_drive] }

@@ -41,6 +41,7 @@ import pytest
 
 import app.net.egress as net_egress
 from app.connectors.base import AclMappingContext, ConnectorRun
+from app.connectors.gdrive.connector import _MY_DRIVE_CURSOR_TAG
 from app.domain.entities import Source, SourceStatus
 from tests.conformance.kit import AclCase, check_valid_config_round_trip
 
@@ -244,6 +245,9 @@ class _FakeDrive:
             "mimeType": _GDOC,
             "modifiedTime": "2026-07-18T10:00:00Z",
             "parents": [parent],
+            # The harness source is `my_drive`, which is the account's OWN
+            # files (#475) — so the fixtures are owned by the connecting account.
+            "ownedByMe": True,
         }
         self.files[file_id] = entry
         self.permissions[file_id] = permissions
@@ -256,6 +260,7 @@ class _FakeDrive:
             "name": folder_id,
             "mimeType": _FOLDER_MIME,
             "parents": [parent] if parent else [],
+            "ownedByMe": True,
         }
         self.files[folder_id] = entry
         self.permissions[folder_id] = []
@@ -310,7 +315,10 @@ class _FakeDrive:
                 for entry in self.files.values()
                 if parent in (entry.get("parents") or [])
             ]
-        return [dict(entry) for entry in self.files.values()]
+        entries = [dict(entry) for entry in self.files.values()]
+        if "'me' in owners" in query:  # Drive's owner filter (my_drive, #475)
+            entries = [entry for entry in entries if entry.get("ownedByMe") is True]
+        return entries
 
     @staticmethod
     def _json(payload: dict[str, Any]) -> httpx.Response:
@@ -445,12 +453,14 @@ _GDRIVE = _GdriveHarness(
     ),
     sync_fault_code="drive_api_error",
     changes_fault_code="drive_api_error",
-    start_cursor="cursor-1",
-    expired_cursor="cursor-expired",
-    fault_cursor="cursor-fault",
-    cascade_cursor="cursor-cascade",
+    # `my_drive` cursors carry the owned-scope tag (#475); an untagged one is
+    # refused as pre-narrowing. The fake's page keys stay raw Drive tokens.
+    start_cursor=f"{_MY_DRIVE_CURSOR_TAG}cursor-1",
+    expired_cursor=f"{_MY_DRIVE_CURSOR_TAG}cursor-expired",
+    fault_cursor=f"{_MY_DRIVE_CURSOR_TAG}cursor-fault",
+    cascade_cursor=f"{_MY_DRIVE_CURSOR_TAG}cursor-cascade",
     cascade_scope_id="cascade-folder",
-    incomplete_cursor="cursor-incomplete",
+    incomplete_cursor=f"{_MY_DRIVE_CURSOR_TAG}cursor-incomplete",
     acl_context=_GDRIVE_CTX,
     acl_cases=(
         AclCase(

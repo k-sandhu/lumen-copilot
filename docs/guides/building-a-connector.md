@@ -609,10 +609,6 @@ them needs an identity/directory decision, not connector code:
   when it lands.
 - **any `expirationTime` on an entry denies it** — v1 does not model time-boxed
   shares (no `acl_expires_at`), so a mirror can never outlive a temporal grant.
-- Drive's `my_drive` mode currently syncs a **wider** set than its label
-  suggests (it includes shared-with-me items) — open, tracked in
-  [#475](https://github.com/k-sandhu/lumen-copilot/issues/475). Don't assume a
-  mode's label defines its corpus until that lands.
 
 ## 5. Errors — the taxonomy
 

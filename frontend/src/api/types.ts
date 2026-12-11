@@ -1254,7 +1254,8 @@ export interface WebSourceConfig {
 }
 
 /**
- * Sync the connected account's entire My Drive. The contract variant is CLOSED
+ * Sync the files the connected account owns (its My Drive — never items others
+ * shared with it, #475). The contract variant is CLOSED
  * (`additionalProperties: false` — no ids permitted); the `?: never` members
  * make that structural, so a carried `folder_id`/`drive_id` fails to compile
  * instead of arriving as a 422 `invalid_config` (INV-8).
