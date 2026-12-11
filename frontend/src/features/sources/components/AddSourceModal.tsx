@@ -250,7 +250,7 @@ export function AddSourceModal({ open, onClose, isAdmin = false }: AddSourceModa
               <>
                 <p className="text-sm text-foreground-muted">
                   Paste a public link — a web page, an RSS/Atom feed, or a sitemap. Lumen ingests
-                  it, and only you (within your tenant) can chat over it.
+                  it so you can chat over it.
                 </p>
 
                 <div>
@@ -281,8 +281,7 @@ export function AddSourceModal({ open, onClose, isAdmin = false }: AddSourceModa
             ) : (
               <>
                 <p className="text-sm text-foreground-muted">
-                  Connect Google Drive read-only. You&rsquo;ll be sent to Google to consent; each
-                  file&rsquo;s own permissions are mirrored — access is never widened.
+                  Connect Google Drive read-only. You&rsquo;ll be sent to Google to consent.
                 </p>
 
                 <fieldset>
@@ -403,6 +402,8 @@ export function AddSourceModal({ open, onClose, isAdmin = false }: AddSourceModa
               </>
             )}
 
+            <SourceVisibility kind={kind} />
+
             {error ? (
               <p id={errorId} role="alert" className="mt-1.5 flex items-start gap-1.5 text-xs text-danger">
                 <Icon name="alert-triangle" className="mt-px shrink-0" />
@@ -411,7 +412,7 @@ export function AddSourceModal({ open, onClose, isAdmin = false }: AddSourceModa
             ) : (
               <p id={hintId} className="mt-1.5 text-xs text-foreground-muted">
                 {kind === 'web'
-                  ? 'http:// and https:// links only. We never widen access — the source is yours alone.'
+                  ? 'http:// and https:// links only.'
                   : "Find the id in the folder or Shared Drive's URL. After Google consent the first sync starts automatically."}
               </p>
             )}
@@ -517,5 +518,37 @@ function ScopeOption({
         <span className="block text-xs text-foreground-muted">{description}</span>
       </span>
     </label>
+  );
+}
+
+/**
+ * "Who can see it" (#556, ADR-0022 §6) — the scope the new source will have,
+ * stated before the add click. Read-only by construction: on today's wire every
+ * source a user adds is private to them (`SourceCreate` is a closed shape with
+ * no `visibility`), and a Drive source's access is its mirrored ACL. The
+ * admin-only tenant / group choice arrives with #537 (tracked in #893); until
+ * the contract can carry it, no control is rendered for anyone — never a
+ * control the server would reject, and never one a member could see (INV-5).
+ */
+function SourceVisibility({ kind }: { kind: ConnectorKind }) {
+  const labelId = useId();
+  return (
+    <div
+      role="group"
+      aria-labelledby={labelId}
+      className="flex items-start gap-2 rounded-md border border-border bg-surface-muted px-3 py-2 text-xs"
+    >
+      <Icon name="user" aria-hidden="true" className="mt-px shrink-0 text-foreground-muted" />
+      <p className="min-w-0">
+        <span id={labelId} className="font-medium">
+          Who can see it
+        </span>
+        <span className="block text-foreground-muted">
+          {kind === 'gdrive'
+            ? 'Whoever Google Drive already lets see each file — Lumen never widens it.'
+            : 'Only you. A source you add is private to you; access is never widened.'}
+        </span>
+      </p>
+    </div>
   );
 }

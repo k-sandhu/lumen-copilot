@@ -2,7 +2,8 @@
  * SourceCard (#27, ADR-0009; #455, ADR-0019) — one connector card in the grid,
  * to the wireframe's `.card.connector` layout (docs/wireframes/sources.html): a
  * source glyph + name / detail line, a sync-health StatusDot + status badge, an
- * indexed-object count, the permission (PermissionPill), the last-synced
+ * indexed-object count, the scope (PermissionPill — who can retrieve it,
+ * `sourceScope`, #556), the last-synced
  * FreshnessPill, and the per-source actions (re-sync + remove).
  *
  * A managed `gdrive` source additionally renders the ADR-0019 §5 health
@@ -29,6 +30,7 @@ import {
   sourceDetail,
   sourceGlyph,
   sourceName,
+  sourceScope,
   statusBadge,
   statusLabel,
   statusTone,
@@ -74,6 +76,8 @@ export function SourceCard({
   const glyph = sourceGlyph(source);
   const name = sourceName(source);
   const detail = sourceDetail(source);
+  // Who can retrieve it, as visible pill text (#556, ADR-0022 §6).
+  const scope = sourceScope(source);
 
   const managed = isGdriveSource(source);
   // Managed-source mutations are admin-gated at action time (ADR-0019 §1, INV-5):
@@ -152,19 +156,7 @@ export function SourceCard({
         <div className="col-span-2 min-w-0">
           <dt className="text-foreground-muted">Access</dt>
           <dd className="mt-0.5">
-            {managed ? (
-              <PermissionPill
-                level="restricted"
-                label="Source permissions"
-                title="Access mirrors Google Drive's own file permissions — never widened"
-              />
-            ) : (
-              <PermissionPill
-                level="granted"
-                label="Owner only"
-                title="Only you (within your tenant) can retrieve this source"
-              />
-            )}
+            <PermissionPill level={scope.level} label={scope.label} title={scope.title} />
           </dd>
         </div>
       </dl>
