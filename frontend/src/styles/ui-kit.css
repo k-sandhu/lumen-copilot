@@ -408,6 +408,9 @@
   flex: 1;
 }
 .lc-audit__action {
+  /* Block (not the inline default) so the ellipsis applies and the detail line
+     sits underneath instead of running into the action text (#366). */
+  display: block;
   font-weight: 560;
   font-size: calc(13px * var(--fs));
   overflow: hidden;
@@ -415,6 +418,7 @@
   white-space: nowrap;
 }
 .lc-audit__sub {
+  display: block;
   font-size: calc(11.5px * var(--fs));
   color: var(--text-subtle);
   margin-top: 2px;
