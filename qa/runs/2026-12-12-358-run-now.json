@@ -1,0 +1,103 @@
+{
+  "schema_version": 1,
+  "kind": "cases",
+  "run_id": "2026-12-12-358-run-now",
+  "started_at": "2026-12-12T23:01:13.337745875Z",
+  "finished_at": "2026-12-12T23:12:04.514916+00:00",
+  "application": {
+    "images": [
+      {
+        "service": "backend",
+        "digest": "sha256:1ca9a91a3e1486da1d2dcf62922af03805235554a7ccd1c7818c24b822c5cca3"
+      },
+      {
+        "service": "frontend",
+        "digest": "sha256:04cca0f0f314027912fdf16be75eb175c2e1c603a0ab178e74962d69438820ff"
+      }
+    ],
+    "source_state": "clean",
+    "commit": "cefd8b3e68e2b379790d2a4e3b7ff6e414f3caa3"
+  },
+  "definitions": {
+    "commit": "cefd8b3e68e2b379790d2a4e3b7ff6e414f3caa3",
+    "dirty": true,
+    "catalog_sha256": "dcb615a9fe8541cb3882fd4ae26cb5af749ec28cceb394f9bbf4f3a68e00af2c",
+    "cases_sha256": "b4d0d6c2803e32d73cd0f1ac763341ffd19a0e2898040e072da796080eb706d7"
+  },
+  "environment": {
+    "configuration": {
+      "RUN_QUEUE_TIMEOUT_SECONDS": 30,
+      "worker_running": false
+    },
+    "browser": "Chrome 158.0.0.0",
+    "database_schema": "0073_knowledge_factory",
+    "data": {
+      "synthetic_tenants": 2,
+      "fixture_sha256": "40658563a3b54b83f91c9e500f77ed89f8bee865d123cca36a158b892d25b7be"
+    },
+    "kind": "live_local",
+    "label": "Isolated Docker Compose run-now timeout check",
+    "models": [
+      "vllm/embed synthetic fixture"
+    ]
+  },
+  "ci": null,
+  "notes": "Issue #358 was exercised with synthetic tenants in an isolated Compose project. The backend and frontend used the source at the recorded application commit.",
+  "results": [
+    {
+      "case_id": "QA-WALK-028",
+      "definition": {
+        "id": "QA-WALK-028",
+        "title": "Run History, Delivery, Inbox — systematic Chrome coverage",
+        "status": "active",
+        "areas": [
+          "QA-AREA-028"
+        ],
+        "steps": [
+          "Finish/fail runs; inspect inbox; repeat delivery; mark read.",
+          "Use normal Chrome with the populated Eval account. Record observed UI behavior and unexercised parts separately; do not claim backend-only guarantees from UI evidence."
+        ],
+        "expected": "Owner sees correct status; delivery is idempotent; read state updates.",
+        "method": "manual_browser",
+        "references": [
+          "docs/qa/README.md",
+          "docs/qa/770-systematic-chrome.md",
+          "docs/specs/0004-security-and-domain-invariants.md"
+        ]
+      },
+      "definition_sha256": "fd1ed42a4ee7b6b5924a5700dfe99fc5919f58351e7aff22a9a42be0f2546aaa",
+      "outcome": "partial",
+      "reason": "This check covered initial queue wait, terminal timeout, and queued cancellation. The catalog case also includes delivery retry and marking deliveries read.",
+      "residual_risk": "Delivery retry and read-state coverage require a separate live check.",
+      "evidence": [
+        {
+          "kind": "observation",
+          "description": "Chrome showed the queued confirmation and View run link. The elapsed timer advanced from 8s to 9s with Cancel available. The run then displayed the queue timeout and linked back to schedules. A second run was cancelled through the UI."
+        },
+        {
+          "kind": "observation",
+          "description": "With the worker stopped and a 30-second deadline, a second tenant received HTTP 404. The owner's timeout persisted across reads with no start time or transcript, and the audit API returned one system run.finished event. A fresh queued run was cancelled and read back as cancelled."
+        },
+        {
+          "kind": "observation",
+          "description": "The isolated Compose services and their disposable volumes were removed after the checks."
+        },
+        {
+          "kind": "artifact",
+          "description": "Elapsed queue timer and cancellation control in Chrome.",
+          "path": "output/qa/358/playwright/queued.png",
+          "sha256": "6ce58044c051f37d2a913f436f6c114546c7f714e6c9d865ab5b75ac3d474fa2"
+        },
+        {
+          "kind": "artifact",
+          "description": "Terminal queue timeout and recovery guidance in Chrome.",
+          "path": "output/qa/358/playwright/queue-timeout.png",
+          "sha256": "07c5a495aed85e73b452cf64d7e3a2ecafad0ce0b2cb5a3b004659511e03c403"
+        }
+      ],
+      "bugs": [
+        "https://github.com/k-sandhu/lumen-copilot/issues/358"
+      ]
+    }
+  ]
+}
