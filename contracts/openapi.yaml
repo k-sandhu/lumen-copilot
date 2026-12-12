@@ -1061,6 +1061,28 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
 
+  /chat/sessions/{sessionId}/messages/{messageId}/fork:
+    parameters:
+      - { $ref: "#/components/parameters/SessionId" }
+      - name: messageId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      operationId: forkChatSession
+      summary: Create an independent conversation through a completed assistant answer.
+      tags: [chat]
+      responses:
+        "201":
+          description: The new owned session with a link to its source answer.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ChatSession" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
   /chat/sessions/{sessionId}/sandbox:
     parameters:
       - { $ref: "#/components/parameters/SessionId" }
@@ -4634,6 +4656,14 @@ components:
         message_count: { type: integer, minimum: 0 }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+        fork_origin:
+          type: object
+          additionalProperties: false
+          required: [session_id, message_id]
+          description: Original conversation and answer, while visible to the owner.
+          properties:
+            session_id: { type: string, format: uuid }
+            message_id: { type: string, format: uuid }
         effective_scope:
           oneOf:
             - { $ref: "#/components/schemas/EffectiveKnowledgeScope" }
