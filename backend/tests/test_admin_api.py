@@ -886,6 +886,29 @@ async def test_patch_sandbox_policy_stores_deny_entries_stripped(
     assert resp.json()["denied_packages"] == ["urllib3", "x" * 300]
 
 
+@pytest.mark.parametrize(
+    "entry",
+    [
+        "urllib3<2",
+        "sample_pkg[extra]",
+        "sample_pkg; python_version < '3.13'",
+        "sample_pkg @ https://example.test/sample_pkg.whl",
+    ],
+)
+async def test_patch_sandbox_policy_requires_bare_deny_distribution_names(
+    client: AsyncClient, seeded: _Seeded, entry: str
+) -> None:
+    token = await _login(client, seeded.admin_a_email)
+    path = "/api/v1/admin/sandbox-policy"
+    headers = _auth(token)
+    resp = await client.patch(path, headers=headers, json=_sandbox_body(denied_packages=[entry]))
+    assert resp.status_code == 422, resp.text
+    assert "denied_packages" in resp.text
+    assert "bare distribution names" in resp.text
+    got = await client.get(path, headers=headers)
+    assert got.json()["is_default"] is True
+
+
 async def test_patch_sandbox_policy_strips_metadata_ip_from_egress(
     client: AsyncClient, seeded: _Seeded
 ) -> None:

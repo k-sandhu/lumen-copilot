@@ -238,14 +238,11 @@ and took the API *and* the worker down at boot.)
 > and the runner fetches it. That is a deliberate escape hatch, not a default — a new
 > tenant's list is empty. Grant named distributions unless you mean "anything on PyPI".
 
-> **Deny is only applied to the names a request asks for directly.** The check runs on
-> top-level requested distributions (`backend/app/sandbox/service.py`), while the
-> install stage runs `pip install --no-index --find-links <wheelhouse>` over a
-> wheelhouse `pip download` resolved **with** dependencies. So a **denied distribution
-> can still be installed as a transitive dependency of an allowed one**, and the audit
-> row records only the top-level name that was asked for. Denying a distribution stops
-> it being *requested*, not being *pulled in*. If it must not be present at all, keep it
-> out of the allowed set's dependency closure — or build a custom execution image.
+**Denied packages take distribution names** such as `urllib3`. The admin API
+returns 422 for versions, extras, markers, and URLs. An existing entry such as
+`urllib3<2` denies all versions of `urllib3`. Replace that entry with `urllib3` when
+updating the policy. Denials apply both to direct package requests and to every
+dependency the runner resolves, before the runner stages wheels in the container.
 
 **The limitation, stated plainly.** Model-authored code **never** gets a network
 route — the execution container is created with `--network none`, always. The
