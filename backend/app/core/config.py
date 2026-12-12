@@ -536,6 +536,16 @@ class Settings(PasswordHashingSettings):
     github_fetch_max_bytes: int = Field(
         default=1 * 1024 * 1024, ge=1, alias="GITHUB_FETCH_MAX_BYTES"
     )
+    # --- Dropbox Business connector (issue #1156, ADR-0019) ---
+    # Optional deployment-level Dropbox OAuth 2.0 app registration. Blank
+    # defaults allow deployments without Dropbox enabled to boot cleanly.
+    dropbox_oauth_client_id: str = Field(default="", alias="DROPBOX_OAUTH_CLIENT_ID")
+    dropbox_oauth_client_secret: str = Field(default="", alias="DROPBOX_OAUTH_CLIENT_SECRET")
+    # Per-file download/export size cap for the Dropbox connector (bytes).
+    # Oversized files are skipped and counted in sync health, never truncated.
+    dropbox_fetch_max_bytes: int = Field(
+        default=20 * 1024 * 1024, ge=1, alias="DROPBOX_FETCH_MAX_BYTES"
+    )
     # --- Slack connector (ADR-0019, issue #1125) ---
     # Optional deployment-level Slack OAuth app registration (blank defaults let
     # deployments without Slack enabled boot without credentials).

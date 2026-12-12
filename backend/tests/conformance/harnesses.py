@@ -42,6 +42,7 @@ import pytest
 
 import app.net.egress as net_egress
 from app.connectors.base import AclMappingContext, ConnectorRun
+from app.connectors.dropbox.connector import _encode_cursor as _encode_dropbox_cursor
 from app.connectors.gdrive.connector import _MY_DRIVE_CURSOR_TAG
 from app.connectors.github.connector import _encode_cursor as _encode_github_cursor
 from app.connectors.github.connector import _hash_acl as _hash_github_acl
@@ -4718,6 +4719,297 @@ _HUBSPOT = _HubSpotHarness(
 )
 
 
+# --- dropbox -----------------------------------------------------------------
+
+
+class _FakeDropbox:
+    """Minimal scriptable Dropbox HTTP API v2 double for SDK conformance."""
+
+    def __init__(self) -> None:
+        self.fail_all = False
+        self.folder_members: dict[str, dict[str, Any]] = {
+            "sf-eng": {
+                "users": [
+                    {
+                        "access_type": {".tag": "editor"},
+                        "user": {"email": "alice@acme.test"},
+                        "is_inherited": False,
+                    }
+                ],
+                "groups": [
+                    {
+                        "access_type": {".tag": "viewer"},
+                        "group": {"group_id": "g:eng", "group_name": "Engineering"},
+                        "is_inherited": False,
+                    }
+                ],
+                "invitees": [],
+            }
+        }
+        self.entries: list[dict[str, Any]] = [
+            {
+                ".tag": "folder",
+                "id": "id:folder-eng",
+                "name": "Engineering",
+                "path_lower": "/engineering",
+                "path_display": "/Engineering",
+                "sharing_info": {"shared_folder_id": "sf-eng", "read_only": False},
+            },
+            {
+                ".tag": "file",
+                "id": "id:file-spec",
+                "name": "Spec.md",
+                "path_lower": "/engineering/spec.md",
+                "path_display": "/Engineering/Spec.md",
+                "server_modified": "2026-07-18T10:00:00Z",
+                "size": 24,
+                "is_downloadable": True,
+                "sharing_info": {"parent_shared_folder_id": "sf-eng", "read_only": False},
+            },
+            {
+                ".tag": "file",
+                "id": "id:paper-plan",
+                "name": "Q3 Plan.paper",
+                "path_lower": "/engineering/q3 plan.paper",
+                "path_display": "/Engineering/Q3 Plan.paper",
+                "server_modified": "2026-07-18T10:05:00Z",
+                "is_downloadable": False,
+                "export_info": {"export_as": "markdown"},
+                "sharing_info": {"parent_shared_folder_id": "sf-eng", "read_only": False},
+            },
+        ]
+        self.downloads: dict[str, bytes] = {
+            "id:file-spec": b"# Dropbox Spec\nDetails.",
+            "/engineering/spec.md": b"# Dropbox Spec\nDetails.",
+        }
+        self.exports: dict[str, bytes] = {
+            "id:paper-plan": b"# Q3 Plan\nDropbox Paper doc.",
+            "/engineering/q3 plan.paper": b"# Q3 Plan\nDropbox Paper doc.",
+        }
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        if self.fail_all:
+            return httpx.Response(500, json={"error_summary": "internal_error"})
+        path = request.url.path
+        if path == "/2/users/get_current_account":
+            return self._json({"email": "admin@acme.test", "email_verified": True})
+        if path == "/2/files/list_folder/get_latest_cursor":
+            return self._json({"cursor": "dbx-baseline-0"})
+        if path == "/2/files/list_folder":
+            return self._json(
+                {"entries": self.entries, "cursor": "dbx-baseline-0", "has_more": False}
+            )
+        if path == "/2/files/list_folder/continue":
+            body = json.loads(request.content.decode("utf-8"))
+            token = str(body.get("cursor", ""))
+            if token == "dbx-expired":
+                return httpx.Response(
+                    409,
+                    json={"error_summary": "reset/...", "error": {".tag": "reset"}},
+                )
+            if token == "dbx-fault":
+                return httpx.Response(500, json={"error_summary": "transient_error"})
+            if token == "dbx-cursor-1":
+                return self._json(
+                    {
+                        "entries": [
+                            self.entries[1],
+                            {
+                                ".tag": "deleted",
+                                "name": "Old.md",
+                                "path_lower": "/engineering/old.md",
+                                "path_display": "/Engineering/Old.md",
+                            },
+                        ],
+                        "cursor": "dbx-cursor-2",
+                        "has_more": False,
+                    }
+                )
+            if token == "dbx-cursor-cascade":
+                return self._json(
+                    {
+                        "entries": [self.entries[0]],
+                        "cursor": "dbx-cursor-cascade-next",
+                        "has_more": False,
+                    }
+                )
+            if token == "dbx-cursor-incomplete":
+                return self._json(
+                    {
+                        "entries": [{".tag": "file", "id": "id:missing-path"}],
+                        "cursor": "dbx-cursor-incomplete-next",
+                        "has_more": False,
+                    }
+                )
+            return self._json({"entries": [], "cursor": f"{token}-next", "has_more": False})
+        if path == "/2/sharing/list_folder_members":
+            body = json.loads(request.content.decode("utf-8"))
+            sf_id = str(body.get("shared_folder_id", ""))
+            return self._json(
+                self.folder_members.get(sf_id, {"users": [], "groups": [], "invitees": []})
+            )
+        if path == "/2/sharing/list_file_members":
+            return self._json({"users": [], "groups": [], "invitees": []})
+        if path == "/2/files/download":
+            arg = json.loads(request.headers.get("Dropbox-API-Arg", "{}"))
+            target = str(arg.get("path", ""))
+            return httpx.Response(200, content=self.downloads.get(target, b""))
+        if path == "/2/files/export":
+            arg = json.loads(request.headers.get("Dropbox-API-Arg", "{}"))
+            target = str(arg.get("path", ""))
+            return httpx.Response(200, content=self.exports.get(target, b""))
+        return httpx.Response(404, json={"error_summary": "unrouted"})  # pragma: no cover
+
+    @staticmethod
+    def _json(payload: dict[str, Any]) -> httpx.Response:
+        return httpx.Response(
+            200, content=json.dumps(payload), headers={"content-type": "application/json"}
+        )
+
+
+class _DropboxHarness(ConnectorHarness):
+    """Managed Dropbox Business connector harness over the real guarded client."""
+
+    @asynccontextmanager
+    async def run(self, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[ConnectorRun]:
+        async with self._client(monkeypatch, _FakeDropbox()) as http:
+            yield ConnectorRun(http=http, acl_context=_GDRIVE_CTX)
+
+    @asynccontextmanager
+    async def faulting_run(self, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[ConnectorRun]:
+        fake = _FakeDropbox()
+        fake.fail_all = True
+        async with self._client(monkeypatch, fake) as http:
+            yield ConnectorRun(http=http, acl_context=_GDRIVE_CTX)
+
+    @asynccontextmanager
+    async def _client(
+        self, monkeypatch: pytest.MonkeyPatch, fake: _FakeDropbox
+    ) -> AsyncIterator[httpx.AsyncClient]:
+        from app.connectors.oauth import build_authenticated_client
+        from app.connectors.registry import get_connector
+
+        monkeypatch.setattr(net_egress, "resolve_safe_ip", lambda host: "162.125.1.18")
+        monkeypatch.setattr(net_egress, "pin_url_to_ip", lambda url, ip: url)
+        spec = get_connector("dropbox").oauth_spec()  # type: ignore[attr-defined]
+        client = build_authenticated_client(
+            spec,
+            access_token="dropbox-conformance-token",
+            timeout=5.0,
+            inner_transport=httpx.MockTransport(fake.handler),
+        )
+        try:
+            yield client
+        finally:
+            await client.aclose()
+
+
+_DROPBOX = _DropboxHarness(
+    name="dropbox",
+    valid_config={"path": "/Engineering"},
+    invalid_configs=(
+        {},
+        {"path": 123},
+        {"path": "Engineering"},
+        {"path": "/Engineering/../Secrets"},
+        {"path": "", "namespace_id": "../evil"},
+        {"path": "", "include_paper": "yes"},
+        {"path": "", "unknown_option": True},
+    ),
+    sync_fault_code="dropbox_api_error",
+    changes_fault_code="dropbox_api_error",
+    start_cursor=_encode_dropbox_cursor(
+        dropbox_cursor="dbx-cursor-1",
+        shared_folder_hashes={},
+        shared_folder_paths={"sf-eng": "/engineering"},
+    ),
+    expired_cursor=_encode_dropbox_cursor(
+        dropbox_cursor="dbx-expired",
+        shared_folder_hashes={},
+        shared_folder_paths={},
+    ),
+    fault_cursor=_encode_dropbox_cursor(
+        dropbox_cursor="dbx-fault",
+        shared_folder_hashes={},
+        shared_folder_paths={},
+    ),
+    cascade_cursor=_encode_dropbox_cursor(
+        dropbox_cursor="dbx-cursor-cascade",
+        shared_folder_hashes={"sf-eng": "stale-hash"},
+        shared_folder_paths={"sf-eng": "/engineering"},
+    ),
+    cascade_scope_id="shared_folder:sf-eng",
+    incomplete_cursor=_encode_dropbox_cursor(
+        dropbox_cursor="dbx-cursor-incomplete",
+        shared_folder_hashes={},
+        shared_folder_paths={},
+    ),
+    acl_context=_GDRIVE_CTX,
+    acl_cases=(
+        AclCase(
+            label="attested shared-folder member maps to that user only",
+            raw={
+                "permissions": [
+                    {
+                        "type": "user",
+                        "role": "editor",
+                        "email": "alice@acme.test",
+                        "inherited": False,
+                    },
+                    {
+                        "type": "user",
+                        "role": "viewer",
+                        "email": "bob@acme.test",
+                        "inherited": False,
+                    },
+                ]
+            },
+            source_allow=frozenset({f"user:{_ALICE}", "user:<bob-unattested>"}),
+            expected=frozenset({f"user:{_ALICE}"}),
+        ),
+        AclCase(
+            label="unrestricted anyone maps to tenant principal",
+            raw={"permissions": [{"type": "anyone", "role": "viewer"}]},
+            source_allow=frozenset({"tenant"}),
+            expected=frozenset({"tenant"}),
+        ),
+        AclCase(
+            label="dropbox public link fails closed (INV-2)",
+            raw={"permissions": [{"type": "public_link", "role": "viewer"}]},
+            source_allow=frozenset({"tenant"}),
+            expected=frozenset(),
+        ),
+        AclCase(
+            label="unexpanded dropbox group grants nobody",
+            raw={"permissions": [{"type": "group", "role": "viewer", "group_id": "g:eng"}]},
+            source_allow=frozenset({f"user:{_ALICE}"}),
+            expected=frozenset(),
+        ),
+        AclCase(
+            label="team/domain share grants nobody in v1",
+            raw={"permissions": [{"type": "domain", "role": "viewer", "domain": "acme.test"}]},
+            source_allow=frozenset({"tenant"}),
+            expected=frozenset(),
+        ),
+        AclCase(
+            label="expiring grant grants nobody",
+            raw={
+                "permissions": [
+                    {
+                        "type": "user",
+                        "role": "viewer",
+                        "email": "alice@acme.test",
+                        "expires_at": "2030-01-01T00:00:00Z",
+                    }
+                ]
+            },
+            source_allow=frozenset({f"user:{_ALICE}"}),
+            expected=frozenset(),
+        ),
+    ),
+)
+
+
 _HARNESSES: dict[str, ConnectorHarness] = {
     _WEB.name: _WEB,
     _GDRIVE.name: _GDRIVE,
@@ -4735,6 +5027,7 @@ _HARNESSES: dict[str, ConnectorHarness] = {
     _GITLAB.name: _GITLAB,
     _ZENDESK.name: _ZENDESK,
     _HUBSPOT.name: _HUBSPOT,
+    _DROPBOX.name: _DROPBOX,
 }
 
 

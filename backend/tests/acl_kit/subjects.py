@@ -18,6 +18,7 @@ from app.connectors.registry import get_connector, registered_types
 
 from . import (
     confluence,
+    dropbox,
     gcal,
     gdrive,
     github,
@@ -38,6 +39,7 @@ from .subject import AclSubject
 
 SUBJECTS: tuple[AclSubject, ...] = (
     confluence.SUBJECT,
+    dropbox.SUBJECT,
     gcal.SUBJECT,
     gdrive.SUBJECT,
     github.SUBJECT,
