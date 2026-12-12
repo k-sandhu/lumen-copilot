@@ -456,6 +456,15 @@ class Settings(PasswordHashingSettings):
     msteams_fetch_max_bytes: int = Field(
         default=20 * 1024 * 1024, ge=1, alias="MSTEAMS_FETCH_MAX_BYTES"
     )
+    # --- Cloud Object Storage connector (Issue #1161, ADR-0019) ---
+    # Per-object download size cap for the S3-compatible bucket connector (bytes).
+    s3_bucket_fetch_max_bytes: int = Field(
+        default=20 * 1024 * 1024, ge=1, alias="S3_BUCKET_FETCH_MAX_BYTES"
+    )
+    # Upper bound on objects examined per single S3 bucket sync/replay run.
+    s3_bucket_max_objects_per_run: int = Field(
+        default=5000, ge=1, alias="S3_BUCKET_MAX_OBJECTS_PER_RUN"
+    )
     # --- Notion connector (ADR-0019 §4, issue #1129) ---
     # Optional platform OAuth registration for Notion public integrations.
     # Blank defaults let local/deployed stacks without Notion configured boot cleanly.
