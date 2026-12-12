@@ -484,16 +484,6 @@
   height: calc(22px * var(--fs));
   margin-top: calc(1px * var(--space));
 }
-.lc-web-source__favicon {
-  position: relative;
-  z-index: 1;
-  width: calc(16px * var(--fs));
-  height: calc(16px * var(--fs));
-  border-radius: var(--r-sm);
-  background: var(--surface);
-}
-/* the globe sits beneath the favicon as an always-present fallback: if the
-   favicon image fails to load it shows through as the alt affordance. */
 .lc-web-source__globe {
   position: absolute;
   inset: 0;
@@ -1726,4 +1716,28 @@
 }
 .lc-ctxpanel__retry:hover {
   color: var(--text);
+}
+
+.lc-chat__database {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-block-size: 1.85rem;
+  padding-inline: 0.55rem;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm, 0.35rem);
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: 0.78rem;
+}
+.lc-chat__database:hover {
+  color: var(--text);
+  background: var(--surface-3);
+}
+.lc-chat__database:focus-visible {
+  outline: 2px solid var(--accent);
+}
+.lc-chat__database svg {
+  inline-size: 0.9rem;
+  block-size: 0.9rem;
 }

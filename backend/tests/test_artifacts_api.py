@@ -418,6 +418,30 @@ async def test_get_artifact_returns_metadata(
 # --- Happy path: content (302 presigned default + inline) ------------------
 
 
+@pytest.mark.parametrize(
+    ("name", "mime"),
+    [("report.html", "text/html"), ("chart.svg", "image/svg+xml"), ("page.HTM", "text/plain")],
+)
+async def test_active_content_never_redirects(client, seeded, sessionmaker, store, name, mime):
+    art_id = await _seed_artifact(
+        sessionmaker,
+        store,
+        tenant_id=seeded.tenant_a,
+        owner_email=seeded.alice_email,
+        filename=name,
+        content_type=mime,
+    )
+    token = await _login(client, seeded.alice_email)
+    resp = await client.get(
+        f"/api/v1/artifacts/{art_id}/content", headers=_auth(token), follow_redirects=False
+    )
+    assert resp.status_code == 200
+    assert resp.headers["content-disposition"].startswith("attachment;")
+    assert resp.headers["x-content-type-options"] == "nosniff"
+    assert not store.presigned and "location" not in resp.headers
+    assert resp.content == b"artifact body"
+
+
 async def test_content_redirects_302_to_presigned_url(
     client: AsyncClient,
     seeded: _Seeded,

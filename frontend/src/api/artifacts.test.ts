@@ -89,26 +89,28 @@ describe('artifacts api boundary', () => {
   });
 
   it('DELETE /artifacts/{id} issues a DELETE', async () => {
-    const spy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 204 }));
+    const spy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(new Response(null, { status: 204 }));
     await deleteArtifact('art-1');
     const { url, init } = lastCall(spy);
     expect(url).toContain('/artifacts/art-1');
     expect(init.method).toBe('DELETE');
   });
 
-  it('GET /artifacts/{id}/content fetches bytes with the bearer and returns a blob URL', async () => {
-    const createSpy = vi
-      .spyOn(URL, 'createObjectURL')
-      .mockReturnValue('blob:artifact');
+  it('GET /artifacts/{id}/content fetches bytes with the bearer and returns the Blob without minting a URL', async () => {
+    const createSpy = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:artifact');
     const spy = vi
       .spyOn(globalThis, 'fetch')
-      .mockResolvedValue(new Response(new Blob(['a,b\n1,2'], { type: 'text/csv' }), { status: 200 }));
+      .mockResolvedValue(new Response('a,b\n1,2', { headers: { 'Content-Type': 'text/csv' } }));
     const content = await fetchArtifactContent('art-1');
     const { url, init } = lastCall(spy);
     expect(url).toContain('/artifacts/art-1/content');
     expect(new Headers(init.headers).get('Authorization')).toBe('Bearer jwt');
     expect(init.redirect).toBe('follow');
-    expect(content.url).toBe('blob:artifact');
+    expect(content).toMatchObject({ type: 'text/csv' });
+    expect(await content.text()).toBe('a,b\n1,2');
+    expect(createSpy).not.toHaveBeenCalled();
     createSpy.mockRestore();
   });
 

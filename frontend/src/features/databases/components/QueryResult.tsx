@@ -1,0 +1,175 @@
+import { useId, useRef } from 'react';
+import type { DatabaseResult } from '../model/useDatabaseWorkspace';
+
+function printTime(value: string, timezone: string) {
+  const date = new Date(value);
+  if (Number.isNaN(date.valueOf())) return value;
+  try {
+    return new Intl.DateTimeFormat(undefined, {
+      dateStyle: 'medium',
+      timeStyle: 'medium',
+      timeZone: timezone,
+    }).format(date);
+  } catch {
+    return date.toISOString();
+  }
+}
+
+export function QueryResult({
+  result,
+  onNextPage,
+}: {
+  result: DatabaseResult;
+  onNextPage: () => void;
+}) {
+  const { page, input, pageNumber } = result;
+  const tableId = useId();
+  const cells = useRef<Array<HTMLTableCellElement | null>>([]);
+  const rowCount = page.rows.length;
+
+  function focusCell(index: number) {
+    const cell = cells.current[index];
+    cell?.focus({ preventScroll: true });
+    cell?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  }
+
+  return (
+    <div className="db-result">
+      <div className="db-result__status">
+        <strong>
+          {rowCount} {rowCount === 1 ? 'row' : 'rows'} · Page {pageNumber}
+        </strong>
+        <span>{page.elapsed_ms} ms</span>
+        {page.truncated && (
+          <span className="db-result__partial">
+            {page.next_cursor ? 'More rows available' : 'Result truncated'}
+          </span>
+        )}
+      </div>
+      <dl className="db-result__meta">
+        <div>
+          <dt>First read</dt>
+          <dd>
+            <time dateTime={page.evidence.occurred_at}>
+              {printTime(page.evidence.occurred_at, page.display_timezone)}
+            </time>
+          </dd>
+        </div>
+        <div>
+          <dt>Latest page</dt>
+          <dd>
+            <time dateTime={page.completed_at}>
+              {printTime(page.completed_at, page.display_timezone)}
+            </time>
+          </dd>
+        </div>
+        <div>
+          <dt>Time zone</dt>
+          <dd>{page.display_timezone}</dd>
+        </div>
+      </dl>
+      {rowCount === 0 ? (
+        <p className="db-workspace__message">No rows matched this query.</p>
+      ) : (
+        <>
+          <dl className="db-result__answer" aria-label="First row references">
+            {page.columns.slice(0, 3).map((column, index) => {
+              const value = page.rows[0]?.[index] ?? null;
+              return (
+                <div key={column.name}>
+                  <dt>{column.name}</dt>
+                  <dd>
+                    <button
+                      type="button"
+                      className="db-result__reference"
+                      onClick={() => focusCell(index)}
+                      aria-label={`Show row 1, ${column.name}`}
+                      aria-controls={tableId}
+                    >
+                      {value === null ? 'NULL' : String(value)}
+                    </button>
+                  </dd>
+                </div>
+              );
+            })}
+          </dl>
+          <div
+            className="db-result__table-scroll"
+            role="region"
+            aria-label="Scrollable results"
+            tabIndex={0}
+          >
+            <table id={tableId} aria-label="Query results">
+              <thead>
+                <tr>
+                  <th scope="col">Row</th>
+                  {page.columns.map((column) => (
+                    <th scope="col" key={column.name}>
+                      {column.name}
+                      <small>
+                        {column.kind}
+                        {column.unit ? ` · ${column.unit}` : ''}
+                        {column.precision === null ? '' : ` · precision ${column.precision}`}
+                      </small>
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {page.rows.map((row, rowIndex) => (
+                  <tr key={rowIndex}>
+                    <th scope="row">{rowIndex + 1}</th>
+                    {page.columns.map((column, columnIndex) => {
+                      const value = row[columnIndex];
+                      const isNull = value === null || value === undefined;
+                      return (
+                        <td
+                          key={column.name}
+                          tabIndex={-1}
+                          ref={(cell) => {
+                            cells.current[rowIndex * page.columns.length + columnIndex] = cell;
+                          }}
+                          data-evidence={page.evidence.id}
+                          data-page={pageNumber}
+                          data-row={rowIndex + 1}
+                          data-column={column.name}
+                          className={isNull ? 'db-result__null' : undefined}
+                        >
+                          {isNull ? 'NULL' : String(value)}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+      <div className="db-result__footer">
+        <details>
+          <summary>Executed query and evidence</summary>
+          <dl>
+            <dt>Evidence ID</dt>
+            <dd>
+              <code>{page.evidence.id}</code>
+            </dd>
+            <dt>SQL statement</dt>
+            <dd>
+              <pre>{input.statement}</pre>
+            </dd>
+            <dt>Parameters</dt>
+            <dd>
+              <pre>{JSON.stringify(input.parameters, null, 2)}</pre>
+            </dd>
+          </dl>
+        </details>
+        {page.next_cursor && (
+          <button type="button" className="db-workspace__button" onClick={onNextPage}>
+            Next page
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}

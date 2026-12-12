@@ -51,7 +51,7 @@ describe('AccountMenu', () => {
 
   it('renders the uploaded avatar image when avatar_url is set', () => {
     useCurrentUser.mockReturnValue({
-      data: { ...ME, avatar_url: 'https://storage.test/me.png' },
+      data: { ...ME, avatar_url: '/test-storage/me.png' },
       isLoading: false,
       isError: false,
     });
@@ -59,7 +59,7 @@ describe('AccountMenu', () => {
     const trigger = screen.getByRole('button', { name: /account menu/i });
     const img = trigger.querySelector('img');
     expect(img).not.toBeNull();
-    expect(img).toHaveAttribute('src', 'https://storage.test/me.png');
+    expect(img).toHaveAttribute('src', '/test-storage/me.png');
   });
 
   it('shows a Settings link to /settings in the open popover', async () => {

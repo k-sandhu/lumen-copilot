@@ -75,31 +75,12 @@ export function deleteArtifact(id: string): Promise<void> {
 
 // --- Content (download / preview) -------------------------------------------
 
-/** A loadable artifact content source, plus a revoke for the object URL we minted. */
-export interface ArtifactContent {
-  /** `blob:` URL to point a download `<a>` / preview `<img>` / text reader at. */
-  url: string;
-  /** The blob's content type (carried through the presigned/inline response). */
-  type: string;
-  /** Release the underlying object URL. */
-  revoke: () => void;
-}
+/** Authorized artifact bytes for a caller-owned preview or download. */
+export type ArtifactContent = Blob;
 
 /**
- * Load a permitted artifact's bytes for download or inline preview (AC-1/AC-2).
- *
- * INV-4 / contract: `GET /artifacts/{id}/content` is a `bearerAuth` endpoint —
- * authorized by the in-memory access JWT, not a cookie. A browser-initiated
- * `<a href>` / `<img src>` GET cannot attach an `Authorization: Bearer` header, so
- * it would 401. We therefore fetch the bytes here with the bearer attached and
- * hand back a `blob:` object URL the UI can safely use (download or preview),
- * never leaking the access token into an anchor/image URL.
- *
- * The endpoint may instead 302 to a short-TTL presigned URL (CC-12). We issue a
- * `redirect: 'follow'` fetch so the browser transparently follows that redirect
- * and streams the bytes; the resulting body is still turned into a blob URL. A 404
- * (cross-tenant / not permitted, INV-2) and a 401 surface as a typed ApiError
- * carrying the Problem body — the caller renders an error + retry, never a dead end.
+ * Fetch artifact bytes with the bearer token and follow the API's optional
+ * presigned storage redirect. The consumer owns any object URL it creates.
  */
 export async function fetchArtifactContent(
   artifactId: string,
@@ -141,8 +122,6 @@ export async function fetchArtifactContent(
       );
     }
 
-    const blob = await response.blob();
-    const objectUrl = URL.createObjectURL(blob);
-    return { url: objectUrl, type: blob.type, revoke: () => URL.revokeObjectURL(objectUrl) };
+    return response.blob();
   });
 }

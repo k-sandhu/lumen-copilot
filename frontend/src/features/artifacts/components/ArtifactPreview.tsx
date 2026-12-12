@@ -61,14 +61,13 @@ export function ArtifactPreview({ artifactId, filename, mimeType }: ArtifactPrev
     setState({ kind: 'loading' });
 
     const load = async (): Promise<PreviewState> => {
-      const content = await fetchArtifactContent(artifactId, abort.signal);
+      const blob = await fetchArtifactContent(artifactId, abort.signal);
+      abort.signal.throwIfAborted();
       if (strategy === 'image') {
-        revoke = content.revoke;
-        return { kind: 'image', url: content.url };
+        const url = URL.createObjectURL(blob);
+        revoke = () => URL.revokeObjectURL(url);
+        return { kind: 'image', url };
       }
-      // Text: read the blob as a string, size-guarded, then release the URL.
-      const blob = await fetch(content.url).then((r) => r.blob());
-      content.revoke();
       const truncated = blob.size > TEXT_PREVIEW_MAX_BYTES;
       const slice = truncated ? blob.slice(0, TEXT_PREVIEW_MAX_BYTES) : blob;
       const text = await slice.text();
@@ -77,10 +76,7 @@ export function ArtifactPreview({ artifactId, filename, mimeType }: ArtifactPrev
 
     load()
       .then((next) => {
-        if (cancelled) {
-          if (revoke) revoke();
-          return;
-        }
+        if (cancelled) return;
         setState(next);
       })
       .catch((error: unknown) => {
@@ -114,9 +110,7 @@ export function ArtifactPreview({ artifactId, filename, mimeType }: ArtifactPrev
   if (state.kind === 'download') {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-1 p-6 text-center">
-        <p className="text-sm text-foreground-muted">
-          No inline preview for this file type.
-        </p>
+        <p className="text-sm text-foreground-muted">No inline preview for this file type.</p>
         <p className="text-xs text-foreground-muted">Use Download to open “{filename}”.</p>
       </div>
     );

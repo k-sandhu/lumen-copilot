@@ -106,6 +106,8 @@ async def test_login_returns_token_and_sets_refresh_cookie(client: AsyncClient) 
     set_cookie = resp.headers.get("set-cookie", "")
     assert "lumen_refresh_token=" in set_cookie
     assert "httponly" in set_cookie.lower()
+    assert "domain=" not in set_cookie.lower()
+    assert all(not cookie.domain_specified for cookie in resp.cookies.jar)
 
 
 async def test_me_returns_current_user_after_login(client: AsyncClient) -> None:
@@ -148,6 +150,8 @@ async def test_refresh_rotates_and_old_token_is_rejected(app: FastAPI, client: A
     first = await client.post("/api/v1/auth/refresh")
     assert first.status_code == 200
     assert first.json()["access_token"]
+    assert "domain=" not in first.headers["set-cookie"].lower()
+    assert all(not cookie.domain_specified for cookie in first.cookies.jar)
 
     # Replay the *original* (pre-rotation) token on a clean client (no jar) so
     # only the revoked value is presented: it must now be rejected (rotation).

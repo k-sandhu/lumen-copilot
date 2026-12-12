@@ -99,4 +99,4 @@ async def list_tools(
     valid bearer token (401 otherwise, INV-4); tenant-scoped (INV-1).
     """
     service = ToolPolicyService(session, tenant_id=tenant_id)
-    return _to_wire(await service.list_policy())
+    return _to_wire(await service.list_policy(include_dedicated=False))

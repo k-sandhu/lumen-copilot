@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from uuid import uuid4
 
 import httpx
@@ -38,6 +39,19 @@ def _session(*, generation: int = 1) -> SandboxSessionSpec:
         output_bytes_cap=4 * 1024 * 1024,
         env=(("HOME", "/root"),),
     )
+
+
+async def test_hardened_profile_is_explicit_on_create_and_execute() -> None:
+    calls: list[dict[str, object]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(json.loads(request.content))
+        return httpx.Response(200, json={"status": "succeeded"})
+
+    runner = HttpSandboxRunner("http://sandbox-runner", transport=httpx.MockTransport(handler))
+    session = replace(_session(), profile="hardened")
+    await runner.execute(session, RunSpec(code="print('ok')"))
+    assert [body["profile"] for body in calls] == ["hardened", "hardened"]
 
 
 async def test_execute_ensures_root_writable_unbounded_session_then_runs() -> None:

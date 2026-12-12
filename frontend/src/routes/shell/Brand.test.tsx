@@ -57,13 +57,13 @@ describe('Brand', () => {
   });
 
   it('renders the tenant logo image when logo_url is present', async () => {
-    getCurrentUser.mockResolvedValue({ ...ME, logo_url: 'https://storage.test/logo.png' });
+    getCurrentUser.mockResolvedValue({ ...ME, logo_url: '/test-storage/logo.png' });
     renderBrand(<Brand />);
 
     // The wordmark still shows; the custom logo replaces the default mark.
     expect(await screen.findByText('Lumen')).toBeInTheDocument();
     const img = document.querySelector<HTMLImageElement>('.lc-brand__logo-img');
     expect(img).not.toBeNull();
-    expect(img).toHaveAttribute('src', 'https://storage.test/logo.png');
+    expect(img).toHaveAttribute('src', '/test-storage/logo.png');
   });
 });

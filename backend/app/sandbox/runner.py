@@ -228,6 +228,14 @@ class HttpSandboxRunner:
             read_timeout=read_timeout,
             json={
                 "generation": session.generation,
+                **(
+                    {
+                        "profile": session.profile,
+                        "container": self._session_wire(session)["container"],
+                    }
+                    if session.profile == "hardened"
+                    else {}
+                ),
                 "execution_id": str(run.execution_id),
                 "code": run.code,
                 "wall_clock_seconds": run.wall_clock_seconds,
@@ -329,6 +337,7 @@ class HttpSandboxRunner:
         flags = build_container_flags(session)
         return {
             "generation": session.generation,
+            **({"profile": session.profile} if session.profile == "hardened" else {}),
             "image": session.image,
             "env": dict(session.env),
             "container": {

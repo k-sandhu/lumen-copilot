@@ -11,11 +11,12 @@
  */
 import { Link } from 'react-router-dom';
 import { Icon } from '@/ui';
+import { useAccountImage } from '@/api/useAccountImage';
 import { useCurrentUser } from '@/features/auth';
 
 export function Brand() {
   const me = useCurrentUser();
-  const logoUrl = me.data?.logo_url ?? null;
+  const logoUrl = useAccountImage(me.data?.logo_url ?? null);
 
   return (
     <Link to="/" className="lc-shell__brand" aria-label="Lumen Copilot — home">

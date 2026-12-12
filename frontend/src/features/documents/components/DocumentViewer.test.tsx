@@ -31,30 +31,18 @@ const doc: Document = {
 
 afterEach(() => vi.restoreAllMocks());
 
-function accessResponse(): Response {
-  return new Response(
-    JSON.stringify({
-      url: 'https://storage.example/msa?signed',
-      filename: 'msa.pdf',
-      mime_type: 'application/pdf',
-      size_bytes: 2048,
-      expires_at: '2030-01-01T00:00:00Z',
-      purpose: 'preview',
-      supports_byte_ranges: true,
-    }),
-    { status: 200, headers: { 'Content-Type': 'application/json' } },
-  );
+function textResponse(): Response {
+  return Response.json({ text: 'Extracted PDF content', chunk_count: 1, truncated: false });
 }
 
 describe('DocumentViewer', () => {
-  it('mounts the shared preview body with a signed PDF capability', async () => {
-    vi.spyOn(globalThis, 'fetch').mockResolvedValue(accessResponse());
-    renderWithQuery(<DocumentViewer doc={doc} onClose={() => {}} />);
-
-    const frame = await screen.findByTitle(/preview of msa.pdf/i);
-    // PDF frames are intentionally unsandboxed — sandbox="" blocks Chrome's PDF viewer.
-    expect(frame).not.toHaveAttribute('sandbox');
-    expect(frame.getAttribute('src')).toBe('https://storage.example/msa?signed');
+  it('mounts the shared PDF text preview in Spaces', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(textResponse());
+    const view = renderWithQuery(<DocumentViewer doc={doc} onClose={() => {}} />);
+    expect(await screen.findByText('Extracted PDF content')).toBeVisible();
+    expect(view.container.querySelector('iframe, object, embed')).toBeNull();
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(String(fetchSpy.mock.calls[0]?.[0])).toMatch(/\/documents\/doc-1\/text$/);
   });
 
   it('shows a clear message and no retry when the document is not permitted (404 — INV-2)', async () => {
@@ -72,7 +60,7 @@ describe('DocumentViewer', () => {
   });
 
   it('closes on the Close button and on Escape', async () => {
-    vi.spyOn(globalThis, 'fetch').mockResolvedValue(accessResponse());
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(textResponse());
     const onClose = vi.fn();
     const user = userEvent.setup();
     renderWithQuery(<DocumentViewer doc={doc} onClose={onClose} />);
@@ -85,7 +73,7 @@ describe('DocumentViewer', () => {
   });
 
   it('traps Tab within the drawer — focus never escapes the open dialog (#163)', async () => {
-    vi.spyOn(globalThis, 'fetch').mockResolvedValue(accessResponse());
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(textResponse());
     const user = userEvent.setup();
     renderWithQuery(<DocumentViewer doc={doc} onClose={() => {}} />);
     const dialog = screen.getByRole('dialog');
@@ -97,7 +85,7 @@ describe('DocumentViewer', () => {
   });
 
   it('explains each file preparation step in plain language (#89)', () => {
-    vi.spyOn(globalThis, 'fetch').mockResolvedValue(accessResponse());
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(textResponse());
     renderWithQuery(<DocumentViewer doc={{ ...doc, chunk_count: 142 }} onClose={() => {}} />);
 
     const ingestion = screen.getByRole('region', { name: /file preparation/i });
@@ -154,7 +142,7 @@ describe('DocumentViewer', () => {
   });
 
   it('surfaces a cited passage when one is supplied (#89 viewer drawer)', () => {
-    vi.spyOn(globalThis, 'fetch').mockResolvedValue(accessResponse());
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(textResponse());
     renderWithQuery(
       <DocumentViewer
         doc={doc}

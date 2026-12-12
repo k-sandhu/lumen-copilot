@@ -84,6 +84,27 @@ def test_known_runtimes_accepted(runtime: str) -> None:
 _DIGEST = "sha256:" + "a" * 64
 
 
+@pytest.mark.parametrize(
+    ("override", "diagnostic"),
+    [
+        ({"SANDBOX_RUNTIME": "runc"}, "runsc"),
+        ({"SANDBOX_IMAGE": "sandbox-exec:1.0"}, "digest"),
+        ({"SANDBOX_SESSION_LIMITS_ENABLED": False}, "limits"),
+    ],
+)
+def test_hardened_profile_cannot_opt_out_of_a_required_control(
+    override: dict[str, object], diagnostic: str
+) -> None:
+    configuration = {
+        "SANDBOX_PROFILE": "hardened",
+        "SANDBOX_RUNTIME": "runsc",
+        "SANDBOX_IMAGE": "sandbox-exec@" + _DIGEST,
+        **override,
+    }
+    with pytest.raises(ValueError, match=diagnostic):
+        sandbox_settings(**configuration)
+
+
 def test_default_execution_image_is_tag_pinned_and_not_latest() -> None:
     """The shipped default names an exact tag — never a floating one."""
     image = sandbox_settings().sandbox_image

@@ -37,23 +37,44 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe('DocumentPreviewBody', () => {
-  it('renders a PDF in an UNsandboxed iframe so Chrome’s native viewer can load', async () => {
+  it('renders a known PDF as extracted text and authorizes the original only on download', async () => {
+    fetchDocumentText.mockResolvedValue({
+      text: 'PDF text preview',
+      chunk_count: 1,
+      truncated: false,
+    });
     createDocumentAccessUrl.mockResolvedValue(
-      access('https://storage.test/pdf-1', 'application/pdf'),
+      access('https://storage.test/pdf-1', 'application/pdf', 'download'),
     );
-
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
     const view = render(
       <DocumentPreviewBody documentId="doc-1" filename="msa.pdf" mimeType="application/pdf" />,
     );
 
-    const frame = await screen.findByTitle(/preview of msa\.pdf/i);
-    expect(frame).toHaveAttribute('src', 'https://storage.test/pdf-1');
-    // A fully-restrictive sandbox="" blocks Chrome's out-of-process PDF viewer,
-    // so a PDF frame must carry NO sandbox attribute at all.
-    expect(frame).not.toHaveAttribute('sandbox');
-    expect(fetchDocumentText).not.toHaveBeenCalled();
+    expect(await screen.findByText('PDF text preview')).toBeVisible();
+    expect(view.container.querySelector('iframe, object, embed')).toBeNull();
+    expect(fetchDocumentText).toHaveBeenCalledWith('doc-1', expect.any(AbortSignal));
+    expect(createDocumentAccessUrl).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole('button', { name: 'Download original' }));
+    await waitFor(() => expect(click).toHaveBeenCalledTimes(1));
+    expect(createDocumentAccessUrl).toHaveBeenCalledTimes(1);
+    expect(createDocumentAccessUrl).toHaveBeenCalledWith(
+      'doc-1',
+      'download',
+      expect.any(AbortSignal),
+    );
+  });
 
-    view.unmount();
+  it('offers the original when an authorized PDF has no extracted text', async () => {
+    fetchDocumentText.mockResolvedValue({ text: '   ', chunk_count: 0, truncated: false });
+    createDocumentAccessUrl.mockResolvedValue(
+      access('https://storage.test/pdf-1', 'application/pdf'),
+    );
+    render(
+      <DocumentPreviewBody documentId="doc-1" filename="scan.pdf" mimeType="application/pdf" />,
+    );
+    expect(await screen.findByText(/no extracted text is available/i)).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Download original' })).toBeVisible();
   });
 
   it('renders markdown as server-extracted text — not a blob iframe', async () => {
@@ -89,16 +110,25 @@ describe('DocumentPreviewBody', () => {
     );
   });
 
-  it('renders a PDF chat citation (no mime, blob type pdf) in the unsandboxed iframe', async () => {
+  it('renders a PDF chat citation after authorized MIME discovery', async () => {
     createDocumentAccessUrl.mockResolvedValue(
       access('https://storage.test/pdf-x', 'application/pdf'),
     );
 
-    render(<DocumentPreviewBody documentId="doc-x" filename="Q4 strategy.pdf" />);
+    fetchDocumentText.mockResolvedValue({
+      text: 'Cited PDF text',
+      chunk_count: 1,
+      truncated: false,
+    });
+    const view = render(<DocumentPreviewBody documentId="doc-x" filename="Q4 strategy.pdf" />);
 
-    const frame = await screen.findByTitle(/preview of q4 strategy\.pdf/i);
-    expect(frame).not.toHaveAttribute('sandbox');
-    expect(fetchDocumentText).not.toHaveBeenCalled();
+    expect(await screen.findByText('Cited PDF text')).toBeVisible();
+    expect(view.container.querySelector('iframe')).toBeNull();
+    expect(createDocumentAccessUrl).toHaveBeenCalledWith(
+      'doc-x',
+      'preview',
+      expect.any(AbortSignal),
+    );
   });
 
   it('renders extracted text for a known office type without fetching bytes', async () => {
@@ -138,7 +168,7 @@ describe('DocumentPreviewBody', () => {
   });
 
   it('renders "no longer available" with no retry on 404 (INV-2)', async () => {
-    createDocumentAccessUrl.mockRejectedValue(new ApiError('Content request failed with 404', 404));
+    fetchDocumentText.mockRejectedValue(new ApiError('Content request failed with 404', 404));
 
     render(
       <DocumentPreviewBody documentId="doc-5" filename="gone.pdf" mimeType="application/pdf" />,
@@ -150,9 +180,9 @@ describe('DocumentPreviewBody', () => {
   });
 
   it('keeps other failures actionable: Retry refetches', async () => {
-    createDocumentAccessUrl
+    fetchDocumentText
       .mockRejectedValueOnce(new ApiError('Network request failed', 0))
-      .mockResolvedValueOnce(access('https://storage.test/pdf-2', 'application/pdf'));
+      .mockResolvedValueOnce({ text: 'PDF after retry', chunk_count: 1, truncated: false });
     const user = userEvent.setup();
 
     render(
@@ -160,10 +190,11 @@ describe('DocumentPreviewBody', () => {
     );
 
     await screen.findByRole('alert');
+    expect(screen.getByRole('button', { name: 'Download original' })).toBeVisible();
     await user.click(screen.getByRole('button', { name: /retry/i }));
 
-    const frame = await screen.findByTitle(/preview of msa\.pdf/i);
-    expect(frame).toHaveAttribute('src', 'https://storage.test/pdf-2');
+    expect(await screen.findByText('PDF after retry')).toBeVisible();
+    expect(fetchDocumentText).toHaveBeenCalledTimes(2);
   });
 
   it('offers Download original when office text extraction fails (no dead end)', async () => {
@@ -199,6 +230,23 @@ describe('DocumentPreviewBody', () => {
       ),
     );
     expect(click).toHaveBeenCalledTimes(1);
+  });
+
+  it('drops a displayed PDF when the explicit download recheck denies access', async () => {
+    fetchDocumentText.mockResolvedValue({
+      text: 'Previously authorized PDF text',
+      chunk_count: 1,
+      truncated: false,
+    });
+    createDocumentAccessUrl.mockRejectedValue(new ApiError('No longer authorized', 404));
+    render(
+      <DocumentPreviewBody documentId="doc-r" filename="revoked.pdf" mimeType="application/pdf" />,
+    );
+    expect(await screen.findByText('Previously authorized PDF text')).toBeVisible();
+    await userEvent.click(screen.getByRole('button', { name: 'Download original' }));
+    expect(await screen.findByText('This document is no longer available.')).toBeVisible();
+    expect(screen.queryByText('Previously authorized PDF text')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Download original' })).toBeNull();
   });
 
   it('keeps a purpose-bound original download beside media playback', async () => {

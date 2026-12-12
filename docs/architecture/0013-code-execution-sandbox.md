@@ -72,6 +72,10 @@ Every run launches an **ephemeral, single-use container** with, at minimum:
 
 The sha256 recorded per artefact does not substitute for pre-pinning — it cannot prove a wheel was the intended one — but it makes a run reproducible and lets an operator answer the question after the fact.
 
+[ADR-0038](0038-kubernetes-sandbox-and-binary-staging.md) defines the required
+verified wheel closure and the analytical image with no runtime package
+downloads. Implementation is tracked in [#1067](https://github.com/k-sandhu/lumen-copilot/issues/1067).
+
 *Also:* admitting an install under the `*` allow-all grant (ADR-0020 §3) now emits an ops warning naming the distribution, because with `*` set the model chooses any public package name and that posture was previously visible only in a policy row nobody reads.
 
 ### 4. Execution model — a Celery task, off the request path (run/result shapes for the dependents)
