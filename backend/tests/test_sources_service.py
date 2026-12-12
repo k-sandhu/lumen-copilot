@@ -174,7 +174,7 @@ async def test_add_rejects_unknown_type(
     async with sessionmaker() as session:
         svc = _service(session, tenant_id=seeded.tenant_a, owner_id=seeded.alice)
         with pytest.raises(ValidationError) as exc:
-            await svc.add(source_type="dropbox", url=f"http://{_PUBLIC}/x")
+            await svc.add(source_type="nonexistent_connector_type", url=f"http://{_PUBLIC}/x")
         assert exc.value.code == "unsupported_source_type"
 
 
