@@ -822,6 +822,7 @@ export const AUDIT_EVENT_TYPES = [
   'auth.login_failed',
   'auth.logout',
   'autonomy_cap.updated',
+  'chat.session.forked',
   'code_run.cancelled',
   'code_run.denied',
   'code_run.finished',

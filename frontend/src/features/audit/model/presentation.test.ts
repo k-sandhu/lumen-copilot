@@ -57,6 +57,10 @@ describe('eventTypeLabel', () => {
     expect(eventTypeLabel(type)).toBe(label);
     expect(kindForEventType(type)).toBe(kind);
   });
+  it('distinguishes a conversation fork from a generated answer', () => {
+    expect(eventTypeLabel('chat.session.forked')).toBe('Forked conversation');
+    expect(kindForEventType('chat.session.forked')).toBe('action');
+  });
   it('gives a human label for each event type', () => {
     expect(eventTypeLabel('permission.denied')).toBe('Permission denied');
     expect(eventTypeLabel('retrieval.query')).toBe('Retrieval');

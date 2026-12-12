@@ -5828,6 +5828,7 @@ components:
         - task_list.read
         - task_list.revoke
         - autonomy_cap.updated
+        - chat.session.forked
         - code_run.cancelled
         - code_run.denied
         - code_run.finished
