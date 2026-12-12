@@ -61,3 +61,23 @@ For #976, verify a mixed fixture with personal uploads, a mirrored file owned
 by the connector administrator, a direct share, a group share and inaccessible
 items. Test tied timestamps, revocation between pages, empty results, principal
 switching and teardown. A contract-only pass cannot prove runtime enforcement.
+
+## Server implementation
+
+Build each page with the shared permission predicate and select only the three
+fields the feed exposes. Apply the feed partition and keyset comparison within
+the same query before the one-row lookahead. Resolve group membership for
+each request and bind the authenticated tenant for the database row policy.
+The query does not look up the cursor boundary row.
+
+Encode the last returned timestamp and document UUID in a versioned,
+URL-safe cursor. Authenticate the payload and its caller, tenant and feed
+with a purpose-specific HMAC key derived from the configured JWT secret.
+Use constant-time signature verification. A malformed or mismatched cursor
+receives the same validation error. Rotating the secret invalidates open
+continuations, which can be restarted from the first page.
+
+Record the feed name and returned item count using the existing retrieval
+audit action before responding. The preference API resolves an absent or
+cleared stored layout to Ask and resume and preserves fields omitted from a
+partial update.
