@@ -76,9 +76,9 @@ export function DocumentViewer({ doc, citedPassage, onClose }: DocumentViewerPro
         </dl>
 
         {/* Ingestion trace (parse → chunk → embed → ready) */}
-        <section aria-label="Ingestion" className="border-b border-border p-4">
+        <section aria-label="File preparation" className="border-b border-border p-4">
           <p className="mb-2 text-[11px] font-medium uppercase tracking-wide text-foreground-muted">
-            Ingestion
+            File preparation
           </p>
           <ul className="flex flex-col gap-1.5">
             {steps.map((step) => (
@@ -134,7 +134,7 @@ export function DocumentViewer({ doc, citedPassage, onClose }: DocumentViewerPro
             ) : (
               <div className="flex h-full items-center justify-center p-6 text-center">
                 <span className="text-sm text-foreground-muted">
-                  Preview is available once ingestion completes.
+                  You can preview the file once it is ready.
                 </span>
               </div>
             )}

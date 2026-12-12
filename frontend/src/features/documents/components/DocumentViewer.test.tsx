@@ -96,15 +96,15 @@ describe('DocumentViewer', () => {
     }
   });
 
-  it('renders the parse → chunk → embed → ready ingestion trace (#89)', () => {
+  it('explains each file preparation step in plain language (#89)', () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(accessResponse());
     renderWithQuery(<DocumentViewer doc={{ ...doc, chunk_count: 142 }} onClose={() => {}} />);
 
-    const ingestion = screen.getByRole('region', { name: /ingestion/i });
-    expect(within(ingestion).getByText(/parsed/i)).toBeInTheDocument();
-    expect(within(ingestion).getByText('Chunked into 142 passages')).toBeInTheDocument();
-    expect(within(ingestion).getByText(/embedded/i)).toBeInTheDocument();
-    expect(within(ingestion).getByText(/indexed & permission-scoped/i)).toBeInTheDocument();
+    const ingestion = screen.getByRole('region', { name: /file preparation/i });
+    expect(within(ingestion).getByText('Read the file')).toBeInTheDocument();
+    expect(within(ingestion).getByText('Prepared 142 text passages')).toBeInTheDocument();
+    expect(within(ingestion).getByText('Added text to search')).toBeInTheDocument();
+    expect(within(ingestion).getByText('Searchable by people with access')).toBeInTheDocument();
   });
 
   it('uses the extraction outcome explanation in the viewer status', () => {
@@ -142,10 +142,12 @@ describe('DocumentViewer', () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 200 }));
     renderWithQuery(<DocumentViewer doc={{ ...doc, chunk_count: 0 }} onClose={() => {}} />);
 
-    const ingestion = screen.getByRole('region', { name: /ingestion/i });
+    const ingestion = screen.getByRole('region', { name: /file preparation/i });
     expect(within(ingestion).getByText('No indexed text')).toBeInTheDocument();
-    expect(within(ingestion).queryByText(/indexed & permission-scoped/i)).not.toBeInTheDocument();
-    expect(within(ingestion).getByText('Parse status unknown')).toBeInTheDocument();
+    expect(
+      within(ingestion).queryByText(/searchable by people with access/i),
+    ).not.toBeInTheDocument();
+    expect(within(ingestion).getByText('File reading status unknown')).toBeInTheDocument();
     expect(
       screen.getByRole('button', { name: /extraction outcome is unknown/i }),
     ).toBeInTheDocument();
@@ -169,7 +171,7 @@ describe('DocumentViewer', () => {
     renderWithQuery(
       <DocumentViewer doc={{ ...doc, status: 'processing', chunk_count: 0 }} onClose={() => {}} />,
     );
-    expect(screen.getByText(/preview is available once ingestion completes/i)).toBeInTheDocument();
+    expect(screen.getByText(/you can preview the file once it is ready/i)).toBeInTheDocument();
     // No bytes are requested for a doc that isn't ready.
     expect(fetchSpy).not.toHaveBeenCalled();
   });

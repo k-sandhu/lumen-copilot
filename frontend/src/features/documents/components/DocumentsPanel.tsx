@@ -113,7 +113,7 @@ export function DocumentsPanel({ focusUpload = false }: { focusUpload?: boolean 
           <header className="mb-3">
             <h1 className="text-lg font-semibold text-foreground">Documents</h1>
             <p className="mt-0.5 text-sm text-foreground-muted">
-              Upload many file types — each is parsed, chunked, embedded, and permission-scoped.
+              Upload files to make them searchable by people with access.
             </p>
           </header>
           <WorkspacePanel workspace="spaces" panel="upload" label="Upload" reveal={focusUpload}>

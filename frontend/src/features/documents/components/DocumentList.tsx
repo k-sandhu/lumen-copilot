@@ -375,7 +375,7 @@ function DocumentRow({
           <ConfirmDialog
             open={confirmOpen}
             title="Delete document?"
-            description={`Delete “${doc.filename}”? This permanently removes it and its indexed chunks. This can't be undone.`}
+            description={`Delete “${doc.filename}”? This permanently removes the file from this Space and search results.`}
             confirmLabel="Delete"
             busyLabel="Deleting…"
             busy={remove.isPending}
