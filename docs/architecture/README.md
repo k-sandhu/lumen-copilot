@@ -42,5 +42,6 @@ For a dated visual walkthrough of the decisions, supersessions, and implementati
 | [0032](0032-hosted-web-search.md) | Optional hosted web search (amends 0014) | Proposed |
 | [0035](0035-direct-postgres.md) | Governed direct PostgreSQL reads | Accepted |
 | [0037](0037-governed-query-boundary.md) | Live database access across enterprise networks | Accepted |
+| [0040](0040-governed-analytical-lineage.md) | Governed analytical datasets and lineage | Accepted |
 
 > The remaining `.claude/` harness work (OD-6 remainder) is tracked in [../specs/0001-open-decisions.md](../specs/0001-open-decisions.md). CI (OD-7) closed through #655 and ADR-0026. Each costly, non-obvious choice gets its own ADR before code lands.
