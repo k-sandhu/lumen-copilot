@@ -141,7 +141,7 @@ describe('AppShell', () => {
     const user = userEvent.setup();
     renderShell();
     await user.keyboard('{Control>}k{/Control}');
-    const search = screen.getByRole('combobox', { name: 'Search commands' });
+    const search = await screen.findByRole('combobox', { name: 'Search commands' });
     expect(search).toHaveFocus();
     await user.tab();
     expect(search).toHaveFocus();
@@ -149,7 +149,7 @@ describe('AppShell', () => {
     act(() => setAccessToken('another-person', 'login'));
     expect(screen.queryByRole('dialog', { name: /command palette/i })).toBeNull();
     await user.keyboard('{Control>}k{/Control}');
-    expect(screen.getByRole('combobox', { name: 'Search commands' })).toHaveValue('');
+    expect(await screen.findByRole('combobox', { name: 'Search commands' })).toHaveValue('');
   });
 
   it('keeps the narrow Tasks sheet as the only modal while its keyboard trap is active', async () => {
@@ -169,7 +169,7 @@ describe('AppShell', () => {
     await user.keyboard('{Escape}');
     expect(opener).toHaveFocus();
     await user.keyboard('{Control>}k{/Control}');
-    expect(screen.getByRole('combobox', { name: 'Search commands' })).toHaveFocus();
+    expect(await screen.findByRole('combobox', { name: 'Search commands' })).toHaveFocus();
   });
 
   it('suspends a pending Tasks sheet until the open palette closes after a narrow resize', async () => {
@@ -180,7 +180,7 @@ describe('AppShell', () => {
     const pane = screen.getByRole('complementary', { name: 'Tasks beside Assistant' });
     await user.type(within(pane).getByRole('textbox', { name: 'Notes' }), 'Unsaved');
     await user.keyboard('{Control>}k{/Control}');
-    const palette = screen.getByRole('dialog', { name: 'Command palette' });
+    const palette = await screen.findByRole('dialog', { name: 'Command palette' });
     resize(true);
     expect(screen.getAllByRole('dialog')).toEqual([palette]);
     expect(screen.getByRole('combobox', { name: 'Search commands' })).toHaveFocus();
@@ -195,11 +195,15 @@ describe('AppShell', () => {
     renderShell('/chat');
     const opener = screen.getByRole('button', { name: /search or ask across your workspace/i });
     await user.click(opener);
+    await screen.findByRole('combobox', { name: 'Search commands' });
     await user.keyboard('{Escape}');
     expect(opener).toHaveFocus();
 
     await user.click(opener);
-    await user.type(screen.getByRole('combobox', { name: 'Search commands' }), 'Go to Assistant');
+    await user.type(
+      await screen.findByRole('combobox', { name: 'Search commands' }),
+      'Go to Assistant',
+    );
     await user.keyboard('{Enter}');
     expect(screen.queryByRole('dialog', { name: 'Command palette' })).toBeNull();
     await waitFor(() => expect(screen.getByRole('main')).toHaveFocus());
@@ -426,6 +430,25 @@ describe('AppShell', () => {
     renderShell();
     await user.keyboard('{Control>}k{/Control}');
     expect(await screen.findByRole('dialog', { name: /command palette/i })).toBeInTheDocument();
+  });
+
+  it('opens, toggles, and reopens the lazy command palette via Cmd+K with focus intact (#914)', async () => {
+    const user = userEvent.setup();
+    renderShell();
+    const opener = screen.getByRole('button', { name: /search or ask across your workspace/i });
+    opener.focus();
+
+    await user.keyboard('{Meta>}k{/Meta}');
+    const input = await screen.findByRole('combobox', { name: 'Search commands' });
+    expect(input).toHaveFocus();
+
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog', { name: /command palette/i })).toBeNull();
+    expect(opener).toHaveFocus();
+
+    // Reopening after the lazy chunk is resolved mounts immediately without losing focus behavior.
+    await user.keyboard('{Meta>}k{/Meta}');
+    expect(screen.getByRole('combobox', { name: 'Search commands' })).toHaveFocus();
   });
 
   it('exposes the appearance control and an account avatar', () => {

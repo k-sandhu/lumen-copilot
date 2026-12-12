@@ -442,6 +442,29 @@
   min-width: 240px;
   z-index: 60;
 }
+/* Keep the appearance popover container positioned before the lazy panel CSS
+   loads so opening the trigger never causes a layout shift (#914). */
+.lc-menu.lc-appearance-popover {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  min-width: 0;
+  width: min(calc(312px * var(--space) + 14px), 100vw - 16px);
+  max-height: calc(100dvh - var(--lc-topbar-h) - 16px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+}
+/* Keep the whole gallery on screen even when Pacific removes the toolbar blur
+   (which otherwise establishes the containing block for fixed descendants). */
+@media (max-width: 640px) {
+  .lc-menu.lc-appearance-popover {
+    position: fixed;
+    top: var(--lc-topbar-h);
+    right: 8px;
+  }
+}
 .lc-menu__head {
   padding: 8px 10px 6px;
 }

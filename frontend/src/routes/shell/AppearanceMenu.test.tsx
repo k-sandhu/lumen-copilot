@@ -8,7 +8,7 @@
  * which reads GET /preferences + GET /models on open — hence the QueryClient
  * wrapper (renderWithQuery) and the stubbed fetch.
  */
-import { screen } from '@testing-library/react';
+import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderWithQuery } from '@/test/renderWithQuery';
@@ -42,6 +42,10 @@ beforeEach(() => {
 });
 afterEach(() => {
   clearAccessToken();
+  localStorage.clear();
+  document.documentElement.removeAttribute('data-theme');
+  document.documentElement.removeAttribute('data-mode');
+  document.documentElement.classList.remove('dark');
   vi.restoreAllMocks();
 });
 
@@ -63,8 +67,44 @@ describe('AppearanceMenu', () => {
     expect(screen.queryByRole('menu')).toBeNull();
     // The account-level default-model control is part of the popover (#167);
     // awaiting it also flushes its on-open queries within act().
+    expect(await screen.findByRole('combobox', { name: /default model/i })).toBeInTheDocument();
+  });
+
+  it('lazy-loads AppearancePanel and DefaultModelSetting on open and restores focus on Escape (#914)', async () => {
+    const user = userEvent.setup();
+    renderWithQuery(<AppearanceMenu />);
+
+    const trigger = screen.getByRole('button', { name: /Appearance —/ });
+    await user.click(trigger);
+
+    const dialog = screen.getByRole('dialog', { name: 'Appearance & preferences' });
+    // Both lazy children render inside the popover dialog.
+    expect(await within(dialog).findByRole('group', { name: 'Theme' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('group', { name: 'Mode' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('group', { name: 'Accent color' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('group', { name: 'Density' })).toBeInTheDocument();
+    const modelSelect = await within(dialog).findByRole('combobox', { name: /default model/i });
     expect(
-      await screen.findByRole('combobox', { name: /default model/i }),
+      within(modelSelect).getByRole('option', { name: 'Default (default)' }),
     ).toBeInTheDocument();
+
+    // Controls stay interactive and keep the trigger label in sync.
+    const darkButton = within(dialog).getByRole('button', { name: 'Dark' });
+    await user.click(darkButton);
+    expect(darkButton).toHaveAttribute('aria-pressed', 'true');
+    expect(trigger).toHaveAccessibleName(/dark mode/i);
+
+    // Escape closes the popover and returns focus to the trigger.
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog', { name: 'Appearance & preferences' })).toBeNull();
+    expect(trigger).toHaveFocus();
+
+    // Reopening renders the cached lazy panels cleanly with the updated mode preserved.
+    await user.click(trigger);
+    const reopened = screen.getByRole('dialog', { name: 'Appearance & preferences' });
+    expect(within(reopened).getByRole('button', { name: 'Dark' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
   });
 });

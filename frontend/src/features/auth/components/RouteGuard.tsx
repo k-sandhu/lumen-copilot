@@ -10,13 +10,38 @@
  * in the app clears the token, which the authStore observes → unauthenticated →
  * this guard swaps back to the login screen (AC-4).
  */
-import { useLayoutEffect, useRef, type ReactNode } from 'react';
+import { lazy, Suspense, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { useInRouterContext, useLocation, useNavigate } from 'react-router-dom';
 import { registerPrincipalScopedReset } from '@/lib/principalScopedState';
 import { Icon } from '@/ui';
 import { useAuthStore, type AuthStatus } from '../model/authStore';
 import { useBootstrapSession } from '../model/useBootstrapSession';
-import { LoginScreen } from './LoginScreen';
+
+const LoginScreen = lazy(() => import('./LoginScreen').then((m) => ({ default: m.LoginScreen })));
+
+function AuthStatusCard({ title, subtitle }: { title: string; subtitle: string }) {
+  return (
+    <div className="flex min-h-screen items-center justify-center bg-[var(--bg)] p-6 text-foreground">
+      <div
+        role="status"
+        aria-live="polite"
+        className="lc-surface-card flex w-full max-w-xs flex-col items-center gap-4 px-7 py-8 text-center"
+      >
+        <span
+          aria-hidden="true"
+          className="grid h-10 w-10 place-items-center rounded-[var(--r-md)] border border-border bg-surface-muted text-foreground-muted"
+        >
+          <Icon name="sparkles" className="!h-5 !w-5" />
+        </span>
+        <div className="space-y-1">
+          <p className="text-sm font-semibold text-foreground">{title}</p>
+          <p className="text-xs text-foreground-muted">{subtitle}</p>
+        </div>
+        <div className="lc-skeleton w-full" style={{ height: 6 }} aria-hidden="true" />
+      </div>
+    </div>
+  );
+}
 
 function isChatSessionPath(pathname: string): boolean {
   return pathname === '/c' || pathname.startsWith('/c/');
@@ -63,25 +88,10 @@ export function RouteGuard({ children }: { children: ReactNode }) {
     return (
       <>
         {routeReset}
-        <div className="flex min-h-screen items-center justify-center bg-[var(--bg)] p-6 text-foreground">
-          <div
-            role="status"
-            aria-live="polite"
-            className="lc-surface-card flex w-full max-w-xs flex-col items-center gap-4 px-7 py-8 text-center"
-          >
-            <span
-              aria-hidden="true"
-              className="grid h-10 w-10 place-items-center rounded-[var(--r-md)] border border-border bg-surface-muted text-foreground-muted"
-            >
-              <Icon name="sparkles" className="!h-5 !w-5" />
-            </span>
-            <div className="space-y-1">
-              <p className="text-sm font-semibold text-foreground">Restoring your session…</p>
-              <p className="text-xs text-foreground-muted">Verifying workspace credentials</p>
-            </div>
-            <div className="lc-skeleton w-full" style={{ height: 6 }} aria-hidden="true" />
-          </div>
-        </div>
+        <AuthStatusCard
+          title="Restoring your session…"
+          subtitle="Verifying workspace credentials"
+        />
       </>
     );
   }
@@ -90,7 +100,13 @@ export function RouteGuard({ children }: { children: ReactNode }) {
     return (
       <>
         {routeReset}
-        <LoginScreen />
+        <Suspense
+          fallback={
+            <AuthStatusCard title="Loading sign-in…" subtitle="Preparing workspace sign-in" />
+          }
+        >
+          <LoginScreen />
+        </Suspense>
       </>
     );
   }

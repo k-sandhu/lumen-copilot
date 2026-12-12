@@ -4,11 +4,20 @@
  * (theme / mode / accent / density). The appearance api is owned here and passed
  * into the panel so the trigger label stays in lock-step with the panel's edits.
  */
+import { lazy, Suspense, useCallback } from 'react';
 import { Icon, useAppearance, THEMES, type IconName } from '@/ui';
 import type { ThemeMode } from '@/ui';
-import { DefaultModelSetting } from '@/features/preferences/components/DefaultModelSetting';
 import { useDisclosure } from './useDisclosure';
-import { AppearancePanel } from './AppearancePanel';
+
+const loadAppearancePanel = () =>
+  import('./AppearancePanel').then((m) => ({ default: m.AppearancePanel }));
+const loadDefaultModelSetting = () =>
+  import('@/features/preferences/components/DefaultModelSetting').then((m) => ({
+    default: m.DefaultModelSetting,
+  }));
+
+const AppearancePanel = lazy(loadAppearancePanel);
+const DefaultModelSetting = lazy(loadDefaultModelSetting);
 
 const MODE_ICON: Record<ThemeMode, IconName> = {
   light: 'sun',
@@ -19,6 +28,15 @@ const MODE_ICON: Record<ThemeMode, IconName> = {
 export function AppearanceMenu() {
   const appearance = useAppearance();
   const { open, toggle, triggerRef, menuRef } = useDisclosure();
+  const handleToggle = useCallback(() => {
+    if (!open) {
+      // Kick off both lazy chunks in parallel so DefaultModelSetting doesn't
+      // wait behind AppearancePanel on first open (#914).
+      void loadAppearancePanel();
+      void loadDefaultModelSetting();
+    }
+    toggle();
+  }, [open, toggle]);
 
   const themeLabel = THEMES.find((t) => t.id === appearance.theme)?.label ?? 'Theme';
 
@@ -31,7 +49,7 @@ export function AppearanceMenu() {
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-label={`Appearance — ${themeLabel} theme, ${appearance.mode} mode`}
-        onClick={toggle}
+        onClick={handleToggle}
       >
         <Icon name={MODE_ICON[appearance.mode]} />
         <span>{themeLabel}</span>
@@ -55,9 +73,17 @@ export function AppearanceMenu() {
             </div>
           </div>
           <div className="lc-menu__sep" />
-          <AppearancePanel appearance={appearance}>
-            <DefaultModelSetting />
-          </AppearancePanel>
+          <Suspense
+            fallback={
+              <div role="status" className="lc-menu__meta" style={{ padding: '12px 10px' }}>
+                Loading appearance…
+              </div>
+            }
+          >
+            <AppearancePanel appearance={appearance}>
+              <DefaultModelSetting />
+            </AppearancePanel>
+          </Suspense>
         </div>
       ) : null}
     </div>
