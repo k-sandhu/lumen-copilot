@@ -97,4 +97,30 @@ describe('useFocusTrap', () => {
     await user.click(screen.getByRole('button', { name: 'last' }));
     await waitFor(() => expect(opener).toHaveFocus());
   });
+
+  it('does not steal focus when parent re-renders with a new onClose reference (#590)', async () => {
+    const user = userEvent.setup();
+    const onCloseFirst = vi.fn();
+    const onCloseSecond = vi.fn();
+    const { rerender } = render(<Harness onClose={onCloseFirst} />);
+
+    await user.click(screen.getByRole('button', { name: 'open dialog' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'first' })).toHaveFocus());
+
+    // User moves focus to the middle button.
+    await user.tab();
+    expect(screen.getByRole('button', { name: 'middle' })).toHaveFocus();
+
+    // Parent re-renders with a fresh inline onClose identity (e.g. during polling).
+    rerender(<Harness onClose={onCloseSecond} />);
+    await new Promise((r) => setTimeout(r, 30));
+
+    // Focus must remain on "middle" (never yanked back to opener or "first").
+    expect(screen.getByRole('button', { name: 'middle' })).toHaveFocus();
+
+    // Pressing Escape still invokes the latest onClose callback.
+    await user.keyboard('{Escape}');
+    expect(onCloseFirst).not.toHaveBeenCalled();
+    expect(onCloseSecond).toHaveBeenCalledTimes(1);
+  });
 });
