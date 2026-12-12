@@ -3,7 +3,7 @@
  *
  * Layout guard for the mid-width clipping fix (issue #246).
  *
- * The app shell is a CSS grid `var(--lc-rail-w) <content>`. A bare `1fr`
+ * The app shell is a CSS grid whose rail track follows its panel width. A bare `1fr`
  * content track is `minmax(auto, 1fr)`, whose `auto` MINIMUM equals the
  * content's min-content width — so a wide child (the documents data table, a
  * nowrap topbar pill) forces the track past the viewport, and since
@@ -28,9 +28,7 @@ const shellCss = readFileSync(
 
 describe('app-shell grid can shrink its content track (#246)', () => {
   it('uses minmax(0, 1fr) for the content column on the default grid', () => {
-    expect(shellCss).toMatch(
-      /grid-template-columns:\s*var\(--lc-rail-w\)\s+minmax\(0,\s*1fr\)/,
-    );
+    expect(shellCss).toMatch(/grid-template-columns:\s*max-content\s+minmax\(0,\s*1fr\)/);
   });
 
   it('uses minmax(0, 1fr) for the content column on the collapsed-rail grid', () => {
@@ -41,7 +39,7 @@ describe('app-shell grid can shrink its content track (#246)', () => {
 
   it('never reintroduces a bare `<rail> 1fr` content track (the clipping regression)', () => {
     expect(shellCss).not.toMatch(
-      /grid-template-columns:\s*var\(--lc-rail-w(?:-collapsed)?\)\s+1fr\s*;/,
+      /grid-template-columns:\s*(?:max-content|var\(--lc-rail-w(?:-collapsed)?\))\s+1fr\s*;/,
     );
   });
 
