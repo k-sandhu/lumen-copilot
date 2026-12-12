@@ -26,6 +26,7 @@ class ObservedIndex:
         self.fault = fault
         self.states: list[DocumentStatus] = []
         self.refreshes: list[bool | Literal["wait_for"]] = []
+        self.pending: list[IndexedChunk] = []
         self.visible: list[IndexedChunk] = []
         self.tenant_id: UUID | None = None
         self.document_id: UUID | None = None
@@ -53,7 +54,9 @@ class ObservedIndex:
     ) -> None:
         self.tenant_id, self.document_id = tenant_id, document_id
         await self._observe(refresh, "delete-current")
-        self.visible = [c for c in self.visible if c.ingestion_attempt != ingestion_attempt]
+        self.pending = [c for c in self.pending if c.ingestion_attempt != ingestion_attempt]
+        if refresh:
+            self.visible = list(self.pending)
 
     async def delete_older_document_generations(
         self,
@@ -65,15 +68,22 @@ class ObservedIndex:
     ) -> None:
         self.tenant_id, self.document_id = tenant_id, document_id
         await self._observe(refresh, "delete-older")
-        self.visible = [c for c in self.visible if c.ingestion_attempt >= ingestion_attempt]
+        self.pending = [c for c in self.pending if c.ingestion_attempt >= ingestion_attempt]
+        if refresh:
+            self.visible = list(self.pending)
 
     async def upsert_chunks(
         self, chunks: Sequence[IndexedChunk], *, refresh: bool | Literal["wait_for"] = False
     ) -> None:
         self.tenant_id, self.document_id = chunks[0].tenant_id, chunks[0].document_id
         await self._observe(refresh, "upsert")
+        self.pending = list(chunks)
         if refresh:
-            self.visible = list(chunks)
+            self.visible = list(self.pending)
+
+    async def refresh_index(self) -> None:
+        await self._observe(True, "refresh")
+        self.visible = list(self.pending)
 
 
 async def test_ready_follows_visible_refreshed_index_writes() -> None:
@@ -89,12 +99,16 @@ async def test_ready_follows_visible_refreshed_index_writes() -> None:
         gateway=_FakeGateway(),
         search_store=index,
     )
-    assert index.states == [DocumentStatus.PROCESSING, DocumentStatus.PROCESSING]
-    assert index.refreshes == ["wait_for", True]
+    assert index.states == [
+        DocumentStatus.PROCESSING,
+        DocumentStatus.PROCESSING,
+        DocumentStatus.PROCESSING,
+    ]
+    assert index.refreshes == [False, False, True]
     assert index.visible and result.status is DocumentStatus.READY
 
 
-@pytest.mark.parametrize("fault", ["delete-older", "upsert"])
+@pytest.mark.parametrize("fault", ["delete-older", "upsert", "refresh"])
 async def test_failed_synchronization_never_activates_ready_and_retry_converges(fault: str) -> None:
     tenant_id, _, _, document_id = await _seed(chunk_texts=[])
     objects = _FakeObjectStore()
@@ -140,7 +154,7 @@ async def test_empty_reingestion_clears_index_and_never_reports_ready() -> None:
         search_store=index,
     )
     assert result.status is DocumentStatus.FAILED and result.chunk_count == 0
-    assert index.refreshes == [True, True]
+    assert index.refreshes == [False, False, True]
     assert DocumentStatus.READY not in index.states
     async with tenant_session_scope(tenant_id) as session:
         assert await ChunkRepository(session, tenant_id).list_for_document(document_id) == []
@@ -345,8 +359,17 @@ async def test_empty_reingestion_refreshes_real_adapter_cleanup_before_failure(
     result = await engine.ingest(store)
     assert result.status is DocumentStatus.FAILED and result.chunk_count == 0
     assert engine.pending == engine.visible == {}
-    assert engine.states == [DocumentStatus.PROCESSING, DocumentStatus.PROCESSING]
-    assert all(request.url.params.get("refresh") == "true" for request in engine.requests)
+    assert engine.states == [
+        DocumentStatus.PROCESSING,
+        DocumentStatus.PROCESSING,
+        DocumentStatus.PROCESSING,
+    ]
+    assert [request.url.path for request in engine.requests] == [
+        "/chunks/_delete_by_query",
+        "/chunks/_delete_by_query",
+        "/chunks/_refresh",
+    ]
+    assert all(request.url.params.get("refresh") is None for request in engine.requests)
     async with tenant_session_scope(engine.tenant_id) as session:
         document = await DocumentRepository(session, engine.tenant_id).get(engine.document_id)
         assert document is not None and document.status is DocumentStatus.FAILED

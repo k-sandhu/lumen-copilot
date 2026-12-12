@@ -93,12 +93,14 @@ from app.domain.entities import (
 )
 from app.ingestion.contract import ensure_embedding_contract
 from app.llm import LLMGateway
+from app.search import OpenSearchStore
 from app.services.audit import AuditSink
 from app.services.secrets_service import SecretsService, build_secrets_service
 from app.storage import ObjectStore
 from app.tasks.celery_app import celery_app
 from app.tasks.index_sync import (
     attest_index_acl_fresh_async,
+    create_index_store,
     stamp_index_acl_stale_async,
     sync_document_index_async,
 )
@@ -419,153 +421,166 @@ async def _sync_claimed(
         return await _fail(tenant_id, source_id, f"token refresh failed: {exc.code}", lease=lease)
 
     baseline_cursor: str | None = None
+    # One search store per connector sync run (#871): shares the HTTP pool and
+    # the per-instance ensure_index latch across every stale delete, ACL stamp,
+    # and document ingestion in the run.
+    search_store = create_index_store(settings)
     try:
-        # --- Incremental path (ADR-0019 §3): capability + a stored cursor, and
-        # no outstanding full-resync requirement. ``acl_resync_required`` means
-        # a previous replay stale-stamped EVERY mirrored document of this
-        # source; only re-examining the whole corpus can restore them, so an
-        # incremental replay is skipped outright — it would re-examine the
-        # subset its pages happen to report and leave the rest denied while
-        # reporting success. This is the §3 escalation, and it is immediate
-        # because until it completes the source's content is invisible.
-        if (
-            get_fetch_changes(connector) is not None
-            and source.sync_cursor
-            and not source.acl_resync_required
-        ):
+        try:
+            # --- Incremental path (ADR-0019 §3): capability + a stored cursor, and
+            # no outstanding full-resync requirement. ``acl_resync_required`` means
+            # a previous replay stale-stamped EVERY mirrored document of this
+            # source; only re-examining the whole corpus can restore them, so an
+            # incremental replay is skipped outright — it would re-examine the
+            # subset its pages happen to report and leave the rest denied while
+            # reporting success. This is the §3 escalation, and it is immediate
+            # because until it completes the source's content is invisible.
+            if (
+                get_fetch_changes(connector) is not None
+                and source.sync_cursor
+                and not source.acl_resync_required
+            ):
+                try:
+                    return await _sync_incremental(
+                        tenant_id,
+                        source,
+                        connector,
+                        run,
+                        settings=settings,
+                        object_store=object_store,
+                        gateway=gateway,
+                        search_store=search_store,
+                        collection_id=collection_id,
+                        enforce_acl=enforce_acl,
+                        lease=lease,
+                    )
+                except CursorExpiredError:
+                    # HTTP 410: clear the cursor and fall through to a full resync
+                    # in this same run (ADR-0019 §3).
+                    log.info("source_sync.cursor_expired", source_id=str(source_id))
+                    async with tenant_session_scope(tenant_id) as session:
+                        sources = SourceRepository(session, tenant_id)
+                        await lease.fence(sources)
+                        await sources.set_sync_cursor(source_id, None)
+                except ConnectorError as exc:
+                    # Pages committed so far (mutations + cursor) stand — the next
+                    # run resumes from the last committed token (never a skip).
+                    return await _fail(
+                        tenant_id, source_id, f"fetch failed: {exc.detail}", lease=lease
+                    )
+
             try:
-                return await _sync_incremental(
+                sync_result = await connector.sync(source, run)
+                fetched = list(sync_result)
+                if isinstance(sync_result, FullSyncResult):
+                    baseline_cursor = sync_result.baseline_cursor
+            except ConnectorError as exc:
+                # Includes UrlBlockedError (SSRF) — a permanent rejection of this source.
+                return await _fail(tenant_id, source_id, f"fetch failed: {exc.detail}", lease=lease)
+        finally:
+            await run.http.aclose()
+
+        # --- Phase 3: reconcile (replace prior docs) then ingest each fetched doc. -
+        detected_mode = _detect_mode(source_type, fetched, config)
+        indexed = 0
+        failed = 0
+        orphaned_keys: list[str] = []
+        async with tenant_session_scope(tenant_id) as session:
+            await lease.fence(SourceRepository(session, tenant_id))
+            documents = DocumentRepository(session, tenant_id)
+            prior = await documents.list_for_source(source_id)
+            for stale in prior:
+                await ChunkRepository(session, tenant_id).archive_legacy_for_reconciliation(
+                    stale.id, replacement_fingerprint=settings.embedding_space_fingerprint
+                )
+                await documents.delete(stale.id)
+            # Flush the queued deletes so the count below sees the POST-delete state.
+            # The app sessionmaker runs autoflush=False (db/session.py), and
+            # DocumentRepository.delete does not flush, so without this explicit flush
+            # count_by_storage_key would still see the just-deleted rows, find every
+            # key still referenced, and skip all cleanup — i.e. never delete anything.
+            await session.flush()
+            # Collect the prior objects that NO surviving document (any source, this
+            # tenant) still references, so they can be removed after this delete
+            # commits. Objects are content-addressed, so a distinct key set dedupes
+            # shared bytes.
+            for storage_key in {stale.storage_key for stale in prior}:
+                if await documents.count_by_storage_key(storage_key) == 0:
+                    orphaned_keys.append(storage_key)
+
+        # Remove the orphaned objects AFTER the row-delete transaction commits — a
+        # re-sync re-stores content under NEW content-addressed keys, so a bare row
+        # delete would leak the prior bytes into the bucket without bound (#269).
+        # Best-effort and post-commit (mirrors the index cleanup below): a storage
+        # blip must not fail an otherwise-good re-sync, and a stray object is a
+        # benign leak, never a row pointing at missing bytes.
+        for storage_key in orphaned_keys:
+            try:
+                await object_store.delete(str(tenant_id), storage_key)
+            except Exception as exc:  # noqa: BLE001 — cleanup is best-effort
+                log.warning(
+                    "source_sync.object_cleanup_failed",
+                    source_id=str(source_id),
+                    storage_key=storage_key,
+                    error=type(exc).__name__,
+                )
+
+        # Clear the replaced documents' chunk docs from the search index (ADR-0010
+        # §5) — after the reconcile transaction committed, so the sync reads the
+        # deleted state. Best-effort: the index is derived and repairable (`python
+        # -m app.search.reindex`), and slice 3's hydration re-check drops any stale
+        # hit anyway, so an engine outage must not fail an otherwise-good re-sync.
+        for stale in prior:
+            try:
+                await sync_document_index_async(
+                    tenant_id, stale.id, settings=settings, store=search_store
+                )
+            except DependencyError as exc:
+                log.warning(
+                    "source_sync.index_cleanup_failed",
+                    source_id=str(source_id),
+                    document_id=str(stale.id),
+                    error=exc.code,
+                )
+
+        for index, fetched_doc in enumerate(fetched):
+            # Each document commits in its own sessions: prove ownership first.
+            await lease.checkpoint()
+            try:
+                outcome = await _ingest_one(
                     tenant_id,
-                    source,
-                    connector,
-                    run,
+                    source_id=source_id,
+                    owner_id=owner_id,
+                    collection_id=collection_id,
+                    fetched=fetched_doc,
+                    index=index,
+                    acl_enforced=enforce_acl,
                     settings=settings,
                     object_store=object_store,
                     gateway=gateway,
-                    collection_id=collection_id,
-                    enforce_acl=enforce_acl,
-                    lease=lease,
+                    search_store=search_store,
                 )
-            except CursorExpiredError:
-                # HTTP 410: clear the cursor and fall through to a full resync
-                # in this same run (ADR-0019 §3).
-                log.info("source_sync.cursor_expired", source_id=str(source_id))
-                async with tenant_session_scope(tenant_id) as session:
-                    sources = SourceRepository(session, tenant_id)
-                    await lease.fence(sources)
-                    await sources.set_sync_cursor(source_id, None)
-            except ConnectorError as exc:
-                # Pages committed so far (mutations + cursor) stand — the next
-                # run resumes from the last committed token (never a skip).
-                return await _fail(tenant_id, source_id, f"fetch failed: {exc.detail}", lease=lease)
-
-        try:
-            sync_result = await connector.sync(source, run)
-            fetched = list(sync_result)
-            if isinstance(sync_result, FullSyncResult):
-                baseline_cursor = sync_result.baseline_cursor
-        except ConnectorError as exc:
-            # Includes UrlBlockedError (SSRF) — a permanent rejection of this source.
-            return await _fail(tenant_id, source_id, f"fetch failed: {exc.detail}", lease=lease)
+            except Exception as exc:  # noqa: BLE001 — one bad doc must not fail the sync
+                log.warning(
+                    "source_sync.doc_failed",
+                    source_id=str(source_id),
+                    url=fetched_doc.url,
+                    error=type(exc).__name__,
+                )
+                failed += 1
+                continue
+            if outcome.status is DocumentStatus.READY:
+                indexed += 1
+            else:
+                failed += 1
+                log.warning(
+                    "source_sync.doc_terminal_failure",
+                    source_id=str(source_id),
+                    document_id=str(outcome.document_id),
+                    status=outcome.status.value,
+                )
     finally:
-        await run.http.aclose()
-
-    # --- Phase 3: reconcile (replace prior docs) then ingest each fetched doc. -
-    detected_mode = _detect_mode(source_type, fetched, config)
-    indexed = 0
-    failed = 0
-    orphaned_keys: list[str] = []
-    async with tenant_session_scope(tenant_id) as session:
-        await lease.fence(SourceRepository(session, tenant_id))
-        documents = DocumentRepository(session, tenant_id)
-        prior = await documents.list_for_source(source_id)
-        for stale in prior:
-            await ChunkRepository(session, tenant_id).archive_legacy_for_reconciliation(
-                stale.id, replacement_fingerprint=settings.embedding_space_fingerprint
-            )
-            await documents.delete(stale.id)
-        # Flush the queued deletes so the count below sees the POST-delete state.
-        # The app sessionmaker runs autoflush=False (db/session.py), and
-        # DocumentRepository.delete does not flush, so without this explicit flush
-        # count_by_storage_key would still see the just-deleted rows, find every
-        # key still referenced, and skip all cleanup — i.e. never delete anything.
-        await session.flush()
-        # Collect the prior objects that NO surviving document (any source, this
-        # tenant) still references, so they can be removed after this delete
-        # commits. Objects are content-addressed, so a distinct key set dedupes
-        # shared bytes.
-        for storage_key in {stale.storage_key for stale in prior}:
-            if await documents.count_by_storage_key(storage_key) == 0:
-                orphaned_keys.append(storage_key)
-
-    # Remove the orphaned objects AFTER the row-delete transaction commits — a
-    # re-sync re-stores content under NEW content-addressed keys, so a bare row
-    # delete would leak the prior bytes into the bucket without bound (#269).
-    # Best-effort and post-commit (mirrors the index cleanup below): a storage
-    # blip must not fail an otherwise-good re-sync, and a stray object is a
-    # benign leak, never a row pointing at missing bytes.
-    for storage_key in orphaned_keys:
-        try:
-            await object_store.delete(str(tenant_id), storage_key)
-        except Exception as exc:  # noqa: BLE001 — cleanup is best-effort
-            log.warning(
-                "source_sync.object_cleanup_failed",
-                source_id=str(source_id),
-                storage_key=storage_key,
-                error=type(exc).__name__,
-            )
-
-    # Clear the replaced documents' chunk docs from the search index (ADR-0010
-    # §5) — after the reconcile transaction committed, so the sync reads the
-    # deleted state. Best-effort: the index is derived and repairable (`python
-    # -m app.search.reindex`), and slice 3's hydration re-check drops any stale
-    # hit anyway, so an engine outage must not fail an otherwise-good re-sync.
-    for stale in prior:
-        try:
-            await sync_document_index_async(tenant_id, stale.id, settings=settings)
-        except DependencyError as exc:
-            log.warning(
-                "source_sync.index_cleanup_failed",
-                source_id=str(source_id),
-                document_id=str(stale.id),
-                error=exc.code,
-            )
-
-    for index, fetched_doc in enumerate(fetched):
-        # Each document commits in its own sessions: prove ownership first.
-        await lease.checkpoint()
-        try:
-            outcome = await _ingest_one(
-                tenant_id,
-                source_id=source_id,
-                owner_id=owner_id,
-                collection_id=collection_id,
-                fetched=fetched_doc,
-                index=index,
-                acl_enforced=enforce_acl,
-                settings=settings,
-                object_store=object_store,
-                gateway=gateway,
-            )
-        except Exception as exc:  # noqa: BLE001 — one bad doc must not fail the sync
-            log.warning(
-                "source_sync.doc_failed",
-                source_id=str(source_id),
-                url=fetched_doc.url,
-                error=type(exc).__name__,
-            )
-            failed += 1
-            continue
-        if outcome.status is DocumentStatus.READY:
-            indexed += 1
-        else:
-            failed += 1
-            log.warning(
-                "source_sync.doc_terminal_failure",
-                source_id=str(source_id),
-                document_id=str(outcome.document_id),
-                status=outcome.status.value,
-            )
+        await search_store.aclose()
 
     if failed:
         return await _fail(
@@ -626,6 +641,7 @@ async def _ingest_one(
     settings: Settings,
     object_store: ObjectStore,
     gateway: LLMGateway,
+    search_store: OpenSearchStore | None = None,
 ) -> IngestionResult:
     """Store one fetched doc + register a Document + run the ingestion pipeline.
 
@@ -680,6 +696,7 @@ async def _ingest_one(
         settings=settings,
         object_store=object_store,
         gateway=gateway,
+        search_store=search_store,
     )
 
 
@@ -814,6 +831,7 @@ async def _sync_incremental(
     settings: Settings,
     object_store: ObjectStore,
     gateway: LLMGateway,
+    search_store: OpenSearchStore | None = None,
     collection_id: UUID,
     enforce_acl: bool,
     lease: _SyncLease,
@@ -1029,7 +1047,9 @@ async def _sync_incremental(
         )
         for doc in deleted_docs:
             try:
-                await sync_document_index_async(tenant_id, doc.id, settings=settings)
+                await sync_document_index_async(
+                    tenant_id, doc.id, settings=settings, store=search_store
+                )
             except DependencyError as exc:
                 log.warning(
                     "source_sync.index_cleanup_failed",
@@ -1039,7 +1059,9 @@ async def _sync_incremental(
                 )
         if stale_ids:
             try:
-                await stamp_index_acl_stale_async(tenant_id, stale_ids, settings=settings)
+                await stamp_index_acl_stale_async(
+                    tenant_id, stale_ids, settings=settings, store=search_store
+                )
             except DependencyError as exc:
                 # The Postgres stamp already committed; the hydration re-check
                 # is the enforcing backstop until the reindex repairs this.
@@ -1056,6 +1078,7 @@ async def _sync_incremental(
                     settings=settings,
                     object_store=object_store,
                     gateway=gateway,
+                    search_store=search_store,
                 )
             except Exception as exc:  # noqa: BLE001 — one bad doc must not fail the sync
                 log.warning(
@@ -1192,7 +1215,7 @@ async def _sync_incremental(
     if attested_ids:
         try:
             await attest_index_acl_fresh_async(
-                tenant_id, attested_ids, synced_at=now, settings=settings
+                tenant_id, attested_ids, synced_at=now, settings=settings, store=search_store
             )
         except DependencyError as exc:
             # Postgres is authoritative and its hydration re-check re-evaluates

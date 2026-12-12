@@ -87,6 +87,7 @@ class _FakeIndexStore:
 
     def __init__(self) -> None:
         self.ensured = 0
+        self.refreshes = 0
         self.upserts: list[list[IndexedChunk]] = []
         self.deletes: list[tuple[uuid.UUID, uuid.UUID]] = []
         self.deleted_generations: list[tuple[uuid.UUID, uuid.UUID, int]] = []
@@ -131,6 +132,9 @@ class _FakeIndexStore:
         refresh: bool = False,
     ) -> None:
         self.deleted_older_generations.append((tenant_id, document_id, ingestion_attempt))
+
+    async def refresh_index(self) -> None:
+        self.refreshes += 1
 
     async def aclose(self) -> None:
         self.closed = True
@@ -489,6 +493,7 @@ async def test_ingest_ready_waits_for_search_visible_current_generation(
             super().__init__()
             self.publication_started = asyncio.Event()
             self.allow_visibility = asyncio.Event()
+            self.pending: set[tuple[uuid.UUID, int]] = set()
             self.searchable: set[tuple[uuid.UUID, int]] = set()
             self.search_calls = 0
 
@@ -499,11 +504,33 @@ async def test_ingest_ready_waits_for_search_visible_current_generation(
             refresh: bool | str = False,
         ) -> None:
             await super().upsert_chunks(chunks, refresh=bool(refresh))
+            self.pending.update((chunk.document_id, chunk.ingestion_attempt) for chunk in chunks)
+
+        async def delete_older_document_generations(
+            self,
+            *,
+            tenant_id: uuid.UUID,
+            document_id: uuid.UUID,
+            ingestion_attempt: int,
+            refresh: bool = False,
+        ) -> None:
+            await super().delete_older_document_generations(
+                tenant_id=tenant_id,
+                document_id=document_id,
+                ingestion_attempt=ingestion_attempt,
+                refresh=refresh,
+            )
+            self.pending = {
+                item
+                for item in self.pending
+                if item[0] != document_id or item[1] >= ingestion_attempt
+            }
+
+        async def refresh_index(self) -> None:
+            await super().refresh_index()
             self.publication_started.set()
-            if refresh != "wait_for":
-                return
             await self.allow_visibility.wait()
-            self.searchable.update((chunk.document_id, chunk.ingestion_attempt) for chunk in chunks)
+            self.searchable = set(self.pending)
 
         def search_once(self, target_document_id: uuid.UUID, attempt: int) -> bool:
             self.search_calls += 1

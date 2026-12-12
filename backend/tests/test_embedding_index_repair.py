@@ -61,6 +61,7 @@ async def test_processing_repair_preserves_same_attempt_ready_publication(source
         def __init__(self) -> None:
             super().__init__()
             self.repair_started = False
+            self.pending: dict[tuple[UUID, int], IndexedChunk] = {}
             self.searchable: dict[tuple[UUID, int], IndexedChunk] = {}
             self.search_calls = 0
 
@@ -87,9 +88,9 @@ async def test_processing_repair_preserves_same_attempt_ready_publication(source
         async def upsert_chunks(
             self, chunks: Sequence[IndexedChunk], *, refresh: bool | str = False
         ) -> None:
-            assert refresh == "wait_for"
-            await super().upsert_chunks(chunks, refresh=True)
-            self.searchable.update(
+            assert refresh is False
+            await super().upsert_chunks(chunks, refresh=False)
+            self.pending.update(
                 ((chunk.chunk_id, chunk.ingestion_attempt), chunk) for chunk in chunks
             )
 
@@ -107,11 +108,13 @@ async def test_processing_repair_preserves_same_attempt_ready_publication(source
                 ingestion_attempt=ingestion_attempt,
                 refresh=refresh,
             )
-            self.searchable = {
+            self.pending = {
                 key: chunk
-                for key, chunk in self.searchable.items()
+                for key, chunk in self.pending.items()
                 if chunk.ingestion_attempt != ingestion_attempt
             }
+            if refresh:
+                self.searchable = dict(self.pending)
 
         async def delete_older_document_generations(
             self,
@@ -127,11 +130,17 @@ async def test_processing_repair_preserves_same_attempt_ready_publication(source
                 ingestion_attempt=ingestion_attempt,
                 refresh=refresh,
             )
-            self.searchable = {
+            self.pending = {
                 key: chunk
-                for key, chunk in self.searchable.items()
+                for key, chunk in self.pending.items()
                 if chunk.ingestion_attempt >= ingestion_attempt
             }
+            if refresh:
+                self.searchable = dict(self.pending)
+
+        async def refresh_index(self) -> None:
+            await super().refresh_index()
+            self.searchable = dict(self.pending)
 
         def search_once(self) -> list[IndexedChunk]:
             self.search_calls += 1

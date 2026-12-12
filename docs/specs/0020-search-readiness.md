@@ -5,9 +5,11 @@ Tracking: [#626](https://github.com/k-sandhu/lumen-copilot/issues/626).
 `ready` means at least one chunk has been synchronized with the single retrieval
 store and that synchronization acknowledged refresh visibility. Preserve the
 attempt-scoped publication barrier from #605 / ADR-0010: persist chunks while
-`processing`, accept every bounded current-generation bulk, acknowledge one
-index-wide refresh, retire only older generations with refreshed deletion, then
-commit `ready` with the expected-attempt CAS in a separate tenant transaction.
+`processing`, accept every bounded current-generation bulk (un-refreshed),
+retire only older generations (un-refreshed), then acknowledge **one**
+index-wide `_refresh` (#871) so the new generation appears and superseded
+generations disappear atomically in the same refresh before committing `ready`
+with the expected-attempt CAS in a separate tenant transaction.
 Refresh acknowledges visibility, not merely acceptance of an asynchronous write
 ([OpenSearch Bulk API](https://docs.opensearch.org/latest/api-reference/document-apis/bulk/)).
 No actual engine I/O or database access belongs in routers.
@@ -21,9 +23,9 @@ existing finalizer records failed attempts safely before retry; exhausted retrie
 use the failed terminal state. A crash between successful sync
 and activation leaves processing, which is truthful and converges on re-drive.
 Empty extraction replaces PostgreSQL chunks with an empty set under the attempt
-fence, clears that generation and only older index generations with refreshed
-deletion, then records failed (`document_empty`, outcome `empty`) through the expected-attempt
-finalizer with an actionable message. Cleanup failures remain retryable and never
+fence, clears that generation and only older index generations (un-refreshed),
+acknowledges one index-wide `_refresh` (#871), then records failed (`document_empty`,
+outcome `empty`) through the expected-attempt finalizer with an actionable message. Cleanup failures remain retryable and never
 advertise searchability. A superseded attempt cannot fail a newer generation.
 
 Acceptance: observe committed processing from inside a fake index write; ready

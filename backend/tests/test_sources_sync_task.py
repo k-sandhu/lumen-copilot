@@ -165,6 +165,9 @@ class _FakeIndexStore:
     ) -> None:
         type(self).events.append(("delete_older", document_id))
 
+    async def refresh_index(self) -> None:
+        return None
+
     async def aclose(self) -> None:
         return None
 

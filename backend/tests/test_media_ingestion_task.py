@@ -149,6 +149,8 @@ async def test_media_uses_generation_fingerprint_and_publication_barrier(
     publications: list[IndexedChunk] = []
     cleaned: list[int] = []
 
+    refreshes = 0
+
     class Store:
         async def ensure_index(self) -> None:
             pass
@@ -158,7 +160,7 @@ async def test_media_uses_generation_fingerprint_and_publication_barrier(
                 document = await DocumentRepository(session, tenant_id).get(document_id)
                 assert document is not None and document.status is DocumentStatus.PROCESSING
                 assert document.ingestion_attempts == 1
-            assert refresh == "wait_for", "Media Ready must wait for search visibility"
+            assert refresh is False
             assert all(chunk.ingestion_attempt == 1 for chunk in chunks)
             assert all(
                 chunk.embedding_fingerprint == settings.embedding_space_fingerprint
@@ -166,8 +168,6 @@ async def test_media_uses_generation_fingerprint_and_publication_barrier(
             )
             assert all(chunk.time_start_ms == 100 and chunk.time_end_ms == 900 for chunk in chunks)
             publications.extend(chunks)
-            if fault == "ingestion_index_error":
-                raise DependencyError("incomplete refresh acknowledgement", code="opensearch_error")
 
         async def delete_document_generation(
             self, *, ingestion_attempt: int, **kwargs: object
@@ -175,7 +175,16 @@ async def test_media_uses_generation_fingerprint_and_publication_barrier(
             cleaned.append(ingestion_attempt)
 
         async def delete_older_document_generations(self, **kwargs: object) -> None:
-            pass
+            assert kwargs.get("refresh") is False
+
+        async def refresh_index(self) -> None:
+            nonlocal refreshes
+            async with db_session.tenant_session_scope(tenant_id) as session:
+                document = await DocumentRepository(session, tenant_id).get(document_id)
+                assert document is not None and document.status is DocumentStatus.PROCESSING
+            refreshes += 1
+            if fault == "ingestion_index_error":
+                raise DependencyError("incomplete refresh acknowledgement", code="opensearch_error")
 
     async def media_pipeline(
         tid: uuid.UUID, did: uuid.UUID, *, ingestion_run_id: uuid.UUID, **kwargs: object
