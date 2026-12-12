@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import enum
 from collections.abc import AsyncIterator, Callable, Iterable, Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TYPE_CHECKING, Protocol, runtime_checkable
 from uuid import UUID
@@ -184,23 +184,53 @@ class FullSyncResult(Iterable[FetchedDoc]):
 
 @dataclass(frozen=True)
 class AclMappingContext:
-    """The frozen identity snapshot ``map_acl`` maps against (ADR-0019 §4).
+    """The frozen identity snapshot ``map_acl`` maps against (ADR-0019 §4, ADR-0043 §6).
 
-    Framework-built (never by connector code): ``email_to_user_id`` contains
-    **only attested users** of the connecting tenant (ADR-0019 §2 — unattested
-    emails map to nothing), keyed by case-folded email. ``evaluated_at`` is the
-    sync-time snapshot instant. Frozen + pure so ACL mapping is deterministic
-    and unit-testable with zero mocks; connectors never read the DB.
+    Framework-built (never by connector code):
+    * ``email_to_user_id`` contains **only active attested users** of the
+      connecting tenant (ADR-0019 §2 — unattested/deprovisioned emails map to
+      nothing), keyed by case-folded email.
+    * ``group_email_to_id`` and ``group_external_id_to_id`` contain **only
+      active, non-stale SCIM-synced external groups** (``kind='external'``,
+      ``sync_stale=False``, ADR-0043 §6). Unmapped or stale external groups
+      map to nothing (fail closed).
+    * ``evaluated_at`` is the sync-time snapshot instant. Frozen + pure so ACL
+      mapping is deterministic and unit-testable with zero mocks; connectors
+      never read the DB.
     """
 
     email_to_user_id: Mapping[str, UUID]
     evaluated_at: datetime
     tenant_principal: str = "tenant"
+    group_email_to_id: Mapping[str, UUID] = field(default_factory=dict)
+    group_external_id_to_id: Mapping[str, UUID] = field(default_factory=dict)
 
     def principal_for_email(self, email: str) -> str | None:
         """The ``user:<uuid>`` principal for an **attested** email, or ``None``."""
         user_id = self.email_to_user_id.get(email.casefold())
         return f"user:{user_id}" if user_id is not None else None
+
+    def principal_for_group_email(self, email: str) -> str | None:
+        """The ``group:<uuid>`` principal for a synced external group email, or ``None``."""
+        group_id = self.group_email_to_id.get(email.casefold())
+        return f"group:{group_id}" if group_id is not None else None
+
+    def principal_for_group_external_id(self, external_id: str) -> str | None:
+        """The ``group:<uuid>`` principal for a synced external group IdP id, or ``None``."""
+        group_id = self.group_external_id_to_id.get(external_id)
+        return f"group:{group_id}" if group_id is not None else None
+
+    def principal_for_external_group(
+        self, *, external_id: str | None = None, email: str | None = None
+    ) -> str | None:
+        """Resolve an external group by IdP id or case-folded email; fail closed → ``None``."""
+        if external_id:
+            principal = self.principal_for_group_external_id(external_id)
+            if principal is not None:
+                return principal
+        if email:
+            return self.principal_for_group_email(email)
+        return None
 
 
 @dataclass(frozen=True, slots=True)

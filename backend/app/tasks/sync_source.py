@@ -76,6 +76,7 @@ from app.db.repositories import (
     AuditEventRepository,
     ChunkRepository,
     DocumentRepository,
+    GroupRepository,
     SourceRepository,
     UserRepository,
 )
@@ -695,15 +696,24 @@ async def _count_unmapped(session: AsyncSession, tenant_id: UUID, source_id: UUI
 
 
 async def _build_acl_context(tenant_id: UUID) -> AclMappingContext:
-    """Freeze the sync-time attested-identity snapshot (ADR-0019 §2/§4).
+    """Freeze the sync-time attested-identity & external-group snapshot (ADR-0019/0043).
 
-    Attested users only — an unattested email maps to nothing. Built by the
+    Active attested users and active, non-stale SCIM-synced external groups only
+    — unattested emails and unmapped/stale groups map to nothing. Built by the
     framework and handed to the connector via the run context; connector code
     never reads the DB.
     """
     async with tenant_session_scope(tenant_id) as session:
         emails = await UserRepository(session, tenant_id).attested_email_map()
-    return AclMappingContext(email_to_user_id=emails, evaluated_at=datetime.now(UTC))
+        group_emails, group_external_ids = await GroupRepository(
+            session, tenant_id
+        ).active_external_group_maps()
+    return AclMappingContext(
+        email_to_user_id=emails,
+        evaluated_at=datetime.now(UTC),
+        group_email_to_id=group_emails,
+        group_external_id_to_id=group_external_ids,
+    )
 
 
 # Bounded default timeout for an authenticated connector run's client.

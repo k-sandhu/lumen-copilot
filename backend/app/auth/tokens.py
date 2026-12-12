@@ -41,7 +41,7 @@ class MintedAccessToken:
 
 
 def mint_access_token(principal: Principal, settings: Settings) -> MintedAccessToken:
-    """Sign a short-lived access JWT for ``principal`` (spec 0004 §2.3 claims)."""
+    """Sign a short-lived access JWT for ``principal`` (spec 0004 §2.3, ADR-0043 §1)."""
     now = datetime.now(UTC)
     ttl = settings.access_token_ttl_seconds
     claims: dict[str, object] = {
@@ -63,10 +63,15 @@ def verify_access_token(token: str, settings: Settings) -> Principal:
     """Decode + validate an access JWT into a :class:`Principal`.
 
     Raises:
-        InvalidTokenError: signature/issuer/expiry invalid, or the claim set is
-            malformed (missing/!uuid ``sub``/``tenant_id``, bad ``roles``). All
+        InvalidTokenError: signature/issuer/expiry invalid, SCIM bearer token
+            presented to a user JWT seam, or the claim set is malformed
+            (missing/!uuid ``sub``/``tenant_id``, bad ``roles``/``tv``). All
             failures collapse to one 401 (INV-4) — no reason leaks to the client.
     """
+    # Strict token separation (ADR-0043 §6): a SCIM bearer token is never valid
+    # as a user access JWT.
+    if token.startswith("lmn_scim_"):
+        raise InvalidTokenError()
     try:
         claims = jwt.decode(
             token,
@@ -86,9 +91,8 @@ def verify_access_token(token: str, settings: Settings) -> Principal:
             raise ValueError("roles claim is not a list")
         roles = tuple(Role(str(r)) for r in raw_roles)
         raw_tv = claims.get("tv", 1)
-        token_version = int(raw_tv)
-        if token_version < 1:
-            raise ValueError("tv claim must be positive")
+        if isinstance(raw_tv, bool) or not isinstance(raw_tv, int) or raw_tv < 1:
+            raise ValueError("tv claim must be a positive integer")
         raw_am = claims.get("am", "local")
         auth_method = str(raw_am)
     except (KeyError, ValueError, TypeError) as exc:
@@ -98,7 +102,7 @@ def verify_access_token(token: str, settings: Settings) -> Principal:
         user_id=user_id,
         tenant_id=tenant_id,
         roles=roles,
-        token_version=token_version,
+        token_version=raw_tv,
         auth_method=auth_method,
     )
 

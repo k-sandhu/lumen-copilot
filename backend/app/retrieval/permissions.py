@@ -81,7 +81,11 @@ class AllowSet:
 
     @classmethod
     def for_principal(
-        cls, principal: Principal, *, group_ids: frozenset[UUID] = frozenset()
+        cls,
+        principal: Principal,
+        *,
+        group_ids: frozenset[UUID] = frozenset(),
+        external_group_ids: frozenset[UUID] = frozenset(),
     ) -> AllowSet:
         """Compute the allow-set for ``principal`` (own + granted + mirrored-ACL identity).
 
@@ -91,21 +95,24 @@ class AllowSet:
         to them — never another user's un-granted rows. The tenant comes from the
         token (``principal.tenant_id``), never request input (spec 0004 §2.3).
 
-        The mirrored-principal identity (ADR-0019 §2) is derived from the same
-        token-bound principal: ``user:<user_id>`` (a source ACL entry mapped to
-        this exact Lumen user admits them) plus ``tenant`` (an ``anyone``-shared
-        source item is tenant-wide).
+        The mirrored-principal identity (ADR-0019 §2, ADR-0043 §6) is derived
+        from the same token-bound principal: ``user:<user_id>`` (a source ACL
+        entry mapped to this exact Lumen user admits them), ``tenant`` (an
+        ``anyone``-shared source item is tenant-wide), and ``group:<gid>`` for
+        each active, non-stale SCIM-synced external group the user currently
+        belongs to. Regular admin-authored ``user``/``system`` groups stay on
+        ``group_ids`` (the grant branch) and never enter ``acl_principals``.
 
-        ``group_ids`` (ADR-0022) is the requester's group membership, resolved
-        per request by ``GroupRepository.group_ids_for_user`` and passed in
-        rather than derived here so this stays pure. It is **optional and
-        defaults to empty**: a caller that has not resolved membership yet gets
-        the pre-ADR-0022 allow-set, which is narrower — the default fails closed.
+        ``group_ids`` (ADR-0022) and ``external_group_ids`` (ADR-0043 §6) are
+        resolved per request by ``GroupRepository.user_group_principals`` and
+        passed in rather than derived here so this stays pure. Both default to
+        empty so any caller that omits them fails closed.
         """
         return cls.for_user(
             tenant_id=principal.tenant_id,
             user_id=principal.user_id,
             group_ids=group_ids,
+            external_group_ids=external_group_ids,
         )
 
     @classmethod
@@ -115,6 +122,7 @@ class AllowSet:
         tenant_id: UUID,
         user_id: UUID,
         group_ids: frozenset[UUID] = frozenset(),
+        external_group_ids: frozenset[UUID] = frozenset(),
     ) -> AllowSet:
         """The same allow-set from an already-resolved tenant/user pair.
 
@@ -125,11 +133,14 @@ class AllowSet:
         requester is" — the SQL predicate is then the only place the *rule*
         lives (``retrieval.queries._document_permitted``).
         """
+        acl_principals: frozenset[str] = frozenset(
+            {f"user:{user_id}", "tenant", *(f"group:{gid}" for gid in external_group_ids)}
+        )
         return cls(
             tenant_id=tenant_id,
             owner_ids=frozenset({user_id}),
             grant_principal_id=user_id,
-            acl_principals=frozenset({f"user:{user_id}", "tenant"}),
+            acl_principals=acl_principals,
             group_ids=group_ids,
         )
 

@@ -500,11 +500,16 @@ async def _summarize(tenant_id: UUID, session_id: UUID) -> str:
             return "skipped_no_session"
         # A delayed compaction job must not send copied evidence after revocation.
         if chat_row.fork_source_document_ids:
-            groups = await GroupRepository(session, tenant_id).group_ids_for_user(chat_row.owner_id)
+            groups, external_groups = await GroupRepository(
+                session, tenant_id
+            ).user_group_principals(chat_row.owner_id)
             allowed = await resolve_permitted_documents(
                 session,
                 allow_set=AllowSet.for_user(
-                    tenant_id=tenant_id, user_id=chat_row.owner_id, group_ids=groups
+                    tenant_id=tenant_id,
+                    user_id=chat_row.owner_id,
+                    group_ids=groups,
+                    external_group_ids=external_groups,
                 ),
                 document_ids=chat_row.fork_source_document_ids,
             )

@@ -1040,9 +1040,12 @@ class RunsReadService:
         if not ids:
             return set()
         if self._allow_set is None:
-            group_ids = await self._groups.group_ids_for_user(self._owner_id)
+            group_ids, external_group_ids = await self._groups.user_group_principals(self._owner_id)
             self._allow_set = AllowSet.for_user(
-                tenant_id=self._tenant_id, user_id=self._owner_id, group_ids=group_ids
+                tenant_id=self._tenant_id,
+                user_id=self._owner_id,
+                group_ids=group_ids,
+                external_group_ids=external_group_ids,
             )
         return await resolve_permitted_documents(
             self._session, allow_set=self._allow_set, document_ids=ids

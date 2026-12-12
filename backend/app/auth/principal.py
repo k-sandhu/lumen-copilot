@@ -24,9 +24,10 @@ from app.domain.entities import Role, User
 class Principal:
     """The authenticated identity resolved from an access token.
 
-    Mirrors the JWT claims (spec 0004 §2.3): ``user_id`` ← ``sub``, plus
-    ``tenant_id`` and ``roles``. Frozen so a handler cannot mutate the resolved
-    identity mid-request.
+    Mirrors the JWT claims (spec 0004 §2.3, ADR-0043 §1): ``user_id`` ← ``sub``,
+    plus ``tenant_id``, ``roles``, and ``token_version`` (``tv``) for immediate
+    revocation upon deactivation/forced sign-out. Frozen so a handler cannot
+    mutate the resolved identity mid-request.
     """
 
     user_id: UUID

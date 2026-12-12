@@ -169,12 +169,20 @@ class Tenant(TimestampMixin, Base):
 
 
 class User(TenantScopedMixin, TimestampMixin, Base):
-    """A principal bound to one tenant (local password or federated SSO)."""
+    """A principal (local, OIDC SSO, or SCIM-provisioned) bound to one tenant."""
 
     __tablename__ = "users"
     __table_args__ = (
         # Email is unique within a tenant, not globally (multi-tenant).
         UniqueConstraint("tenant_id", "email", name="uq_users_tenant_email"),
+        Index(
+            "uq_users_tenant_scim_external_id",
+            "tenant_id",
+            "scim_external_id",
+            unique=True,
+            postgresql_where=text("scim_external_id IS NOT NULL"),
+            sqlite_where=text("scim_external_id IS NOT NULL"),
+        ),
         CheckConstraint(
             "auth_source IN ('local', 'oidc', 'saml', 'scim')",
             name="ck_users_auth_source",
@@ -192,16 +200,19 @@ class User(TenantScopedMixin, TimestampMixin, Base):
 
     id: Mapped[uuid.UUID] = _pk()
     email: Mapped[str] = mapped_column(String(320), nullable=False)
+    # Nullable for SCIM/SSO-provisioned users with no local password (ADR-0043 §7).
     password_hash: Mapped[str | None] = mapped_column(Text, nullable=True)
     # RBAC roles (spec 0004 §2.3); a string array — empty = no privileges.
     roles: Mapped[list[str]] = mapped_column(StringArray, nullable=False, default=list)
-    # Identity attestation for connector-ACL mapping (ADR-0019 §2 / ADR-0043 §5).
+    # Identity attestation for connector-ACL mapping (ADR-0019 §2, ADR-0043 §5):
+    # set by an admin's audited attest action, OAuth callback, SSO, or SCIM 2.0.
+    # NULL = unattested — the ACL mapper never emits a principal for this user.
     email_attested_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
     email_attested_by: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
     email_attestation_source: Mapped[str | None] = mapped_column(String(24), nullable=True)
-    # Enterprise federation & lifecycle fields (ADR-0043 §1/§5/§7).
+    # Enterprise federation & lifecycle fields (ADR-0043 §1/§5/§6/§7).
     auth_source: Mapped[str] = mapped_column(
         String(20), nullable=False, default="local", server_default="local"
     )
@@ -217,12 +228,47 @@ class User(TenantScopedMixin, TimestampMixin, Base):
     is_break_glass: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=false()
     )
+    scim_external_id: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    display_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
     # Per-user profile avatar (object-store key); NULL ⇒ the initials fallback in the
     # shell. Keyed ``{tenant_id}/{user_id}/{sha}/{filename}`` — the tenant prefix is
     # the isolation seam, the user_id segment scopes it to the owning user. The user
     # manages their OWN avatar (not admin-gated); the shell renders it via a presigned
     # GET URL delivered on ``GET /auth/me``.
     avatar_key: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+
+
+class ScimToken(TenantScopedMixin, Base):
+    """Per-tenant SCIM 2.0 bearer token (ADR-0043 §6/§7).
+
+    Only the SHA-256 ``token_hash`` (globally unique) and non-secret display
+    ``token_prefix`` are stored. Strictly separated from user JWTs (INV-4).
+    Tenant-scoped and guarded by the 0059_rls_sentinel RLS policy (INV-1).
+    """
+
+    __tablename__ = "scim_tokens"
+    __table_args__ = (UniqueConstraint("token_hash", name="uq_scim_tokens_token_hash"),)
+
+    id: Mapped[uuid.UUID] = _pk()
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    token_prefix: Mapped[str] = mapped_column(String(24), nullable=False)
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    revoked_by: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
 
 
 class RefreshToken(TenantScopedMixin, Base):
@@ -1311,7 +1357,23 @@ class Group(TenantScopedMixin, TimestampMixin, Base):
             postgresql_where=text("kind = 'system'"),
             sqlite_where=text("kind = 'system'"),
         ),
-        CheckConstraint("kind in ('user', 'system')", name="ck_groups_kind"),
+        Index(
+            "uq_groups_tenant_external_id",
+            "tenant_id",
+            "external_id",
+            unique=True,
+            postgresql_where=text("kind = 'external' AND external_id IS NOT NULL"),
+            sqlite_where=text("kind = 'external' AND external_id IS NOT NULL"),
+        ),
+        Index(
+            "uq_groups_tenant_external_email_lower",
+            "tenant_id",
+            text("lower(external_email)"),
+            unique=True,
+            postgresql_where=text("kind = 'external' AND external_email IS NOT NULL"),
+            sqlite_where=text("kind = 'external' AND external_email IS NOT NULL"),
+        ),
+        CheckConstraint("kind in ('user', 'system', 'external')", name="ck_groups_kind"),
     )
 
     id: Mapped[uuid.UUID] = _pk()
@@ -1321,6 +1383,15 @@ class Group(TenantScopedMixin, TimestampMixin, Base):
         Uuid(as_uuid=True),
         ForeignKey("users.id", ondelete="SET NULL"),
         nullable=True,
+    )
+    # SCIM 2.0 / IdP external group sync columns (ADR-0043 §6/§7):
+    external_id: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    external_email: Mapped[str | None] = mapped_column(String(320), nullable=True)
+    external_synced_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    sync_stale: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
     )
 
 

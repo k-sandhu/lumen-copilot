@@ -924,11 +924,12 @@ class DocumentAccessService:
         )
 
     async def _visible(self, document_id: UUID) -> Document | None:
-        group_ids = await self._groups.group_ids_for_user(self._owner_id)
+        group_ids, external_group_ids = await self._groups.user_group_principals(self._owner_id)
         allow_set = AllowSet.for_user(
             tenant_id=self._tenant_id,
             user_id=self._owner_id,
             group_ids=group_ids,
+            external_group_ids=external_group_ids,
         )
         return await get_permitted_document(
             self._session, allow_set=allow_set, document_id=document_id

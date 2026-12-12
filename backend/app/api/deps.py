@@ -29,12 +29,14 @@ from app.auth import (
     Principal,
     RedisJwksCache,
     RedisOidcStateStore,
+    ScimPrincipal,
     verify_access_token,
+    verify_scim_bearer_token,
 )
 from app.connectors.oauth import OAuthStateStore, RedisOAuthStateStore
 from app.core.config import Settings, get_settings
 from app.db.audit_transactions import DurableAuditTransactions
-from app.db.repositories import AuditEventRepository
+from app.db.repositories import AuditEventRepository, UserRepository
 from app.db.session import get_durable_audit_transactions, get_sessionmaker
 from app.db.tenant_context import bind_tenant
 from app.domain.entities import Role
@@ -360,10 +362,34 @@ async def current_tenant(principal: CurrentUser, session: DbSession) -> UUID:
     service instead, since the tenant is not yet known there.
     """
     await bind_tenant(session, principal.tenant_id)
+    # Immediate revocation check (ADR-0043 §1/§6): deactivated accounts or
+    # access JWTs predating a token_version bump fail closed with 401 (INV-4).
+    auth_state = await UserRepository(session, principal.tenant_id).get_auth_state(
+        principal.user_id
+    )
+    if auth_state is not None:
+        is_active, token_version = auth_state
+        if not is_active or principal.token_version < token_version:
+            raise InvalidTokenError()
     return principal.tenant_id
 
 
 CurrentTenant = Annotated[UUID, Depends(current_tenant)]
+
+
+async def current_scim_principal(creds: BearerCreds, session: DbSession) -> ScimPrincipal:
+    """Resolve a tenant-bound SCIM 2.0 bearer token (ADR-0043 §6, INV-1/INV-4).
+
+    Strictly separated from :func:`current_user`: user access JWTs are rejected
+    with 401 before any DB query, and valid SCIM tokens bind Postgres RLS to the
+    token's tenant immediately.
+    """
+    if creds is None or not creds.credentials:
+        raise InvalidTokenError("Missing SCIM bearer token.")
+    return await verify_scim_bearer_token(session, creds.credentials)
+
+
+CurrentScimPrincipal = Annotated[ScimPrincipal, Depends(current_scim_principal)]
 
 
 def require_roles(*roles: Role) -> Callable[..., Awaitable[Principal]]:

@@ -685,7 +685,7 @@ class Tenant:
 
 @dataclass(frozen=True, slots=True)
 class User:
-    """A principal bound to exactly one tenant (spec 0004 §2.3, ADR-0043)."""
+    """A local, SSO, or SCIM-provisioned principal bound to one tenant (ADR-0043)."""
 
     id: UUID
     tenant_id: UUID
@@ -704,36 +704,45 @@ class User:
     email_attested_at: datetime | None = None
     email_attested_by: UUID | None = None
     email_attestation_source: EmailAttestationSource | None = None
-    # Enterprise federation & lifecycle fields (ADR-0043 §1/§5/§7).
+    # Enterprise federation & lifecycle fields (ADR-0043 §1/§5/§6/§7):
+    # ``is_active=False`` fails closed on login, refresh, bearer verification, and
+    # ACL/group resolution; ``token_version`` monotonically increments on
+    # deactivation/revocation so pre-existing access JWTs fail closed immediately.
     auth_source: AuthSource = AuthSource.LOCAL
     is_active: bool = True
     deprovisioned_at: datetime | None = None
     token_version: int = 1
     is_break_glass: bool = False
+    scim_external_id: str | None = None
+    display_name: str | None = None
 
 
 class GroupKind(str, enum.Enum):
-    """Whether a group is admin-authored or the tenant's derived one (ADR-0022 §3).
+    """Whether a group is admin-authored, derived system, or SCIM-synced (ADR-0022/0043).
 
     ``USER`` groups are created, named, populated and deleted by an admin.
     ``SYSTEM`` is the single per-tenant "All members" group that expresses
     tenant-wide visibility: it cannot be renamed, deleted or explicitly
-    populated, and it has **no membership rows** — every user in the tenant
-    belongs to it by derivation. Materializing that membership would need a
-    back-fill plus a user-creation hook, and a missed hook silently denies
-    access; a derived membership cannot drift.
+    populated, and it has **no membership rows** — every active user in the
+    tenant belongs to it by derivation.
+    ``EXTERNAL`` groups are synchronized via SCIM 2.0 from an enterprise IdP
+    (ADR-0043 §6): their membership is SCIM-authoritative (manual Admin UI edits
+    refused 409) and feeds mirrored connector ACL expansion (``group:<uuid>``).
     """
 
     USER = "user"
     SYSTEM = "system"
+    EXTERNAL = "external"
 
 
 @dataclass(frozen=True, slots=True)
 class Group:
-    """A tenant-scoped set of users an admin manages (ADR-0022 §1).
+    """A tenant-scoped set of users (ADR-0022 §1, ADR-0043 §6).
 
-    A group confers nothing by itself — it only makes a ``grants`` row whose
-    ``principal_type`` is :attr:`GrantPrincipalType.GROUP` apply to its members.
+    A group confers nothing by itself — it makes a ``grants`` row whose
+    ``principal_type`` is :attr:`GrantPrincipalType.GROUP` apply to its members,
+    and for active non-stale ``EXTERNAL`` groups it widens ``AllowSet.acl_principals``
+    with ``group:<id>`` for mirrored connector ACLs (ADR-0019 / ADR-0043 §6).
     :class:`Role` still decides what a user may *do*; a group only widens what
     they may *see*.
     """
@@ -745,11 +754,42 @@ class Group:
     created_at: datetime
     updated_at: datetime
     created_by: UUID | None = None
+    external_id: str | None = None
+    external_email: str | None = None
+    external_synced_at: datetime | None = None
+    sync_stale: bool = False
 
     @property
     def is_system(self) -> bool:
         """True for the tenant's derived "All members" group (immutable)."""
         return self.kind is GroupKind.SYSTEM
+
+    @property
+    def is_external(self) -> bool:
+        """True for an IdP/SCIM-synchronized group (membership is SCIM-authoritative)."""
+        return self.kind is GroupKind.EXTERNAL
+
+
+@dataclass(frozen=True, slots=True)
+class ScimToken:
+    """A per-tenant SCIM 2.0 bearer token record (ADR-0043 §6).
+
+    Only the SHA-256 ``token_hash`` and non-secret display ``token_prefix`` are
+    persisted; the raw secret is returned once at minting and never stored.
+    Strictly separated from user access JWTs (INV-4).
+    """
+
+    id: UUID
+    tenant_id: UUID
+    name: str
+    token_prefix: str
+    token_hash: str
+    expires_at: datetime | None
+    revoked_at: datetime | None
+    last_used_at: datetime | None
+    created_by: UUID | None
+    revoked_by: UUID | None
+    created_at: datetime
 
 
 @dataclass(frozen=True, slots=True)

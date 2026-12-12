@@ -111,6 +111,8 @@ _ALL_TABLES = _MVP_TABLES | {
     "tenant_domains",
     "identity_providers",
     "user_identities",
+    # 0067, #1112 (ADR-0043) — per-tenant SCIM 2.0 bearer tokens.
+    "scim_tokens",
 }
 
 
@@ -210,7 +212,11 @@ def test_migration_chain_is_linear_single_head() -> None:
     one-element list is the offline form of the ``alembic heads`` == 1 acceptance.
     """
     script = ScriptDirectory.from_config(_alembic_config())
-    assert list(script.get_heads()) == ["0066_oidc_sso_identity"]
+    assert list(script.get_heads()) == ["0067_scim_provisioning"]
+    scim = script.get_revision("0067_scim_provisioning")
+    assert scim is not None and scim.down_revision == "0066_oidc_sso_identity"
+    oidc = script.get_revision("0066_oidc_sso_identity")
+    assert oidc is not None and oidc.down_revision == "0065_chat_forks"
     forks = script.get_revision("0065_chat_forks")
     assert forks is not None and forks.down_revision == "0064_sandbox_staged_lineage"
     staged_lineage = script.get_revision("0064_sandbox_staged_lineage")

@@ -353,7 +353,7 @@ async def get_current_user(
     the resolved tenant equals ``principal.tenant_id``.
     """
     user = await UserRepository(session, tenant_id).get(principal.user_id)
-    if user is None:
+    if user is None or not user.is_active:
         raise InvalidTokenError()
     tenant = await TenantRepository(session).get(tenant_id)
     if tenant is None:  # pragma: no cover — a resolved principal always has a tenant

@@ -211,7 +211,6 @@ class AuthService:
                 reason="sso_enforced",
             )
             raise InvalidCredentialsError()
-
         # Argon2id is CPU-hard by design — verified on a thread so a login does
         # not stall every other request in this worker (#512).
         if not await verify_password_async(user.password_hash, password):
