@@ -484,7 +484,10 @@ at once. The worker limits in-flight transfers and retained output spools to fou
 per process. Output is limited by the smaller of the configured budget and 64 MiB.
 The artifact store applies its own file limit. Governed analytical inputs
 require the enrolled hardened profile and the separately enrolled application
-resolver. See [spec 0053](../specs/0053-bounded-sandbox-transfer.md).
+resolver. Analytical creation intent is tracked within the runner process. If
+the service restarts during an unconfirmed create, confirm that the dedicated
+daemon has finished processing the old request and that the generation's
+resources are gone before relying on an earlier Stop. See [spec 0053](../specs/0053-bounded-sandbox-transfer.md).
 
 ## 6. Verify it automatically — the live execution test (#506)
 

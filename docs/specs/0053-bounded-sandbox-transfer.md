@@ -85,9 +85,9 @@ from an enrolled hardened host verdict.
 A disposable Docker fixture routed a 31,438,848-byte CSV through the worker,
 the authenticated runner, Docker ingress and archive collection, and verified
 the checksum on the returned spool. It rejected a 34 MiB output under the 32 MiB
-cap and removed the session. The worker allocation peak was 942,742 bytes by
-`tracemalloc`. Sampled runner peak working set was 76.58 MiB, 11.28 MiB above the
-pre-run peak. The pinned S3 client uploaded the same size through file-backed
+cap and removed the session. After the lifecycle fixes, the worker allocation
+peak was 963,037 bytes by `tracemalloc`. The runner peak working set grew
+from 59.32 to 62.22 MiB. The pinned S3 client uploaded the same size through file-backed
 `put_object` to isolated MinIO, where a checksum-verified download and deletion
 read-back passed. Python allocation peak for that upload was 2,157,093 bytes.
 These measurements cover the test processes and fixture size. The staged input
