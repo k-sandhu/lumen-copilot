@@ -83,8 +83,10 @@ class EvidenceHandles:
     def document(self, document_id: UUID) -> str:
         return self._issue("D", {"kind": "document", "document_id": str(document_id)})
 
-    def web(self, url: str, title: str, text: str) -> str:
-        return self._issue("W", {"kind": "web", "url": url, "title": title, "text": text})
+    def web(self, url: str, title: str, text: str, *, ephemeral: bool = False) -> str:
+        return self._issue(
+            "W", {"kind": "web", "url": url, "title": title, "text": text}, ephemeral=ephemeral
+        )
 
     def local(
         self,

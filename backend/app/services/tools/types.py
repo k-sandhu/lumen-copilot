@@ -268,6 +268,154 @@ class TranscriptReader(Protocol):
 
 
 @dataclass(frozen=True, slots=True)
+class OutlookConnectionStatus:
+    """Connection status for a user-bound delegated Outlook session (#957)."""
+
+    connected: bool
+    status: Literal["connected", "disconnected", "expired", "principal_mismatch"]
+    account_email: str | None = None
+    timezone: str = "UTC"
+
+
+@dataclass(frozen=True, slots=True)
+class OutlookFolderItem:
+    """Bounded domain projection of one delegated Outlook mail folder."""
+
+    folder_id: str
+    display_name: str
+    total_item_count: int = 0
+    unread_item_count: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class OutlookAttachmentMeta:
+    """Metadata-only projection of an Outlook message attachment (never downloads bytes)."""
+
+    attachment_id: str
+    name: str
+    content_type: str
+    size_bytes: int
+    is_inline: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class OutlookMailSummary:
+    """Bounded, sanitized domain projection of one Outlook search result."""
+
+    message_id: str
+    conversation_id: str
+    subject: str
+    sender: str
+    recipients: tuple[str, ...]
+    received_at: str
+    snippet: str
+    web_link: str
+    folder_id: str | None = None
+    has_attachments: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class OutlookThreadMessage:
+    """Bounded, sanitized domain projection of one message inside an Outlook thread."""
+
+    message_id: str
+    conversation_id: str
+    subject: str
+    sender: str
+    to_recipients: tuple[str, ...]
+    cc_recipients: tuple[str, ...]
+    received_at: str
+    body: str
+    web_link: str
+    attachments: tuple[OutlookAttachmentMeta, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class OutlookThreadResult:
+    """Bounded Outlook thread read result."""
+
+    conversation_id: str
+    messages: tuple[OutlookThreadMessage, ...]
+    truncated: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class OutlookCalendarEvent:
+    """Bounded, sanitized domain projection of one Outlook calendar event."""
+
+    event_id: str
+    subject: str
+    start: str
+    end: str
+    timezone: str
+    location: str
+    organizer: str
+    attendees: tuple[str, ...]
+    is_all_day: bool
+    sensitivity: str
+    preview: str
+    web_link: str
+    online_meeting_url: str | None = None
+
+
+@runtime_checkable
+class OutlookDelegatedReader(Protocol):
+    """Narrow read-only delegated Outlook seam bound to ONE principal (#957).
+
+    Exposes read-only mail and calendar operations only (never send, forward,
+    delete, or calendar mutation). Every method accepts the requesting
+    :class:`Principal` and MUST fail closed if the caller does not match the
+    session's bound ``(tenant_id, user_id)`` or if the connection has been
+    disconnected/revoked (INV-1 / INV-2).
+    """
+
+    def status(self, principal: Principal) -> OutlookConnectionStatus:
+        """Return connection status for ``principal`` without making network calls."""
+        ...
+
+    async def list_folders(
+        self, *, principal: Principal, limit: int = 25
+    ) -> tuple[OutlookFolderItem, ...]:
+        """Browse the requesting user's delegated mail folders."""
+        ...
+
+    async def search_mail(
+        self,
+        *,
+        principal: Principal,
+        query: str | None,
+        folder_id: str | None,
+        limit: int,
+    ) -> tuple[OutlookMailSummary, ...]:
+        """Search or list recent messages in the requesting user's mailbox."""
+        ...
+
+    async def read_thread(
+        self,
+        *,
+        principal: Principal,
+        conversation_id: str | None,
+        message_id: str | None,
+        max_messages: int,
+    ) -> OutlookThreadResult:
+        """Read a permitted thread and list attachment metadata only."""
+        ...
+
+    async def list_events(
+        self,
+        *,
+        principal: Principal,
+        start_datetime: str,
+        end_datetime: str,
+        timezone: str,
+        calendar_id: str | None,
+        limit: int,
+    ) -> tuple[OutlookCalendarEvent, ...]:
+        """Query calendar events in a bounded window in the user's time zone."""
+        ...
+
+
+@dataclass(frozen=True, slots=True)
 class ToolContext:
     """The permission-scoped context a tool handler runs against (issue #207).
 
@@ -341,6 +489,9 @@ class ToolContext:
     #: Conversation-bound D identities only; authorization remains in retrieval.
     document_id_resolver: Callable[[str], UUID | None] | None = None
     handles: EvidenceHandles | None = None
+    #: Optional turn-scoped, principal-bound delegated Outlook read seam (#957).
+    #: ``None`` unless the user explicitly opted into Outlook for this turn.
+    outlook: OutlookDelegatedReader | None = None
 
 
 # The signature every tool handler satisfies: given the model-supplied ``args`` and
@@ -579,6 +730,14 @@ __all__ = [
     "ArtifactWriter",
     "DenyAllApprovalGate",
     "ExecutionTarget",
+    "OutlookAttachmentMeta",
+    "OutlookCalendarEvent",
+    "OutlookConnectionStatus",
+    "OutlookDelegatedReader",
+    "OutlookFolderItem",
+    "OutlookMailSummary",
+    "OutlookThreadMessage",
+    "OutlookThreadResult",
     "RecallOutcome",
     "RecalledTurn",
     "SandboxRun",
