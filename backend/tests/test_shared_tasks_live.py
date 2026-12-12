@@ -13,13 +13,14 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.api.deps import get_db_session
-from app.auth import Principal, mint_access_token
+from app.auth import hash_password
 from app.core.config import get_settings
 from app.db.repositories import TenantRepository, UserRepository
 from app.domain.entities import Role
 from app.main import create_app
 from tests.test_db_migration import _alembic_config, _swap_db
-from tests.test_shared_tasks_api import BASE
+from tests.test_saved_searches_api import _PASSWORD
+from tests.test_shared_tasks_api import _setup
 
 pytestmark = [
     pytest.mark.live,
@@ -57,19 +58,15 @@ async def test_task_migration_permissions_and_concurrent_edits(
                 )
                 ta = await TenantRepository(session).create(name="Tasks demo")
                 tb = await TenantRepository(session).create(name="Tasks other")
-                headers = []
+                password_hash = hash_password(_PASSWORD)
                 for tenant, email in (
                     (ta.id, "alice@acme.test"),
                     (ta.id, "bob@acme.test"),
                     (tb.id, "carol@globex.test"),
                 ):
-                    user = await UserRepository(session, tenant).create(
-                        email=email, password_hash="fixture", roles=[Role.MEMBER]
+                    await UserRepository(session, tenant).create(
+                        email=email, password_hash=password_hash, roles=[Role.MEMBER]
                     )
-                    # Exercise the real token verifier without the unrelated pre-login
-                    # global user lookup (legacy RLS sentinel issue #644).
-                    token = mint_access_token(Principal.from_user(user), get_settings())
-                    headers.append({"Authorization": f"Bearer {token.token}"})
 
             async def scoped() -> AsyncIterator[AsyncSession]:
                 async with factory() as session:
@@ -81,12 +78,7 @@ async def test_task_migration_permissions_and_concurrent_edits(
             async with AsyncClient(
                 transport=ASGITransport(app=app), base_url="http://test"
             ) as client:
-                owner, peer, other = headers
-                team = await client.post(
-                    BASE, headers=owner, json={"kind": "team", "name": "Sprint"}
-                )
-                assert team.status_code == 201, team.text
-                path = BASE + "/" + team.json()["id"]
+                owner, peer, other, path = await _setup(client)
                 roster = await client.post(
                     path + "/members", headers=owner, json={"email": "bob@acme.test", "version": 1}
                 )
