@@ -150,6 +150,11 @@ class Tenant(TimestampMixin, Base):
             "max_tool_turns IS NULL OR (max_tool_turns >= 1 AND max_tool_turns <= 50)",
             name="ck_tenants_max_tool_turns_range",
         ),
+        CheckConstraint(
+            "approval_mode IS NULL OR approval_mode IN "
+            "('auto_approve', 'confirm_writes', 'confirm_all')",
+            name="ck_tenants_approval_mode",
+        ),
     )
 
     id: Mapped[uuid.UUID] = _pk()
@@ -166,6 +171,8 @@ class Tenant(TimestampMixin, Base):
     # like a send-path model id at write time (the DB stores what admin PUT
     # accepted — a JSON list of strings).
     fallback_models: Mapped[list[str] | None] = mapped_column(_JSON, nullable=True)
+    # Per-tenant approval posture override (ADR-0044, #501); NULL ⇒ inherit deployment floor.
+    approval_mode: Mapped[str | None] = mapped_column(String(32), nullable=True)
 
 
 class User(TenantScopedMixin, TimestampMixin, Base):
@@ -904,6 +911,11 @@ class UserPreference(TenantScopedMixin, TimestampMixin, Base):
             "home_layout IN ('ask_resume', 'start_task', 'team_workspace')",
             name="ck_user_preferences_home_layout",
         ),
+        CheckConstraint(
+            "approval_mode IS NULL OR approval_mode IN "
+            "('auto_approve', 'confirm_writes', 'confirm_all')",
+            name="ck_user_preferences_approval_mode",
+        ),
     )
 
     id: Mapped[uuid.UUID] = _pk()
@@ -920,6 +932,8 @@ class UserPreference(TenantScopedMixin, TimestampMixin, Base):
     # it can shape tone/scope but never remove grounding/citation rules (INV-3).
     custom_instructions: Mapped[str | None] = mapped_column(Text, nullable=True)
     home_layout: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    # Per-user narrowing approval posture override (ADR-0044, #501); NULL ⇒ inherit tenant floor.
+    approval_mode: Mapped[str | None] = mapped_column(String(32), nullable=True)
 
 
 class SavedSearch(TenantScopedMixin, TimestampMixin, Base):
@@ -2830,3 +2844,93 @@ class UserIdentity(TenantScopedMixin, TimestampMixin, Base):
     external_subject: Mapped[str] = mapped_column(String(512), nullable=False)
     external_email: Mapped[str | None] = mapped_column(String(320), nullable=True)
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class ActionApproval(TenantScopedMixin, Base):
+    """Unified interactive HITL approval state machine (ADR-0044 §3.2, #501).
+
+    One tenant-scoped table shared across in-turn Web chat (#501), Desktop
+    client execution (#1118), and Phase 2 Inbox (#297). Single-use execution
+    is enforced atomically via ``consumed_at`` and canonical ``args_hash``.
+    """
+
+    __tablename__ = "action_approvals"
+    __table_args__ = (
+        Index("ix_action_approvals_tenant_stream_status", "tenant_id", "stream_id", "status"),
+        Index(
+            "ix_action_approvals_tenant_owner_status_created",
+            "tenant_id",
+            "owner_id",
+            "status",
+            "created_at",
+        ),
+        UniqueConstraint(
+            "tenant_id", "tool_invocation_id", name="uq_action_approvals_tenant_invocation"
+        ),
+        CheckConstraint(
+            "risk_tier IN ('T1', 'T2', 'T3')",
+            name="ck_action_approvals_risk_tier",
+        ),
+        CheckConstraint(
+            "execution_target IN ('server', 'client')",
+            name="ck_action_approvals_execution_target",
+        ),
+        CheckConstraint(
+            "delivery_mode IN ('in_turn', 'inbox')",
+            name="ck_action_approvals_delivery_mode",
+        ),
+        CheckConstraint(
+            "approval_mode IN ('auto_approve', 'confirm_writes', 'confirm_all')",
+            name="ck_action_approvals_approval_mode",
+        ),
+        CheckConstraint(
+            "length(args_hash) = 64",
+            name="ck_action_approvals_args_hash_len",
+        ),
+        CheckConstraint(
+            "status IN ('pending', 'approved', 'denied', 'expired', 'cancelled')",
+            name="ck_action_approvals_status",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = _pk()
+    owner_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    stream_id: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True)
+    session_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("chat_sessions.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    message_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
+    run_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("runs.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    call_id: Mapped[str] = mapped_column(String(200), nullable=False)
+    tool_invocation_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    tool_name: Mapped[str] = mapped_column(String(200), nullable=False)
+    risk_tier: Mapped[str] = mapped_column(String(8), nullable=False)
+    execution_target: Mapped[str] = mapped_column(String(16), nullable=False, default="server")
+    delivery_mode: Mapped[str] = mapped_column(String(16), nullable=False, default="in_turn")
+    approval_mode: Mapped[str] = mapped_column(String(32), nullable=False)
+    args_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    summary: Mapped[str] = mapped_column(String(500), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending")
+    decided_by: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    decision_reason: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )

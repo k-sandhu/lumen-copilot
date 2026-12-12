@@ -24,6 +24,7 @@ from app.main import app
 from app.sandbox.service import SandboxReadService, SandboxSessionService
 from app.services.admin_catalog import AdminCatalog
 from app.services.admin_service import AdminService
+from app.services.approval_service import StreamApprovalService
 from app.services.artifacts_service import ArtifactsService
 from app.services.assistant_governance_service import AssistantGovernanceService
 from app.services.assistant_test_service import AssistantTestService
@@ -56,6 +57,7 @@ _OWNER_SEAMS = {
     "ChatService": ChatService,
     "ChatStreamAccessService": ChatStreamAccessService,
     "ClientToolCallbackService": ClientToolCallbackService,
+    "StreamApprovalService": StreamApprovalService,
     "StreamCancellationService": StreamCancellationService,
     "CollectionsService": CollectionsService,
     "RunsReadService": RunsReadService,

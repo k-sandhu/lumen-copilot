@@ -60,6 +60,98 @@ class RiskTier(str, enum.Enum):
         return self.level >= RiskTier.T2.level
 
 
+class ApprovalMode(str, enum.Enum):
+    """Configurable approval posture (ADR-0044, #501).
+
+    Strictly ordered by restrictiveness:
+    ``auto_approve`` (0, default) < ``confirm_writes`` (1) < ``confirm_all`` (2).
+    Lower scopes (tenant, assistant floor, user, session/turn) may only tighten
+    via the narrowing-only lattice (:func:`narrow_approval_mode`), never loosen.
+    """
+
+    AUTO_APPROVE = "auto_approve"
+    CONFIRM_WRITES = "confirm_writes"
+    CONFIRM_ALL = "confirm_all"
+
+    @property
+    def rank(self) -> int:
+        """Numeric restrictiveness rank (0 = most lax, 2 = strictest)."""
+        return _APPROVAL_MODE_ORDER.index(self)
+
+
+_APPROVAL_MODE_ORDER: tuple[ApprovalMode, ...] = (
+    ApprovalMode.AUTO_APPROVE,
+    ApprovalMode.CONFIRM_WRITES,
+    ApprovalMode.CONFIRM_ALL,
+)
+
+
+class ActionApprovalStatus(str, enum.Enum):
+    """Unified HITL approval state machine (ADR-0044 §3.1).
+
+    One non-terminal state (``pending``) and four mutually exclusive terminal
+    states (``approved``, ``denied``, ``expired``, ``cancelled``).
+    """
+
+    PENDING = "pending"
+    APPROVED = "approved"
+    DENIED = "denied"
+    EXPIRED = "expired"
+    CANCELLED = "cancelled"
+
+    @property
+    def is_terminal(self) -> bool:
+        return self is not ActionApprovalStatus.PENDING
+
+
+def coerce_approval_mode(value: ApprovalMode | str | None) -> ApprovalMode | None:
+    """Coerce a string or enum value to :class:`ApprovalMode` (or ``None``)."""
+    if value is None or isinstance(value, ApprovalMode):
+        return value
+    return ApprovalMode(value)
+
+
+def narrow_approval_mode(*modes: ApprovalMode | str | None) -> ApprovalMode:
+    """Combine cascading approval scopes via the narrowing-only lattice (ADR-0044 §2.2).
+
+    Returns the strictest (maximum rank) non-``None`` mode; defaults to
+    :attr:`ApprovalMode.AUTO_APPROVE` when every scope is ``None``.
+    """
+    effective = ApprovalMode.AUTO_APPROVE
+    for raw in modes:
+        mode = coerce_approval_mode(raw)
+        if mode is not None and mode.rank > effective.rank:
+            effective = mode
+    return effective
+
+
+def is_less_restrictive(candidate: ApprovalMode, floor: ApprovalMode) -> bool:
+    """True iff ``candidate`` attempts to loosen below ``floor``."""
+    return candidate.rank < floor.rank
+
+
+def validate_approval_mode_narrowing(
+    candidate: ApprovalMode | str | None,
+    *,
+    floor: ApprovalMode,
+) -> ApprovalMode:
+    """Validate that ``candidate`` does not loosen below ``floor`` (ADR-0044 §2.2).
+
+    ``None`` inherits ``floor``. A less restrictive ``candidate`` raises
+    :class:`ValueError` so the service layer can map it to HTTP 422
+    (``approval_mode_less_restrictive_than_floor``).
+    """
+    parsed = coerce_approval_mode(candidate)
+    if parsed is None:
+        return floor
+    if is_less_restrictive(parsed, floor):
+        raise ValueError(
+            f"Approval mode {parsed.value!r} cannot be less restrictive than "
+            f"the active floor {floor.value!r}."
+        )
+    return parsed
+
+
 # --- Error codes -----------------------------------------------------------
 # The stable, typed reasons a tool call resolves to an ``ok=False`` result. The
 # model sees these strings in the tool reply and the run continues — a governance
@@ -111,15 +203,23 @@ APPROVAL_REASON_POLICY_UNREADABLE = "tool_policy_unreadable"
 APPROVAL_REASON_GATE_INERT = "approval_gate_inert"
 #: An allow lacks an applicable policy record bound to this call (INV-7, #518).
 APPROVAL_REASON_RECORD_INVALID = "approval_record_invalid"
+#: User explicitly denied the interactive approval prompt (ADR-0044 #501).
+APPROVAL_REASON_USER_DENIED = "approval_user_denied"
+#: Interactive approval TTL elapsed before a decision arrived (ADR-0044 #501).
+APPROVAL_REASON_EXPIRED = "approval_expired"
+#: Pending interactive approval was cancelled (Stop / producer abort, spec 0028).
+APPROVAL_REASON_CANCELLED = "approval_cancelled"
+#: Submitted args_hash did not match the pending tool call (ADR-0044 N1).
+APPROVAL_REASON_ARGS_MISMATCH = "approval_args_mismatch"
+#: Approval request already reached a terminal state (ADR-0044 N7).
+APPROVAL_REASON_ALREADY_DECIDED = "approval_already_decided"
+#: Headless/non-interactive run hit an interactively gated tool (ADR-0044 N8).
+APPROVAL_REASON_HEADLESS_UNAVAILABLE = "approval_headless_unavailable"
 
-#: How a T2+ invocation was authorised (#518). One value today: spec 0004 §2.5 was
-#: amended to admit a tenant-scoped, admin-recorded pre-approval as INV-7's "recorded
-#: approval". It is a named constant rather than a bare string so that when #501 lands
-#: a per-invocation approval, the two are distinguishable IN THE AUDIT TRAIL — an
-#: auditor must be able to tell "an admin pre-approved this tool for the workspace"
-#: from "a human approved this specific call", and a trail that spells both the same
-#: way cannot answer that even in retrospect.
+#: Mutually distinct, non-conflatable approval scopes (ADR-0044 §7.1, spec 0004 §2.5).
+APPROVAL_SCOPE_POLICY_AUTO_APPROVE = "policy_auto_approve"
 APPROVAL_SCOPE_TENANT_PREAPPROVAL = "tenant_preapproval"
+APPROVAL_SCOPE_USER_INTERACTIVE = "user_interactive"
 #: Client-side desktop tool auto-approved under ADR-0045 §5.3 default posture.
 APPROVAL_SCOPE_CLIENT_AUTO_APPROVE = "client_auto_approve"
 #: Client-side desktop tool explicitly confirmed on the workstation host (ADR-0045 §5.3).
@@ -239,15 +339,25 @@ class ToolHandlerResult:
 
 
 __all__ = [
+    "APPROVAL_REASON_ALREADY_DECIDED",
     "APPROVAL_REASON_APPROVAL_UNAVAILABLE",
+    "APPROVAL_REASON_ARGS_MISMATCH",
+    "APPROVAL_REASON_CANCELLED",
+    "APPROVAL_REASON_EXPIRED",
     "APPROVAL_REASON_GATE_INERT",
-    "APPROVAL_REASON_RECORD_INVALID",
-    "APPROVAL_SCOPE_CLIENT_AUTO_APPROVE",
-    "APPROVAL_SCOPE_CLIENT_USER_CONFIRMED",
-    "APPROVAL_SCOPE_TENANT_PREAPPROVAL",
+    "APPROVAL_REASON_HEADLESS_UNAVAILABLE",
     "APPROVAL_REASON_POLICY_ABSENT",
     "APPROVAL_REASON_POLICY_DISABLED",
     "APPROVAL_REASON_POLICY_UNREADABLE",
+    "APPROVAL_REASON_RECORD_INVALID",
+    "APPROVAL_REASON_USER_DENIED",
+    "APPROVAL_SCOPE_CLIENT_AUTO_APPROVE",
+    "APPROVAL_SCOPE_CLIENT_USER_CONFIRMED",
+    "APPROVAL_SCOPE_POLICY_AUTO_APPROVE",
+    "APPROVAL_SCOPE_TENANT_PREAPPROVAL",
+    "APPROVAL_SCOPE_USER_INTERACTIVE",
+    "ActionApprovalStatus",
+    "ApprovalMode",
     "ERROR_APPROVAL_DENIED",
     "ERROR_AUTONOMY_DENIED",
     "ERROR_BAD_ARGS",
@@ -259,4 +369,8 @@ __all__ = [
     "RiskTier",
     "ToolHandlerResult",
     "ToolResult",
+    "coerce_approval_mode",
+    "is_less_restrictive",
+    "narrow_approval_mode",
+    "validate_approval_mode_narrowing",
 ]

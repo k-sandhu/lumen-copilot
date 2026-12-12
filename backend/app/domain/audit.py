@@ -174,6 +174,11 @@ class AuditAction(str, enum.Enum):
     LOCAL_TOOL_DENIED = "local_tool.denied"
     LOCAL_TOOL_RESULT = "local_tool.result"
     LOCAL_TOOL_CANCELLED = "local_tool.cancelled"
+    # Unified HITL interactive tool approval lifecycle (ADR-0044, #501).
+    TOOL_APPROVAL_REQUESTED = "tool.approval_requested"
+    TOOL_APPROVED = "tool.approved"
+    TOOL_APPROVAL_DENIED = "tool.approval_denied"
+    APPROVAL_MODE_UPDATED = "approval_mode.updated"
     # Admin per-tenant tool governance (issue #223). Additive to the §2.4 taxonomy
     # — deny-by-default is preserved (the set only grows; no action is relaxed).
     # Setting a tenant's per-tool ``enabled`` / ``requires_approval`` override is a

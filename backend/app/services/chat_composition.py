@@ -375,6 +375,8 @@ def build_chat_runtime(
             else None
         ),
         "interactive": interactive,
+        "approval_mode": settings.approval_mode,
+        "approval_interactive_ttl_seconds": settings.approval_interactive_ttl_seconds,
     }
     if interactive:
         kwargs.update(

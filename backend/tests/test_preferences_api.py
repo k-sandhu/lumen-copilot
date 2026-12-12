@@ -149,6 +149,8 @@ async def test_fresh_user_gets_implicit_default_without_writing(
         "custom_instructions": None,
         "home_layout": "ask_resume",
         "updated_at": None,
+        "approval_mode": None,
+        "effective_approval_mode": "auto_approve",
     }
     # The read must NOT have created a row (read-before-write).
     assert await _count_preference_rows(sessionmaker) == 0
@@ -234,6 +236,8 @@ async def test_preferences_are_per_user(client: AsyncClient, seeded: _Seeded) ->
             "custom_instructions": None,
             "home_layout": "ask_resume",
             "updated_at": None,
+            "approval_mode": None,
+            "effective_approval_mode": "auto_approve",
         }
 
 

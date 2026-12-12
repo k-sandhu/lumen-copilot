@@ -63,6 +63,7 @@ from app.domain.answer_limits import AnswerLimitKind, parse_limit_kind
 from app.domain.audit import AuditSourceOrigin
 from app.domain.chat import AskUserQuestion
 from app.domain.entities import (
+    ActionApproval,
     Artifact,
     ArtifactProducedBy,
     Assistant,
@@ -152,6 +153,7 @@ from app.domain.entities import ChatSession as ChatSessionEntity
 from app.domain.ingestion import ExtractionOutcome, SourceLocation
 from app.domain.recall import MAX_RECALL_TURN_CHARS, clip_recall_text
 from app.domain.scheduling import Cadence, StructuredCadence
+from app.domain.tools import ActionApprovalStatus, ApprovalMode
 
 
 class _Unset:
@@ -186,6 +188,7 @@ def _to_tenant(row: models.Tenant) -> Tenant:
             if isinstance(row.fallback_models, list) and row.fallback_models
             else None
         ),
+        approval_mode=row.approval_mode,
     )
 
 
@@ -584,6 +587,7 @@ def _to_user_preferences(row: models.UserPreference) -> UserPreferences:
         created_at=row.created_at,
         updated_at=row.updated_at,
         home_layout=HomeLayout(row.home_layout) if row.home_layout is not None else None,
+        approval_mode=row.approval_mode,
     )
 
 
@@ -1200,6 +1204,18 @@ class TenantRepository:
         await self._session.refresh(row)
         return _to_tenant(row)
 
+    async def set_approval_mode(
+        self, tenant_id: UUID, *, approval_mode: str | None
+    ) -> Tenant | None:
+        """Set or clear the tenant's approval posture override (ADR-0044, #501)."""
+        row = await self._session.get(models.Tenant, tenant_id)
+        if row is None:
+            return None
+        row.approval_mode = approval_mode
+        await self._session.flush()
+        await self._session.refresh(row)
+        return _to_tenant(row)
+
 
 class UserLookupRepository:
     """The one **non**-tenant-scoped user lookup — the pre-identity step (CC-3).
@@ -1721,6 +1737,7 @@ class UserPreferenceRepository(_TenantScopedRepository):
         default_model: str | None | _Unset = _UNSET,
         custom_instructions: str | None | _Unset = _UNSET,
         home_layout: str | None | _Unset = _UNSET,
+        approval_mode: str | None | _Unset = _UNSET,
     ) -> UserPreferences:
         """Atomically set the supplied fields, keeping omitted preferences intact."""
         if not isinstance(home_layout, _Unset) and home_layout is not None:
@@ -1728,12 +1745,20 @@ class UserPreferenceRepository(_TenantScopedRepository):
                 home_layout = HomeLayout(home_layout).value
             except ValueError:
                 raise ValidationError("Unknown Home layout.", code="invalid_home_layout") from None
+        if not isinstance(approval_mode, _Unset) and approval_mode is not None:
+            try:
+                approval_mode = ApprovalMode(approval_mode).value
+            except ValueError:
+                raise ValidationError(
+                    "Unknown approval mode.", code="invalid_approval_mode"
+                ) from None
         fields = {
             key: value
             for key, value in {
                 "default_model": default_model,
                 "custom_instructions": custom_instructions,
                 "home_layout": home_layout,
+                "approval_mode": approval_mode,
             }.items()
             if not isinstance(value, _Unset)
         }
@@ -10583,3 +10608,211 @@ class TenantAuthPolicyRepository(_TenantScopedRepository):
         await self._session.flush()
         await self._session.refresh(row)
         return _to_tenant_auth_policy(row)
+
+
+def _as_utc(value: datetime) -> datetime:
+    """Normalise SQLite naive datetimes to UTC so comparisons never raise TypeError."""
+    if value.tzinfo is None:
+        return value.replace(tzinfo=UTC)
+    return value.astimezone(UTC)
+
+
+def _as_utc_opt(value: datetime | None) -> datetime | None:
+    return _as_utc(value) if value is not None else None
+
+
+def _to_action_approval(row: models.ActionApproval) -> ActionApproval:
+    return ActionApproval(
+        id=row.id,
+        tenant_id=row.tenant_id,
+        owner_id=row.owner_id,
+        stream_id=row.stream_id,
+        session_id=row.session_id,
+        message_id=row.message_id,
+        run_id=row.run_id,
+        call_id=row.call_id,
+        tool_invocation_id=row.tool_invocation_id,
+        tool_name=row.tool_name,
+        risk_tier=row.risk_tier,
+        execution_target=row.execution_target,
+        delivery_mode=row.delivery_mode,
+        approval_mode=row.approval_mode,
+        args_hash=row.args_hash,
+        summary=row.summary,
+        status=row.status,
+        decided_by=row.decided_by,
+        decided_at=_as_utc_opt(row.decided_at),
+        decision_reason=row.decision_reason,
+        consumed_at=_as_utc_opt(row.consumed_at),
+        expires_at=_as_utc(row.expires_at),
+        created_at=_as_utc(row.created_at),
+    )
+
+
+class ActionApprovalRepository(_TenantScopedRepository):
+    """Tenant-scoped persistence for unified HITL approvals (ADR-0044 §3.2, #501).
+
+    All state transitions use atomic conditional ``UPDATE ... RETURNING`` so
+    concurrent HTTP retries, expiry races, and Stop cancellations produce at
+    most one winner and at most one single-use execution (``consumed_at``).
+    """
+
+    async def create(
+        self,
+        *,
+        owner_id: UUID,
+        stream_id: str | None,
+        call_id: str,
+        tool_invocation_id: UUID,
+        tool_name: str,
+        risk_tier: str,
+        approval_mode: str,
+        args_hash: str,
+        summary: str,
+        expires_at: datetime,
+        session_id: UUID | None = None,
+        message_id: UUID | None = None,
+        run_id: UUID | None = None,
+        execution_target: str = "server",
+        delivery_mode: str = "in_turn",
+        approval_id: UUID | None = None,
+    ) -> ActionApproval:
+        row = models.ActionApproval(
+            id=approval_id or uuid4(),
+            tenant_id=self._tenant_id,
+            owner_id=owner_id,
+            stream_id=stream_id,
+            session_id=session_id,
+            message_id=message_id,
+            run_id=run_id,
+            call_id=call_id,
+            tool_invocation_id=tool_invocation_id,
+            tool_name=tool_name,
+            risk_tier=risk_tier,
+            execution_target=execution_target,
+            delivery_mode=delivery_mode,
+            approval_mode=approval_mode,
+            args_hash=args_hash,
+            summary=summary[:500],
+            status=ActionApprovalStatus.PENDING.value,
+            expires_at=_as_utc(expires_at),
+        )
+        self._session.add(row)
+        await self._session.flush()
+        await self._session.refresh(row)
+        return _to_action_approval(row)
+
+    async def get(self, approval_id: UUID) -> ActionApproval | None:
+        stmt = select(models.ActionApproval).where(
+            models.ActionApproval.tenant_id == self._tenant_id,
+            models.ActionApproval.id == approval_id,
+        )
+        row = (await self._session.execute(stmt)).scalar_one_or_none()
+        return _to_action_approval(row) if row is not None else None
+
+    async def get_for_stream(self, stream_id: str, approval_id: UUID) -> ActionApproval | None:
+        stmt = select(models.ActionApproval).where(
+            models.ActionApproval.tenant_id == self._tenant_id,
+            models.ActionApproval.stream_id == stream_id,
+            models.ActionApproval.id == approval_id,
+        )
+        row = (await self._session.execute(stmt)).scalar_one_or_none()
+        return _to_action_approval(row) if row is not None else None
+
+    async def decide(
+        self,
+        approval_id: UUID,
+        *,
+        stream_id: str,
+        owner_id: UUID,
+        status: ActionApprovalStatus,
+        decided_by: UUID,
+        decision_reason: str | None,
+        now: datetime,
+    ) -> ActionApproval | None:
+        """Atomically transition ``pending -> approved|denied`` if un-expired."""
+        if status not in (ActionApprovalStatus.APPROVED, ActionApprovalStatus.DENIED):
+            raise ValueError(f"decide requires approved or denied, got {status!r}")
+        now_utc = _as_utc(now)
+        stmt = (
+            update(models.ActionApproval)
+            .where(
+                models.ActionApproval.tenant_id == self._tenant_id,
+                models.ActionApproval.id == approval_id,
+                models.ActionApproval.stream_id == stream_id,
+                models.ActionApproval.owner_id == owner_id,
+                models.ActionApproval.status == ActionApprovalStatus.PENDING.value,
+                models.ActionApproval.expires_at > now_utc,
+            )
+            .values(
+                status=status.value,
+                decided_by=decided_by,
+                decided_at=now_utc,
+                decision_reason=decision_reason[:500] if decision_reason is not None else None,
+            )
+            .returning(models.ActionApproval)
+        )
+        row = (
+            await self._session.execute(stmt.execution_options(populate_existing=True))
+        ).scalar_one_or_none()
+        await self._session.flush()
+        return _to_action_approval(row) if row is not None else None
+
+    async def transition_pending(
+        self,
+        approval_id: UUID,
+        *,
+        status: ActionApprovalStatus,
+        reason: str | None,
+        now: datetime,
+    ) -> ActionApproval | None:
+        """Atomically transition ``pending -> expired|cancelled`` (at most one winner)."""
+        if status not in (ActionApprovalStatus.EXPIRED, ActionApprovalStatus.CANCELLED):
+            raise ValueError(f"transition_pending requires expired or cancelled, got {status!r}")
+        now_utc = _as_utc(now)
+        stmt = (
+            update(models.ActionApproval)
+            .where(
+                models.ActionApproval.tenant_id == self._tenant_id,
+                models.ActionApproval.id == approval_id,
+                models.ActionApproval.status == ActionApprovalStatus.PENDING.value,
+            )
+            .values(
+                status=status.value,
+                decided_at=now_utc,
+                decision_reason=reason[:500] if reason is not None else None,
+            )
+            .returning(models.ActionApproval)
+        )
+        row = (
+            await self._session.execute(stmt.execution_options(populate_existing=True))
+        ).scalar_one_or_none()
+        await self._session.flush()
+        return _to_action_approval(row) if row is not None else None
+
+    async def consume(
+        self,
+        approval_id: UUID,
+        *,
+        args_hash: str,
+        now: datetime,
+    ) -> ActionApproval | None:
+        """Atomically claim single-use execution for an approved row matching ``args_hash``."""
+        now_utc = _as_utc(now)
+        stmt = (
+            update(models.ActionApproval)
+            .where(
+                models.ActionApproval.tenant_id == self._tenant_id,
+                models.ActionApproval.id == approval_id,
+                models.ActionApproval.status == ActionApprovalStatus.APPROVED.value,
+                models.ActionApproval.consumed_at.is_(None),
+                models.ActionApproval.args_hash == args_hash,
+            )
+            .values(consumed_at=now_utc)
+            .returning(models.ActionApproval)
+        )
+        row = (
+            await self._session.execute(stmt.execution_options(populate_existing=True))
+        ).scalar_one_or_none()
+        await self._session.flush()
+        return _to_action_approval(row) if row is not None else None

@@ -468,7 +468,14 @@ async def test_get_tenant_settings_returns_system_default(
     resp = await client.get("/api/v1/admin/settings", headers=_auth(token))
     assert resp.status_code == 200, resp.text
     body = resp.json()
-    assert set(body) == {"max_tool_turns", "max_tool_turns_is_default", "fallback_models"}
+    assert set(body) == {
+        "max_tool_turns",
+        "max_tool_turns_is_default",
+        "fallback_models",
+        "approval_mode",
+        "deployment_approval_mode",
+        "effective_approval_mode",
+    }
     # A fresh tenant has no override → the configured system default, flagged.
     assert body["max_tool_turns"] == get_settings().chat_max_tool_turns
     assert body["max_tool_turns_is_default"] is True
@@ -486,6 +493,9 @@ async def test_patch_tenant_settings_sets_and_reads_back(
         "max_tool_turns": 12,
         "max_tool_turns_is_default": False,
         "fallback_models": [],
+        "approval_mode": None,
+        "deployment_approval_mode": "auto_approve",
+        "effective_approval_mode": "auto_approve",
     }
     # The override persists and reads back via GET (round-trip).
     got = await client.get("/api/v1/admin/settings", headers=_auth(token))
@@ -493,6 +503,9 @@ async def test_patch_tenant_settings_sets_and_reads_back(
         "max_tool_turns": 12,
         "max_tool_turns_is_default": False,
         "fallback_models": [],
+        "approval_mode": None,
+        "deployment_approval_mode": "auto_approve",
+        "effective_approval_mode": "auto_approve",
     }
 
 
@@ -512,6 +525,9 @@ async def test_patch_tenant_settings_null_resets_to_default(
         "max_tool_turns": get_settings().chat_max_tool_turns,
         "max_tool_turns_is_default": True,
         "fallback_models": [],
+        "approval_mode": None,
+        "deployment_approval_mode": "auto_approve",
+        "effective_approval_mode": "auto_approve",
     }
 
 

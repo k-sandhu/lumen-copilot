@@ -201,6 +201,12 @@ DIRECT_RESOURCE_DENIAL_GUARDS = (
         "chat.stream.client_tool_output",
     ),
     DenialGuardRoute(
+        "POST",
+        "/api/v1/chat/streams/{stream_id}/approvals/{approval_id}",
+        "StreamApprovalService",
+        "chat.stream.approval.decide",
+    ),
+    DenialGuardRoute(
         "GET", "/api/v1/chat/sessions/{session_id}", "ChatService", "chat.session.read"
     ),
     DenialGuardRoute(

@@ -264,6 +264,8 @@ FORBIDDEN_SETTINGS: dict[str, str] = {
 ALLOWED_DEPLOYMENT_CONFIG: frozenset[str] = frozenset(
     {
         "access_token_ttl_seconds",
+        "approval_interactive_ttl_seconds",
+        "approval_mode",
         "artifact_allowed_content_types",
         "artifact_retention_days",
         "chat_answer_max_tokens",

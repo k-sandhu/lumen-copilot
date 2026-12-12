@@ -56,7 +56,7 @@
         "type": { "const": "event" },
         "name": {
           "type": "string",
-          "description": "Structured side-band event name. Chat vocabulary: citation, web_citation (public web excerpts with W handles), tool_call, tool_result, code_output, code_result (the last two carry reusable sandbox output/outcome, ADR-0020 #457), step (live run-phase progress, spec 0006 #429), ask_user (the model's clarifying question, spec 0006 #429), suggestions (follow-up questions after the answer, spec 0006 #429), narration (server-authored transient tool progress), answer_retract (carries no data). answer_retract clears all answer deltas and citations from the current uncommitted turn. It can clear validated text if persistence fails or a Stop rolls back the answer. Clients MUST ignore unknown names (forward compatibility)."
+          "description": "Structured side-band event name. Chat vocabulary: citation, web_citation (public web excerpts with W handles), tool_call, approval_request (interactive HITL tool approval prompt, ADR-0044 #501/#1118), approval_resolved (terminal settlement of a pending approval prompt, ADR-0044), tool_result, code_output, code_result (the last two carry reusable sandbox output/outcome, ADR-0020 #457), step (live run-phase progress, spec 0006 #429), ask_user (the model's clarifying question, spec 0006 #429), suggestions (follow-up questions after the answer, spec 0006 #429), narration (server-authored transient tool progress), answer_retract (carries no data). answer_retract clears all answer deltas and citations from the current uncommitted turn. It can clear validated text if persistence fails or a Stop rolls back the answer. Clients MUST ignore unknown names (forward compatibility)."
         },
         "data": {}
       },
@@ -261,6 +261,72 @@
           "description": "The registered tool name (CC-7 #207 — the tool set is open-ended). Task-shaped corpus tools: search_passages = hybrid semantic+lexical passage search; find_documents = permission-filtered discovery by title, filename, source path, or metadata with pagination and filters; read_document = bounded complete-passage read. Legacy names remain registered for compatibility: search_text, search_documents, list_documents, and get_document."
         },
         "args": { "type": "object", "description": "Tool arguments (shape per tool)." }
+      }
+    },
+    "ChatApprovalRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "`event.data` for name=approval_request (ADR-0044, #501/#1118) — emitted when a tool invocation requires interactive human approval under the active approval_mode. The producer pauses until the owner submits POST /api/v1/chat/streams/{streamId}/approvals/{approvalId}, cancels via Stop, or expiresAt elapses. Replayed on WS reconnect so a refreshed tab or desktop client can resume deciding.",
+      "required": [
+        "approvalId",
+        "callId",
+        "tool",
+        "riskTier",
+        "executionTarget",
+        "args",
+        "argsHash",
+        "summary",
+        "expiresAt",
+        "approvalMode"
+      ],
+      "properties": {
+        "approvalId": { "type": "string", "format": "uuid" },
+        "callId": { "type": "string", "minLength": 1 },
+        "tool": { "type": "string", "minLength": 1 },
+        "riskTier": { "type": "string", "enum": ["T1", "T2", "T3"] },
+        "executionTarget": { "type": "string", "enum": ["server", "client"] },
+        "args": {
+          "type": "object",
+          "description": "Normalized, redacted-of-secrets tool arguments shown to the human reviewer."
+        },
+        "argsHash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "Canonical SHA-256 hex digest of normalized arguments; MUST be echoed in POST /chat/streams/{streamId}/approvals/{approvalId}."
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500,
+          "description": "Server-authored human-readable summary of what this invocation will do."
+        },
+        "preview": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Optional structured preview for rich UI/Desktop confirmation dialogs.",
+          "properties": {
+            "kind": { "type": "string", "enum": ["code", "command", "file_diff", "external_write", "generic"] },
+            "title": { "type": "string", "maxLength": 200 },
+            "body": { "type": "string", "maxLength": 16000 },
+            "targetPath": { "type": "string", "maxLength": 1024 }
+          }
+        },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "approvalMode": { "type": "string", "enum": ["confirm_writes", "confirm_all"] }
+      }
+    },
+    "ChatApprovalResolved": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "`event.data` for name=approval_resolved (ADR-0044) — emitted once when a pending ChatApprovalRequest reaches a terminal state so all connected UI/Desktop tabs dismiss the prompt.",
+      "required": ["approvalId", "callId", "tool", "status", "resolvedAt"],
+      "properties": {
+        "approvalId": { "type": "string", "format": "uuid" },
+        "callId": { "type": "string", "minLength": 1 },
+        "tool": { "type": "string", "minLength": 1 },
+        "status": { "type": "string", "enum": ["approved", "denied", "expired", "cancelled"] },
+        "resolvedAt": { "type": "string", "format": "date-time" },
+        "reason": { "type": ["string", "null"], "maxLength": 500 }
       }
     },
     "ChatToolResult": {
@@ -494,7 +560,7 @@
 
   "x-chatStream": {
     "description": "Concrete payloads carried by a chat answer stream (issue #37). The transport envelope (root oneOf) is unchanged; these define what rides in `data` per `type`/`name`. When the agent runs code via run_python (ADR-0020 #457), sandbox output rides this same stream as event:code_output / event:code_result — additive, non-terminal for the chat stream itself.",
-    "lifecycle": "start(ChatStartData) -> ( delta(ChatTokenDelta) | event:answer_retract | event:step(ChatStep) | event:narration(ChatNarration) | event:tool_call(ChatToolCall) | event:tool_result(ChatToolResult) | event:citation(ChatCitation) | event:web_citation(ChatWebCitation) | event:code_output(CodeOutput) | event:code_result(CodeResult) | event:ask_user(ChatAskUser) )* -> done(ChatDoneData) | error(Problem) | cancelled(ChatCancelledData) -> [ event:suggestions(ChatSuggestions) ]?. Exactly one terminal. Constraints (spec 0006 #429 / #489): at most one ask_user per stream (then finishReason=ask_user, no suggestions); suggestions are OFF the critical path — the terminal done is published FIRST with data.pendingSuggestions=true, then at most one event:suggestions may follow POST-terminal within a bounded server grace window (derived from the suggestions timeout plus a small margin). The post-terminal event does not un-settle the terminal; nothing else may follow done, and a done without pendingSuggestions closes the stream immediately. Answer deltas follow complete evidence validation (#1042). Before validation, clients receive server-authored progress and structured tool events. answer_retract clears current uncommitted answer deltas and citations when persistence fails or Stop rolls back the answer. It never appears after a terminal. Citations and web_citation events are emitted only after final handle resolution; done.citationCount counts both types.",
+    "lifecycle": "start(ChatStartData) -> ( delta(ChatTokenDelta) | event:answer_retract | event:step(ChatStep) | event:narration(ChatNarration) | event:tool_call(ChatToolCall) | event:approval_request(ChatApprovalRequest) | event:approval_resolved(ChatApprovalResolved) | event:tool_result(ChatToolResult) | event:citation(ChatCitation) | event:web_citation(ChatWebCitation) | event:code_output(CodeOutput) | event:code_result(CodeResult) | event:ask_user(ChatAskUser) )* -> done(ChatDoneData) | error(Problem) | cancelled(ChatCancelledData) -> [ event:suggestions(ChatSuggestions) ]?. Exactly one terminal. Constraints (spec 0006 #429 / #489): at most one ask_user per stream (then finishReason=ask_user, no suggestions); suggestions are OFF the critical path — the terminal done is published FIRST with data.pendingSuggestions=true, then at most one event:suggestions may follow POST-terminal within a bounded server grace window (derived from the suggestions timeout plus a small margin). The post-terminal event does not un-settle the terminal; nothing else may follow done, and a done without pendingSuggestions closes the stream immediately. Answer deltas follow complete evidence validation (#1042). Before validation, clients receive server-authored progress and structured tool events. answer_retract clears current uncommitted answer deltas and citations when persistence fails or Stop rolls back the answer. It never appears after a terminal. Citations and web_citation events are emitted only after final handle resolution; done.citationCount counts both types.",
     "codeRunSubStream": "A run_python tool_call opens a code-run sub-sequence on the SAME chat stream, correlated by runId (and the originating tool_call's callId): zero or more event:code_output(CodeOutput) chunks in seq order, terminated by exactly one event:code_result(CodeResult) per runId. code_result is a run-level terminal, NOT the chat stream's terminal — the chat stream still ends with its own done|error. The full run record (code, stdout/stderr, resource_usage, sandbox generation) is inspectable at GET /code-runs/{runId}, tenant/owner-scoped (cross-tenant runId -> 404).",
     "subscribe": "After POST /chat/sessions/{id}/messages returns { stream_id }, connect to GET /ws/chat/{stream_id}?access_token=<access JWT>. A browser WebSocket cannot set the Authorization header, so the access token rides the `access_token` query param. The stream is bound to its owner at send time; a missing/invalid token or a foreign/cross-tenant subscriber is denied identically (handshake rejected, no envelope emitted).",
     "mapping": {
@@ -506,6 +572,8 @@
       "event.data[name=client_tool_request]": "#/$defs/ClientToolRequest",
       "event.data[name=client_tool_cancel]": "#/$defs/ClientToolCancel",
       "event.data[name=tool_call]": "#/$defs/ChatToolCall",
+      "event.data[name=approval_request]": "#/$defs/ChatApprovalRequest",
+      "event.data[name=approval_resolved]": "#/$defs/ChatApprovalResolved",
       "event.data[name=tool_result]": "#/$defs/ChatToolResult",
       "event.data[name=code_output]": "#/$defs/CodeOutput",
       "event.data[name=code_result]": "#/$defs/CodeResult",
