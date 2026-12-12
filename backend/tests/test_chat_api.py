@@ -1933,11 +1933,14 @@ async def test_fork_copies_the_exact_completed_prefix_and_audits_once(
     result = await client.post(f"{parent}/messages/{mid}/fork", headers=auth)
     assert result.status_code == 201, result.text
     body = result.json()
+    assert result.headers.get("cache-control") == "private, no-store"
     assert body["fork_origin"] == {"session_id": parent.split("/")[-1], "message_id": mid}
     assert body["message_count"] == 2 and "later" not in body["title"]
     child = "/api/v1/chat/sessions/" + body["id"]
     assert child != parent
-    assert (await client.get(child, headers=auth)).json()["fork_origin"] == body["fork_origin"]
+    receipt = await client.get(child, headers=auth)
+    assert receipt.headers.get("cache-control") == "private, no-store"
+    assert receipt.json()["fork_origin"] == body["fork_origin"]
     rows = (await client.get(child + "/messages", headers=auth)).json()["items"]
     assert [row["content"] for row in rows] == ["First question", "Permitted answer"]
     assert rows[1]["id"] != mid
@@ -1998,6 +2001,7 @@ async def test_fork_source_deletion_blocks_transcript_and_reuse_but_not_cleanup(
     for route in [child, child + "/messages", child + "/usage"]:
         response = await client.get(route, headers=auth)
         assert response.status_code == 404 and "Permitted answer" not in response.text
+        assert response.headers.get("cache-control") == "private, no-store"
     assert (
         await client.post(child + "/messages", headers=auth, json={"content": "Continue"})
     ).status_code == 404

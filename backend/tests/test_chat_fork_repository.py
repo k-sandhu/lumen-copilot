@@ -426,3 +426,26 @@ async def test_failed_fork_write_rolls_back_without_returning_sql_details(
     assert denied.value.__suppress_context__
     assert len((await db.scalars(select(models.ChatSession))).all()) == 1
     assert len((await db.scalars(select(models.Message))).all()) == 1
+
+
+def test_fork_downgrade_serializes_creation_before_retention_guard(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import runpy
+    from pathlib import Path
+    from unittest.mock import Mock
+
+    from alembic import op
+
+    migration = (
+        Path(__file__).resolve().parents[1] / "alembic/versions/20261211_0007-0065_chat_forks.py"
+    )
+    steps = Mock()
+    for name in ("execute", "drop_index", "drop_constraint", "drop_column"):
+        monkeypatch.setattr(op, name, getattr(steps, name))
+    runpy.run_path(str(migration))["downgrade"]()
+    actions = [(name, str(args[0])) for name, args, _ in steps.mock_calls]
+    guard = next(i for i, (_, sql) in enumerate(actions) if "IF EXISTS" in sql)
+    ddl = next(i for i, (name, _) in enumerate(actions) if name.startswith("drop_"))
+    assert ("execute", "LOCK TABLE chat_sessions IN ACCESS EXCLUSIVE MODE") in actions[:guard]
+    assert guard < ddl

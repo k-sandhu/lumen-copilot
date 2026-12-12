@@ -22,9 +22,10 @@ session_id and message_id. GET of one session includes the same optional
 object when its origin still exists and is visible to the caller. Lists
 can omit it. Open the new chat through the normal session route. The origin
 link jumps to the exact target answer in the original chat, loading more
-history when needed. Provide a return path via browser history. On the origin
-route, reauthorize the chat and the requested page with fresh no-store reads
-before showing any cached answer. Highlight and focus the destination once. A missing origin must not open a different
+history when needed. Provide a return path via browser history. Reauthorize every routed
+visit with fresh session and message reads before showing cached history,
+including visits after origin deletion. Serve chat session responses, fork
+receipts and permission errors with private, no-store cache controls. Highlight and focus the destination once. A missing origin must not open a different
 answer. Use the existing responsive workspace, support keyboard-only use,
 screen readers and reduced motion.
 
@@ -60,7 +61,8 @@ Permission loss to evidence hides affected content and prevents reuse.
 Use a transaction with 128-row pages and refuse prefixes larger than 8,192 messages,
 4,096 source documents, 32,768 citations or 2,048 citations in one page.
 A refusal writes no child. Recheck permission before delayed summary jobs.
-Rolling back the schema requires zero remaining forks to avoid losing their
+Rolling back the schema locks the session table before checking for retained
+branches. It requires zero remaining forks to avoid losing their
 source restrictions. Never delete branches automatically. Use independent identities, deterministic
 ordering, counts-only auditing and atomic rollback. Compare a reference
 snapshot and bounded reconstruction at several depths, including the first

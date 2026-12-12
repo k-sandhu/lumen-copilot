@@ -39,6 +39,9 @@ def upgrade() -> None:
 def downgrade() -> None:
     # Earlier application versions have no source-union gate. An independent
     # copy can still contain governed text after its origin has been deleted.
+    # Drain any in-flight fork first. Retain this lock through the DDL so no
+    # child can commit after the retention check but before its gate is removed.
+    op.execute("LOCK TABLE chat_sessions IN ACCESS EXCLUSIVE MODE")
     op.execute("SELECT set_config('app.tenant_id', 'bypass', true)")
     op.execute(
         "DO $$ BEGIN "
