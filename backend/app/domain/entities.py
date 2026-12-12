@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import enum
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import cast
 from uuid import UUID
@@ -1091,6 +1091,45 @@ class Source:
     # stamp), and only a completed full sync clears it. Internal sync state,
     # not a wire field.
     acl_resync_required: bool = False
+    # Per-source sync lease (#476/#898): internal worker-ownership state, not a
+    # wire field. ``sync_lease_id`` identifies the active worker run and
+    # ``sync_lease_expires_at`` is when an unrenewed lease lapses.
+    sync_lease_id: UUID | None = None
+    sync_lease_expires_at: datetime | None = None
+
+    def is_sync_stale(self, *, now: datetime, lease_seconds: int) -> bool:
+        """Whether a ``syncing`` source is stale and eligible for recovery (#898).
+
+        A ``syncing`` source is stale when either:
+
+        * a worker claimed the row lease (``sync_lease_id`` set) and the lease
+          has expired (``sync_lease_expires_at <= now``) or lacks an expiry; or
+        * no worker has claimed a lease (``sync_lease_id`` is ``None``, e.g.
+          after manual ``POST /sources/{id}/sync`` before a worker picks up the
+          message) and the row has sat untouched for at least ``lease_seconds``.
+
+        A source with a live lease (``sync_lease_expires_at > now``) or a
+        freshly enqueued unclaimed row is active, not stale. Naive datetimes
+        (SQLite) are normalized to UTC before comparing.
+        """
+        if self.status is not SourceStatus.SYNCING:
+            return False
+        current = now.replace(tzinfo=UTC) if now.tzinfo is None else now.astimezone(UTC)
+        if self.sync_lease_id is not None:
+            if self.sync_lease_expires_at is None:
+                return True
+            expires = (
+                self.sync_lease_expires_at.replace(tzinfo=UTC)
+                if self.sync_lease_expires_at.tzinfo is None
+                else self.sync_lease_expires_at.astimezone(UTC)
+            )
+            return expires <= current
+        updated = (
+            self.updated_at.replace(tzinfo=UTC)
+            if self.updated_at.tzinfo is None
+            else self.updated_at.astimezone(UTC)
+        )
+        return updated <= current - timedelta(seconds=lease_seconds)
 
 
 @dataclass(frozen=True, slots=True)
