@@ -584,20 +584,26 @@ Principal vocabulary (v1): `user:<lumen_user_uuid>` and `tenant`. Use
 (`users.email_attested_at`); an unattested match maps to nothing and is counted
 in `unmapped_acl_count` so an admin can see what attestation would light up.
 
-**Pending prerequisite — the INV-2 negative-test kit (F-CB-3,
-[#454](https://github.com/k-sandhu/lumen-copilot/issues/454)) has not landed
-yet.** When it does, a `map_acl`-declaring connector must pass it as well: it is
-the ACL-proof suite covering cross-tenant exclusion, owner-denied and
-grantee-denied on empty/stale mirrors in **both** stores, stale-window denial,
-revocation-after-sync, and the never-escalate property end to end. Until then
-there is **no runnable INV-2 gate to point you at** — the closest existing
-coverage is `backend/tests/test_acl_mode_split.py` and
-`backend/tests/test_gdrive_acl_mapping.py`, and you should extend those with
-your connector's fixtures. Note what this means today: the conformance kit
-proves your mapper's *shape* (fail-closed, pure, never-escalating over the
-fixtures you supply); nothing yet proves the *semantics* hold through retrieval
-for a new connector. Treat an ACL-declaring connector as not-done until #454
-lands and you are in it.
+The INV-2 negative-test kit ([#454](https://github.com/k-sandhu/lumen-copilot/issues/454))
+runs in the default offline suite. For a connector that declares `map_acl`,
+add an `AclSubject` alongside `backend/tests/acl_kit/gdrive.py` and enroll it
+in `subjects.py`. Include explicit admit and deny cases and an independent oracle
+for the source's readable audience. An adapter that declares incremental replay
+also supplies probes for enumeration failure, budget exhaustion and an in-budget
+cascade. The roster test fails when a registered ACL connector has no subject.
+The same shared tests run for each subject.
+
+From `backend/`, run the ACL and OAuth proofs together:
+
+```bash
+uv run --extra dev pytest tests/acl_kit tests/test_connector_oauth.py
+```
+
+The kit executes the production SQL predicates on SQLite and evaluates both legs
+of the real OpenSearch request through an HTTP transport double. It also checks
+the direct API responses and sync write/stale-stamp behavior. OAuth tests drive
+the app and fake provider exchange with synthetic credential values, then inspect
+responses, persisted audits and captured application logs from those flows.
 
 #### Current, deliberate limits (v1)
 
@@ -712,9 +718,7 @@ warning.
    uv run --extra dev ruff check app tests
    uv run --extra dev mypy app
    ```
-5. **If you declared `map_acl`**, extend today's ACL coverage
-   (`tests/test_acl_mode_split.py`, `tests/test_gdrive_acl_mapping.py`) with your
-   fixtures, and join the INV-2 kit once #454 lands (§4.3).
+5. **If you declared `map_acl`**, enroll your subject and run the INV-2 kit (§4.3).
 6. **Migrations**: `sources` already carries `auth_secret_ref`, `sync_cursor`,
    `connect_generation`, and `connected_account`; documents already carry
    `external_id`, `acl_enforced`, `acl_principals`, `acl_synced_at`, and
@@ -785,5 +789,5 @@ source. A second sync requested while one is running is skipped and audited
 | Worked example — no capabilities | `backend/app/connectors/web/` |
 | Worked example — all three capabilities | `backend/app/connectors/gdrive/` |
 | Conformance rules + harnesses | `backend/tests/conformance/`, `backend/tests/test_connector_conformance.py` |
-| ACL enforcement coverage that exists **today** | `backend/tests/test_acl_mode_split.py`, `backend/tests/test_gdrive_acl_mapping.py` |
-| ACL/INV-2 negative-test kit | **not yet built** — F-CB-3, [#454](https://github.com/k-sandhu/lumen-copilot/issues/454) |
+| ACL/INV-2 negative-test kit | `backend/tests/acl_kit/` |
+| Connector lifecycle, audit and credential boundary tests | `backend/tests/test_connector_oauth.py` |
