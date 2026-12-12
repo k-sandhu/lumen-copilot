@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import hashlib
+from dataclasses import replace
 from datetime import datetime
-from typing import Literal
+from typing import Literal, Self
 from urllib.parse import urlsplit
 from uuid import UUID
 
@@ -22,6 +23,7 @@ from app.core.direct_postgres_settings import (
     DirectViewGrant,
     DirectViewSetting,
 )
+from app.domain.direct_query import ColumnType, SelectQuery, View
 from app.domain.entities import Secret
 
 
@@ -61,13 +63,37 @@ class ViewGrant(_CatalogModel):
         )
 
 
+class CatalogExampleTemplate(_CatalogModel):
+    query: SelectQuery
+    parameter_types: dict[str, tuple[ColumnType, ...]]
+
+    @classmethod
+    def from_verified_query(cls, query: SelectQuery, view: View) -> Self:
+        """Keep reusable logical nodes without the submitted bind names or values."""
+        kinds = {column.alias: column.kind for column in view.columns}
+        names: dict[str, str] = {}
+        parameter_types: dict[str, set[ColumnType]] = {}
+        predicates = []
+        for predicate in query.predicates:
+            if predicate.parameter is not None:
+                name = names.setdefault(predicate.parameter, f"p{len(names) + 1}")
+                parameter_types.setdefault(name, set()).add(kinds[predicate.column])
+                predicate = replace(predicate, parameter=name)
+            predicates.append(predicate)
+        return cls(
+            query=replace(query, predicates=tuple(predicates)),
+            parameter_types={name: tuple(sorted(types)) for name, types in parameter_types.items()},
+        )
+
+
 class CatalogExample(_CatalogModel):
     id: UUID
     question: str = Field(min_length=1, max_length=2000)
     verified_at: datetime
     view_revision: int
+    policy_generation: int = Field(ge=1)
     fingerprint: str = Field(min_length=64, max_length=64)
-    template_digest: str = Field(min_length=64, max_length=64)
+    template: CatalogExampleTemplate
 
 
 class ViewCuration(_CatalogModel):

@@ -42,6 +42,7 @@ from app.services.audit import AuditSink
 from app.services.database_catalog_policy import (
     CatalogContents,
     CatalogExample,
+    CatalogExampleTemplate,
     ViewCuration,
     catalog_policies,
     credential_stamp,
@@ -291,6 +292,7 @@ class AdminCatalog:
                     "status": "verified"
                     if (
                         example.view_revision == curated.revision
+                        and example.policy_generation == row.policy_generation
                         and example.fingerprint == row.fingerprint
                         and state == "validated"
                     )
@@ -550,7 +552,7 @@ class AdminCatalog:
                 if query.view != view_alias or len(curated.examples) >= 32:
                     raise _invalid()
                 view = effective_view(operator, curated).view()
-                compiled = compile_query(
+                compile_query(
                     query,
                     view,
                     allowed_columns=frozenset(column.alias for column in view.columns),
@@ -566,8 +568,9 @@ class AdminCatalog:
                         question=question,
                         verified_at=datetime.now(UTC),
                         view_revision=curated.revision,
+                        policy_generation=row.policy_generation,
                         fingerprint=row.fingerprint,
-                        template_digest=self._digest((compiled.sql, compiled.values)),
+                        template=CatalogExampleTemplate.from_verified_query(query, view),
                     )
                 )
             except (QueryRejected, InvalidModel):

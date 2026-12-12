@@ -1,6 +1,7 @@
 """Service integration for the revisioned and tenant-scoped catalog."""
 
 from dataclasses import replace
+from decimal import Decimal
 from uuid import uuid4
 
 import pytest
@@ -9,6 +10,7 @@ from app.auth.principal import Principal
 from app.connectors.postgres_sql import compile_query
 from app.core.config import get_settings
 from app.core.errors import AppError
+from app.db.database_catalog import DatabaseCatalogRepository
 from app.db.repositories import (
     AuditEventRepository,
     GroupRepository,
@@ -68,12 +70,14 @@ def test_catalog_projection_and_explicit_order_respect_independent_field_operati
         compile_query(parse_query(grouped + f" ORDER BY {original.alias}"), view, **bindings)
 
 
+@pytest.mark.parametrize("policy_changed", (False, True), ids=("runtime", "policy-revalidation"))
 async def test_catalog_uses_fresh_actor_and_exact_credential_then_curates(
-    sessionmaker, monkeypatch
+    sessionmaker, monkeypatch, policy_changed
 ):
     from app.connectors.postgres import PostgresConnector, RowPage
     from app.core.database_catalog_settings import DatabaseCatalogPolicy
     from app.services.admin_catalog import AdminCatalog, build_admin_catalog
+    from app.services.database_catalog_policy import CatalogContents
     from app.services.database_catalog_runtime import CatalogRuntime
     from app.services.database_workspace import DatabaseWorkspace
 
@@ -130,7 +134,13 @@ async def test_catalog_uses_fresh_actor_and_exact_credential_then_curates(
                 "views": [
                     {
                         **view.model_dump(by_alias=True, exclude={"grants"}),
-                        "columns": [view.columns[0].model_dump(exclude_none=True)],
+                        "columns": [
+                            {
+                                **view.columns[0].model_dump(exclude_none=True),
+                                "physical": "private_amount_column",
+                                "filterable": True,
+                            }
+                        ],
                     }
                 ],
             }
@@ -226,21 +236,77 @@ async def test_catalog_uses_fresh_actor_and_exact_credential_then_curates(
                     "description": "Approved field",
                     "unit": None,
                     "currency": None,
-                    "policy": FIELDS,
+                    "policy": {**FIELDS, "filterable": True},
                 }
             ],
             [{"kind": "group", "subject_id": group.id, "columns": [alias]}],
+        )
+        statement = (
+            f"SELECT {alias} FROM {approved['alias']} "
+            f"WHERE {alias} >= :private_input AND {alias} != :private_input"
         )
         example = await admin.verify_example(
             source,
             approved["alias"],
             curated["source"]["revision"],
             "Show the first field",
-            f"SELECT {alias} FROM {approved['alias']}",
-            {},
+            statement,
+            {"private_input": "28765.1439"},
         )
         [receipt] = example["views"][0]["examples"]
-        assert receipt["status"] == "verified" and "statement" not in receipt
+        assert set(receipt) == {"id", "question", "verified_at", "status"}
+        assert receipt["status"] == "verified"
+        catalog = DatabaseCatalogRepository(db, tenant)
+        stored = await catalog.get(source)
+        assert stored is not None
+        contents = CatalogContents.model_validate(stored.catalog)
+        [saved_example] = contents.views[approved["alias"]].examples
+        assert saved_example.template.parameter_types == {"p1": ("decimal",)}
+        assert [item.parameter for item in saved_example.template.query.predicates] == ["p1", "p1"]
+        compiled = compile_query(
+            saved_example.template.query,
+            configured.views[0].view(),
+            allowed_columns=frozenset({alias}),
+            parameters={"p1": "11.00"},
+            tenant_value="fixture-tenant",
+            principal_value="fixture-reader",
+            limit=1,
+            offset=0,
+        )
+        assert compiled.values[2:4] == (Decimal("11.00"), Decimal("11.00"))
+        for private in (statement, "private_amount_column", "private_input", "28765.1439"):
+            assert private not in repr(stored.catalog)
+
+        if policy_changed:
+
+            async def reserve_after_cooldown(self, source_id, revision):
+                return True
+
+            monkeypatch.setattr(DatabaseCatalogRepository, "reserve_probe", reserve_after_cooldown)
+            settings = settings.model_copy(
+                update={
+                    "database_catalog_policies": (configured.model_copy(update={"generation": 2}),)
+                }
+            )
+            next_admin = service(owner)
+            drifted = await next_admin.get_source(source)
+            assert drifted["source"]["state"] == "drifted"
+            revalidated = await next_admin.validate_source(source, example["source"]["revision"])
+            assert revalidated["source"]["state"] == "validated"
+            assert revalidated["views"][0]["examples"][0]["status"] == "stale"
+            reverified = await next_admin.verify_example(
+                source,
+                approved["alias"],
+                revalidated["source"]["revision"],
+                "Show the first field",
+                statement,
+                {"private_input": "12.0001"},
+            )
+            assert [item["status"] for item in reverified["views"][0]["examples"]] == [
+                "stale",
+                "verified",
+            ]
+            return
 
         reader_principal = Principal(user_id=reader.id, tenant_id=tenant, roles=(Role.MEMBER,))
         disabled_reader = CatalogRuntime(
