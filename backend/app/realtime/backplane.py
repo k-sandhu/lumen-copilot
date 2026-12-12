@@ -46,8 +46,8 @@ import json
 import sys
 from collections import defaultdict
 from collections.abc import AsyncGenerator, Callable
-from dataclasses import dataclass
-from typing import Any, Protocol, runtime_checkable
+from dataclasses import dataclass, replace
+from typing import Any, Literal, Protocol, runtime_checkable
 from uuid import UUID
 
 import anyio
@@ -55,6 +55,11 @@ import redis.asyncio as aioredis
 
 from app.core.config import Settings
 from app.core.logging import get_logger
+from app.domain.client_tools import (
+    ClientToolResultPayload,
+    ClientToolState,
+    PendingClientToolCall,
+)
 
 _log = get_logger(__name__)
 # Reuse the existing app teardown grace, including for standalone callers.
@@ -84,6 +89,11 @@ _OWNER_PREFIX = "chat:stream-owner:"
 # channel. The producer monitor interrupts in-flight I/O on any replica;
 # the durable key closes subscribe/start races and supports boundary checks.
 _CANCEL_PREFIX = "chat:stream-cancel:"
+# Key namespaces for split-brain client tool execution (ADR-0045 §4.4, #1118).
+_CLIENT_TOOL_PENDING_PREFIX = "chat:client-tool-pending:"
+_CLIENT_TOOL_RESULT_PREFIX = "chat:client-tool-result:"
+_CLIENT_TOOL_OUTPUT_BYTES_PREFIX = "chat:client-tool-output-bytes:"
+_CLIENT_TOOL_SEQ_PREFIX = "chat:client-tool-seq:"
 # How long the owner binding lives. Comfortably outstrips the gap between the 202
 # (when the binding is written) and the WS connect that follows it, while bounding
 # how long a (single-use) stream id stays authoritative. Matches the access-token
@@ -131,6 +141,22 @@ def _replay_key(stream_id: str) -> str:
 
 def _cancel_key(stream_id: str) -> str:
     return f"{_CANCEL_PREFIX}{stream_id}"
+
+
+def _client_tool_pending_key(stream_id: str, call_id: str) -> str:
+    return f"{_CLIENT_TOOL_PENDING_PREFIX}{stream_id}:{call_id}"
+
+
+def _client_tool_result_key(stream_id: str, call_id: str) -> str:
+    return f"{_CLIENT_TOOL_RESULT_PREFIX}{stream_id}:{call_id}"
+
+
+def _client_tool_output_bytes_key(stream_id: str, call_id: str) -> str:
+    return f"{_CLIENT_TOOL_OUTPUT_BYTES_PREFIX}{stream_id}:{call_id}"
+
+
+def _client_tool_seq_key(stream_id: str) -> str:
+    return f"{_CLIENT_TOOL_SEQ_PREFIX}{stream_id}"
 
 
 def _loads(raw: Any) -> dict[str, Any]:
@@ -237,6 +263,65 @@ class Backplane(Protocol):
 
     async def get_terminal(self, stream_id: str) -> dict[str, Any] | None:
         """Read the settled outcome from bounded replay on any replica."""
+        ...
+
+
+@runtime_checkable
+class ClientToolBackplane(Backplane, Protocol):
+    """Interactive backplane extension for remote-to-local client tools (ADR-0045 §4.4).
+
+    Implemented by :class:`RedisBackplane` and :class:`InMemoryBackplane`.
+    Headless/test sinks (``RunTranscriptSink``, ``DebugTraceSink``) deliberately
+    do not implement this Protocol so non-interactive paths cannot dispatch
+    client tools by construction.
+    """
+
+    async def register_client_tool_pending(self, pending: PendingClientToolCall) -> None:
+        """Write authoritative server state before publishing ``event:client_tool_request``."""
+        ...
+
+    async def get_client_tool_pending(
+        self, stream_id: str, call_id: str
+    ) -> PendingClientToolCall | None:
+        """Read pending client tool metadata, or ``None`` if unknown/expired."""
+        ...
+
+    async def update_client_tool_state(
+        self, stream_id: str, call_id: str, state: ClientToolState
+    ) -> None:
+        """Transition a pending client tool call's state (e.g. cancelled/expired/settled)."""
+        ...
+
+    async def settle_client_tool_result(
+        self, stream_id: str, call_id: str, result: ClientToolResultPayload
+    ) -> Literal["recorded", "conflict"]:
+        """Atomically settle ``call_id`` once (single-use correlation) and wake waiters."""
+        ...
+
+    async def get_client_tool_result(
+        self, stream_id: str, call_id: str
+    ) -> ClientToolResultPayload | None:
+        """Read the settled client tool result, if already recorded."""
+        ...
+
+    async def wait_client_tool_result(
+        self, stream_id: str, call_id: str, *, armed: asyncio.Event | None = None
+    ) -> ClientToolResultPayload:
+        """Block until ``call_id`` settles on any replica (subscribe-before-check)."""
+        ...
+
+    async def reserve_client_tool_output_bytes(
+        self, stream_id: str, call_id: str, chunk_bytes: int, *, max_total_bytes: int
+    ) -> bool:
+        """Reserve ``chunk_bytes`` against ``max_total_bytes`` for ``call_id``."""
+        ...
+
+    async def next_stream_seq(self, stream_id: str) -> int:
+        """Allocate a monotonic ``seq`` for out-of-band stream events (e.g. ``code_output``)."""
+        ...
+
+    async def get_last_seq(self, stream_id: str) -> int:
+        """Return the highest ``seq`` published on ``stream_id`` (``-1`` if empty)."""
         ...
 
 
@@ -411,6 +496,132 @@ class RedisBackplane:
             if is_terminal(envelope):
                 return envelope
         return None
+
+    async def register_client_tool_pending(self, pending: PendingClientToolCall) -> None:
+        payload = json.dumps(pending.to_dict())
+        await self._client().set(
+            _client_tool_pending_key(pending.stream_id, pending.call_id),
+            payload,
+            ex=self._stream_ttl_seconds,
+        )
+
+    async def get_client_tool_pending(
+        self, stream_id: str, call_id: str
+    ) -> PendingClientToolCall | None:
+        raw = await self._client().get(_client_tool_pending_key(stream_id, call_id))
+        if raw is None:
+            return None
+        return PendingClientToolCall.from_dict(_loads(raw))
+
+    async def update_client_tool_state(
+        self, stream_id: str, call_id: str, state: ClientToolState
+    ) -> None:
+        pending = await self.get_client_tool_pending(stream_id, call_id)
+        if pending is None:
+            return
+        updated = replace(pending, state=state)
+        await self.register_client_tool_pending(updated)
+
+    async def settle_client_tool_result(
+        self, stream_id: str, call_id: str, result: ClientToolResultPayload
+    ) -> Literal["recorded", "conflict"]:
+        pending = await self.get_client_tool_pending(stream_id, call_id)
+        if pending is None or pending.state in ("settled", "cancelled", "expired"):
+            return "conflict"
+        result_key = _client_tool_result_key(stream_id, call_id)
+        payload = json.dumps(result.to_dict())
+        # Single-use atomic settlement (SET NX EX): duplicate submissions conflict (409).
+        stored = await self._client().set(
+            result_key,
+            payload,
+            nx=True,
+            ex=self._stream_ttl_seconds,
+        )
+        if not stored:
+            return "conflict"
+        updated_pending = json.dumps(replace(pending, state="settled").to_dict())
+        async with self._client().pipeline(transaction=True) as pipe:
+            pipe.set(
+                _client_tool_pending_key(stream_id, call_id),
+                updated_pending,
+                ex=self._stream_ttl_seconds,
+            )
+            pipe.publish(result_key, "1")
+            await pipe.execute()
+        return "recorded"
+
+    async def get_client_tool_result(
+        self, stream_id: str, call_id: str
+    ) -> ClientToolResultPayload | None:
+        raw = await self._client().get(_client_tool_result_key(stream_id, call_id))
+        if raw is None:
+            return None
+        return ClientToolResultPayload.from_dict(_loads(raw))
+
+    async def wait_client_tool_result(
+        self, stream_id: str, call_id: str, *, armed: asyncio.Event | None = None
+    ) -> ClientToolResultPayload:
+        client = self._client_factory()
+        pubsub = client.pubsub()
+        channel = _client_tool_result_key(stream_id, call_id)
+        try:
+            await pubsub.subscribe(channel)
+            await self._await_subscribe_confirmed(pubsub)
+            existing = await self.get_client_tool_result(stream_id, call_id)
+            if existing is not None:
+                return existing
+            if armed is not None:
+                armed.set()
+            async for message in pubsub.listen():
+                if message.get("type") != "message":
+                    continue
+                settled = await self.get_client_tool_result(stream_id, call_id)
+                if settled is not None:
+                    return settled
+            raise RuntimeError("Client tool result subscription closed before settlement.")
+        finally:
+            await self._close_subscriber(client, pubsub, channel, active_error=sys.exception())
+
+    async def reserve_client_tool_output_bytes(
+        self, stream_id: str, call_id: str, chunk_bytes: int, *, max_total_bytes: int
+    ) -> bool:
+        key = _client_tool_output_bytes_key(stream_id, call_id)
+        client = self._client()
+        new_total = int(await client.incrby(key, chunk_bytes))
+        await client.expire(key, self._stream_ttl_seconds)
+        if new_total > max_total_bytes:
+            await client.decrby(key, chunk_bytes)
+            return False
+        return True
+
+    async def get_last_seq(self, stream_id: str) -> int:
+        client = self._client()
+        last_seq = -1
+        raw_tail = await client.lindex(_replay_key(stream_id), -1)
+        if raw_tail is not None:
+            envelope = _loads(raw_tail)
+            seq = envelope.get("seq")
+            if isinstance(seq, int):
+                last_seq = max(last_seq, seq)
+        raw_counter = await client.get(_client_tool_seq_key(stream_id))
+        if raw_counter is not None:
+            try:
+                last_seq = max(last_seq, int(raw_counter))
+            except (TypeError, ValueError):
+                pass
+        return last_seq
+
+    async def next_stream_seq(self, stream_id: str) -> int:
+        client = self._client()
+        key = _client_tool_seq_key(stream_id)
+        replay_last = await self.get_last_seq(stream_id)
+        candidate = int(await client.incr(key))
+        if candidate <= replay_last:
+            candidate = replay_last + 1
+            await client.set(key, str(candidate), ex=self._stream_ttl_seconds)
+        else:
+            await client.expire(key, self._stream_ttl_seconds)
+        return candidate
 
     async def subscribe(self, stream_id: str) -> AsyncGenerator[dict[str, Any], None]:
         """Subscribe to ``stream_id`` and yield envelopes until a terminal one.
@@ -614,6 +825,11 @@ class InMemoryBackplane:
         self._owners: dict[str, StreamOwner] = {}
         self._cancelled: set[str] = set()
         self._cancel_events: dict[str, asyncio.Event] = {}
+        self._client_tool_pending: dict[tuple[str, str], PendingClientToolCall] = {}
+        self._client_tool_results: dict[tuple[str, str], ClientToolResultPayload] = {}
+        self._client_tool_result_events: dict[tuple[str, str], asyncio.Event] = {}
+        self._client_tool_output_bytes: dict[tuple[str, str], int] = {}
+        self._stream_seq_floor: dict[str, int] = {}
         # Mirrors the Redis path (#489): how long ``subscribe`` holds open after a
         # ``done(pendingSuggestions=true)`` for the one trailing suggestions event.
         self._post_terminal_grace_seconds = post_terminal_grace_seconds
@@ -651,6 +867,78 @@ class InMemoryBackplane:
             (env for env in reversed(self._replay.get(stream_id, ())) if is_terminal(env)),
             None,
         )
+
+    async def register_client_tool_pending(self, pending: PendingClientToolCall) -> None:
+        self._client_tool_pending[(pending.stream_id, pending.call_id)] = pending
+
+    async def get_client_tool_pending(
+        self, stream_id: str, call_id: str
+    ) -> PendingClientToolCall | None:
+        return self._client_tool_pending.get((stream_id, call_id))
+
+    async def update_client_tool_state(
+        self, stream_id: str, call_id: str, state: ClientToolState
+    ) -> None:
+        key = (stream_id, call_id)
+        pending = self._client_tool_pending.get(key)
+        if pending is None:
+            return
+        self._client_tool_pending[key] = replace(pending, state=state)
+
+    async def settle_client_tool_result(
+        self, stream_id: str, call_id: str, result: ClientToolResultPayload
+    ) -> Literal["recorded", "conflict"]:
+        key = (stream_id, call_id)
+        pending = self._client_tool_pending.get(key)
+        if pending is None or pending.state in ("settled", "cancelled", "expired"):
+            return "conflict"
+        if key in self._client_tool_results:
+            return "conflict"
+        self._client_tool_results[key] = result
+        self._client_tool_pending[key] = replace(pending, state="settled")
+        self._client_tool_result_events.setdefault(key, asyncio.Event()).set()
+        return "recorded"
+
+    async def get_client_tool_result(
+        self, stream_id: str, call_id: str
+    ) -> ClientToolResultPayload | None:
+        return self._client_tool_results.get((stream_id, call_id))
+
+    async def wait_client_tool_result(
+        self, stream_id: str, call_id: str, *, armed: asyncio.Event | None = None
+    ) -> ClientToolResultPayload:
+        key = (stream_id, call_id)
+        existing = self._client_tool_results.get(key)
+        if existing is not None:
+            return existing
+        event = self._client_tool_result_events.setdefault(key, asyncio.Event())
+        if armed is not None:
+            armed.set()
+        await event.wait()
+        return self._client_tool_results[key]
+
+    async def reserve_client_tool_output_bytes(
+        self, stream_id: str, call_id: str, chunk_bytes: int, *, max_total_bytes: int
+    ) -> bool:
+        key = (stream_id, call_id)
+        current = self._client_tool_output_bytes.get(key, 0)
+        if current + chunk_bytes > max_total_bytes:
+            return False
+        self._client_tool_output_bytes[key] = current + chunk_bytes
+        return True
+
+    async def get_last_seq(self, stream_id: str) -> int:
+        last_seq = self._stream_seq_floor.get(stream_id, -1)
+        for envelope in self._replay.get(stream_id, ()):
+            seq = envelope.get("seq")
+            if isinstance(seq, int):
+                last_seq = max(last_seq, seq)
+        return last_seq
+
+    async def next_stream_seq(self, stream_id: str) -> int:
+        next_val = (await self.get_last_seq(stream_id)) + 1
+        self._stream_seq_floor[stream_id] = next_val
+        return next_val
 
     async def subscribe(self, stream_id: str) -> AsyncGenerator[dict[str, Any], None]:
         queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue()

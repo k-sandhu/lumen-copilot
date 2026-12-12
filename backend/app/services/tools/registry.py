@@ -33,30 +33,33 @@ class UnknownToolError(KeyError):
 
 @lru_cache(maxsize=1)
 def _registry() -> dict[str, ToolDefinition]:
-    """Build the ``{name: ToolDefinition}`` map by scanning the impls package.
+    """Build the ``{name: ToolDefinition}`` map by scanning impls and builtins.
 
-    Imports each **module** of ``app.services.tools.impls`` and keeps every
-    :class:`ToolDefinition` in its ``TOOLS`` sequence. Sorted by module name (then
-    definition order) so registration is deterministic; a duplicate tool ``name``
-    across the whole registry is a programming error and raises.
+    Imports each **module** of ``app.services.tools.impls`` and
+    ``app.services.tools.builtins`` and keeps every :class:`ToolDefinition` in its
+    ``TOOLS`` sequence. Sorted by package and module name (then definition order)
+    so registration is deterministic; a duplicate tool ``name`` across the whole
+    registry is a programming error and raises.
     """
-    import app.services.tools.impls as package
+    import app.services.tools.builtins as builtins_package
+    import app.services.tools.impls as impls_package
 
     found: dict[str, ToolDefinition] = {}
-    module_names = sorted(
-        info.name for info in pkgutil.iter_modules(package.__path__) if not info.ispkg
-    )
-    for mod_name in module_names:
-        module = importlib.import_module(f"{package.__name__}.{mod_name}")
-        definitions = getattr(module, TOOLS_ATTR, None)
-        if definitions is None:
-            continue
-        for definition in definitions:
-            if not isinstance(definition, ToolDefinition):  # pragma: no cover - guardrail
+    for package in (impls_package, builtins_package):
+        module_names = sorted(
+            info.name for info in pkgutil.iter_modules(package.__path__) if not info.ispkg
+        )
+        for mod_name in module_names:
+            module = importlib.import_module(f"{package.__name__}.{mod_name}")
+            definitions = getattr(module, TOOLS_ATTR, None)
+            if definitions is None:
                 continue
-            if definition.name in found:  # pragma: no cover — a duplicate is a build mistake
-                raise RuntimeError(f"duplicate tool name {definition.name!r} (in {mod_name})")
-            found[definition.name] = definition
+            for definition in definitions:
+                if not isinstance(definition, ToolDefinition):  # pragma: no cover - guardrail
+                    continue
+                if definition.name in found:  # pragma: no cover — a duplicate is a build mistake
+                    raise RuntimeError(f"duplicate tool name {definition.name!r} (in {mod_name})")
+                found[definition.name] = definition
     return found
 
 
@@ -104,7 +107,10 @@ def default_allowlist() -> frozenset[str]:
     return frozenset(
         name
         for name, defn in _registry().items()
-        if defn.read_only and not defn.requires_approval and defn.default_offered
+        if defn.read_only
+        and not defn.requires_approval
+        and defn.default_offered
+        and defn.execution_target == "server"
     )
 
 

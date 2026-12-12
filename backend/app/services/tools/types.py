@@ -19,7 +19,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Protocol, runtime_checkable
+from typing import Any, Literal, Protocol, runtime_checkable
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -323,6 +323,8 @@ class ToolContext:
     artifacts: ArtifactWriter | None = None
     # Allocated by the runner before dispatch, never supplied by model arguments.
     tool_invocation_id: UUID | None = None
+    call_id: str | None = None
+    args_hash: str | None = None
     session_id: UUID | None = None
     simulate_writes: bool = False
     sandbox: SandboxToolRunner | None = None
@@ -348,6 +350,9 @@ class ToolContext:
 # the runner wraps its own ``call_id``/``duration_ms``/timeout/exception handling
 # around it (issue #207 §4/§7), turning a raised handler into an ``ok=False`` result.
 ToolHandler = Callable[[dict[str, Any], ToolContext], Awaitable[ToolHandlerResult]]
+
+
+ExecutionTarget = Literal["server", "client"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -386,10 +391,19 @@ class ToolDefinition:
     read_only: bool = True
     timeout_seconds: float | None = 15.0
     default_offered: bool = True
+    execution_target: ExecutionTarget = "server"
 
     def __post_init__(self) -> None:
         if not self.name or not self.name.strip():
             raise ValueError("a tool definition requires a non-empty name")
+        if self.execution_target not in ("server", "client"):
+            raise ValueError(
+                f"tool {self.name!r} has invalid execution_target {self.execution_target!r}"
+            )
+        # ADR-0045 §4.2: every client-executed tool MUST be off the default
+        # ad-hoc web allow-list (default_offered=False).
+        if self.execution_target == "client" and self.default_offered:
+            raise ValueError(f"client tool {self.name!r} must set default_offered=False")
         # A read-only tool is by definition T0 and never gated — encode it so a
         # miscategorised tool is a registration-time error, not a runtime surprise.
         if self.read_only and self.risk_tier is not RiskTier.T0:
@@ -572,6 +586,7 @@ __all__ = [
     "ApprovalRequest",
     "ArtifactWriter",
     "DenyAllApprovalGate",
+    "ExecutionTarget",
     "RecallOutcome",
     "RecalledTurn",
     "SandboxRun",

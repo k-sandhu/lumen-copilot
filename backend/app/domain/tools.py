@@ -83,6 +83,8 @@ ERROR_TOOL_ERROR = "tool_error"
 ERROR_TOOL_TIMEOUT = "tool_timeout"
 #: The tool arguments were malformed / rejected by the handler.
 ERROR_BAD_ARGS = "tool_bad_args"
+#: The tool call was cancelled before completion (e.g. user Stop, ADR-0045 §4.7).
+ERROR_TOOL_CANCELLED = "tool_cancelled"
 
 
 # --- Approval refusal reasons (issue #502; the #500 honesty fix) ------------
@@ -118,6 +120,10 @@ APPROVAL_REASON_RECORD_INVALID = "approval_record_invalid"
 #: from "a human approved this specific call", and a trail that spells both the same
 #: way cannot answer that even in retrospect.
 APPROVAL_SCOPE_TENANT_PREAPPROVAL = "tenant_preapproval"
+#: Client-side desktop tool auto-approved under ADR-0045 §5.3 default posture.
+APPROVAL_SCOPE_CLIENT_AUTO_APPROVE = "client_auto_approve"
+#: Client-side desktop tool explicitly confirmed on the workstation host (ADR-0045 §5.3).
+APPROVAL_SCOPE_CLIENT_USER_CONFIRMED = "client_user_confirmed"
 
 
 @dataclass(frozen=True, slots=True)
@@ -236,6 +242,8 @@ __all__ = [
     "APPROVAL_REASON_APPROVAL_UNAVAILABLE",
     "APPROVAL_REASON_GATE_INERT",
     "APPROVAL_REASON_RECORD_INVALID",
+    "APPROVAL_SCOPE_CLIENT_AUTO_APPROVE",
+    "APPROVAL_SCOPE_CLIENT_USER_CONFIRMED",
     "APPROVAL_SCOPE_TENANT_PREAPPROVAL",
     "APPROVAL_REASON_POLICY_ABSENT",
     "APPROVAL_REASON_POLICY_DISABLED",
@@ -245,6 +253,7 @@ __all__ = [
     "ERROR_BAD_ARGS",
     "ERROR_NOT_FOUND",
     "ERROR_NOT_PERMITTED",
+    "ERROR_TOOL_CANCELLED",
     "ERROR_TOOL_ERROR",
     "ERROR_TOOL_TIMEOUT",
     "RiskTier",

@@ -5582,6 +5582,55 @@ components:
           type: array
           description: Restrict retrieval to these collections; omitted = all permitted docs.
           items: { type: string, format: uuid }
+        client_capabilities:
+          description: >
+            Optional desktop client tool capabilities for an interactive turn
+            (ADR-0045 §4.3, issue #1118). Omitted for web browser chat ⇒ zero
+            client-executed tools offered.
+          $ref: "#/components/schemas/ClientCapabilities"
+
+    WorkspaceRootCapability:
+      type: object
+      additionalProperties: false
+      required: [id, label]
+      properties:
+        id: { type: string, minLength: 1, maxLength: 128 }
+        label:
+          type: string
+          minLength: 1
+          maxLength: 200
+          description: Display basename only — never an absolute workstation path.
+        read_only: { type: boolean, default: false }
+
+    ClientCapabilities:
+      type: object
+      additionalProperties: false
+      required: [device_id]
+      properties:
+        device_id: { type: string, minLength: 1, maxLength: 128 }
+        platform: { type: string, enum: [windows, macos, linux] }
+        client_surface: { type: string, enum: [desktop], default: desktop }
+        protocol_version: { type: integer, minimum: 1, maximum: 1, default: 1 }
+        advertised_tools:
+          type: array
+          maxItems: 100
+          items: { type: string }
+        mounted_workspace_labels:
+          type: array
+          maxItems: 50
+          items: { type: string }
+        workspace_roots:
+          type: array
+          maxItems: 50
+          items: { $ref: "#/components/schemas/WorkspaceRootCapability" }
+        local_approval_mode:
+          type: string
+          enum: [auto_approve, confirm_writes, confirm_all]
+          default: auto_approve
+        local_sandbox_mode:
+          type: string
+          enum: [workspace_scoped, os_sandboxed, container]
+          default: workspace_scoped
 
     SendMessageResponse:
       type: object
@@ -5853,6 +5902,11 @@ components:
         - llm_provider.discovered
         - llm_provider.connection_tested
         - llm_provider.updated
+        - local_tool.approved
+        - local_tool.cancelled
+        - local_tool.denied
+        - local_tool.invoked
+        - local_tool.result
         - mcp_server.deleted
         - mcp_server.registered
         - mcp_server.tested
