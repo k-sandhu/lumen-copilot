@@ -26,16 +26,22 @@ a reversible, tenant-scoped **T1** governance action, audited here
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import ValidationError
-from app.db.repositories import AuditEventRepository, TenantToolPolicyRepository
+from app.db.repositories import (
+    AuditEventRepository,
+    McpServerRepository,
+    TenantToolPolicyRepository,
+)
 from app.domain.audit import AuditAction, AuditActor
-from app.domain.entities import AuditOutcome, TenantToolPolicy
+from app.domain.entities import AuditOutcome, McpServer, TenantToolPolicy
 from app.services.audit import AuditSink
+from app.services.tools.mcp_bridge import discovered_tool_metadata, is_mcp_tool_name
 from app.services.tools.registry import all_tools, has_tool
 
 DATABASE_DRAFT_TOOL = "draft_database_query"
@@ -135,20 +141,47 @@ class ToolPolicyService:
         self._session = session
         self._tenant_id = tenant_id
         self._policies = TenantToolPolicyRepository(session, tenant_id)
+        self._mcp_servers = McpServerRepository(session, tenant_id)
 
     async def list_policy(self, *, include_dedicated: bool = True) -> list[ToolPolicyEntryView]:
-        """The full per-tenant tool policy: one entry per registered tool.
+        """The full per-tenant tool policy: static tools + enabled, ready tenant MCP tools.
 
-        The registry is the source of truth for *which* tools exist and their
-        built-in defaults; the tenant's stored overrides take precedence where
-        present. Deterministically ordered by tool name (``all_tools`` is sorted).
-        Tenant-scoped (INV-1).
+        The static registry plus this tenant's enabled, ready MCP discoveries form the
+        source of truth for *which* tools exist and their built-in defaults; the
+        tenant's stored overrides take precedence where present. Deterministically
+        ordered by tool name. Tenant-scoped (INV-1).
         """
         overrides = {p.tool_name: p for p in await self._policies.list_all()}
+        mcp_servers = await self._mcp_servers.list_enabled_for_tenant()
         return [
             self._entry(row, overrides)
-            for row in _registry_rows(include_dedicated=include_dedicated)
+            for row in _merged_rows(include_dedicated=include_dedicated, mcp_servers=mcp_servers)
         ]
+
+    async def list_catalog(self, *, owner_id: UUID) -> list[ToolPolicyEntryView]:
+        """The member-readable tool catalog for ``GET /tools`` (#505, #575).
+
+        Merges the static chat-tool registry with ``owner_id``'s own **enabled,
+        ready** MCP servers' discovered tools in this tenant (INV-1 tenant-scoped,
+        INV-2 owner-scoped), overlaid with this tenant's effective admin policy
+        overrides. Disabled, unhealthy, non-owned, and cross-tenant MCP servers are
+        excluded fail-closed. Deterministically ordered by tool name.
+        """
+        overrides = {p.tool_name: p for p in await self._policies.list_all()}
+        mcp_servers = await self._mcp_servers.list_enabled_for_owner(owner_id)
+        return [
+            self._entry(row, overrides)
+            for row in _merged_rows(include_dedicated=False, mcp_servers=mcp_servers)
+        ]
+
+    async def _is_known_tenant_tool(self, tool_name: str) -> bool:
+        """Whether ``tool_name`` is a governable static, dedicated, or tenant MCP tool."""
+        if tool_name == DATABASE_DRAFT_TOOL or has_tool(tool_name):
+            return True
+        if not is_mcp_tool_name(tool_name):
+            return False
+        mcp_servers = await self._mcp_servers.list_enabled_for_tenant()
+        return any(meta.name == tool_name for meta in discovered_tool_metadata(mcp_servers))
 
     async def set_policy(
         self,
@@ -160,17 +193,19 @@ class ToolPolicyService:
         request_id: str,
         source_ip: str,
     ) -> list[ToolPolicyEntryView]:
-        """Set the tenant's per-tenant flags for one registered tool (issue #223).
+        """Set the tenant's per-tenant flags for one registered or tenant MCP tool (#223, #575).
 
         A reversible, tenant-scoped **T1** governance write: validates ``tool_name``
-        against the registry (an unknown tool is a **422**, INV-8 — no free-text
-        tool can be stored), upserts the override, and audits ``tool_policy.updated``
-        (INV-6). Turning a gated tool's ``requires_approval`` to ``False`` while
-        ``enabled`` is the admin pre-approval that lets the approval gate execute it
-        (the ``run_python`` unlock). Returns the full resulting policy (a read-back).
+        against the static registry and this tenant's enabled, ready MCP discoveries
+        (an unknown, disabled, unhealthy, or cross-tenant tool is a **422**, INV-1/INV-8
+        — no free-text tool can be stored), upserts the override, and audits
+        ``tool_policy.updated`` (INV-6). Turning a gated tool's ``requires_approval``
+        to ``False`` while ``enabled`` is the admin pre-approval that lets the approval
+        gate execute it (the ``run_python`` and T2 MCP unlock). Returns the full
+        resulting policy (a read-back).
         """
-        if tool_name != DATABASE_DRAFT_TOOL and not has_tool(tool_name):
-            # Deny-by-default: an unknown tool name cannot be stored (INV-8).
+        if not await self._is_known_tenant_tool(tool_name):
+            # Deny-by-default: an unknown or foreign tool name cannot be stored (INV-8).
             raise ValidationError(f"Unknown tool: {tool_name!r}.", code="unknown_tool")
         await self._policies.upsert(
             tool_name=tool_name,
@@ -264,6 +299,32 @@ def _registry_rows(*, include_dedicated: bool) -> list[_RegistryRow]:
             )
         )
     return sorted(rows, key=lambda row: row.tool_name)
+
+
+def _mcp_rows(mcp_servers: Sequence[McpServer]) -> list[_RegistryRow]:
+    """Project runnable MCP servers' discovered tools into uniform catalog/policy rows."""
+    return [
+        _RegistryRow(
+            tool_name=meta.name,
+            risk_tier=meta.risk_tier.value,
+            read_only=meta.read_only,
+            requires_approval=meta.requires_approval,
+            description=meta.description,
+        )
+        for meta in discovered_tool_metadata(mcp_servers)
+    ]
+
+
+def _merged_rows(
+    *, include_dedicated: bool, mcp_servers: Sequence[McpServer]
+) -> list[_RegistryRow]:
+    """Merge static registry rows with runnable MCP tool rows, collision-free and sorted."""
+    by_name: dict[str, _RegistryRow] = {
+        row.tool_name: row for row in _registry_rows(include_dedicated=include_dedicated)
+    }
+    for row in _mcp_rows(mcp_servers):
+        by_name.setdefault(row.tool_name, row)
+    return [by_name[name] for name in sorted(by_name)]
 
 
 __all__ = [
