@@ -18,11 +18,15 @@ Verification failures (bad signature, expiry, wrong issuer, malformed) all raise
 
 from __future__ import annotations
 
+import base64
 import hashlib
+import hmac
+import re
 import secrets
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from urllib.parse import urlsplit
 
 import jwt
 
@@ -127,3 +131,65 @@ def hash_refresh_token(token: str) -> str:
     ``hashing.py``.) The raw token is never persisted.
     """
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+# --- Native desktop OAuth2 PKCE (RFC 7636 / RFC 8252; ADR-0045 §3.2) --------
+
+_AUTH_CODE_BYTES = 32
+_PKCE_VERIFIER_RE = re.compile(r"^[A-Za-z0-9\-._~]{43,128}$")
+_PKCE_CHALLENGE_RE = re.compile(r"^[A-Za-z0-9\-_]{43}$")
+_NATIVE_CUSTOM_REDIRECT_URI = "lumen-copilot://auth/callback"
+
+
+def generate_auth_code() -> str:
+    """Return a high-entropy, single-use OAuth2 authorization code."""
+    return secrets.token_urlsafe(_AUTH_CODE_BYTES)
+
+
+def hash_auth_code(code: str) -> str:
+    """Deterministic SHA-256 hash of a native authorization code for storage/lookup."""
+    return hashlib.sha256(code.encode("utf-8")).hexdigest()
+
+
+def is_valid_pkce_challenge(code_challenge: str) -> bool:
+    """Validate an S256 PKCE code_challenge (43 base64url chars, no padding)."""
+    return bool(_PKCE_CHALLENGE_RE.fullmatch(code_challenge))
+
+
+def verify_pkce_s256(code_verifier: str, code_challenge: str) -> bool:
+    """Constant-time RFC 7636 S256 PKCE verification."""
+    if not _PKCE_VERIFIER_RE.fullmatch(code_verifier):
+        return False
+    if not is_valid_pkce_challenge(code_challenge):
+        return False
+    digest = hashlib.sha256(code_verifier.encode("ascii")).digest()
+    computed = base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
+    return hmac.compare_digest(computed, code_challenge)
+
+
+def is_valid_native_redirect_uri(uri: str) -> bool:
+    """Validate an RFC 8252 native redirect URI (loopback or registered custom scheme).
+
+    Accepts:
+      - ``http://127.0.0.1:<port>/<path>`` or ``http://[::1]:<port>/<path>``
+        (explicit ephemeral port, no userinfo or fragment)
+      - ``lumen-copilot://auth/callback`` (exact registered custom URI scheme)
+    """
+    if not uri or any(ch.isspace() for ch in uri):
+        return False
+    if uri == _NATIVE_CUSTOM_REDIRECT_URI:
+        return True
+    parsed = urlsplit(uri)
+    if parsed.scheme != "http":
+        return False
+    if parsed.username is not None or parsed.password is not None or parsed.fragment:
+        return False
+    if parsed.hostname not in {"127.0.0.1", "::1"}:
+        return False
+    try:
+        port = parsed.port
+    except ValueError:
+        return False
+    if port is None or port <= 0 or port > 65535:
+        return False
+    return parsed.path.startswith("/")

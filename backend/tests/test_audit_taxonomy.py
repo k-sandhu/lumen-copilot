@@ -45,6 +45,10 @@ def test_taxonomy_is_exactly_spec_0004_set() -> None:
         # Enterprise identity & OIDC SSO (ADR-0043 §9, #1111, #1112).
         "auth.break_glass_login",
         "auth.session_revoked",
+        # Native desktop auth (ADR-0045 §3.2 / §7.2, #1117).
+        "auth.native_login",
+        "auth.native_refresh",
+        "auth.native_refresh_replayed",
         "user.jit_provisioned",
         "user.identity_linked",
         "user.break_glass_updated",

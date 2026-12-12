@@ -12,7 +12,7 @@
  * UI can render it. Reconnect uses exponential backoff with jitter and is
  * cancellable (close() stops the socket AND any pending reconnect).
  */
-import { WS_BASE_URL } from './env';
+import { getWsBaseUrl } from './env';
 import { getAccessToken } from './token';
 import type { WsEnvelope } from './types';
 
@@ -77,7 +77,8 @@ export function resolveWsUrl(base: string, path: string, token?: string | null):
 
   // Already absolute (e.g. ws://host/...): just append the path.
   if (base.startsWith('ws://') || base.startsWith('wss://')) {
-    return `${base}${suffix}${query}`;
+    const normalized = base.endsWith('/') ? base.slice(0, -1) : base;
+    return `${normalized}${suffix}${query}`;
   }
 
   // Same-origin path like "/ws": derive from the page location.
@@ -113,7 +114,7 @@ export class WsClient {
    */
   private buildUrl(): string {
     const token = this.opts.tokenless ? null : getAccessToken();
-    return resolveWsUrl(this.opts.baseUrl ?? WS_BASE_URL, this.opts.path, token);
+    return resolveWsUrl(this.opts.baseUrl ?? getWsBaseUrl(), this.opts.path, token);
   }
 
   getState(): WsConnectionState {

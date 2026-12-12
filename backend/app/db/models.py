@@ -272,7 +272,7 @@ class ScimToken(TenantScopedMixin, Base):
 
 
 class RefreshToken(TenantScopedMixin, Base):
-    """A rotating, revocable refresh token (spec 0004 §2.3).
+    """A rotating, revocable refresh token (spec 0004 §2.3, ADR-0045 §3.2).
 
     No ``TimestampMixin``/``updated_at``: a token row is created, optionally
     revoked, then expires — it is never re-described. Only the **hash** of the
@@ -284,7 +284,10 @@ class RefreshToken(TenantScopedMixin, Base):
     __tablename__ = "refresh_tokens"
     __table_args__ = (
         UniqueConstraint("token_hash", name="uq_refresh_tokens_token_hash"),
+        CheckConstraint("client_kind IN ('web', 'desktop')", name="ck_refresh_tokens_client_kind"),
         Index("ix_refresh_tokens_user_id", "user_id"),
+        Index("ix_refresh_tokens_token_family_id", "tenant_id", "token_family_id"),
+        Index("ix_refresh_tokens_user_device", "tenant_id", "user_id", "device_id"),
     )
 
     id: Mapped[uuid.UUID] = _pk()
@@ -294,8 +297,46 @@ class RefreshToken(TenantScopedMixin, Base):
         nullable=False,
     )
     token_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    client_kind: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="web", server_default="web"
+    )
+    device_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    token_family_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class NativeAuthCode(TenantScopedMixin, Base):
+    """Single-use OAuth2 PKCE (S256) authorization code for native desktop login (ADR-0045 §3.2)."""
+
+    __tablename__ = "native_auth_codes"
+    __table_args__ = (
+        UniqueConstraint("code_hash", name="uq_native_auth_codes_code_hash"),
+        CheckConstraint(
+            "code_challenge_method = 'S256'",
+            name="ck_native_auth_codes_challenge_method",
+        ),
+        Index("ix_native_auth_codes_user_id", "tenant_id", "user_id"),
+    )
+
+    id: Mapped[uuid.UUID] = _pk()
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    code_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    code_challenge: Mapped[str] = mapped_column(String(128), nullable=False)
+    code_challenge_method: Mapped[str] = mapped_column(
+        String(8), nullable=False, default="S256", server_default="S256"
+    )
+    redirect_uri: Mapped[str] = mapped_column(String(512), nullable=False)
+    device_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )

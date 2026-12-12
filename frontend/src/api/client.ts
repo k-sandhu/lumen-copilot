@@ -15,7 +15,7 @@
  *     refresh via the registered handler, then retries the original request
  *     once. A failed refresh propagates the 401 so the caller routes to login.
  */
-import { API_BASE_URL } from './env';
+import { getApiBaseUrl, getHealthBaseUrl } from './env';
 import { getAccessToken } from './token';
 import type { Problem } from './types';
 
@@ -94,8 +94,9 @@ export interface RequestOptions extends Omit<RequestInit, 'body'> {
  * their origin/prefix and replace only the terminal version segment.
  */
 export function requestV2<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const v2Base = API_BASE_URL.replace(/\/v1\/?$/, '/v2');
-  if (v2Base === API_BASE_URL) {
+  const apiBase = getApiBaseUrl();
+  const v2Base = apiBase.replace(/\/v1\/?$/, '/v2');
+  if (v2Base === apiBase) {
     throw new Error('VITE_API_BASE_URL must end in /v1 to derive the v2 API base');
   }
   return request<T>(joinUrl(v2Base, path), { ...options, absoluteApiPath: true });
@@ -151,10 +152,18 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
   } = options;
 
   // Health/readiness live outside the versioned API base (they're proxied at
-  // "/health"); every other path is relative to API_BASE_URL (the "/api/v1"
-  // mount), whether or not it has a leading slash. Without this, leading-slash
-  // feature paths like "/auth/login" would hit the SPA origin and 404.
-  const url = absoluteApiPath || path.startsWith('/health') ? path : joinUrl(API_BASE_URL, path);
+  // "/health" on web, or "<serverOrigin>/health" on desktop); every other path
+  // is relative to getApiBaseUrl() (the "/api/v1" mount), whether or not it has
+  // a leading slash. Without this, leading-slash feature paths like "/auth/login"
+  // would hit the SPA origin and 404.
+  const url = absoluteApiPath
+    ? path
+    : path.startsWith('/health')
+      ? (() => {
+          const healthBase = getHealthBaseUrl();
+          return healthBase ? joinUrl(healthBase, path) : path;
+        })()
+      : joinUrl(getApiBaseUrl(), path);
 
   return withRefreshRetry<T>(
     async () => {

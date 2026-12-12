@@ -38,6 +38,10 @@ class AuditAction(str, enum.Enum):
     # Forced session revocation (ADR-0043 §9, issue #1112): SCIM deprovisioning,
     # admin revocation, or token-reuse revocation.
     AUTH_SESSION_REVOKED = "auth.session_revoked"
+    # Native desktop auth (ADR-0045 §3.2 / §7.2, #1117) — additive to §2.4.
+    AUTH_NATIVE_LOGIN = "auth.native_login"
+    AUTH_NATIVE_REFRESH = "auth.native_refresh"
+    AUTH_NATIVE_REFRESH_REPLAYED = "auth.native_refresh_replayed"
     USER_JIT_PROVISIONED = "user.jit_provisioned"
     USER_IDENTITY_LINKED = "user.identity_linked"
     USER_BREAK_GLASS_UPDATED = "user.break_glass_updated"

@@ -107,6 +107,7 @@ from app.domain.entities import (
     McpServerStatus,
     Message,
     MessageRole,
+    NativeAuthCode,
     OverlapPolicy,
     RecentSearch,
     RefreshToken,
@@ -324,6 +325,25 @@ def _to_refresh_token(row: models.RefreshToken) -> RefreshToken:
         expires_at=row.expires_at,
         revoked_at=row.revoked_at,
         created_at=row.created_at,
+        client_kind=row.client_kind,
+        device_id=row.device_id,
+        token_family_id=row.token_family_id,
+    )
+
+
+def _to_native_auth_code(row: models.NativeAuthCode) -> NativeAuthCode:
+    return NativeAuthCode(
+        id=row.id,
+        tenant_id=row.tenant_id,
+        user_id=row.user_id,
+        code_hash=row.code_hash,
+        code_challenge=row.code_challenge,
+        code_challenge_method=row.code_challenge_method,
+        redirect_uri=row.redirect_uri,
+        device_id=row.device_id,
+        expires_at=row.expires_at,
+        created_at=row.created_at,
+        consumed_at=row.consumed_at,
     )
 
 
@@ -1211,6 +1231,12 @@ class UserLookupRepository:
         row = (await self._session.execute(stmt)).scalar_one_or_none()
         return _to_refresh_token(row) if row is not None else None
 
+    async def find_native_auth_code(self, code_hash: str) -> NativeAuthCode | None:
+        """Resolve a PKCE authorization-code row by hash, tenant-agnostically."""
+        stmt = select(models.NativeAuthCode).where(models.NativeAuthCode.code_hash == code_hash)
+        row = (await self._session.execute(stmt)).scalar_one_or_none()
+        return _to_native_auth_code(row) if row is not None else None
+
     async def find_identity_provider_by_id(self, provider_id: UUID) -> IdentityProvider | None:
         """Resolve an IdP by id before tenant identity is established (SSO start)."""
         stmt = select(models.IdentityProvider).where(models.IdentityProvider.id == provider_id)
@@ -1760,12 +1786,18 @@ class RefreshTokenRepository(_TenantScopedRepository):
         user_id: UUID,
         token_hash: str,
         expires_at: datetime,
+        client_kind: str = "web",
+        device_id: str | None = None,
+        token_family_id: UUID | None = None,
     ) -> RefreshToken:
         row = models.RefreshToken(
             tenant_id=self._tenant_id,
             user_id=user_id,
             token_hash=token_hash,
             expires_at=expires_at,
+            client_kind=client_kind,
+            device_id=device_id,
+            token_family_id=token_family_id,
         )
         self._session.add(row)
         await self._session.flush()
@@ -1807,6 +1839,85 @@ class RefreshTokenRepository(_TenantScopedRepository):
         result = await self._session.execute(stmt)
         await self._session.flush()
         return int(getattr(result, "rowcount", 0) or 0)
+
+    async def revoke_family(self, token_family_id: UUID) -> int:
+        """Revoke all unrevoked refresh tokens in a rotation family (replay defense)."""
+        now = datetime.now(UTC)
+        stmt = (
+            update(models.RefreshToken)
+            .where(
+                models.RefreshToken.tenant_id == self._tenant_id,
+                models.RefreshToken.token_family_id == token_family_id,
+                models.RefreshToken.revoked_at.is_(None),
+            )
+            .values(revoked_at=now)
+        )
+        result = await self._session.execute(stmt)
+        await self._session.flush()
+        return int(getattr(result, "rowcount", 0) or 0)
+
+    async def revoke_device(self, *, user_id: UUID, device_id: str) -> int:
+        """Revoke all active desktop refresh tokens for ``(user_id, device_id)``."""
+        now = datetime.now(UTC)
+        stmt = (
+            update(models.RefreshToken)
+            .where(
+                models.RefreshToken.tenant_id == self._tenant_id,
+                models.RefreshToken.user_id == user_id,
+                models.RefreshToken.client_kind == "desktop",
+                models.RefreshToken.device_id == device_id,
+                models.RefreshToken.revoked_at.is_(None),
+            )
+            .values(revoked_at=now)
+        )
+        result = await self._session.execute(stmt)
+        await self._session.flush()
+        return int(getattr(result, "rowcount", 0) or 0)
+
+
+class NativeAuthCodeRepository(_TenantScopedRepository):
+    """Single-use PKCE authorization codes within one tenant (ADR-0045 §3.2)."""
+
+    async def create(
+        self,
+        *,
+        user_id: UUID,
+        code_hash: str,
+        code_challenge: str,
+        code_challenge_method: str,
+        redirect_uri: str,
+        device_id: str,
+        expires_at: datetime,
+    ) -> NativeAuthCode:
+        row = models.NativeAuthCode(
+            tenant_id=self._tenant_id,
+            user_id=user_id,
+            code_hash=code_hash,
+            code_challenge=code_challenge,
+            code_challenge_method=code_challenge_method,
+            redirect_uri=redirect_uri,
+            device_id=device_id,
+            expires_at=expires_at,
+        )
+        self._session.add(row)
+        await self._session.flush()
+        return _to_native_auth_code(row)
+
+    async def consume(self, code_hash: str) -> bool:
+        """Atomically consume an unconsumed code. Returns False if missing/already used."""
+        now = datetime.now(UTC)
+        stmt = (
+            update(models.NativeAuthCode)
+            .where(
+                models.NativeAuthCode.tenant_id == self._tenant_id,
+                models.NativeAuthCode.code_hash == code_hash,
+                models.NativeAuthCode.consumed_at.is_(None),
+            )
+            .values(consumed_at=now)
+        )
+        result = await self._session.execute(stmt)
+        await self._session.flush()
+        return int(getattr(result, "rowcount", 0) or 0) == 1
 
 
 class CollectionRepository(_TenantScopedRepository):
