@@ -23,13 +23,17 @@ the adapters and call :func:`run_eval`.
 from __future__ import annotations
 
 import uuid
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass
 from uuid import UUID
 
+import httpx
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import TimeoutError as DatabaseTimeout
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.auth.principal import Principal
+from app.core.errors import AppError
 from app.db.repositories import (
     ChunkInput,
     ChunkRepository,
@@ -44,9 +48,11 @@ from app.ingestion import chunk_text
 from app.realtime.backplane import InMemoryBackplane
 from app.search import IndexedChunk, OpenSearchStore
 from app.services.chat_runtime import ChatRuntime
+from tests.eval.accounting import CaseStatus
 from tests.eval.golden import GOLDEN_QUESTIONS, GoldenDocument, GoldenQuestion
-from tests.eval.metrics import ItemScore, ObservedAnswer, ObservedPassage
-from tests.eval.scoring import aggregate, score_item
+from tests.eval.latency import fold_answer_text
+from tests.eval.metrics import AggregateScore, ItemScore, ObservedAnswer, ObservedPassage
+from tests.eval.scoring import aggregate, golden_manifest, score_item
 from tests.eval.support import RetrievalLike
 
 # Chunking config for the offline ingest of the (short) golden documents. Smaller
@@ -178,7 +184,7 @@ class _GroundedGateway:
 
     async def stream_tools(
         self,
-        messages: object,
+        messages: Iterable[object],
         *,
         tools: object,
         model: object = None,
@@ -190,7 +196,7 @@ class _GroundedGateway:
         session_id: object = None,
         max_tokens: object = None,
     ) -> AsyncIterator[StreamEvent]:
-        msgs = list(messages)  # type: ignore[arg-type]
+        msgs = list(messages)
         # The question is the last user message; the tool results (if any) are the
         # most recent tool messages.
         tool_texts = [getattr(m, "content", "") for m in msgs if _role_value(m) == "tool"]
@@ -237,6 +243,23 @@ def _first_passage_snippet(rendered: str) -> str:
     return body.strip()
 
 
+# Contain operational errors per case. Cancellation, assertions and programming
+# errors still propagate rather than being reported as benchmark outcomes.
+_EXECUTION_ERRORS = (AppError, OSError, RuntimeError, httpx.HTTPError, SQLAlchemyError)
+
+
+def _failure_status(exc: Exception) -> CaseStatus:
+    # Search adapters wrap transport errors in a domain error.
+    for cause in (exc, exc.__cause__):
+        if isinstance(cause, TimeoutError | httpx.TimeoutException | DatabaseTimeout):
+            return "timed_out"
+        if isinstance(cause, httpx.HTTPStatusError) and cause.response.status_code in {408, 504}:
+            return "timed_out"
+        if isinstance(cause, AppError) and cause.status in {408, 504}:
+            return "timed_out"
+    return "failed"
+
+
 async def answer_question(
     *,
     sessionmaker: async_sessionmaker[AsyncSession],
@@ -255,11 +278,58 @@ async def answer_question(
     fresh stream, then reloads the persisted citations so the observation
     reflects what was actually stored (INV-3), not just what streamed.
     """
-    # What retrieval surfaces for this question (recorded for the recall metric).
-    retrieved = await retrieval.search_text(
-        principal=principal, query=question.question, k=6, collection_ids=None
+    # The independent probe is a real attempt. Keep its result even if the
+    # subsequent chat turn or the read-back of persisted citations fails.
+    retrieved: list[RetrievedPassage] = []
+    retrieval_status: CaseStatus = "unrun"
+    try:
+        retrieved = await retrieval.search_text(
+            principal=principal, query=question.question, k=6, collection_ids=None
+        )
+        retrieval_status = "completed"
+        answer_text, citations, status = await _run_turn(
+            sessionmaker=sessionmaker,
+            retrieval=retrieval,
+            gateway=gateway,
+            principal=principal,
+            session_id=session_id,
+            question=question,
+            model=model,
+        )
+    except _EXECUTION_ERRORS as exc:
+        status = _failure_status(exc)
+        if retrieval_status == "unrun":
+            retrieval_status = status
+        answer_text, citations = "", ()
+
+    return ObservedAnswer(
+        retrieved=tuple(
+            ObservedPassage(
+                document_id=p.document_id,
+                document_name=p.document_name,
+                text=p.text,
+                owner_id=principal.user_id,
+            )
+            for p in retrieved
+        ),
+        citations=citations,
+        answer_text=answer_text,
+        asked_by=principal.user_id,
+        execution_status=status,
+        retrieval_status=retrieval_status,
     )
 
+
+async def _run_turn(
+    *,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    retrieval: RetrievalLike,
+    gateway: object,
+    principal: Principal,
+    session_id: UUID,
+    question: GoldenQuestion,
+    model: str,
+) -> tuple[str, tuple[ObservedPassage, ...], CaseStatus]:
     backplane = InMemoryBackplane()
     stream_id = uuid.uuid4().hex
     runtime = ChatRuntime(
@@ -281,7 +351,30 @@ async def answer_question(
     )
 
     # Reassemble the streamed answer text + reload the persisted citations.
-    answer_text = _collect_answer_text(backplane, stream_id)
+    events = backplane._replay.get(stream_id, ())  # noqa: SLF001 — test introspection
+    answer_text = fold_answer_text(events)
+    status: CaseStatus = "failed"
+    for event in events:
+        if event.get("type") == "done":
+            data = event.get("data")
+            if isinstance(data, dict) and data.get("finishReason") not in {
+                "ask_user",
+                "cancelled",
+                "length",
+            }:
+                status = "completed"
+            break
+        if event.get("type") in {"error", "cancelled"}:
+            problem = event.get("problem")
+            if isinstance(problem, dict) and (
+                problem.get("status") in {408, 504}
+                or (
+                    problem.get("code") == "answer_budget_exhausted"
+                    and problem.get("detail") == "The answer wall-clock budget was exhausted."
+                )
+            ):
+                status = "timed_out"
+            break
     async with sessionmaker() as session:
         from app.db.repositories import MessageRepository
 
@@ -313,31 +406,9 @@ async def answer_question(
         if latest is not None and latest.content:
             answer_text = latest.content
 
-    return ObservedAnswer(
-        retrieved=tuple(
-            ObservedPassage(
-                document_id=p.document_id,
-                document_name=p.document_name,
-                text=p.text,
-                owner_id=principal.user_id,
-            )
-            for p in retrieved
-        ),
-        citations=tuple(citations),
-        answer_text=answer_text or refusal_text,
-        asked_by=principal.user_id,
-    )
-
-
-def _collect_answer_text(backplane: InMemoryBackplane, stream_id: str) -> str:
-    """Concatenate the ``delta`` text from a finished in-memory stream's replay."""
-    parts: list[str] = []
-    for env in backplane._replay.get(stream_id, ()):  # noqa: SLF001 — test introspection
-        if env.get("type") == "delta":
-            data = env.get("data", {})
-            if isinstance(data, dict):
-                parts.append(str(data.get("text", "")))
-    return "".join(parts)
+    if not answer_text.strip() and status != "timed_out":
+        status = "failed"
+    return answer_text, tuple(citations), status
 
 
 async def run_eval(
@@ -346,21 +417,27 @@ async def run_eval(
     retrieval: RetrievalLike,
     gateway: object,
     principal: Principal,
-    new_session_id: object,
+    new_session_id: Callable[[], Awaitable[UUID]],
     model: str,
     refusal_text: str = ("I couldn't find anything in your sources that answers that."),
     questions: Sequence[GoldenQuestion] = GOLDEN_QUESTIONS,
-) -> list[ItemScore]:
-    """Run the whole golden set and return the per-item scores.
+) -> AggregateScore:
+    """Run the frozen golden selection and return its scores and attempt report.
 
     ``new_session_id`` is an async callable returning a fresh chat-session id per
     question (so each turn persists independently); the offline/live test supplies
-    it bound to its own DB. Returns the list of :class:`ItemScore` the test then
-    aggregates + asserts against the thresholds.
+    it bound to its own DB. The caller can inspect the individual items and check
+    the aggregate against its thresholds.
     """
+    manifest = golden_manifest(questions)
     scores: list[ItemScore] = []
     for question in questions:
-        session_id = await new_session_id()  # type: ignore[operator]
+        try:
+            session_id = await new_session_id()
+        except _EXECUTION_ERRORS:
+            # No retrieval or answer was attempted. Reconciliation records
+            # the missing observation as unrun and the coverage gate fails.
+            continue
         observed = await answer_question(
             sessionmaker=sessionmaker,
             retrieval=retrieval,
@@ -372,7 +449,7 @@ async def run_eval(
             refusal_text=refusal_text,
         )
         scores.append(score_item(question, observed))
-    return scores
+    return aggregate(scores, manifest=manifest)
 
 
 def grounded_gateway(*, refusal_text: str) -> object:

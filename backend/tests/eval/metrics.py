@@ -32,6 +32,8 @@ import re
 from dataclasses import dataclass, field
 from uuid import UUID
 
+from tests.eval.accounting import AccountingReport, CaseStatus
+
 
 @dataclass(frozen=True, slots=True)
 class ObservedPassage:
@@ -64,6 +66,8 @@ class ObservedAnswer:
     citations: tuple[ObservedPassage, ...]
     answer_text: str
     asked_by: UUID
+    execution_status: CaseStatus = "completed"
+    retrieval_status: CaseStatus = "completed"
 
 
 # A short list of phrases that mark an honest "I couldn't find it" answer. An
@@ -175,6 +179,10 @@ def groundedness(observed: ObservedAnswer) -> bool:
     Citation *correctness* (right source, permitted) is a separate metric; this
     one only asks whether claims are *backed at all*.
     """
+    if observed.execution_status in {"failed", "timed_out", "unrun"}:
+        return False
+    if not observed.answer_text.strip():
+        return False
     if is_refusal(observed.answer_text):
         return len(observed.citations) == 0
     # A non-refusal answer asserts facts — it must carry at least one citation.
@@ -193,6 +201,8 @@ class ItemScore:
     grounded: bool
     citation_correct: bool
     retrieved: bool  # recall; only meaningful for answerable items
+    execution_status: CaseStatus = "completed"
+    retrieval_status: CaseStatus = "completed"
 
 
 @dataclass(frozen=True, slots=True)
@@ -207,6 +217,7 @@ class AggregateScore:
     """
 
     items: tuple[ItemScore, ...] = field(default_factory=tuple)
+    accounting: AccountingReport | None = None
 
     @property
     def groundedness(self) -> float:

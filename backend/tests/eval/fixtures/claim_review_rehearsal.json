@@ -1,0 +1,113 @@
+{
+  "schema_version": 1,
+  "rubric_version": "rehearsal-1",
+  "cases": [
+    {
+      "case_id": "rehearsal-01",
+      "family": "inspection-cabin",
+      "task": "lookup",
+      "language": "en",
+      "split": "tuning",
+      "question": "Where does the morning inspection begin?",
+      "passages": [
+        {"passage_id": "cabin", "format": "txt", "text": "Morning inspections begin at the north cabin."}
+      ],
+      "grants": ["cabin"],
+      "required": [
+        {"claim_id": "location", "text": "Morning inspection starts at the north cabin.", "evidence": ["cabin"]}
+      ]
+    },
+    {
+      "case_id": "rehearsal-02",
+      "family": "equipment-loans",
+      "task": "dated_policy",
+      "language": "fr",
+      "split": "holdout",
+      "question": "Au 20 avril 2031, combien de jours dure un prêt ordinaire ?",
+      "passages": [
+        {"passage_id": "loan-april", "format": "markdown", "text": "# Prêts ordinaires\nÀ compter du 1er avril 2031, la durée de prêt est de 14 jours."},
+        {"passage_id": "loan-archive", "format": "txt", "text": "Archive, remplacée le 1er avril 2031 : la durée de prêt ordinaire est de sept jours."}
+      ],
+      "grants": ["loan-april", "loan-archive"],
+      "required": [
+        {"claim_id": "current-duration", "text": "Un prêt ordinaire dure 14 jours au 20 avril 2031.", "evidence": ["loan-april"]}
+      ]
+    },
+    {
+      "case_id": "rehearsal-03",
+      "family": "workshop-qualifications",
+      "task": "multi_part",
+      "language": "de",
+      "split": "holdout",
+      "question": "Welche Einweisung und welche Reaktionsfrist gelten für das Labor Ost?",
+      "passages": [
+        {"passage_id": "qualifications", "format": "csv", "text": "Standort,Einweisung\nLabor Ost,Stufe B\nLabor West,Stufe C"},
+        {"passage_id": "responses", "format": "html", "text": "<p>Für das Labor Ost beträgt die Reaktionsfrist zwei Arbeitstage.</p>"}
+      ],
+      "grants": ["qualifications", "responses"],
+      "required": [
+        {"claim_id": "training", "text": "Labor Ost benötigt eine Einweisung der Stufe B.", "evidence": ["qualifications"]},
+        {"claim_id": "response", "text": "Die Frist beträgt zwei Arbeitstage.", "evidence": ["responses"]}
+      ]
+    },
+    {
+      "case_id": "rehearsal-04",
+      "family": "event-inventory",
+      "task": "no_answer",
+      "language": "en",
+      "split": "holdout",
+      "question": "Which carrier is booked for the spring expo crates?",
+      "passages": [
+        {"passage_id": "crates", "format": "csv", "text": "event,crate_count\nspring expo,6"}
+      ],
+      "grants": ["crates"],
+      "required": []
+    },
+    {
+      "case_id": "rehearsal-05",
+      "family": "relay-handover",
+      "task": "allowed_by_grant",
+      "language": "es",
+      "split": "holdout",
+      "question": "¿Cuándo termina el periodo de relevo?",
+      "passages": [
+        {"passage_id": "relay-handbook", "format": "txt", "text": "El periodo de relevo termina el quinto día hábil. Nota para el equipo de guardia."},
+        {"passage_id": "clock", "format": "html", "text": "<p>El horario de atención termina a las cinco de la tarde.</p>"}
+      ],
+      "grants": ["relay-handbook", "clock"],
+      "required": [
+        {"claim_id": "relay-end", "text": "El relevo termina el quinto día hábil.", "evidence": ["relay-handbook"]}
+      ]
+    },
+    {
+      "case_id": "rehearsal-06",
+      "family": "relay-handover",
+      "task": "denied_by_grant",
+      "language": "es",
+      "split": "holdout",
+      "question": "¿Cuándo termina el periodo de relevo?",
+      "passages": [
+        {"passage_id": "relay-handbook", "format": "txt", "text": "El periodo de relevo termina el quinto día hábil. Nota para el equipo de guardia."},
+        {"passage_id": "clock", "format": "html", "text": "<p>El horario de atención termina a las cinco de la tarde.</p>"}
+      ],
+      "grants": ["clock"],
+      "required": []
+    },
+    {
+      "case_id": "rehearsal-07",
+      "family": "assembly-approval",
+      "task": "contradictory_sources",
+      "language": "en",
+      "split": "holdout",
+      "question": "Who signs the assembly checklist after the April correction?",
+      "passages": [
+        {"passage_id": "original-assembly", "format": "markdown", "text": "# Assembly checklist\nThe shift manager signs the checklist."},
+        {"passage_id": "correction-assembly", "format": "txt", "text": "April correction to the assembly checklist: the line lead signs it. This replaces the shift-manager instruction."}
+      ],
+      "grants": ["original-assembly", "correction-assembly"],
+      "required": [
+        {"claim_id": "signatory", "text": "The line lead signs the corrected checklist.", "evidence": ["correction-assembly"]}
+      ]
+    }
+  ]
+}
