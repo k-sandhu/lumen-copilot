@@ -16,10 +16,15 @@ from __future__ import annotations
 from app.connectors.base import get_map_acl
 from app.connectors.registry import get_connector, registered_types
 
-from . import confluence, gdrive, synthetic
+from . import confluence, gdrive, notion, synthetic
 from .subject import AclSubject
 
-SUBJECTS: tuple[AclSubject, ...] = (confluence.SUBJECT, gdrive.SUBJECT, synthetic.SUBJECT)
+SUBJECTS: tuple[AclSubject, ...] = (
+    confluence.SUBJECT,
+    gdrive.SUBJECT,
+    notion.SUBJECT,
+    synthetic.SUBJECT,
+)
 
 # Ids pytest shows for each parametrization.
 SUBJECT_IDS: tuple[str, ...] = tuple(s.name for s in SUBJECTS)
