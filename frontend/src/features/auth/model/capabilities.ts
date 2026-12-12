@@ -12,7 +12,7 @@
 import type { UserRole } from '@/api';
 
 /** Every capability the UI gates on. Add a key here, never a stray role check. */
-export type Capability = 'audit.view';
+export type Capability = 'audit.view' | 'members.read';
 
 /**
  * Capability → roles. Mirrors the backend gates exactly:
@@ -20,6 +20,7 @@ export type Capability = 'audit.view';
  */
 export const CAPABILITY_ROLES: Readonly<Record<Capability, readonly UserRole[]>> = {
   'audit.view': ['admin', 'security'],
+  'members.read': ['admin'],
 };
 
 /** True only when `roles` is a real array holding a role that grants `capability`. */

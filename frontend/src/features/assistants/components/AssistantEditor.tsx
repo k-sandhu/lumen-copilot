@@ -435,6 +435,7 @@ function EditorForm({
             onBackupChange={(id) => set('backupOwner', id ?? '')}
             members={members.data?.items}
             isPending={members.isPending}
+            isForbidden={members.isForbidden}
             isError={members.isError}
             error={members.error}
             onRetry={() => void members.refetch()}
