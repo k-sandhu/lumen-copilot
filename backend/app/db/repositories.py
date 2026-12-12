@@ -6851,6 +6851,79 @@ class LlmProviderRepository(_TenantScopedRepository):
             stmt = stmt.with_for_update().execution_options(populate_existing=True)
         return (await self._session.execute(stmt)).scalar_one_or_none()
 
+    async def list_by_secret_ref(
+        self, secret_id: UUID, *, for_update: bool = False
+    ) -> list[LlmProvider]:
+        """Providers in this tenant bound to ``secret_id`` (ordered by id, INV-1).
+
+        When ``for_update=True`` acquires the same tenant-scoped row lock as
+        ``get(..., for_update=True)`` in deterministic ``id`` order so internal
+        vault mutations serialize against in-flight discovery/connection probes
+        without deadlocking (#820).
+        """
+        rows = await self._list_rows_by_secret_ref(secret_id, for_update=for_update)
+        return [_to_llm_provider(r) for r in rows]
+
+    async def _list_rows_by_secret_ref(
+        self, secret_id: UUID, *, for_update: bool = False
+    ) -> list[models.LlmProvider]:
+        stmt = (
+            select(models.LlmProvider)
+            .where(
+                models.LlmProvider.tenant_id == self._tenant_id,
+                models.LlmProvider.api_key_secret_ref == secret_id,
+            )
+            .order_by(models.LlmProvider.id.asc())
+        )
+        if for_update:
+            stmt = stmt.with_for_update().execution_options(populate_existing=True)
+        return list((await self._session.execute(stmt)).scalars().all())
+
+    async def invalidate_validation_for_secret(
+        self,
+        secret_id: UUID,
+        *,
+        clear_api_key: bool = False,
+        secret_hint: str | None = None,
+    ) -> list[LlmProvider]:
+        """Invalidate readiness + validation evidence for providers bound to ``secret_id``.
+
+        Tenant-scoped (INV-1) and flushed in the caller's transaction so vault
+        secret mutations and provider invalidation commit or roll back atomically
+        (#820). Acquires ``FOR UPDATE`` row locks in deterministic ``id`` order
+        to serialize against concurrent probes/edits. Resets status to
+        ``pending`` and clears ``validation_checks``, ``validation_result``,
+        ``validated_at``, ``validation_grandfathered``, stale error fields, and
+        the discovered catalog so the provider leaves the picker and refuses
+        routing or direct test-connection until re-discovered and re-tested.
+
+        When ``clear_api_key=True`` (backing secret deleted), also clears
+        ``api_key_secret_ref`` and ``secret_hint`` explicitly so SQLite and
+        Postgres behave identically even before the secret ``DELETE``.
+        """
+        rows = await self._list_rows_by_secret_ref(secret_id, for_update=True)
+        if not rows:
+            return []
+        for row in rows:
+            row.status = LlmProviderStatus.PENDING.value
+            row.validation_checks = []
+            row.validation_result = None
+            row.validated_at = None
+            row.validation_grandfathered = False
+            row.last_error = None
+            row.last_error_code = None
+            row.discovered_models = []
+            row.last_discovery_at = None
+            if clear_api_key:
+                row.api_key_secret_ref = None
+                row.secret_hint = None
+            elif secret_hint is not None:
+                row.secret_hint = secret_hint
+        await self._session.flush()
+        for row in rows:
+            await self._session.refresh(row)
+        return [_to_llm_provider(r) for r in rows]
+
     async def list_for_tenant(self) -> list[LlmProvider]:
         """Every registered provider in this tenant (newest first, INV-1).
 
