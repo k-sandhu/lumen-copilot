@@ -114,6 +114,32 @@ GdriveSourceConfigResponse = Annotated[
 ]
 
 
+class SlackAllChannelsConfigResponse(BaseModel):
+    """``#/components/schemas/SlackAllChannelsConfig`` — closed."""
+
+    model_config = {"extra": "forbid"}
+
+    mode: Literal["all_channels"]
+    include_private: bool = True
+    include_attachments: bool = True
+
+
+class SlackSelectedChannelsConfigResponse(BaseModel):
+    """``#/components/schemas/SlackSelectedChannelsConfig`` — explicit channel allow-list."""
+
+    model_config = {"extra": "forbid"}
+
+    mode: Literal["selected_channels"]
+    channel_ids: list[str] = Field(min_length=1)
+    include_attachments: bool = True
+
+
+SlackSourceConfigResponse = Annotated[
+    SlackAllChannelsConfigResponse | SlackSelectedChannelsConfigResponse,
+    Field(discriminator="mode"),
+]
+
+
 class SourceResponse(BaseModel):
     """``#/components/schemas/WebSource`` — the (pre-0.7.0) web wire projection.
 
@@ -200,8 +226,50 @@ class GdriveSourceResponse(BaseModel):
         return out
 
 
+class SlackSourceResponse(BaseModel):
+    """``#/components/schemas/SlackSource`` — managed Slack wire projection."""
+
+    model_config = {"extra": "forbid"}
+
+    id: UUID
+    type: Literal["slack"] = "slack"
+    config: SlackSourceConfigResponse
+    status: SourceStatus
+    indexed_count: int
+    last_synced_at: datetime | None = None
+    last_error: str | None = None
+    connected_account: dict[str, str] | None = None
+    acl_synced_at: datetime | None = None
+    unmapped_acl_count: int | None = None
+    reauthorize_required: bool = False
+    owner_id: UUID
+    created_at: datetime
+    updated_at: datetime
+
+    @model_serializer
+    def _contract_shape(self) -> dict[str, object]:
+        out: dict[str, object] = {
+            "id": self.id,
+            "type": self.type,
+            "config": self.config,
+            "status": self.status,
+            "indexed_count": self.indexed_count,
+            "last_synced_at": self.last_synced_at,
+            "connected_account": self.connected_account,
+            "acl_synced_at": self.acl_synced_at,
+            "unmapped_acl_count": self.unmapped_acl_count,
+            "reauthorize_required": self.reauthorize_required,
+            "owner_id": self.owner_id,
+            "created_at": self.created_at,
+            "updated_at": self.updated_at,
+        }
+        if self.last_error is not None:
+            out["last_error"] = self.last_error
+        return out
+
+
 SourceWireResponse = Annotated[
-    SourceResponse | GdriveSourceResponse,
+    SourceResponse | GdriveSourceResponse | SlackSourceResponse,
     Field(discriminator="type"),
 ]
 
@@ -272,8 +340,39 @@ class GdriveSourceCreateRequest(BaseModel):
     config: GdriveConfigRequest
 
 
+class SlackAllChannelsConfigRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    mode: Literal["all_channels"]
+    include_private: bool = True
+    include_attachments: bool = True
+
+
+class SlackSelectedChannelsConfigRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    mode: Literal["selected_channels"]
+    channel_ids: list[Annotated[str, Field(min_length=1)]] = Field(min_length=1)
+    include_attachments: bool = True
+
+
+SlackConfigRequest = Annotated[
+    SlackAllChannelsConfigRequest | SlackSelectedChannelsConfigRequest,
+    Field(discriminator="mode"),
+]
+
+
+class SlackSourceCreateRequest(BaseModel):
+    """``#/components/schemas/SlackSourceCreate`` — ``{type: slack, config}``."""
+
+    model_config = {"extra": "forbid"}
+
+    type: Literal["slack"]
+    config: SlackConfigRequest
+
+
 SourceCreateRequest = Annotated[
-    WebSourceCreateRequest | GdriveSourceCreateRequest,
+    WebSourceCreateRequest | GdriveSourceCreateRequest | SlackSourceCreateRequest,
     Field(discriminator="type"),
 ]
 
@@ -327,6 +426,38 @@ def _gdrive_config_response(
     raise ValueError(f"stored gdrive config fits no contract variant (mode={mode!r})")
 
 
+def _slack_config_response(
+    config: dict[str, object],
+) -> SlackAllChannelsConfigResponse | SlackSelectedChannelsConfigResponse:
+    """Project a stored slack config onto its closed wire variant — fail closed."""
+    mode = config.get("mode")
+    include_attachments = config.get("include_attachments", True)
+    if not isinstance(include_attachments, bool):
+        raise ValueError("stored slack config has non-boolean include_attachments")
+    if mode == "all_channels" and config.get("channel_ids") is None:
+        include_private = config.get("include_private", True)
+        if not isinstance(include_private, bool):
+            raise ValueError("stored slack config has non-boolean include_private")
+        return SlackAllChannelsConfigResponse(
+            mode="all_channels",
+            include_private=include_private,
+            include_attachments=include_attachments,
+        )
+    if mode == "selected_channels":
+        raw_ids = config.get("channel_ids")
+        if (
+            isinstance(raw_ids, list)
+            and raw_ids
+            and all(isinstance(cid, str) and cid for cid in raw_ids)
+        ):
+            return SlackSelectedChannelsConfigResponse(
+                mode="selected_channels",
+                channel_ids=list(raw_ids),
+                include_attachments=include_attachments,
+            )
+    raise ValueError(f"stored slack config fits no contract variant (mode={mode!r})")
+
+
 def _connected_account_response(source: Source) -> dict[str, str] | None:
     """The ``ConnectedAccount`` wire shape ({email}) — or null (never tokens)."""
     account = source.connected_account
@@ -344,7 +475,7 @@ def _reauthorize_required(source: Source) -> bool:
     return source.auth_secret_ref is None and source.status != SourceStatus.PENDING_AUTH
 
 
-def _to_response(source: Source) -> SourceResponse | GdriveSourceResponse:
+def _to_response(source: Source) -> SourceResponse | GdriveSourceResponse | SlackSourceResponse:
     """Project a source onto its contract branch (discriminated by ``type``)."""
     if source.type == "web":
         return SourceResponse(
@@ -359,9 +490,26 @@ def _to_response(source: Source) -> SourceResponse | GdriveSourceResponse:
             created_at=source.created_at,
             updated_at=source.updated_at,
         )
+    if source.type == "slack":
+        return SlackSourceResponse(
+            id=source.id,
+            type="slack",
+            config=_slack_config_response(source.config),
+            status=source.status,
+            indexed_count=source.indexed_count,
+            last_synced_at=source.last_synced_at,
+            last_error=source.last_error,
+            connected_account=_connected_account_response(source),
+            acl_synced_at=source.acl_synced_at,
+            unmapped_acl_count=source.unmapped_acl_count,
+            reauthorize_required=_reauthorize_required(source),
+            owner_id=source.owner_id,
+            created_at=source.created_at,
+            updated_at=source.updated_at,
+        )
     return GdriveSourceResponse(
         id=source.id,
-        type=source.type,
+        type="gdrive",
         config=_gdrive_config_response(source.config),
         status=source.status,
         indexed_count=source.indexed_count,
@@ -461,7 +609,7 @@ async def create_source(
     make_audit_sink: AuditSinkFactory,
     object_store: ObjectStoreDep,
     settings: SettingsDep,
-) -> SourceResponse | GdriveSourceResponse:
+) -> SourceResponse | GdriveSourceResponse | SlackSourceResponse:
     """Add a source — a web URL (any member) or a managed connector (admin only).
 
     Web: validates + SSRF-checks the URL (ADR-0009 §3) — a blocked or invalid
@@ -503,7 +651,7 @@ async def sync_source(
     make_audit_sink: AuditSinkFactory,
     object_store: ObjectStoreDep,
     settings: SettingsDep,
-) -> SourceResponse | GdriveSourceResponse:
+) -> SourceResponse | GdriveSourceResponse | SlackSourceResponse:
     """Re-sync one of the caller's sources (re-fetch + re-index); else 404.
 
     Returns **202** with status ``syncing`` when a fresh sync was enqueued, or

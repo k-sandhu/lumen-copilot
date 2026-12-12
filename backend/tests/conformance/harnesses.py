@@ -45,6 +45,7 @@ from app.connectors.gdrive.connector import _MY_DRIVE_CURSOR_TAG
 from app.connectors.github.connector import _encode_cursor as _encode_github_cursor
 from app.connectors.github.connector import _hash_acl as _hash_github_acl
 from app.connectors.jira.connector import _acl_fingerprint as _jira_acl_fingerprint
+from app.connectors.slack.connector import _acl_hash as _slack_acl_hash
 from app.domain.entities import Source, SourceStatus
 from tests.conformance.kit import AclCase, check_valid_config_round_trip
 
@@ -1618,6 +1619,299 @@ _GITHUB = _GitHubHarness(
 )
 
 
+# --- slack -------------------------------------------------------------------
+
+_SLACK_ALICE = uuid.uuid4()
+_SLACK_CTX = AclMappingContext(
+    email_to_user_id={"alice@acme.test": _SLACK_ALICE},
+    evaluated_at=datetime(2026, 12, 12, tzinfo=UTC),
+)
+
+_SLACK_PUB_HASH = _slack_acl_hash(
+    {
+        "channel_type": "public",
+        "is_private": False,
+        "grants": [
+            {"type": "public", "role": "member"},
+            {
+                "type": "user",
+                "role": "member",
+                "email": "alice@acme.test",
+                "deleted": False,
+                "is_bot": False,
+                "inherited": False,
+            },
+        ],
+    }
+)
+_SLACK_PRIV_HASH = _slack_acl_hash(
+    {
+        "channel_type": "private",
+        "is_private": True,
+        "grants": [
+            {
+                "type": "user",
+                "role": "member",
+                "email": "alice@acme.test",
+                "deleted": False,
+                "is_bot": False,
+                "inherited": False,
+            },
+        ],
+    }
+)
+
+
+class _FakeSlackHarnessDouble:
+    """Minimal offline Slack Web API double for the conformance kit."""
+
+    def __init__(self, *, fail_all: bool = False) -> None:
+        self.fail_all = fail_all
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        if self.fail_all:
+            return httpx.Response(500, json={"ok": False, "error": "internal_error"})
+        method = request.url.path.rsplit("/", 1)[-1]
+        params = request.url.params
+        if method == "auth.test":
+            return self._json(
+                {
+                    "ok": True,
+                    "url": "https://acme.slack.com/",
+                    "team": "Acme",
+                    "team_id": "T01ACME",
+                    "user_id": "U01ALICE",
+                }
+            )
+        if method == "users.info":
+            return self._json(
+                {
+                    "ok": True,
+                    "user": {
+                        "id": "U01ALICE",
+                        "name": "alice",
+                        "deleted": False,
+                        "is_bot": False,
+                        "profile": {
+                            "display_name": "Alice",
+                            "email": "alice@acme.test",
+                        },
+                    },
+                }
+            )
+        if method == "conversations.list":
+            return self._json(
+                {
+                    "ok": True,
+                    "channels": [
+                        {
+                            "id": "C01PUBLIC",
+                            "name": "general",
+                            "is_channel": True,
+                            "is_private": False,
+                            "is_archived": False,
+                        },
+                        {
+                            "id": "G02PRIVATE",
+                            "name": "secret",
+                            "is_group": True,
+                            "is_private": True,
+                            "is_archived": False,
+                        },
+                    ],
+                    "response_metadata": {"next_cursor": ""},
+                }
+            )
+        if method == "conversations.members":
+            return self._json(
+                {"ok": True, "members": ["U01ALICE"], "response_metadata": {"next_cursor": ""}}
+            )
+        if method == "conversations.history":
+            cid = params.get("channel", "")
+            oldest = params.get("oldest")
+            if oldest == "9999999999.000500":
+                return httpx.Response(500, json={"ok": False, "error": "transient"})
+            if oldest == "9999999999.000888":
+                return self._json({"ok": True, "messages": [], "has_more": True})
+            if cid == "C01PUBLIC":
+                msgs = [
+                    {
+                        "ts": "1700000100.000100",
+                        "user": "U01ALICE",
+                        "text": "Hello from public channel",
+                    }
+                ]
+            else:
+                msgs = [
+                    {
+                        "ts": "1700000200.000100",
+                        "user": "U01ALICE",
+                        "text": "Hello from private channel",
+                    }
+                ]
+            if oldest is not None:
+                msgs = [m for m in msgs if float(m["ts"]) > float(oldest)]
+            return self._json(
+                {
+                    "ok": True,
+                    "messages": msgs,
+                    "has_more": False,
+                    "response_metadata": {"next_cursor": ""},
+                }
+            )
+        return httpx.Response(404, json={"ok": False, "error": "unknown"})  # pragma: no cover
+
+    @staticmethod
+    def _json(payload: dict[str, Any]) -> httpx.Response:
+        return httpx.Response(
+            200, content=json.dumps(payload), headers={"content-type": "application/json"}
+        )
+
+
+class _SlackHarness(ConnectorHarness):
+    """The managed Slack connector harness: OAuth + incremental cursor + ACL mirror."""
+
+    @asynccontextmanager
+    async def run(self, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[ConnectorRun]:
+        async with self._client(monkeypatch, _FakeSlackHarnessDouble()) as http:
+            yield ConnectorRun(http=http, acl_context=_SLACK_CTX)
+
+    @asynccontextmanager
+    async def faulting_run(self, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[ConnectorRun]:
+        async with self._client(monkeypatch, _FakeSlackHarnessDouble(fail_all=True)) as http:
+            yield ConnectorRun(http=http, acl_context=_SLACK_CTX)
+
+    @asynccontextmanager
+    async def _client(
+        self, monkeypatch: pytest.MonkeyPatch, fake: _FakeSlackHarnessDouble
+    ) -> AsyncIterator[httpx.AsyncClient]:
+        from app.connectors.oauth import build_authenticated_client
+        from app.connectors.registry import get_connector
+
+        monkeypatch.setattr(net_egress, "resolve_safe_ip", lambda host: "54.192.0.1")
+        monkeypatch.setattr(net_egress, "pin_url_to_ip", lambda url, ip: url)
+        spec = get_connector("slack").oauth_spec()  # type: ignore[attr-defined]
+        client = build_authenticated_client(
+            spec,
+            access_token="conformance-slack-token",
+            timeout=5.0,
+            inner_transport=httpx.MockTransport(fake.handler),
+        )
+        try:
+            yield client
+        finally:
+            await client.aclose()
+
+
+def _slack_cursor(
+    *,
+    pub_oldest: str = "1700000050.000100",
+    priv_oldest: str = "1700000150.000100",
+    priv_hash: str = _SLACK_PRIV_HASH,
+) -> str:
+    payload = {
+        "channels": {
+            "C01PUBLIC": {"oldest": pub_oldest, "acl_hash": _SLACK_PUB_HASH},
+            "G02PRIVATE": {"oldest": priv_oldest, "acl_hash": priv_hash},
+        }
+    }
+    return f"slack-v1:{json.dumps(payload, separators=(',', ':'), sort_keys=True)}"
+
+
+_SLACK = _SlackHarness(
+    name="slack",
+    valid_config={"mode": "all_channels", "include_private": True, "include_attachments": True},
+    invalid_configs=(
+        {},
+        {"mode": "dms"},
+        {"mode": "all_channels", "channel_ids": ["C01PUBLIC"]},
+        {"mode": "selected_channels"},
+        {"mode": "selected_channels", "channel_ids": []},
+        {"mode": "selected_channels", "channel_ids": ["D01DIRECT"]},
+    ),
+    sync_fault_code="slack_api_error",
+    changes_fault_code="slack_api_error",
+    start_cursor=_slack_cursor(),
+    expired_cursor="legacy-slack-cursor",
+    fault_cursor=_slack_cursor(pub_oldest="9999999999.000500"),
+    cascade_cursor=_slack_cursor(priv_hash="old-private-acl-hash"),
+    cascade_scope_id="G02PRIVATE",
+    incomplete_cursor=_slack_cursor(pub_oldest="9999999999.000888"),
+    acl_context=_SLACK_CTX,
+    acl_cases=(
+        AclCase(
+            label="private channel attested member maps to that user only",
+            raw={
+                "channel_type": "private",
+                "is_private": True,
+                "grants": [
+                    {
+                        "type": "user",
+                        "role": "member",
+                        "email": "alice@acme.test",
+                        "deleted": False,
+                        "is_bot": False,
+                        "inherited": False,
+                    },
+                    {
+                        "type": "user",
+                        "role": "member",
+                        "email": "bob@acme.test",
+                        "deleted": False,
+                        "is_bot": False,
+                        "inherited": False,
+                    },
+                ],
+            },
+            source_allow=frozenset({f"user:{_SLACK_ALICE}", "user:<bob-unattested>"}),
+            expected=frozenset({f"user:{_SLACK_ALICE}"}),
+        ),
+        AclCase(
+            label="public channel maps to the tenant principal",
+            raw={
+                "channel_type": "public",
+                "is_private": False,
+                "grants": [{"type": "public", "role": "member"}],
+            },
+            source_allow=frozenset({"tenant"}),
+            expected=frozenset({"tenant"}),
+        ),
+        AclCase(
+            label="private channel ignores public grant",
+            raw={
+                "channel_type": "private",
+                "is_private": True,
+                "grants": [{"type": "public", "role": "member"}],
+            },
+            source_allow=frozenset(),
+            expected=frozenset(),
+        ),
+        AclCase(
+            label="unexpanded usergroup grants nobody",
+            raw={
+                "channel_type": "private",
+                "is_private": True,
+                "grants": [
+                    {"type": "usergroup", "role": "member", "handle": "eng", "inherited": False}
+                ],
+            },
+            source_allow=frozenset({f"user:{_SLACK_ALICE}"}),
+            expected=frozenset(),
+        ),
+        AclCase(
+            label="domain grant yields nobody in v1",
+            raw={
+                "channel_type": "public",
+                "is_private": False,
+                "grants": [{"type": "domain", "role": "member", "domain": "acme.test"}],
+            },
+            source_allow=frozenset({"tenant"}),
+            expected=frozenset(),
+        ),
+    ),
+)
+
+
 _HARNESSES: dict[str, ConnectorHarness] = {
     _WEB.name: _WEB,
     _GDRIVE.name: _GDRIVE,
@@ -1625,6 +1919,7 @@ _HARNESSES: dict[str, ConnectorHarness] = {
     _NOTION.name: _NOTION,
     _JIRA.name: _JIRA,
     _GITHUB.name: _GITHUB,
+    _SLACK.name: _SLACK,
 }
 
 
