@@ -157,7 +157,9 @@ def test_concurrent_collections_cannot_exceed_the_declared_budget() -> None:
     hold = threading.Event()
     entered = threading.Semaphore(0)
 
-    def fake_collect(container: object, output_dir: str, byte_budget: int) -> tuple[list, bool]:
+    def fake_collect(
+        container: object, output_dir: str, byte_budget: int, transfer: object = None
+    ) -> tuple[list, bool]:
         nonlocal in_flight, peak
         with guard:
             in_flight += 1

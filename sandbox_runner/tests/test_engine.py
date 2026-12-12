@@ -63,6 +63,7 @@ class _Container:
         # Every argv the engine ran inside the container, so a test can assert on the
         # exact command line rather than only on the order things happened in.
         self.commands: list[list[str]] = []
+        self.command_options: dict[tuple[str, ...], dict[str, object]] = {}
         self.archive_chunk_size = 256
         self.archive_chunks_yielded = 0
         #: Set when the archive generator is CLOSED explicitly (GeneratorExit),
@@ -90,11 +91,11 @@ class _Container:
         self.status = "exited"
 
     def exec_run(self, command: list[str], **kwargs: object) -> object:
-        del kwargs
         self.commands.append(list(command))
+        self.command_options[tuple(command)] = kwargs
         if command[:4] == ["python3", "-I", "-S", "-c"]:
             return SimpleNamespace(exit_code=0, output=(b"{}", b""))
-        if command[:4] == ["python", "-m", "pip", "install"]:
+        if "-m" in command and "pip" in command:
             self.events.append("pip-install")
         elif command and command[0] == "python":
             # Model code no longer arrives here — it goes through the engine's
@@ -120,7 +121,9 @@ class _Container:
         )
 
     def put_archive(self, path: str, data: bytes) -> bool:
-        with tarfile.open(fileobj=io.BytesIO(data), mode="r:*") as archive:
+        with tarfile.open(
+            fileobj=io.BytesIO(data) if isinstance(data, bytes) else data, mode="r:*"
+        ) as archive:
             names = archive.getnames()
         if "wheelhouse" in path:
             self.events.append("wheelhouse")
@@ -130,8 +133,10 @@ class _Container:
             self.events.append("code")
         return True
 
-    def get_archive(self, path: str) -> tuple[Iterator[bytes], dict[str, object]]:
-        del path
+    def get_archive(
+        self, path: str, **options: object
+    ) -> tuple[Iterator[bytes], dict[str, object]]:
+        del path, options
         data = io.BytesIO()
         with tarfile.open(fileobj=data, mode="w") as archive:
             for name, size in self.output_files:
@@ -574,11 +579,14 @@ def test_the_wheelhouse_install_argv_ends_option_parsing_before_the_packages() -
         ),
     )
 
-    installs = [
-        value for value in container.commands if value[:4] == ["python", "-m", "pip", "install"]
-    ]
+    installs = [value for value in container.commands if "-m" in value and "pip" in value]
     assert installs, container.commands
+    assert installs[0][:6] == ["python3", "-I", "-m", "pip", "--isolated", "install"]
     assert installs[0][-2:] == ["--", "numpy==2.1.0"]
+    assert container.command_options[tuple(installs[0])]["workdir"] == "/"
+    assert container.command_options[tuple(installs[0])]["environment"] == {
+        "PIP_CONFIG_FILE": "/dev/null",
+    }
 
 
 def test_the_download_argv_ends_option_parsing_before_the_packages(
@@ -695,6 +703,29 @@ def test_output_archive_reports_unsafe_members_without_emitting_them() -> None:
     assert incomplete
     assert [file["filename"] for file in files] == ["valid.txt"]
     assert base64.b64decode(str(files[0]["data_b64"])) == b"ok"
+
+
+def test_output_archive_caps_skipped_members_and_keeps_verified_siblings() -> None:
+    source = io.BytesIO()
+    with tarfile.open(fileobj=source, mode="w") as writer:
+        kept = tarfile.TarInfo("output/kept.txt")
+        kept.size = 2
+        writer.addfile(kept, io.BytesIO(b"ok"))
+        for index in range(300):
+            directory = tarfile.TarInfo(f"output/directory-{index}")
+            directory.type = tarfile.DIRTYPE
+            writer.addfile(directory)
+        later = tarfile.TarInfo("output/later.txt")
+        later.size = 2
+        writer.addfile(later, io.BytesIO(b"ok"))
+    daemon = SimpleNamespace(get_archive=lambda _: (iter((source.getvalue(),)), {}))
+    files, incomplete = DockerSandboxEngine._collect_outputs_unlocked(
+        daemon,
+        "output",
+        512 * 1024,
+    )
+    assert incomplete
+    assert [file["filename"] for file in files] == ["kept.txt"]
 
 
 def test_output_collection_stops_at_the_byte_budget_and_says_so() -> None:

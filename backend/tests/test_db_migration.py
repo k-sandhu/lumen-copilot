@@ -205,7 +205,9 @@ def test_migration_chain_is_linear_single_head() -> None:
     one-element list is the offline form of the ``alembic heads`` == 1 acceptance.
     """
     script = ScriptDirectory.from_config(_alembic_config())
-    assert list(script.get_heads()) == ["0063_database_catalog"]
+    assert list(script.get_heads()) == ["0064_sandbox_staged_lineage"]
+    staged_lineage = script.get_revision("0064_sandbox_staged_lineage")
+    assert staged_lineage is not None and staged_lineage.down_revision == "0063_database_catalog"
     catalog = script.get_revision("0063_database_catalog")
     assert catalog is not None and catalog.down_revision == "0062_query_governor"
     governor = script.get_revision("0062_query_governor")
@@ -1353,7 +1355,7 @@ async def test_live_upgrade_then_downgrade_round_trip() -> None:
         async with engine.connect() as conn:
             names = set(await conn.run_sync(lambda c: inspect(c).get_table_names()))
             assert await conn.scalar(text("SELECT version_num FROM alembic_version")) == (
-                "0063_database_catalog"
+                "0064_sandbox_staged_lineage"
             )
             historical = (
                 await conn.execute(
