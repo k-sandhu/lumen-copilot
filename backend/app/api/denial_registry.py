@@ -28,6 +28,7 @@ EXPLICIT_GUARDED_NON_TARGET_ROUTES = frozenset(
     {
         ("POST", "/api/v2/document-uploads"),
         ("POST", "/api/v1/sources"),
+        ("POST", "/api/v1/answers/structured"),
         ("POST", "/api/v1/chat/sessions"),
         ("POST", "/api/v1/schedules"),
         ("POST", "/api/v1/web-imports/commit"),
@@ -73,6 +74,9 @@ NON_RESOURCE_DENIAL_SEAMS = {
 
 
 DIRECT_RESOURCE_DENIAL_GUARDS = (
+    DenialGuardRoute(
+        "POST", "/api/v1/answers/structured", "StructuredAnswerService", "answer.structured"
+    ),
     DenialGuardRoute(
         "WEBSOCKET", "/ws/chat/{stream_id}", "ChatStreamAccessService", "chat.stream.subscribe"
     ),
