@@ -15,6 +15,7 @@ use url::{Host, Url};
 use uuid::Uuid;
 
 use crate::local_mcp::LocalMcpServerConfig;
+pub use crate::mdm::{LoadedMdmPolicy, MdmPolicySource, MinVersionStatus, SystemMdmPolicyLoader};
 
 /// Default global shortcut for Quick Ask / show-hide toggle.
 pub const DEFAULT_GLOBAL_SHORTCUT: &str = "CmdOrCtrl+Shift+Space";
@@ -25,8 +26,11 @@ pub const DEFAULT_LOCAL_DEV_SERVER_URL: &str = "http://localhost:47181";
 /// macOS enterprise MDM managed preferences path (ADR-0045 §9).
 pub const MACOS_MDM_PLIST_PATH: &str = "/Library/Managed Preferences/ai.lumencopilot.desktop.plist";
 
-/// Windows enterprise MDM registry key (ADR-0045 §9).
-pub const WINDOWS_MDM_REGISTRY_KEY: &str = r"HKLM\SOFTWARE\Policies\LumenCopilot\Desktop";
+/// Windows enterprise MDM primary registry key (Issue #1123 AC-3).
+pub const WINDOWS_MDM_REGISTRY_KEY: &str = r"HKLM\Software\Policies\LumenCopilot";
+
+/// Windows enterprise MDM legacy/subkey path supported for ADR-0045 §9 compatibility.
+pub const WINDOWS_MDM_REGISTRY_LEGACY_KEY: &str = r"HKLM\SOFTWARE\Policies\LumenCopilot\Desktop";
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum ConfigError {
@@ -40,10 +44,36 @@ pub enum ConfigError {
     ProfileNotFound(String),
     #[error("invalid posture mode: {0}")]
     InvalidPostureMode(String),
+    #[error("invalid enterprise MDM policy: {0}")]
+    InvalidMdmPolicy(String),
+    #[error("invalid semantic version '{0}'")]
+    InvalidVersion(String),
+    #[error("installed desktop version {current} is below enterprise MDM minimum required version {required}")]
+    BelowMinimumVersion { current: String, required: String },
     #[error("configuration I/O error: {0}")]
     Io(String),
     #[error("configuration serialization error: {0}")]
     Serialization(String),
+}
+
+/// Auto-update release channel governed by user preference or pinned by enterprise MDM.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum UpdateChannel {
+    #[default]
+    Stable,
+    Beta,
+    Enterprise,
+}
+
+impl UpdateChannel {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Stable => "stable",
+            Self::Beta => "beta",
+            Self::Enterprise => "enterprise",
+        }
+    }
 }
 
 /// Parameter A: governs whether local tool invocations execute immediately or pause
@@ -457,6 +487,15 @@ pub struct MdmPolicy {
     pub allowed_local_mcp_binaries: Vec<String>,
     #[serde(default)]
     pub disable_auto_update: Option<bool>,
+    /// Optional enterprise-pinned update channel (`stable` | `beta` | `enterprise`).
+    #[serde(default)]
+    pub auto_update_channel: Option<UpdateChannel>,
+    /// Optional corporate HTTPS mirror for desktop update manifests.
+    #[serde(default)]
+    pub update_endpoint_url: Option<String>,
+    /// Optional minimum required SemVer desktop application version (Issue #1123 AC-3).
+    #[serde(default)]
+    pub min_app_version: Option<String>,
 }
 
 /// Resolved runtime posture after applying monotonic clamping against MDM and tenant floors.
@@ -471,14 +510,41 @@ pub struct EffectivePosture {
 }
 
 impl MdmPolicy {
-    /// Parses an MDM policy JSON payload (strict `deny_unknown_fields` fails closed on typos).
+    /// Parses an MDM policy JSON payload (strict `deny_unknown_fields` fails closed on typos)
+    /// and validates all security-sensitive fields (`ServerUrl`, `MinAppVersion`, `UpdateEndpointUrl`).
     pub fn from_json_str(raw: &str) -> Result<Self, ConfigError> {
-        let policy: Self =
-            serde_json::from_str(raw).map_err(|e| ConfigError::Serialization(e.to_string()))?;
-        if let Some(ref locked_url) = policy.server_url {
-            validate_server_url(locked_url, false, true)?;
-        }
-        Ok(policy)
+        crate::mdm::parse_mdm_policy_json(raw)
+    }
+
+    /// Returns `true` if any enterprise MDM policy restriction or override is configured.
+    pub fn is_active(&self) -> bool {
+        self.server_url.is_some()
+            || self.allow_local_execution.is_some()
+            || self.disable_local_exec.is_some()
+            || self.min_approval_mode.is_some()
+            || self.min_sandbox_mode.is_some()
+            || !self.allowed_workspace_prefixes.is_empty()
+            || !self.denied_path_globs.is_empty()
+            || self.allow_local_mcp.is_some()
+            || self.disable_local_mcp.is_some()
+            || !self.allowed_local_mcp_binaries.is_empty()
+            || self.disable_auto_update.is_some()
+            || self.auto_update_channel.is_some()
+            || self.update_endpoint_url.is_some()
+            || self.min_app_version.is_some()
+    }
+
+    /// Validates all constrained fields in this MDM policy fail-closed.
+    pub fn validate(&self) -> Result<(), ConfigError> {
+        crate::mdm::validate_mdm_policy(self)
+    }
+
+    /// Evaluates whether `current_version` satisfies `min_app_version` (if configured).
+    pub fn check_min_app_version(
+        &self,
+        current_version: &str,
+    ) -> Result<MinVersionStatus, ConfigError> {
+        crate::mdm::evaluate_min_app_version(self, current_version)
     }
 
     /// Fail-closed check for whether local stdio MCP servers are permitted under MDM policy.
@@ -537,39 +603,21 @@ impl MdmPolicy {
 /// Seam for loading enterprise MDM overrides (macOS plist / Windows Registry / test fixture).
 pub trait MdmPolicyLoader: Send + Sync {
     fn load(&self) -> Result<MdmPolicy, ConfigError>;
-}
 
-/// Default OS MDM loader seam.
-///
-/// Full native plist (`CoreFoundation`) and Windows Registry (`HKLM`) readers land in
-/// Issue `#1123`; today this loader checks an optional managed JSON policy file path
-/// (e.g. injected via `LUMEN_MDM_POLICY_PATH` in enterprise/integration environments) and
-/// defaults cleanly to an unrestricted `MdmPolicy` when no managed policy is present.
-#[derive(Debug, Default)]
-pub struct SystemMdmPolicyLoader {
-    override_json_path: Option<PathBuf>,
-}
-
-impl SystemMdmPolicyLoader {
-    pub fn new(override_json_path: Option<PathBuf>) -> Self {
-        Self { override_json_path }
-    }
-
-    pub fn from_env() -> Self {
-        let path = std::env::var_os("LUMEN_MDM_POLICY_PATH").map(PathBuf::from);
-        Self::new(path)
-    }
-}
-
-impl MdmPolicyLoader for SystemMdmPolicyLoader {
-    fn load(&self) -> Result<MdmPolicy, ConfigError> {
-        if let Some(ref path) = self.override_json_path {
-            if path.exists() {
-                let raw = fs::read_to_string(path).map_err(|e| ConfigError::Io(e.to_string()))?;
-                return MdmPolicy::from_json_str(&raw);
-            }
-        }
-        Ok(MdmPolicy::default())
+    /// Loads the MDM policy together with provenance metadata (`source` and `active` flag).
+    fn load_with_source(&self) -> Result<LoadedMdmPolicy, ConfigError> {
+        let policy = self.load()?;
+        let active = policy.is_active();
+        let source = if active {
+            MdmPolicySource::CustomLoader
+        } else {
+            MdmPolicySource::None
+        };
+        Ok(LoadedMdmPolicy {
+            policy,
+            source,
+            active,
+        })
     }
 }
 

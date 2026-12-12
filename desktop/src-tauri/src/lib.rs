@@ -14,7 +14,9 @@ pub mod exec_tools;
 pub mod fs_tools;
 pub mod keychain;
 pub mod local_mcp;
+pub mod mdm;
 pub mod proxy;
+pub mod updater;
 pub mod workspace;
 
 use std::collections::HashMap;
@@ -51,8 +53,13 @@ use crate::local_mcp::{
     LocalApprovalAttestation, LocalMcpCallResult, LocalMcpCapabilitiesAdvertisement, LocalMcpHost,
     LocalMcpServerConfig, LocalMcpServerStatus,
 };
+use crate::mdm::{build_mdm_policy_status, MdmPolicySource, MdmPolicyStatus};
 use crate::proxy::{
     AuthSessionSummary, HealthProbeResult, HttpWsProxy, ProxyHttpRequest, ProxyHttpResponse,
+};
+use crate::updater::{
+    check_for_update, current_target_platform, CheckUpdateInput, UpdateCheckOutcome,
+    CURRENT_APP_VERSION,
 };
 use crate::workspace::validate_workspace_root_for_mount;
 
@@ -68,6 +75,7 @@ pub struct AppState {
     pub config_path: PathBuf,
     pub config: RwLock<DesktopConfig>,
     pub mdm: MdmPolicy,
+    pub mdm_source: MdmPolicySource,
     pub proxy: Arc<HttpWsProxy>,
     pub local_mcp: Arc<LocalMcpHost>,
     pub ws_tasks: RwLock<HashMap<String, JoinHandle<()>>>,
@@ -83,14 +91,15 @@ impl AppState {
         mdm_loader: &dyn MdmPolicyLoader,
         credentials: Arc<dyn CredentialStore>,
     ) -> Result<Self, String> {
-        let mdm = mdm_loader.load().map_err(|e| e.to_string())?;
+        let loaded_mdm = mdm_loader.load_with_source().map_err(|e| e.to_string())?;
         let config = DesktopConfig::load_or_default(&config_path).map_err(|e| e.to_string())?;
         let proxy = Arc::new(HttpWsProxy::new(credentials).map_err(|e| e.to_string())?);
         let local_mcp = Arc::new(LocalMcpHost::new());
         Ok(Self {
             config_path,
             config: RwLock::new(config),
-            mdm,
+            mdm: loaded_mdm.policy,
+            mdm_source: loaded_mdm.source,
             proxy,
             local_mcp,
             ws_tasks: RwLock::new(HashMap::new()),
@@ -754,6 +763,30 @@ async fn cancel_local_exec(state: State<'_, AppState>, call_id: String) -> Resul
     Ok(cancel_exec_in_registry(&state.exec_registry, &call_id))
 }
 
+#[tauri::command]
+async fn get_mdm_policy_status(state: State<'_, AppState>) -> Result<MdmPolicyStatus, String> {
+    let profile = state.active_profile_cloned().await?;
+    build_mdm_policy_status(&state.mdm, &state.mdm_source, &profile, CURRENT_APP_VERSION)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn check_desktop_update(
+    state: State<'_, AppState>,
+    input: Option<CheckUpdateInput>,
+) -> Result<UpdateCheckOutcome, String> {
+    let requested_channel = input.and_then(|i| i.channel);
+    check_for_update(
+        &state.mdm,
+        requested_channel,
+        CURRENT_APP_VERSION,
+        current_target_platform(),
+        None,
+    )
+    .await
+    .map_err(|e| e.to_string())
+}
+
 fn toggle_main_window(app: &AppHandle, emit_quick_ask: bool) {
     if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
         let is_visible = window.is_visible().unwrap_or(false);
@@ -848,8 +881,15 @@ pub fn run() {
     let state = AppState::initialize(config_path, &mdm_loader, credentials)
         .expect("failed to initialize Lumen Copilot desktop state");
 
-    tauri::Builder::default()
-        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+    let mut builder =
+        tauri::Builder::default().plugin(tauri_plugin_global_shortcut::Builder::new().build());
+    if !state.mdm.disable_auto_update.unwrap_or(false)
+        && updater::configured_updater_public_key().is_ok()
+    {
+        builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+    }
+
+    builder
         .manage(state)
         .setup(|app| {
             let handle = app.handle().clone();
@@ -897,6 +937,8 @@ pub fn run() {
             approve_local_exec,
             run_local_exec,
             cancel_local_exec,
+            get_mdm_policy_status,
+            check_desktop_update,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Lumen Copilot desktop shell")
@@ -938,6 +980,22 @@ mod tests {
             conf["app"]["security"]["capabilities"],
             serde_json::json!(["default"])
         );
+        assert_eq!(
+            conf["bundle"]["targets"],
+            serde_json::json!(["msi", "nsis", "dmg", "app"])
+        );
+        assert_eq!(conf["bundle"]["createUpdaterArtifacts"], true);
+        let endpoints = conf["plugins"]["updater"]["endpoints"]
+            .as_array()
+            .expect("updater endpoints array");
+        assert!(!endpoints.is_empty());
+        for ep in endpoints {
+            let url = ep.as_str().expect("endpoint string");
+            assert!(
+                url.starts_with("https://"),
+                "updater endpoint must be HTTPS-only: {url}"
+            );
+        }
     }
 
     #[tokio::test]

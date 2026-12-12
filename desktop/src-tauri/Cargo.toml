@@ -17,16 +17,20 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 base64 = "0.22"
 directories = "5"
+ed25519-dalek = "2"
 futures-util = "0.3"
 hex = "0.4"
 http = "1"
 keyring = { version = "3", features = ["apple-native", "windows-native"] }
+plist = "1"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-native-roots", "gzip", "http2", "charset", "system-proxy"] }
+semver = { version = "1", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
 tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-global-shortcut = "2"
+tauri-plugin-updater = "2"
 thiserror = "2"
 tokio = { version = "1", features = ["full"] }
 tokio-tungstenite = { version = "0.26", features = ["rustls-tls-native-roots"] }
@@ -40,6 +44,7 @@ windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
     "Win32_Security",
     "Win32_System_JobObjects",
+    "Win32_System_Registry",
     "Win32_System_Threading",
 ] }
 
