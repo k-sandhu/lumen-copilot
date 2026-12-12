@@ -92,7 +92,7 @@ export function AssistantEditor({ assistantId, initialForm, advisory }: Assistan
   // head resolving — a 404/403 renders an error state with retry (AC-5).
   if (assistantId !== null) {
     if (detail.isPending) return <EditorSkeleton />;
-    if (detail.isError) {
+    if (detail.isError && !detail.data) {
       return <LoadError error={detail.error} onRetry={() => void detail.refetch()} />;
     }
   }
@@ -107,6 +107,11 @@ export function AssistantEditor({ assistantId, initialForm, advisory }: Assistan
       assistantId={assistantId}
       initial={initial}
       current={detail.data ?? null}
+      reloadHead={async () => {
+        const latest = await detail.refetch();
+        if (!latest.isSuccess) throw latest.error;
+        return latest.data;
+      }}
       advisory={assistantId === null ? advisory : undefined}
     />
   );
@@ -116,11 +121,13 @@ function EditorForm({
   assistantId,
   initial,
   current,
+  reloadHead,
   advisory,
 }: {
   assistantId: string | null;
   initial: AssistantFormState;
   current: Assistant | null;
+  reloadHead: () => Promise<Assistant>;
   advisory?: DraftAdvisory;
 }) {
   const navigate = useNavigate();
@@ -148,6 +155,8 @@ function EditorForm({
   const [baseline, setBaseline] = useState<AssistantFormState>(initial);
   const [seenServerKey, setSeenServerKey] = useState<string | null>(serverKey);
   const [conflict, setConflict] = useState<AssistantFormState | null>(null);
+  const [staleSave, setStaleSave] = useState(false);
+  const [reloading, setReloading] = useState(false);
   const [resynced, setResynced] = useState<string | null>(null);
 
   if (serverForm !== null && serverKey !== seenServerKey) {
@@ -176,23 +185,28 @@ function EditorForm({
     }
   }
 
-  const loadLatest = () => {
-    if (conflict === null) return;
-    setForm(conflict);
-    setBaseline(conflict);
+  const resolveConflict = async (keepEdits: boolean) => {
+    let latest = conflict;
+    if (staleSave) {
+      setReloading(true);
+      setFormError(null);
+      try {
+        latest = formFromAssistant(await reloadHead());
+      } catch {
+        setFormError('Could not load the latest assistant. Try again to recover your edits.');
+        return;
+      } finally {
+        setReloading(false);
+      }
+    }
+    if (latest === null) return;
+    setSeenServerKey(formConfigKey(latest));
+    setForm(keepEdits ? reapplyEdits(form, baseline, latest) : latest);
+    setBaseline(latest);
     setConflict(null);
+    setStaleSave(false);
     setResynced(null);
     setSaved(false);
-  };
-
-  const keepMyEdits = () => {
-    if (conflict === null) return;
-    // Re-apply only the fields the user changed on top of the NEW head — an
-    // untouched field follows the head rather than resurrecting its old value.
-    setForm(reapplyEdits(form, baseline, conflict));
-    setBaseline(conflict);
-    setConflict(null);
-    setResynced(null);
   };
 
   const set = <K extends keyof AssistantFormState>(key: K, value: AssistantFormState[K]) => {
@@ -201,8 +215,8 @@ function EditorForm({
     setResynced(null);
   };
 
-  const busy = create.isPending || update.isPending || publish.isPending;
-  const blocked = busy || conflict !== null;
+  const busy = create.isPending || update.isPending || publish.isPending || reloading;
+  const blocked = busy || conflict !== null || staleSave;
 
   const validateName = (): boolean => {
     if (form.name.trim().length === 0) {
@@ -228,8 +242,17 @@ function EditorForm({
     }
   };
 
+  const handleUpdateError = (error: unknown) => {
+    if (error instanceof ApiError && error.problem?.code === 'assistant_head_conflict') {
+      setStaleSave(true);
+      setSaved(false);
+      return;
+    }
+    applyProblem(error);
+  };
+
   const handleSave = () => {
-    if (conflict !== null) return;
+    if (blocked) return;
     setFormError(null);
     if (!validateName()) return;
 
@@ -240,31 +263,37 @@ function EditorForm({
         onSuccess: (a) => navigate(`/assistants/${a.id}`),
         onError: applyProblem,
       });
-    } else {
-      update.mutate(toUpdateBody(form), {
-        onSuccess: () => setSaved(true),
-        onError: applyProblem,
-      });
+    } else if (current !== null) {
+      update.mutate(
+        { ...toUpdateBody(form), expectedUpdatedAt: current.updated_at },
+        {
+          onSuccess: () => setSaved(true),
+          onError: handleUpdateError,
+        },
+      );
     }
   };
 
   const handlePublish = () => {
-    if (assistantId === null || conflict !== null) return;
+    if (current === null || blocked) return;
     setFormError(null);
     if (!validateName()) return;
     // Persist the head first so the published version freezes the latest edits,
     // then publish. Both surface a 422 inline (missing backup owner, INV-8).
-    update.mutate(toUpdateBody(form), {
-      onSuccess: () =>
-        publish.mutate(
-          {},
-          {
-            onSuccess: () => setSaved(true),
-            onError: applyProblem,
-          },
-        ),
-      onError: applyProblem,
-    });
+    update.mutate(
+      { ...toUpdateBody(form), expectedUpdatedAt: current.updated_at },
+      {
+        onSuccess: () =>
+          publish.mutate(
+            {},
+            {
+              onSuccess: () => setSaved(true),
+              onError: applyProblem,
+            },
+          ),
+        onError: handleUpdateError,
+      },
+    );
   };
 
   const publishable = canPublish(form);
@@ -311,11 +340,13 @@ function EditorForm({
                 {resynced}
               </p>
             ) : null}
-            {conflict ? (
+            {conflict || staleSave ? (
               <HeadConflict
                 version={current?.version ?? null}
-                onLoadLatest={loadLatest}
-                onKeep={keepMyEdits}
+                staleSave={staleSave}
+                reloading={reloading}
+                onLoadLatest={() => void resolveConflict(false)}
+                onKeep={() => void resolveConflict(true)}
               />
             ) : null}
 
@@ -615,10 +646,14 @@ function DraftAdvisories({ advisory }: { advisory: DraftAdvisory }) {
  */
 function HeadConflict({
   version,
+  staleSave,
+  reloading,
   onLoadLatest,
   onKeep,
 }: {
   version: number | null;
+  staleSave: boolean;
+  reloading: boolean;
   onLoadLatest: () => void;
   onKeep: () => void;
 }) {
@@ -636,16 +671,22 @@ function HeadConflict({
         This assistant changed on the server
       </p>
       <p className="text-foreground">
-        {version != null
-          ? `The saved configuration is now v${version} (for example after a rollback), `
-          : 'The saved configuration changed (for example after a rollback), '}
-        but you have unsaved edits. Saving and publishing are paused until you choose.
+        {staleSave
+          ? 'This assistant was updated in another tab or by another editor. Reload the latest version before saving.'
+          : version != null
+            ? `The saved configuration is now v${version}. Saving and publishing are paused until you choose.`
+            : 'The saved configuration changed. Saving and publishing are paused until you choose.'}
       </p>
       <div className="flex flex-wrap gap-2">
-        <button type="button" onClick={onLoadLatest} className="lc-btn-primary">
+        <button
+          type="button"
+          onClick={onLoadLatest}
+          disabled={reloading}
+          className="lc-btn-primary"
+        >
           Load the latest version (discard my edits)
         </button>
-        <button type="button" onClick={onKeep} className="lc-btn-secondary">
+        <button type="button" onClick={onKeep} disabled={reloading} className="lc-btn-secondary">
           Keep my edits
         </button>
       </div>

@@ -425,10 +425,12 @@ async def test_non_admin_governance_mutation_is_403(
     # The owner is a MEMBER, not an admin — a governance mutation is 403 (INV-5).
     if payload.get("newOwner") is None and suffix == "/transfer-ownership":
         payload = {"newOwner": str(seeded.member2_a)}
+    head = await client.get(f"/api/v1/assistants/{aid}", headers=_auth(owner_token))
+    assert head.status_code == 200, head.text
     resp = await client.request(
         method,
         f"/api/v1/admin/assistants/{aid}{suffix}",
-        headers=_auth(owner_token),
+        headers={**_auth(owner_token), "If-Match": head.headers["ETag"]},
         json=payload,
     )
     assert resp.status_code == 403, resp.text

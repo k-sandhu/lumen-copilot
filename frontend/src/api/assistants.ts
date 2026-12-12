@@ -92,12 +92,13 @@ export function draftAssistant(body: AssistantDraftRequest): Promise<AssistantDr
 
 /** Get an assistant by id (404 if not yours / cross-tenant — INV-1/INV-2). */
 export function getAssistant(id: string, signal?: AbortSignal): Promise<Assistant> {
-  return request<Assistant>(`/assistants/${id}`, { signal });
+  return request<Assistant>(`/assistants/${id}`, { signal, cache: 'no-store' });
 }
 
 /**
  * Patch a draft assistant's working head. At least one field must be present. A
- * malformed body → 422; a non-owned / cross-tenant id → 404.
+ * malformed body → 422; a non-owned / cross-tenant id → 404; a stale
+ * expectedUpdatedAt → 409 assistant_head_conflict.
  */
 export function updateAssistant(id: string, body: AssistantUpdate): Promise<Assistant> {
   return request<Assistant>(`/assistants/${id}`, { method: 'PATCH', json: body });

@@ -42,12 +42,14 @@ from __future__ import annotations
 
 import base64
 import binascii
+import hashlib
 from dataclasses import dataclass
+from datetime import datetime
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.errors import NotFoundError, ValidationError
+from app.core.errors import ConflictError, NotFoundError, ValidationError
 from app.db.repositories import (
     AssistantRepository,
     AssistantVersionRepository,
@@ -87,6 +89,26 @@ UNSET: object = object()
 
 _ASSISTANT_CURSOR_PREFIX = "ast:"
 _VERSION_CURSOR_PREFIX = "asv:"
+
+
+class AssistantHeadConflictError(ConflictError):
+    code = "assistant_head_conflict"
+
+    def __init__(self) -> None:
+        super().__init__("The assistant changed since it was loaded. Reload the latest head.")
+
+
+def assistant_head_etag(assistant: Assistant) -> str:
+    """A strong validator for the head and its projected version and autonomy."""
+    revision = (
+        assistant.id,
+        assistant.updated_at.isoformat(),
+        assistant.current_version,
+        assistant.effective_autonomy,
+        assistant.owner_id,
+        assistant.backup_owner_id,
+    )
+    return f'"{hashlib.sha256(repr(revision).encode()).hexdigest()}"'
 
 
 def _encode_cursor(prefix: str, row_id: UUID) -> str:
@@ -498,6 +520,8 @@ class AssistantsService:
         self,
         assistant_id: UUID,
         *,
+        if_match: str | None = None,
+        expected_updated_at: datetime | None = None,
         name: object = UNSET,
         description: object = UNSET,
         instructions: object = UNSET,
@@ -517,6 +541,12 @@ class AssistantsService:
         current = await self._load_managed_or_404(
             assistant_id, attempted_action="assistant.update", lock=True
         )
+        if expected_updated_at is not None and expected_updated_at != current.updated_at:
+            raise AssistantHeadConflictError()
+        if if_match is not None:
+            projected = await self._with_current_version(current)
+            if if_match.strip(" \t") != assistant_head_etag(projected):
+                raise AssistantHeadConflictError()
 
         fields: dict[str, object] = {}
         if name is not UNSET:
@@ -562,9 +592,11 @@ class AssistantsService:
         )
         self._validate_web_mode(resulting_scope, resulting_allowlist)
 
-        updated = await self._assistants.update(assistant_id, fields=fields)
+        updated = await self._assistants.update(
+            assistant_id, fields=fields, expected_updated_at=current.updated_at
+        )
         if updated is None:
-            raise NotFoundError("Assistant not found.")
+            raise AssistantHeadConflictError()
         await self._emit_audit(
             action=AuditAction.ASSISTANT_UPDATED,
             assistant_id=assistant_id,
@@ -600,7 +632,7 @@ class AssistantsService:
         ``assistant.published`` (INV-6).
         """
         assistant = await self._load_managed_or_404(
-            assistant_id, attempted_action="assistant.publish"
+            assistant_id, attempted_action="assistant.publish", lock=True
         )
         if assistant.backup_owner_id is None:
             raise ValidationError(
@@ -633,10 +665,13 @@ class AssistantsService:
             config=config_from_assistant(assistant),
             notes=notes,
         )
-        if assistant.status is not AssistantStatus.PUBLISHED:
-            await self._assistants.update(
-                assistant.id, fields={"status": AssistantStatus.PUBLISHED}
-            )
+        updated = await self._assistants.update(
+            assistant.id,
+            fields={"status": AssistantStatus.PUBLISHED},
+            expected_updated_at=assistant.updated_at,
+        )
+        if updated is None:
+            raise AssistantHeadConflictError()
         await self._emit_audit(
             action=AuditAction.ASSISTANT_PUBLISHED,
             assistant_id=assistant.id,
@@ -674,7 +709,7 @@ class AssistantsService:
         malformed ``version`` → **422** (INV-8). Audited ``assistant.rolled_back``.
         """
         assistant = await self._load_managed_or_404(
-            assistant_id, attempted_action="assistant.rollback"
+            assistant_id, attempted_action="assistant.rollback", lock=True
         )
         if version < 1:
             raise ValidationError("Version must be a positive integer.", code="invalid_version")
@@ -694,7 +729,7 @@ class AssistantsService:
         )
         # Re-apply the restored config to the mutable head so a new session started
         # from the head runs the rolled-back behaviour, and ensure it is published.
-        await self._apply_config_to_head(assistant.id, target.config)
+        await self._apply_config_to_head(assistant, target.config)
         await self._emit_audit(
             action=AuditAction.ASSISTANT_ROLLED_BACK,
             assistant_id=assistant.id,
@@ -702,7 +737,7 @@ class AssistantsService:
         )
         return restored
 
-    async def _apply_config_to_head(self, assistant_id: UUID, config: dict[str, object]) -> None:
+    async def _apply_config_to_head(self, assistant: Assistant, config: dict[str, object]) -> None:
         """Restore a frozen ``config`` onto the mutable head (rollback), tenant-scoped."""
         scope_raw = config.get("knowledgeScope")
         scope = _scope_from_config(scope_raw)
@@ -716,7 +751,11 @@ class AssistantsService:
             "autonomy_level": _autonomy_from_config(config.get("autonomyLevel")),
             "status": AssistantStatus.PUBLISHED,
         }
-        await self._assistants.update(assistant_id, fields=fields)
+        updated = await self._assistants.update(
+            assistant.id, fields=fields, expected_updated_at=assistant.updated_at
+        )
+        if updated is None:
+            raise AssistantHeadConflictError()
 
 
 def _as_list(value: object) -> list[object]:
@@ -761,5 +800,6 @@ __all__ = [
     "AssistantPage",
     "AssistantsService",
     "VersionPage",
+    "assistant_head_etag",
     "config_from_assistant",
 ]

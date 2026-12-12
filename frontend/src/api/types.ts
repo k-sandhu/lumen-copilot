@@ -1630,6 +1630,8 @@ export interface AssistantCreate {
  * optional; at least one must be present (minProperties: 1). Malformed → 422.
  */
 export interface AssistantUpdate {
+  /** The loaded head's updated_at. A stale revision returns assistant_head_conflict (409). */
+  expectedUpdatedAt?: string;
   name?: string;
   description?: string | null;
   instructions?: string | null;
