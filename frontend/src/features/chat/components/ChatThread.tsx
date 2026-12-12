@@ -543,37 +543,28 @@ export function ChatThread({
 
         {showEmpty && (
           <div className="lc-thread-empty">
-            <div className="lc-thread-empty__icon" aria-hidden="true">
-              <Icon name="sparkles" />
-            </div>
-            <h3 className="lc-thread-empty__title">Start a grounded conversation</h3>
-            <p className="lc-thread__status">
-              Ask a question to start. Answers cite the documents they draw from.
-            </p>
-            <div className="lc-thread-empty__tips">
-              <span className="lc-thread-empty__tip">
-                <Icon name="at-sign" /> Type <code>@</code> to pin specific documents
-              </span>
-              <span className="lc-thread-empty__tip">
-                <Icon name="sliders" /> Check active knowledge modes below
-              </span>
+            <div className="lc-thread-empty__head">
+              <h2 className="lc-thread-empty__title">Start a grounded conversation</h2>
+              <p className="lc-thread-empty__sub">
+                Ask a question to start. Type <code>@</code> to pin documents — answers cite the
+                sources they draw from.
+              </p>
             </div>
             <div className="lc-thread-empty__starters" role="group" aria-label="Starter prompts">
               {EMPTY_THREAD_STARTERS.map((starter) => (
                 <button
                   key={starter.label}
                   type="button"
-                  className="lc-thread-empty__card"
+                  className="lc-thread-empty__starter"
                   disabled={sendBusy}
                   onClick={() => onPrefillDraft?.(starter.prompt)}
                 >
-                  <span className="lc-thread-empty__card-head">
-                    <span className="lc-thread-empty__card-icon" aria-hidden="true">
-                      <Icon name={starter.icon} />
-                    </span>
-                    <span>{starter.label}</span>
+                  <Icon name={starter.icon} className="lc-thread-empty__starter-icon" />
+                  <span className="lc-thread-empty__starter-text">
+                    <span className="lc-thread-empty__starter-label">{starter.label}</span>
+                    <span className="lc-thread-empty__starter-prompt">{starter.prompt}</span>
                   </span>
-                  <span className="lc-thread-empty__card-prompt">{starter.prompt}</span>
+                  <Icon name="arrow-up-right" className="lc-thread-empty__starter-arrow" />
                 </button>
               ))}
             </div>

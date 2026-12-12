@@ -64,29 +64,25 @@ function rejectedModel(error: unknown): boolean {
 // fresh `[]` each render would defeat the memoised child it feeds, #495).
 const EMPTY_MODELS: ChatModelInfo[] = [];
 
-const WELCOME_CARDS: {
-  title: string;
-  description: string;
-  icon: IconName;
+const STARTER_PROMPTS: readonly {
+  label: string;
   prompt: string;
+  icon: IconName;
 }[] = [
   {
-    title: 'Grounded in Spaces',
-    description: 'Search uploaded files and connected sources using your exact permissions.',
-    icon: 'inbox',
+    label: 'Summarize my latest Spaces documents',
     prompt: 'Summarize the key takeaways from my latest Spaces documents',
+    icon: 'file-text',
   },
   {
-    title: 'Verified citations',
-    description: 'Every claim links to its source passage so you can inspect and verify.',
-    icon: 'shield-check',
+    label: 'Find key decisions across my files with citations',
     prompt: 'Find the most important decisions across my files and cite each source',
+    icon: 'search',
   },
   {
-    title: 'Code & artifacts',
-    description: 'Run Python analysis in a sandbox and generate downloadable reports or charts.',
-    icon: 'package',
+    label: 'Analyze recent numbers and build a summary table',
     prompt: 'Analyze the numbers in my recent documents and create a summary table',
+    icon: 'package',
   },
 ];
 
@@ -293,10 +289,7 @@ export function ChatView({ sessionRoute }: ChatViewProps = {}) {
           </ErrorBoundary>
         ) : (
           <div className="lc-chat-empty">
-            <div className="lc-empty-hero lc-chat-empty__card">
-              <div className="lc-chat-empty__logo" aria-hidden="true">
-                <Icon name="sparkles" />
-              </div>
+            <div className="lc-chat-empty__canvas">
               <div className="lc-chat-empty__head">
                 <h2 className="lc-chat-empty__title">Ask across your work</h2>
                 <p className="lc-chat-empty__sub">
@@ -316,7 +309,7 @@ export function ChatView({ sessionRoute }: ChatViewProps = {}) {
                   Couldn’t start a new chat. Try again.
                 </p>
               )}
-              <div className="lc-empty-hero__actions">
+              <div className="lc-chat-empty__actions">
                 <button
                   type="button"
                   className="lc-btn-primary"
@@ -330,36 +323,20 @@ export function ChatView({ sessionRoute }: ChatViewProps = {}) {
                   <Icon name="database" /> Ask a database
                 </a>
               </div>
-              <div className="lc-empty-hero__grid lc-chat-empty__grid">
-                {WELCOME_CARDS.map((card) => (
+              <div className="lc-chat-empty__starters" role="group" aria-label="Suggested prompts">
+                {STARTER_PROMPTS.map((starter) => (
                   <button
-                    key={card.title}
+                    key={starter.label}
                     type="button"
-                    className="lc-empty-hero__tile lc-chat-empty__tile"
+                    className="lc-chat-empty__starter"
                     disabled={createSession.isPending}
-                    onClick={() => handleStartChat(card.prompt)}
+                    onClick={() => handleStartChat(starter.prompt)}
                   >
-                    <span className="lc-empty-hero__tile-head">
-                      <span className="lc-chat-empty__tile-icon" aria-hidden="true">
-                        <Icon name={card.icon} />
-                      </span>
-                      <span>{card.title}</span>
-                      <Icon name="arrow-up-right" className="lc-chat-empty__tile-arrow" />
-                    </span>
-                    <p>{card.description}</p>
+                    <Icon name={starter.icon} className="lc-chat-empty__starter-icon" />
+                    <span className="lc-chat-empty__starter-label">{starter.label}</span>
+                    <Icon name="arrow-up-right" className="lc-chat-empty__starter-arrow" />
                   </button>
                 ))}
-              </div>
-              <div className="lc-chat-empty__trust" aria-label="Workspace guarantees">
-                <span className="lc-chat-empty__badge">
-                  <Icon name="shield-check" /> Permissioned retrieval
-                </span>
-                <span className="lc-chat-empty__badge">
-                  <Icon name="file-text" /> Inline citations
-                </span>
-                <span className="lc-chat-empty__badge">
-                  <Icon name="eye" /> Audit logged
-                </span>
               </div>
             </div>
           </div>

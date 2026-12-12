@@ -377,6 +377,8 @@ function ComposerComponent({
         <div className="lc-composer__inputwrap">
           <textarea
             ref={inputRef}
+            name="message"
+            autoComplete="off"
             value={draft}
             onChange={(e) => onDraftChange(e.target.value)}
             onKeyDown={onKeyDown}
@@ -384,10 +386,10 @@ function ComposerComponent({
             rows={1}
             placeholder={
               disabled
-                ? 'Start or pick a chat to begin'
+                ? 'Start or pick a chat to begin…'
                 : ghost
                   ? undefined
-                  : 'Ask anything about your work…  (Enter to send, Shift+Enter for a new line)'
+                  : 'Ask anything about your work… (Enter to send, Shift+Enter for a new line)'
             }
             aria-label="Message"
             className="lc-composer__input"

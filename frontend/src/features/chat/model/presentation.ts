@@ -19,9 +19,11 @@ import { kindOfCitation, type UiCitation } from './citation';
 import type { ToolActivity } from './streamReducer';
 import { MODEL_NOT_USED_REASON, type ModeAvailability } from './knowledgeModes';
 
+const NUMBER_FORMAT = new Intl.NumberFormat('en-US');
+
 /** Compact thousands formatting, e.g. 1204 → "1,204". */
 function groupThousands(n: number): string {
-  return n.toLocaleString('en-US');
+  return NUMBER_FORMAT.format(n);
 }
 
 /**
