@@ -15,10 +15,11 @@
  * it does a collection-scoped page (INV-1/INV-2). Each row then names its own
  * collection via `collectionNames`.
  */
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError } from '@/api';
 import type { Document, DocumentStatus } from '@/api';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
+import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { StatusBadge } from '@/components/StatusBadge';
 import { ScrollArea } from '@/components/ScrollArea';
 import { FreshnessPill, Icon, PermissionPill, StatusDot } from '@/ui';
@@ -81,6 +82,27 @@ interface DocumentListProps {
   onStatusSummary?: (summary: DocumentStatusSummary | null) => void;
 }
 
+interface PendingDeleteTarget {
+  id: string;
+  filename: string;
+}
+
+function deleteDocumentErrorMessage(error: unknown): string {
+  if (error instanceof ApiError) {
+    if (error.status === 404) {
+      return 'Could not delete: this document no longer exists, or you do not have access to it.';
+    }
+    if (error.status === 401) {
+      return 'Could not delete: your session expired. Sign in again.';
+    }
+    if (error.status === 403) {
+      return 'Could not delete: you do not have permission to delete this document.';
+    }
+    if (error.displayMessage) return error.displayMessage;
+  }
+  return 'Could not delete this document. Please try again.';
+}
+
 export function DocumentList({
   collectionId,
   collectionName,
@@ -100,6 +122,128 @@ export function DocumentList({
   };
   const query = useDocuments(filters);
   const filtered = status !== 'all' || Boolean(filename);
+
+  // Owned at the list level (never per-row) and keyed by a snapshot captured at
+  // open time so background polling, row reordering, or filter changes cannot
+  // unmount the dialog, detach handlers, or retarget a deletion (#590).
+  const remove = useDeleteDocument();
+  const {
+    mutate: deleteDocMutate,
+    reset: resetDeleteMutation,
+    isPending: isDeletePending,
+  } = remove;
+  const [pendingDelete, setPendingDelete] = useState<PendingDeleteTarget | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+
+  const pendingDeleteRef = useRef<PendingDeleteTarget | null>(null);
+  pendingDeleteRef.current = pendingDelete;
+  const deleteInFlightRef = useRef(false);
+  const mountedRef = useRef(true);
+  const filterInputRef = useRef<HTMLInputElement>(null);
+  const restoreFocusRef = useRef<HTMLElement | null>(null);
+  const rowDeleteButtonsRef = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const latestDocsRef = useRef<Document[]>([]);
+  latestDocsRef.current = query.data?.items ?? [];
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      deleteInFlightRef.current = false;
+    };
+  }, []);
+
+  const registerRowDeleteButton = useCallback((docId: string, el: HTMLButtonElement | null) => {
+    if (el) rowDeleteButtonsRef.current.set(docId, el);
+    else rowDeleteButtonsRef.current.delete(docId);
+  }, []);
+
+  const handleRequestDelete = useCallback(
+    (target: Document) => {
+      if (deleteInFlightRef.current || isDeletePending) return;
+      restoreFocusRef.current = null;
+      setDeleteError(null);
+      resetDeleteMutation();
+      setPendingDelete({ id: target.id, filename: target.filename });
+    },
+    [isDeletePending, resetDeleteMutation],
+  );
+
+  const handleCancelDelete = useCallback(() => {
+    if (deleteInFlightRef.current) return;
+    try {
+      restoreFocusRef.current = null;
+      setPendingDelete(null);
+      setDeleteError(null);
+      resetDeleteMutation();
+    } catch (err) {
+      // Telemetry without document content (#590).
+      console.error('Document delete cancel handler failed', {
+        name: err instanceof Error ? err.name : 'UnknownError',
+      });
+      setPendingDelete(null);
+      setDeleteError(null);
+    }
+  }, [resetDeleteMutation]);
+
+  const handleConfirmDelete = useCallback(() => {
+    const target = pendingDeleteRef.current;
+    if (!target || deleteInFlightRef.current) return;
+    deleteInFlightRef.current = true;
+    setDeletingId(target.id);
+    setDeleteError(null);
+
+    try {
+      deleteDocMutate(target.id, {
+        onSuccess: () => {
+          if (!mountedRef.current) return;
+          // Choose a surviving logical control before closing so focus never
+          // falls to document.body when the deleted row unmounts.
+          const currentDocs = latestDocsRef.current;
+          const idx = currentDocs.findIndex((item) => item.id === target.id);
+          const adjacent =
+            idx >= 0
+              ? (currentDocs[idx + 1] ?? currentDocs[idx - 1])
+              : currentDocs.find((item) => item.id !== target.id);
+          const adjacentBtn = adjacent
+            ? (rowDeleteButtonsRef.current.get(adjacent.id) ?? null)
+            : null;
+          restoreFocusRef.current =
+            adjacentBtn && adjacentBtn.isConnected ? adjacentBtn : filterInputRef.current;
+
+          setDeleteError(null);
+          setPendingDelete(null);
+        },
+        onError: (err) => {
+          if (!mountedRef.current) return;
+          // Structured non-content telemetry (#590).
+          console.error('Document delete failed', {
+            documentId: target.id,
+            status: err instanceof ApiError ? err.status : 0,
+          });
+          setDeleteError(deleteDocumentErrorMessage(err));
+        },
+        onSettled: () => {
+          deleteInFlightRef.current = false;
+          if (!mountedRef.current) return;
+          setDeletingId(null);
+        },
+      });
+    } catch (err) {
+      deleteInFlightRef.current = false;
+      console.error('Document delete confirm handler failed', {
+        documentId: target.id,
+        name: err instanceof Error ? err.name : 'UnknownError',
+      });
+      if (mountedRef.current) {
+        setDeletingId(null);
+        setDeleteError('Could not delete this document. Please try again.');
+      }
+    }
+  }, [deleteDocMutate]);
+
+  const isDeleting = deletingId !== null || isDeletePending;
 
   useEffect(() => {
     if (!onStatusSummary) return;
@@ -132,6 +276,7 @@ export function DocumentList({
               <Icon name="search" className="h-3.5 w-3.5" />
             </span>
             <input
+              ref={filterInputRef}
               type="search"
               name="document-filter"
               autoComplete="off"
@@ -177,7 +322,10 @@ export function DocumentList({
             collectionName={collectionName}
             collectionNames={collectionNames}
             currentUserId={currentUserId}
+            deletingId={deletingId}
             onOpen={onOpen}
+            onRequestDelete={handleRequestDelete}
+            registerRowDeleteButton={registerRowDeleteButton}
             onResetFilters={() => {
               setStatus('all');
               setQ('');
@@ -185,6 +333,26 @@ export function DocumentList({
           />
         </ScrollArea>
       </div>
+
+      <ErrorBoundary label="Delete confirmation">
+        <ConfirmDialog
+          open={pendingDelete !== null}
+          title="Delete document?"
+          description={
+            pendingDelete
+              ? `Delete “${pendingDelete.filename}”? This permanently removes the file from this Space and search results.`
+              : ''
+          }
+          confirmLabel="Delete"
+          busyLabel="Deleting…"
+          busy={isDeleting}
+          error={deleteError}
+          restoreFocus={restoreFocusRef}
+          fallbackFocus={filterInputRef}
+          onConfirm={handleConfirmDelete}
+          onCancel={handleCancelDelete}
+        />
+      </ErrorBoundary>
     </div>
   );
 }
@@ -198,7 +366,10 @@ function ListBody({
   collectionName,
   collectionNames,
   currentUserId,
+  deletingId,
   onOpen,
+  onRequestDelete,
+  registerRowDeleteButton,
   onResetFilters,
 }: {
   query: DocsQuery;
@@ -208,7 +379,10 @@ function ListBody({
   collectionName?: string;
   collectionNames?: Readonly<Record<string, string>>;
   currentUserId?: string;
+  deletingId: string | null;
   onOpen: (doc: Document) => void;
+  onRequestDelete: (doc: Document) => void;
+  registerRowDeleteButton: (docId: string, el: HTMLButtonElement | null) => void;
   onResetFilters: () => void;
 }) {
   if (query.isPending) {
@@ -324,7 +498,11 @@ function ListBody({
               doc={doc}
               collectionName={collectionNames?.[doc.collection_id] ?? collectionName}
               currentUserId={currentUserId}
+              deleting={deletingId === doc.id}
+              deleteBusy={deletingId !== null}
               onOpen={() => onOpen(doc)}
+              onRequestDelete={() => onRequestDelete(doc)}
+              registerDeleteButton={(el) => registerRowDeleteButton(doc.id, el)}
             />
           ))}
         </tbody>
@@ -354,17 +532,21 @@ function DocumentRow({
   doc,
   collectionName,
   currentUserId,
+  deleting,
+  deleteBusy,
   onOpen,
+  onRequestDelete,
+  registerDeleteButton,
 }: {
   doc: Document;
   collectionName?: string;
   currentUserId?: string;
+  deleting: boolean;
+  deleteBusy: boolean;
   onOpen: () => void;
+  onRequestDelete: () => void;
+  registerDeleteButton: (el: HTMLButtonElement | null) => void;
 }) {
-  const remove = useDeleteDocument();
-  // Confirm-before-destructive via the shared focus-managed dialog (mirrors
-  // SourcesPanel's pending-target state machine), replacing native window.confirm.
-  const [confirmOpen, setConfirmOpen] = useState(false);
   const ready = doc.status === 'ready';
   const kind = fileKind(doc);
   const fresh = documentFreshness(doc);
@@ -456,45 +638,24 @@ function DocumentRow({
           className="lc-document-cell--actions whitespace-nowrap px-2.5 py-2.5 text-right align-middle"
         >
           <button
+            ref={registerDeleteButton}
             type="button"
-            disabled={remove.isPending}
-            onClick={() => setConfirmOpen(true)}
+            disabled={deleteBusy}
+            onClick={onRequestDelete}
             aria-label={`Delete ${doc.filename}`}
             className="rounded-md px-2.5 py-1 text-xs font-medium text-danger transition-colors hover:bg-danger/10 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-danger"
           >
-            Delete
+            {deleting ? 'Deleting…' : 'Delete'}
           </button>
-          {/* `fixed`-positioned overlay; a <div> here is valid inside the cell and
-              renders nothing until opened. */}
-          <ConfirmDialog
-            open={confirmOpen}
-            title="Delete document?"
-            description={`Delete “${doc.filename}”? This permanently removes the file from this Space and search results.`}
-            confirmLabel="Delete"
-            busyLabel="Deleting…"
-            busy={remove.isPending}
-            onConfirm={() => {
-              remove.mutate(doc.id);
-              setConfirmOpen(false);
-            }}
-            onCancel={() => setConfirmOpen(false)}
-          />
         </td>
       </tr>
 
-      {(doc.status === 'failed' || remove.isError) && (
+      {doc.status === 'failed' && (
         <tr role="row" className="lc-document-error-row">
           <td role="cell" colSpan={7} className="px-3 pb-2">
-            {doc.status === 'failed' && (
-              <p role="alert" className="rounded bg-danger/10 px-2 py-1 text-xs text-danger">
-                {doc.error ?? 'Could not prepare this file for search.'}
-              </p>
-            )}
-            {remove.isError && (
-              <p role="alert" className="mt-1 text-xs text-danger">
-                {remove.error instanceof ApiError ? remove.error.displayMessage : 'Delete failed.'}
-              </p>
-            )}
+            <p role="alert" className="rounded bg-danger/10 px-2 py-1 text-xs text-danger">
+              {doc.error ?? 'Could not prepare this file for search.'}
+            </p>
           </td>
         </tr>
       )}

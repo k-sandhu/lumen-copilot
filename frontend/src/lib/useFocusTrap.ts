@@ -15,7 +15,7 @@
  * (a) call `onClose` on Escape and (b) wrap focus at the container's edges on
  * Tab. On close/unmount it removes the listener and restores focus to the opener.
  */
-import { useEffect, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
 
 /** Elements that can hold keyboard focus inside a dialog (mirrors the WAI set). */
 const FOCUSABLE_SELECTOR = [
@@ -32,6 +32,8 @@ interface FocusTrapOptions {
   initialFocus?: RefObject<HTMLElement | null>;
   /** Element to restore when the modal opens from an already active surface. */
   restoreFocus?: RefObject<HTMLElement | null>;
+  /** Fallback focus target when the opener/restoreFocus element is no longer in the DOM. */
+  fallbackFocus?: RefObject<HTMLElement | null>;
   /** When true the trap is inert (no focus move, no key handling). */
   disabled?: boolean;
 }
@@ -44,6 +46,21 @@ function focusableWithin(container: HTMLElement): HTMLElement[] {
   return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
     (el) => !el.closest('[hidden], [inert], [aria-hidden="true"]'),
   );
+}
+
+function pickRestoreTarget(
+  restoreFocus: RefObject<HTMLElement | null> | undefined,
+  capturedRestore: HTMLElement | null,
+  lastFocused: HTMLElement | null,
+  fallbackFocus: RefObject<HTMLElement | null> | undefined,
+): HTMLElement | null {
+  const candidates = [
+    restoreFocus?.current ?? null,
+    capturedRestore,
+    lastFocused,
+    fallbackFocus?.current ?? null,
+  ];
+  return candidates.find((el): el is HTMLElement => Boolean(el && el.isConnected)) ?? null;
 }
 
 /**
@@ -60,7 +77,14 @@ export function useFocusTrap(
   onClose: () => void,
   opts: FocusTrapOptions = {},
 ): void {
-  const { initialFocus, restoreFocus, disabled = false } = opts;
+  const { initialFocus, restoreFocus, fallbackFocus, disabled = false } = opts;
+  // Keep the latest onClose in a ref so parent re-renders (e.g. background
+  // polling) with a fresh callback identity never tear down the focus trap and
+  // yank focus away from an active control inside the dialog (#590).
+  const onCloseRef = useRef(onClose);
+  useLayoutEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
 
   useEffect(() => {
     if (!open || disabled) return;
@@ -70,7 +94,7 @@ export function useFocusTrap(
     if (!container) return;
 
     const lastFocused = (document.activeElement as HTMLElement | null) ?? null;
-    const returnFocus = restoreFocus?.current ?? lastFocused;
+    const capturedRestore = restoreFocus?.current ?? null;
 
     // Move focus inside on the next frame so children are mounted/measurable.
     const frame = window.requestAnimationFrame(() => {
@@ -84,7 +108,7 @@ export function useFocusTrap(
       if (e.defaultPrevented) return;
       if (e.key === 'Escape') {
         e.preventDefault();
-        onClose();
+        onCloseRef.current();
         return;
       }
       if (e.key !== 'Tab') return;
@@ -117,9 +141,10 @@ export function useFocusTrap(
     return () => {
       window.cancelAnimationFrame(frame);
       document.removeEventListener('keydown', onKey);
-      returnFocus?.focus();
+      pickRestoreTarget(restoreFocus, capturedRestore, lastFocused, fallbackFocus)?.focus();
     };
-    // Focus targets are stable refs; re-run when the modal opens or closes.
+    // Focus targets are stable refs; re-run only when the modal opens, closes,
+    // or toggles disabled.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, disabled, onClose]);
+  }, [open, disabled]);
 }
