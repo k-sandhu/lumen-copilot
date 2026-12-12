@@ -168,7 +168,6 @@ export function SourcesPanel({
       <header className="lc-page-header">
         <div className="lc-page-header__inner">
           <div className="min-w-0">
-            <span className="lc-page-header__eyebrow">Integrations</span>
             <h1
               ref={heading}
               tabIndex={focusOnMount ? -1 : undefined}
@@ -184,11 +183,11 @@ export function SourcesPanel({
           <div className="lc-page-header__actions">
             {onRegisterPostgres && (
               <Link to="/sources?postgresql=manage" className="lc-btn-secondary">
-                <Icon name="database" /> Manage PostgreSQL
+                <Icon name="database" aria-hidden="true" /> Manage PostgreSQL
               </Link>
             )}
             <button type="button" onClick={() => setAddOpen(true)} className="lc-btn-primary">
-              <Icon name="plug" className="shrink-0" />
+              <Icon name="plug" aria-hidden="true" className="shrink-0" />
               Add source
             </button>
           </div>
@@ -342,13 +341,13 @@ function Body({
       {live?.isError && !liveLoading && (
         <div
           role="alert"
-          className="flex flex-wrap items-center gap-3 rounded-lg border border-border p-3 text-sm"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-[var(--r-md)] border border-danger/35 bg-danger/5 px-4 py-3 text-sm"
         >
-          <p>Could not load live database sources.</p>
+          <p className="text-foreground">Could not load live database sources.</p>
           <button
             type="button"
             onClick={() => void live.refetch()}
-            className="min-h-10 rounded-md border border-border px-3 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            className="lc-btn-secondary !min-h-[34px]"
           >
             Retry live sources
           </button>
@@ -478,13 +477,13 @@ function LoadingGrid() {
 
 function EmptyState({ onAdd, isAdmin }: { onAdd: () => void; isAdmin: boolean }) {
   return (
-    <div className="lc-empty-hero">
-      <span className="lc-empty-hero__icon" aria-hidden="true">
+    <div className="lc-empty-state">
+      <span className="lc-empty-state__icon" aria-hidden="true">
         <Icon name="plug" />
       </span>
       <div>
-        <h2 className="lc-empty-hero__title">Add your first source — paste a link</h2>
-        <p className="lc-empty-hero__body">
+        <h2 className="lc-empty-state__title">Add your first source — paste a link</h2>
+        <p className="lc-empty-state__body">
           Connect a web page, an RSS/Atom feed, or a sitemap and Lumen will ingest it so you can
           chat over it. Zero setup — just a URL.
           {isAdmin
@@ -492,49 +491,11 @@ function EmptyState({ onAdd, isAdmin }: { onAdd: () => void; isAdmin: boolean })
             : ''}
         </p>
       </div>
-      <div className="lc-empty-hero__actions">
+      <div className="lc-empty-state__actions">
         <button type="button" onClick={onAdd} className="lc-btn-primary">
-          <Icon name="plug" className="shrink-0" />
+          <Icon name="plug" aria-hidden="true" className="shrink-0" />
           Add source
         </button>
-      </div>
-      <div
-        className={
-          isAdmin ? 'lc-empty-hero__grid !max-w-3xl sm:!grid-cols-2' : 'lc-empty-hero__grid'
-        }
-      >
-        <div className="lc-empty-hero__tile">
-          <div className="lc-empty-hero__tile-head">
-            <Icon name="globe" />
-            <span>Web pages</span>
-          </div>
-          <p>Crawl and index documentation pages, runbooks, and public references from any URL.</p>
-        </div>
-        <div className="lc-empty-hero__tile">
-          <div className="lc-empty-hero__tile-head">
-            <Icon name="bell" />
-            <span>RSS &amp; Atom feeds</span>
-          </div>
-          <p>Stay synced automatically as changelogs, release notes, and team updates publish.</p>
-        </div>
-        <div className="lc-empty-hero__tile">
-          <div className="lc-empty-hero__tile-head">
-            <Icon name="list" />
-            <span>Sitemaps</span>
-          </div>
-          <p>Bulk index entire documentation sites and handbooks from a single sitemap URL.</p>
-        </div>
-        {isAdmin ? (
-          <div className="lc-empty-hero__tile">
-            <div className="lc-empty-hero__tile-head">
-              <Icon name="shield-check" />
-              <span>Google Drive</span>
-            </div>
-            <p>
-              Mirror workspace files and folders with source permissions enforced at retrieval time.
-            </p>
-          </div>
-        ) : null}
       </div>
     </div>
   );
@@ -568,12 +529,7 @@ function ErrorState({
       <p className="text-sm font-medium text-danger">Couldn’t load sources</p>
       <p className="max-w-sm text-sm text-foreground-muted">{message}</p>
       {!unauthorized ? (
-        <button
-          type="button"
-          onClick={onRetry}
-          disabled={busy}
-          className="rounded-md border border-border bg-surface px-3 py-1.5 text-sm hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-60"
-        >
+        <button type="button" onClick={onRetry} disabled={busy} className="lc-btn-secondary">
           {busy ? 'Retrying…' : 'Retry'}
         </button>
       ) : null}
@@ -586,11 +542,11 @@ function AddTile({ onAdd }: { onAdd: () => void }) {
     <button
       type="button"
       onClick={onAdd}
-      className="group flex h-full min-h-[13rem] w-full flex-col items-center justify-center gap-2.5 rounded-[var(--r-lg)] border border-dashed border-[var(--border-strong)] bg-surface/70 p-5 text-sm font-medium text-foreground-muted transition-colors hover:border-accent/60 hover:bg-surface hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+      className="group flex h-full min-h-[12.5rem] w-full flex-col items-center justify-center gap-2.5 rounded-[var(--r-lg)] border border-dashed border-[var(--border-strong)] bg-surface p-5 text-sm font-medium text-foreground-muted transition-colors hover:border-accent/60 hover:bg-surface-muted/40 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
     >
       <span
         aria-hidden="true"
-        className="grid h-10 w-10 place-items-center rounded-xl border border-border bg-surface-muted text-foreground-muted transition-colors group-hover:border-[var(--accent-line)] group-hover:bg-[var(--accent-weak)] group-hover:text-[var(--accent-strong)]"
+        className="grid h-9 w-9 place-items-center rounded-[var(--r-md)] border border-border bg-surface-muted text-foreground-muted transition-colors group-hover:border-[var(--border-strong)] group-hover:text-foreground"
       >
         <Icon name="plus" />
       </span>

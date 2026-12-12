@@ -42,10 +42,12 @@ export function AuditFilters({ draft, onChange, onApply, onClear, fetching }: Au
           <input
             id="audit-actor"
             type="text"
+            autoComplete="off"
+            spellCheck={false}
             value={draft.actor}
             onChange={(e) => set('actor', e.target.value)}
             placeholder="user id, system…"
-            className="w-44 rounded-[var(--r-md)] border border-border bg-surface px-3 py-1.5 text-sm text-foreground transition-colors focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/30"
+            className="w-44 rounded-[var(--r-md)] border border-border bg-surface px-3 py-1.5 text-sm text-foreground transition-colors focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
           />
         </Field>
 
@@ -54,7 +56,7 @@ export function AuditFilters({ draft, onChange, onApply, onClear, fetching }: Au
             id="audit-type"
             value={draft.event_type}
             onChange={(e) => set('event_type', e.target.value as AuditFilterDraft['event_type'])}
-            className="w-52 rounded-[var(--r-md)] border border-border bg-surface px-3 py-1.5 text-sm text-foreground transition-colors focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/30"
+            className="w-52 rounded-[var(--r-md)] border border-border bg-surface px-3 py-1.5 text-sm text-foreground transition-colors focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
           >
             <option value="">All event types</option>
             {EVENT_TYPES.map((t) => (
@@ -69,10 +71,12 @@ export function AuditFilters({ draft, onChange, onApply, onClear, fetching }: Au
           <input
             id="audit-resource"
             type="text"
+            autoComplete="off"
+            spellCheck={false}
             value={draft.resource_id}
             onChange={(e) => set('resource_id', e.target.value)}
             placeholder="doc-…, msg-…"
-            className="w-44 rounded-[var(--r-md)] border border-border bg-surface px-3 py-1.5 text-sm text-foreground transition-colors focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/30"
+            className="w-44 rounded-[var(--r-md)] border border-border bg-surface px-3 py-1.5 text-sm text-foreground transition-colors focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
           />
         </Field>
 
@@ -82,7 +86,7 @@ export function AuditFilters({ draft, onChange, onApply, onClear, fetching }: Au
             type="datetime-local"
             value={draft.from}
             onChange={(e) => set('from', e.target.value)}
-            className="rounded-[var(--r-md)] border border-border bg-surface px-3 py-1.5 text-sm text-foreground transition-colors focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/30"
+            className="rounded-[var(--r-md)] border border-border bg-surface px-3 py-1.5 text-sm text-foreground tabular-nums transition-colors focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
           />
         </Field>
 
@@ -92,13 +96,13 @@ export function AuditFilters({ draft, onChange, onApply, onClear, fetching }: Au
             type="datetime-local"
             value={draft.to}
             onChange={(e) => set('to', e.target.value)}
-            className="rounded-[var(--r-md)] border border-border bg-surface px-3 py-1.5 text-sm text-foreground transition-colors focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/30"
+            className="rounded-[var(--r-md)] border border-border bg-surface px-3 py-1.5 text-sm text-foreground tabular-nums transition-colors focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
           />
         </Field>
 
         <div className="flex items-center gap-2">
           <button type="submit" className="lc-btn-primary !min-h-[34px]">
-            <Icon name="filter" />
+            <Icon name="filter" aria-hidden="true" />
             Apply
           </button>
           <button

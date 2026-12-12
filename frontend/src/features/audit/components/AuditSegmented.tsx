@@ -51,7 +51,7 @@ export function AuditSegmented({ value, onChange, counts }: AuditSegmentedProps)
               'inline-flex items-center gap-1.5 rounded-[var(--r-sm)] px-3 py-1 text-xs font-medium transition-colors',
               'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent',
               active
-                ? 'bg-accent text-[var(--accent-contrast)] shadow-sm'
+                ? 'bg-accent text-[var(--accent-contrast)]'
                 : 'text-foreground-muted hover:bg-surface-muted hover:text-foreground',
             )}
           >

@@ -93,8 +93,8 @@ export function AutonomyGovernancePanel() {
           role={toast.kind === 'error' ? 'alert' : 'status'}
           className={
             toast.kind === 'error'
-              ? 'mx-4 mt-3 rounded-md border border-danger/40 bg-danger/5 p-3 text-sm'
-              : 'mx-4 mt-3 rounded-md border border-border bg-surface-muted p-3 text-sm'
+              ? 'border-b border-danger/30 bg-danger/5 px-5 py-3 text-sm'
+              : 'border-b border-border bg-surface-muted/50 px-5 py-3 text-sm'
           }
         >
           <div className="flex items-center justify-between gap-3">
@@ -102,7 +102,7 @@ export function AutonomyGovernancePanel() {
             <button
               type="button"
               onClick={() => setToast(null)}
-              className="rounded-md border border-border px-2 py-0.5 text-xs hover:bg-surface"
+              className="lc-btn-secondary !min-h-[26px] !px-2.5 !text-xs"
             >
               Dismiss
             </button>
@@ -120,7 +120,7 @@ export function AutonomyGovernancePanel() {
         loadingRows={2}
       >
         {policy ? (
-          <div className="space-y-3 p-4">
+          <div className="space-y-3 p-5">
             <label
               htmlFor="admin-autonomy-cap"
               className="block text-sm font-medium text-foreground"
@@ -132,7 +132,7 @@ export function AutonomyGovernancePanel() {
               value={policy.max_autonomy}
               disabled={mutation.isPending}
               onChange={(e) => handleChange(e.target.value as AutonomyLevel)}
-              className="w-full max-w-sm rounded-md border border-border bg-surface px-3 py-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-60"
+              className="w-full max-w-sm rounded-[var(--r-md)] border border-border bg-surface px-3 py-2 text-sm text-foreground outline-none transition-colors focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-60"
             >
               {levels.map((level) => (
                 <option key={level} value={level}>

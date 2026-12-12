@@ -49,10 +49,9 @@ export function RequireCapability({
         >
           <span
             aria-hidden="true"
-            className="grid h-12 w-12 place-items-center rounded-xl text-[var(--accent-contrast)] shadow-md"
-            style={{ background: 'var(--accent-grad)' }}
+            className="grid h-10 w-10 place-items-center rounded-[var(--r-md)] border border-border bg-surface-muted text-foreground-muted"
           >
-            <Icon name="shield-check" className="!h-6 !w-6" />
+            <Icon name="shield-check" className="!h-5 !w-5" />
           </span>
           <p className="text-sm font-medium text-foreground">Checking access…</p>
           <div className="lc-skeleton w-full" style={{ height: 6 }} aria-hidden="true" />
@@ -118,9 +117,9 @@ function Forbidden({
       >
         <span
           aria-hidden="true"
-          className="grid h-12 w-12 place-items-center rounded-xl border border-[var(--accent-line)] bg-[var(--accent-weak)] text-[var(--accent-strong)]"
+          className="grid h-10 w-10 place-items-center rounded-[var(--r-md)] border border-border bg-surface-muted text-foreground-muted"
         >
-          <Icon name="lock" className="!h-6 !w-6" />
+          <Icon name="lock" className="!h-5 !w-5" />
         </span>
         <div className="space-y-1.5">
           <h1

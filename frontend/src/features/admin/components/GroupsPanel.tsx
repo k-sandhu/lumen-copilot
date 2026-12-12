@@ -54,7 +54,11 @@ function MemberCount({ group }: { group: Group }) {
     return <StatusDot tone="ok" label="Everyone in this tenant" />;
   }
   const n = group.member_count;
-  return <span className="text-foreground-muted">{n === 1 ? '1 member' : `${n} members`}</span>;
+  return (
+    <span className="tabular-nums text-foreground-muted">
+      {n === 1 ? '1 member' : `${n} members`}
+    </span>
+  );
 }
 
 /** Inline rename form for one row — replaces the name cell while editing. */
@@ -149,8 +153,7 @@ function GroupRow({
     wasEditing.current = editing;
   }, [editing]);
 
-  const action =
-    'rounded-md border border-border px-2 py-1 text-xs font-medium hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50';
+  const action = 'lc-btn-secondary !min-h-[28px] !px-2.5 !text-xs';
 
   return (
     <tr className="border-b border-border/60 last:border-0">
@@ -202,7 +205,7 @@ function GroupRow({
               onClick={onDelete}
               disabled={busy}
               aria-label={`Delete ${group.name}`}
-              className={`${action} text-danger`}
+              className="inline-flex min-h-[28px] items-center rounded-[var(--r-md)] border border-border bg-surface px-2.5 text-xs font-medium text-danger transition-colors hover:border-danger/40 hover:bg-danger/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-danger disabled:opacity-50"
             >
               Delete
             </button>
@@ -228,7 +231,7 @@ function CreateGroupForm({
   return (
     <form
       aria-label="Create group"
-      className="flex flex-wrap items-end gap-3 border-t border-border bg-surface-muted/40 px-4 py-4"
+      className="flex flex-wrap items-end gap-3 border-t border-border bg-surface-muted/30 px-5 py-4"
       onSubmit={(event) => {
         event.preventDefault();
         if (!canSubmit) return;
@@ -249,18 +252,15 @@ function CreateGroupForm({
         Group name
         <input
           id="new-group-name"
+          autoComplete="off"
           value={name}
           maxLength={MAX_NAME_LENGTH}
           placeholder="Tax Team"
           onChange={(event) => setName(event.target.value)}
-          className="w-64 rounded-md border border-border bg-surface px-2 py-1.5 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          className="w-64 rounded-[var(--r-md)] border border-border bg-surface px-2.5 py-1.5 text-sm text-foreground transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
         />
       </label>
-      <button
-        type="submit"
-        disabled={!canSubmit}
-        className="rounded-md border border-border bg-surface px-3 py-1.5 text-sm font-medium hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-60"
-      >
+      <button type="submit" disabled={!canSubmit} className="lc-btn-primary">
         {busy ? 'Creating…' : 'Create group'}
       </button>
     </form>
@@ -406,14 +406,14 @@ export function GroupsPanel() {
               them
             </caption>
             <thead>
-              <tr className="border-b border-border text-xs uppercase tracking-wide text-foreground-muted">
-                <th scope="col" className="px-4 py-2 font-medium">
+              <tr className="border-b border-border bg-surface-muted/30 text-xs text-foreground-muted">
+                <th scope="col" className="px-4 py-2.5 font-medium">
                   Group
                 </th>
-                <th scope="col" className="px-4 py-2 font-medium">
+                <th scope="col" className="px-4 py-2.5 font-medium">
                   Reaches
                 </th>
-                <th scope="col" className="px-4 py-2 font-medium">
+                <th scope="col" className="px-4 py-2.5 font-medium">
                   <span className="sr-only">Actions</span>
                 </th>
               </tr>

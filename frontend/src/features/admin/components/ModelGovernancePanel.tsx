@@ -46,14 +46,14 @@ function GovernanceTable({ rows }: { rows: GovernanceRow[] }) {
           Models allowed for this tenant and their governance tier
         </caption>
         <thead>
-          <tr className="border-b border-border text-xs uppercase tracking-wide text-foreground-muted">
-            <th scope="col" className="px-4 py-2 font-medium">
+          <tr className="border-b border-border bg-surface-muted/30 text-xs text-foreground-muted">
+            <th scope="col" className="px-5 py-2.5 font-medium">
               Model
             </th>
-            <th scope="col" className="px-4 py-2 font-medium">
+            <th scope="col" className="px-5 py-2.5 font-medium">
               Model ID
             </th>
-            <th scope="col" className="px-4 py-2 font-medium">
+            <th scope="col" className="px-5 py-2.5 font-medium">
               Governance tier
             </th>
           </tr>
@@ -61,10 +61,10 @@ function GovernanceTable({ rows }: { rows: GovernanceRow[] }) {
         <tbody>
           {rows.map((row) => (
             <tr key={row.model_id} className="border-b border-border/60 last:border-0">
-              <td className="px-4 py-3 align-middle font-medium text-foreground">
+              <td className="px-5 py-3 align-middle font-medium text-foreground">
                 {row.label ?? row.model_id}
               </td>
-              <td className="px-4 py-3 align-middle">
+              <td className="px-5 py-3 align-middle">
                 {/* Show the raw wire id only when a friendlier label exists —
                     otherwise the name already IS the id (don't print it twice). */}
                 {row.label ? (
@@ -73,11 +73,8 @@ function GovernanceTable({ rows }: { rows: GovernanceRow[] }) {
                   <span className="text-foreground-muted">—</span>
                 )}
               </td>
-              <td className="px-4 py-3 align-middle">
-                <span
-                  className="lc-mono rounded bg-surface-muted px-1.5 py-0.5 text-xs uppercase text-foreground"
-                  title={row.tierDescription}
-                >
+              <td className="px-5 py-3 align-middle">
+                <span className="lc-badge lc-mono uppercase" title={row.tierDescription}>
                   {row.tier}
                 </span>
                 {row.tierDescription ? (

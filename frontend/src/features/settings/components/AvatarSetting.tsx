@@ -118,8 +118,11 @@ export function AvatarSetting() {
 
   return (
     <section aria-labelledby="settings-avatar-heading">
-      <header className="border-b border-border px-5 py-4">
-        <h2 id="settings-avatar-heading" className="text-sm font-semibold text-foreground">
+      <header className="mb-4">
+        <h2
+          id="settings-avatar-heading"
+          className="text-[0.9375rem] font-semibold tracking-tight text-foreground"
+        >
           Profile picture
         </h2>
         <p className="mt-0.5 text-xs text-foreground-muted">
@@ -128,14 +131,14 @@ export function AvatarSetting() {
         </p>
       </header>
 
-      <div className="space-y-5 p-5">
+      <div className="space-y-4">
         {toast ? (
           <div
             role={toast.kind === 'error' ? 'alert' : 'status'}
             className={
               toast.kind === 'error'
-                ? 'rounded-[var(--r-md)] border border-danger/40 bg-danger/5 p-3 text-sm'
-                : 'rounded-[var(--r-md)] border border-border bg-surface-muted p-3 text-sm'
+                ? 'rounded-[var(--r-md)] border border-danger/35 bg-danger/5 px-3.5 py-2.5 text-sm'
+                : 'rounded-[var(--r-md)] border border-border bg-surface-muted px-3.5 py-2.5 text-sm'
             }
           >
             <div className="flex items-center justify-between gap-3">
@@ -154,7 +157,7 @@ export function AvatarSetting() {
         {/* Current avatar */}
         <div className="flex items-center gap-4">
           <div
-            className="flex h-16 w-16 flex-none items-center justify-center overflow-hidden rounded-full border border-[var(--accent-line)] bg-[var(--accent-weak)] text-sm font-semibold leading-none tracking-tight text-[var(--accent-strong)] shadow-sm"
+            className="flex h-14 w-14 flex-none items-center justify-center overflow-hidden rounded-full border border-border bg-surface-muted text-sm font-semibold leading-none tracking-tight text-foreground"
             aria-hidden="true"
           >
             {me.isLoading ? (
@@ -189,7 +192,7 @@ export function AvatarSetting() {
         </div>
 
         {/* File picker + preview */}
-        <div className="flex flex-col gap-2.5 rounded-[var(--r-md)] border border-dashed border-[var(--border-strong)] bg-surface-muted/40 p-4">
+        <div className="flex flex-col gap-2">
           <label htmlFor="avatar-file" className="text-xs font-medium text-foreground">
             Choose an image
           </label>
@@ -200,7 +203,7 @@ export function AvatarSetting() {
             accept={ACCEPT_ATTR}
             disabled={saving}
             onChange={handleSelect}
-            className="block w-full text-sm text-foreground file:mr-3 file:rounded-[var(--r-md)] file:border file:border-border file:bg-surface file:px-3 file:py-1.5 file:text-xs file:font-medium file:text-foreground hover:file:bg-surface-muted disabled:opacity-50"
+            className="block w-full max-w-md text-sm text-foreground file:mr-3 file:rounded-[var(--r-md)] file:border file:border-border file:bg-surface file:px-3 file:py-1.5 file:text-xs file:font-medium file:text-foreground file:transition-colors hover:file:bg-surface-muted disabled:opacity-50"
           />
           {previewUrl ? (
             <div className="mt-1 flex items-center gap-3">
@@ -209,14 +212,14 @@ export function AvatarSetting() {
                 src={previewUrl}
                 alt="Selected picture preview"
                 data-testid="avatar-preview"
-                className="h-12 w-12 rounded-full border border-border object-cover shadow-sm"
+                className="h-12 w-12 rounded-full border border-border object-cover"
               />
             </div>
           ) : null}
         </div>
 
         {/* Actions */}
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
           <button
             type="button"
             onClick={handleUpload}

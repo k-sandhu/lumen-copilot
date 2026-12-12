@@ -102,7 +102,7 @@ export function AdminTabs({ tabs, value, onChange, idPrefix }: AdminTabsProps) {
               'inline-flex shrink-0 items-center gap-2.5 whitespace-nowrap rounded-[var(--r-md)] px-3 py-2 text-left text-sm transition-colors lg:w-full',
               'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent',
               selected
-                ? 'bg-[var(--accent-weak)] font-semibold text-[var(--accent-strong)] shadow-sm'
+                ? 'bg-[var(--accent-weak)] font-semibold text-[var(--accent-strong)]'
                 : 'font-medium text-foreground-muted hover:bg-surface-muted hover:text-foreground',
             )}
           >

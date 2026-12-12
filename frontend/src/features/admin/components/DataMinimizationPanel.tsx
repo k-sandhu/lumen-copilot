@@ -32,25 +32,20 @@ export function DataMinimizationPanel() {
         </p>
       </header>
 
-      <div className="p-4">
-        <div
-          role="note"
-          className="rounded-md border border-border/60 bg-surface-muted/40 p-4 text-sm text-foreground-muted"
-        >
-          <p className="flex items-start gap-2">
-            <Icon name="lock" aria-hidden="true" className="mt-0.5 text-foreground" />
-            <span>
-              The data-minimization policy controls (which sources are indexed, what is excluded)
-              are a <span className="text-foreground">write</span> surface that is not yet defined
-              in the contract or served by the backend. They are coming soon.
-            </span>
-          </p>
-          <p className="mt-3 pl-7">
-            When the policy API lands, this panel will display the tenant&rsquo;s current policy
-            read-only here. Until then there is nothing to fabricate — no policy data is served, so
-            none is shown.
-          </p>
-        </div>
+      <div role="note" className="space-y-3 px-5 py-4 text-sm text-foreground-muted">
+        <p className="flex items-start gap-2.5">
+          <Icon name="lock" aria-hidden="true" className="mt-0.5 shrink-0 text-foreground" />
+          <span>
+            The data-minimization policy controls (which sources are indexed, what is excluded) are
+            a <span className="font-medium text-foreground">write</span> surface that is not yet
+            defined in the contract or served by the backend. They are coming soon.
+          </span>
+        </p>
+        <p className="pl-6">
+          When the policy API lands, this panel will display the tenant&rsquo;s current policy
+          read-only here. Until then there is nothing to fabricate — no policy data is served, so
+          none is shown.
+        </p>
       </div>
     </section>
   );

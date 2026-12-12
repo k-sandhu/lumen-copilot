@@ -122,29 +122,29 @@ export function BrandingPanel() {
         </p>
       </header>
 
-      <div className="space-y-5 p-4">
-        {toast ? (
-          <div
-            role={toast.kind === 'error' ? 'alert' : 'status'}
-            className={
-              toast.kind === 'error'
-                ? 'rounded-md border border-danger/40 bg-danger/5 p-3 text-sm'
-                : 'rounded-md border border-border bg-surface-muted p-3 text-sm'
-            }
-          >
-            <div className="flex items-center justify-between gap-3">
-              <span className="text-foreground">{toast.message}</span>
-              <button
-                type="button"
-                onClick={() => setToast(null)}
-                className="rounded-md border border-border px-2 py-0.5 text-xs hover:bg-surface"
-              >
-                Dismiss
-              </button>
-            </div>
+      {toast ? (
+        <div
+          role={toast.kind === 'error' ? 'alert' : 'status'}
+          className={
+            toast.kind === 'error'
+              ? 'border-b border-danger/30 bg-danger/5 px-5 py-3 text-sm'
+              : 'border-b border-border bg-surface-muted/50 px-5 py-3 text-sm'
+          }
+        >
+          <div className="flex items-center justify-between gap-3">
+            <span className="text-foreground">{toast.message}</span>
+            <button
+              type="button"
+              onClick={() => setToast(null)}
+              className="lc-btn-secondary !min-h-[26px] !px-2.5 !text-xs"
+            >
+              Dismiss
+            </button>
           </div>
-        ) : null}
+        </div>
+      ) : null}
 
+      <div className="space-y-5 p-5">
         {/* Current logo */}
         <div className="flex items-center gap-4">
           <div

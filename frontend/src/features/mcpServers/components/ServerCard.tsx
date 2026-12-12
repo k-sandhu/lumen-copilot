@@ -63,16 +63,13 @@ export function ServerCard({
       data-status={server.status}
       className="lc-surface-card lc-surface-card--interactive flex h-full min-w-0 flex-col gap-3.5 p-5"
     >
-      {/* Top: server medallion + name/host + status badge */}
+      {/* Top: server glyph + name/host + status badge */}
       <div className="flex min-w-0 items-start gap-3">
         <span
           aria-hidden="true"
-          className="relative grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-[var(--accent-line)] bg-[var(--accent-weak)] text-xs font-bold text-[var(--accent-strong)]"
+          className="grid h-9 w-9 shrink-0 place-items-center rounded-[var(--r-md)] border border-border bg-surface-muted text-xs font-semibold text-foreground"
         >
           <span className="lc-mono">{glyph}</span>
-          <span className="absolute -bottom-1 -right-1 grid h-4 w-4 place-items-center rounded-full border border-border bg-surface text-accent shadow-sm">
-            <Icon name="database" className="!h-2.5 !w-2.5" />
-          </span>
         </span>
         <div className="min-w-0 grow">
           <h3 className="truncate text-sm font-semibold tracking-tight" title={server.name}>
@@ -143,7 +140,7 @@ export function ServerCard({
           disabled={busy}
           className="lc-btn-secondary !min-h-[30px] !px-2.5 !text-xs"
         >
-          <Icon name="sparkles" className="shrink-0" />
+          <Icon name="sparkles" aria-hidden="true" className="shrink-0" />
           {testing ? 'Testing…' : 'Test connection'}
         </button>
         <button
@@ -151,7 +148,7 @@ export function ServerCard({
           onClick={() => onOpen(server)}
           className="lc-btn-secondary !min-h-[30px] !px-2.5 !text-xs"
         >
-          <Icon name="list" className="shrink-0" />
+          <Icon name="list" aria-hidden="true" className="shrink-0" />
           Details
         </button>
         <button
@@ -161,7 +158,7 @@ export function ServerCard({
           aria-label={`Remove ${server.name}`}
           className="ml-auto inline-flex min-h-[30px] items-center gap-1.5 rounded-[var(--r-md)] border border-border bg-surface px-2.5 text-xs font-medium text-danger transition-colors hover:border-danger/40 hover:bg-danger/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-danger disabled:opacity-50"
         >
-          <Icon name="trash" className="shrink-0" />
+          <Icon name="trash" aria-hidden="true" className="shrink-0" />
           Remove
         </button>
       </div>

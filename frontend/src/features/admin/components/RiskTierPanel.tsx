@@ -22,12 +22,12 @@ function toBadgeTier(id: RiskTierId): KitRiskTier {
 
 function TierRow({ tier }: { tier: RiskTier }) {
   return (
-    <tr className="border-b border-border/60 last:border-0 align-top">
-      <td className="px-4 py-3">
+    <tr className="border-b border-border/60 align-top last:border-0">
+      <td className="px-5 py-3">
         <RiskTierBadge tier={toBadgeTier(tier.tier)} />
       </td>
-      <td className="px-4 py-3 text-sm text-foreground">{tier.description}</td>
-      <td className="px-4 py-3 text-sm text-foreground-muted">{tier.approval}</td>
+      <td className="px-5 py-3 text-sm text-foreground">{tier.description}</td>
+      <td className="px-5 py-3 text-sm text-foreground-muted">{tier.approval}</td>
     </tr>
   );
 }
@@ -38,14 +38,14 @@ function RiskTierTable({ tiers }: { tiers: RiskTier[] }) {
       <table className="w-full border-collapse text-left text-sm">
         <caption className="sr-only">Read-before-write risk tiers T0 to T3</caption>
         <thead>
-          <tr className="border-b border-border text-xs uppercase tracking-wide text-foreground-muted">
-            <th scope="col" className="px-4 py-2 font-medium">
+          <tr className="border-b border-border bg-surface-muted/30 text-xs text-foreground-muted">
+            <th scope="col" className="px-5 py-2.5 font-medium">
               Tier
             </th>
-            <th scope="col" className="px-4 py-2 font-medium">
+            <th scope="col" className="px-5 py-2.5 font-medium">
               What it covers
             </th>
-            <th scope="col" className="px-4 py-2 font-medium">
+            <th scope="col" className="px-5 py-2.5 font-medium">
               Approval required
             </th>
           </tr>

@@ -54,7 +54,7 @@ function MemberRow({
         onClick={onRemove}
         disabled={busy}
         aria-label={`Remove ${member.email} from the group`}
-        className="rounded-md border border-border px-2 py-1 text-xs font-medium hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50"
+        className="lc-btn-secondary !min-h-[28px] !px-2.5 !text-xs"
       >
         {busy ? 'Removing…' : 'Remove'}
       </button>
@@ -246,7 +246,7 @@ export function GroupMembersSection({ group }: { group: Group }) {
           <button
             type="submit"
             disabled={choice === '' || add.isPending}
-            className="rounded-md border border-border bg-surface px-3 py-1.5 text-sm font-medium hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-60"
+            className="lc-btn-secondary"
           >
             {add.isPending ? 'Adding…' : 'Add'}
           </button>
@@ -256,7 +256,7 @@ export function GroupMembersSection({ group }: { group: Group }) {
               type="button"
               onClick={() => void roster.fetchNextPage()}
               disabled={roster.isFetching}
-              className="rounded-md border border-border px-3 py-1.5 text-sm hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-60"
+              className="lc-btn-secondary"
             >
               {roster.isFetchingNextPage ? 'Loading…' : 'Load more members'}
             </button>

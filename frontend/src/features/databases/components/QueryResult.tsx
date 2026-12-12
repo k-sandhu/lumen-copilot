@@ -1,6 +1,18 @@
 import { useId, useRef } from 'react';
 import type { DatabaseResult } from '../model/useDatabaseWorkspace';
 
+const NUMERIC_KINDS = new Set([
+  'integer',
+  'bigint',
+  'smallint',
+  'decimal',
+  'numeric',
+  'float',
+  'double',
+  'real',
+  'number',
+]);
+
 function printTime(value: string, timezone: string) {
   const date = new Date(value);
   if (Number.isNaN(date.valueOf())) return value;
@@ -126,6 +138,13 @@ export function QueryResult({
                     {page.columns.map((column, columnIndex) => {
                       const value = row[columnIndex];
                       const isNull = value === null || value === undefined;
+                      const isNumeric = NUMERIC_KINDS.has(column.kind.toLowerCase());
+                      const cellClass = [
+                        isNull ? 'db-result__null' : undefined,
+                        isNumeric ? 'db-result__cell--num' : undefined,
+                      ]
+                        .filter(Boolean)
+                        .join(' ');
                       return (
                         <td
                           key={column.name}
@@ -137,7 +156,7 @@ export function QueryResult({
                           data-page={pageNumber}
                           data-row={rowIndex + 1}
                           data-column={column.name}
-                          className={isNull ? 'db-result__null' : undefined}
+                          className={cellClass || undefined}
                         >
                           {isNull ? 'NULL' : String(value)}
                         </td>

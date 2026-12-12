@@ -48,19 +48,13 @@ export function ServerDetailDrawer({ serverId, onClose }: ServerDetailDrawerProp
       initialWidth={448}
       onClose={onClose}
     >
-      <header className="flex items-center gap-3 border-b border-border bg-surface px-5 py-4">
-        <span
-          aria-hidden="true"
-          className="grid h-8 w-8 shrink-0 place-items-center rounded-lg border border-[var(--accent-line)] bg-[var(--accent-weak)] text-[var(--accent-strong)]"
-        >
-          <Icon name="database" />
-        </span>
-        <div className="min-w-0">
-          <h2 className="truncate text-sm font-semibold tracking-tight">Server details</h2>
-          <p className="truncate text-xs text-foreground-muted">
-            Connection health &amp; tool catalog
-          </p>
-        </div>
+      <header className="border-b border-border bg-surface px-5 py-4">
+        <h2 className="truncate text-[0.9375rem] font-semibold tracking-tight text-foreground">
+          Server details
+        </h2>
+        <p className="mt-0.5 truncate text-xs text-foreground-muted">
+          Connection health &amp; tool catalog
+        </p>
       </header>
       <div className="min-h-0 flex-1">
         <ScrollArea viewportClassName="px-5 py-5">
@@ -147,7 +141,7 @@ function ServerSummary({ server }: { server: McpServer }) {
   const tone = statusTone(server.status);
   const badge = statusBadge(server.status);
   return (
-    <div className="lc-surface-card space-y-3 p-4">
+    <div className="space-y-3 border-b border-border pb-5">
       <div className="flex min-w-0 items-start gap-2.5">
         <div className="min-w-0 grow">
           <h3 className="truncate text-sm font-semibold tracking-tight" title={server.name}>
@@ -172,14 +166,14 @@ function ServerSummary({ server }: { server: McpServer }) {
       {server.status === 'error' && server.last_error ? (
         <p
           role="status"
-          className="flex items-start gap-1.5 rounded-md bg-danger/10 px-2 py-1.5 text-xs text-danger"
+          className="flex items-start gap-1.5 rounded-md bg-danger/10 px-2.5 py-2 text-xs text-danger"
         >
-          <Icon name="alert-triangle" className="mt-px shrink-0" />
+          <Icon name="alert-triangle" aria-hidden="true" className="mt-px shrink-0" />
           <span className="min-w-0 break-words">{server.last_error}</span>
         </p>
       ) : null}
 
-      <dl className="grid grid-cols-2 gap-3 border-t border-border pt-3 text-xs">
+      <dl className="grid grid-cols-2 gap-3 pt-1 text-xs">
         <div className="min-w-0">
           <dt className="text-foreground-muted">Enabled</dt>
           <dd className="mt-0.5 font-medium">{server.enabled ? 'On' : 'Off'}</dd>
@@ -242,7 +236,7 @@ function ToolsBody({
   }
 
   return (
-    <ul aria-label="Discovered tools" className="space-y-2">
+    <ul aria-label="Discovered tools" className="divide-y divide-border border-t border-border">
       {items.map((tool) => (
         <li key={tool.name}>
           <ToolRow tool={tool} />
@@ -254,7 +248,7 @@ function ToolsBody({
 
 function ToolRow({ tool }: { tool: McpTool }) {
   return (
-    <article className="lc-surface-card lc-surface-card--interactive space-y-1.5 p-3.5">
+    <article className="space-y-1 py-3">
       <div className="flex min-w-0 items-start gap-2">
         <h4
           className="lc-mono min-w-0 grow break-all text-xs font-semibold text-foreground"
@@ -322,12 +316,7 @@ function ErrorState({
       <Icon name="alert-triangle" aria-hidden="true" />
       <p className="max-w-sm text-sm text-foreground-muted">{message}</p>
       {onRetry ? (
-        <button
-          type="button"
-          onClick={onRetry}
-          disabled={busy}
-          className="rounded-md border border-border bg-surface px-3 py-1.5 text-sm hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-60"
-        >
+        <button type="button" onClick={onRetry} disabled={busy} className="lc-btn-secondary">
           {busy ? 'Retrying…' : 'Retry'}
         </button>
       ) : null}
