@@ -9,20 +9,8 @@ import { TopBar } from './TopBar';
 import { NavRail, MobileNavigation, NAVIGATION_ID } from './NavRail';
 import { useShellCommands } from './useShellCommands';
 import { InAppShellProvider } from './ShellContext';
+import { useWorkspaceNarrow } from '../useWorkspaceNarrow';
 import './shell.css';
-
-const MOBILE_QUERY = '(max-width: 880px)';
-
-function useIsMobile(): boolean {
-  const [isMobile, setIsMobile] = useState(() => window.matchMedia(MOBILE_QUERY).matches);
-  useEffect(() => {
-    const mql = window.matchMedia(MOBILE_QUERY);
-    const update = () => setIsMobile(mql.matches);
-    mql.addEventListener('change', update);
-    return () => mql.removeEventListener('change', update);
-  }, []);
-  return isMobile;
-}
 
 export function AppShell() {
   const scope = usePrincipalScopeKey();
@@ -43,7 +31,7 @@ export function AppShell() {
 function AccountShell() {
   const { open: paletteOpen, setOpen: setPaletteOpen } = useCommandPalette();
   const commands = useShellCommands();
-  const isMobile = useIsMobile();
+  const isMobile = useWorkspaceNarrow();
   const { pathname } = useLocation();
   const mainRef = useRef<HTMLElement>(null);
   const [collapsed, setCollapsed] = useState(false);
