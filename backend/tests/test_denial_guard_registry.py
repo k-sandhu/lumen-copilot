@@ -44,6 +44,7 @@ from app.services.run_delivery_service import RunDeliveryService
 from app.services.runs_service import RunsControlService, RunsReadService, enqueue_manual_run
 from app.services.saved_searches_service import SavedSearchService
 from app.services.schedules_service import SchedulesService
+from app.services.scim_service import ScimTokenService
 from app.services.sources_service import SourcesService
 from app.services.stream_cancellation import StreamCancellationService
 from app.services.work_tasks import WorkTaskService
@@ -75,6 +76,7 @@ _OWNER_SEAMS = {
     "RunDeliveryService": RunDeliveryService,
     "GroupsService": GroupsService,
     "IdentityProviderService": IdentityProviderService,
+    "ScimTokenService": ScimTokenService,
     "LlmProviderService": LlmProviderService,
     "AdminService": AdminService.attest_member_identity,
     "AdminCatalog": AdminCatalog,

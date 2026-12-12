@@ -42,8 +42,9 @@ def test_taxonomy_is_exactly_spec_0004_set() -> None:
         "auth.login",
         "auth.login_failed",
         "auth.logout",
-        # Enterprise identity & OIDC SSO (ADR-0043 §9, #1111).
+        # Enterprise identity & OIDC SSO (ADR-0043 §9, #1111, #1112).
         "auth.break_glass_login",
+        "auth.session_revoked",
         "user.jit_provisioned",
         "user.identity_linked",
         "user.break_glass_updated",
@@ -227,6 +228,14 @@ def test_taxonomy_is_exactly_spec_0004_set() -> None:
         # evidence-rehydration permission check are audited state events.
         "session.summarized",
         "retrieval.evidence_rehydrated",
+        # SCIM 2.0 provisioning & bearer-token lifecycle (ADR-0043 §6/§9, #1112).
+        "scim.token_created",
+        "scim.token_revoked",
+        "scim.user_provisioned",
+        "scim.user_updated",
+        "scim.user_deprovisioned",
+        "scim.group_synced",
+        "scim.group_deleted",
         # Reserved for the write tiers (T2+) — present but unused at MVP.
         "action.requested",
         "action.approved",

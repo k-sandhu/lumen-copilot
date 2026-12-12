@@ -70,10 +70,16 @@ class HomeDocumentService:
         limit: int,
     ) -> HomeDocumentPage:
         boundary = self._decode_cursor(cursor, feed) if cursor is not None else None
-        group_ids = await self._groups.group_ids_for_user(self._principal.user_id)
+        group_ids, external_group_ids = await self._groups.user_group_principals(
+            self._principal.user_id
+        )
         rows = await list_home_documents(
             self._session,
-            allow_set=AllowSet.for_principal(self._principal, group_ids=group_ids),
+            allow_set=AllowSet.for_principal(
+                self._principal,
+                group_ids=group_ids,
+                external_group_ids=external_group_ids,
+            ),
             uploads=feed == "uploads",
             before=boundary,
             limit=limit + 1,

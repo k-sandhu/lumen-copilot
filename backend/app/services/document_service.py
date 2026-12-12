@@ -195,9 +195,12 @@ class DocumentService:
         allow-set to ownership plus their own user grants — fail closed.
         """
         if self._allow_set_cache is None:
-            group_ids = await self._groups.group_ids_for_user(self._owner_id)
+            group_ids, external_group_ids = await self._groups.user_group_principals(self._owner_id)
             self._allow_set_cache = AllowSet.for_user(
-                tenant_id=self._tenant_id, user_id=self._owner_id, group_ids=group_ids
+                tenant_id=self._tenant_id,
+                user_id=self._owner_id,
+                group_ids=group_ids,
+                external_group_ids=external_group_ids,
             )
         return self._allow_set_cache
 

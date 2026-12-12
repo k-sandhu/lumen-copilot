@@ -88,12 +88,20 @@ def _map_entry(entry: Mapping[str, object], ctx: AclMappingContext) -> str | Non
             return None
         # Attested emails only (the ctx snapshot holds nothing else).
         return ctx.principal_for_email(email)
+    if entry_type == "group":
+        # SCIM-synced external groups (ADR-0043 §6): map via synced external
+        # email or external id; unmapped or stale groups fail closed (None).
+        group_email = entry.get("emailAddress")
+        group_ext_id = entry.get("externalId")
+        return ctx.principal_for_external_group(
+            external_id=group_ext_id if isinstance(group_ext_id, str) and group_ext_id else None,
+            email=group_email if isinstance(group_email, str) and group_email else None,
+        )
     if entry_type == "anyone":
         # Public/link-public: every tenant member could read it at the source
         # regardless of email domain — the tenant principal is a strict subset.
         return ctx.tenant_principal
-    # domain (no verified domain binding in v1), group (unexpanded), and any
-    # unknown/future type ⇒ deny that entry.
+    # domain (no verified domain binding yet) and any unknown/future type ⇒ deny.
     return None
 
 

@@ -46,6 +46,17 @@ from app.auth.oidc import (
     verify_id_token,
 )
 from app.auth.principal import Principal
+from app.auth.scim_auth import (
+    MAX_ACTIVE_SCIM_TOKENS_PER_TENANT,
+    SCIM_TOKEN_PREFIX,
+    MintedScimToken,
+    ScimPrincipal,
+    generate_scim_token,
+    hash_scim_token,
+    is_scim_token_format,
+    validate_scim_token_record,
+    verify_scim_bearer_token,
+)
 from app.auth.state import (
     InMemoryOidcStateStore,
     OidcFlowState,
@@ -62,12 +73,15 @@ from app.auth.tokens import (
 
 __all__ = [
     "ALLOWED_OIDC_ALGORITHMS",
+    "MAX_ACTIVE_SCIM_TOKENS_PER_TENANT",
+    "SCIM_TOKEN_PREFIX",
     "InMemoryJwksCache",
     "InMemoryOidcStateStore",
     "InvalidCredentialsError",
     "InvalidTokenError",
     "JwksCache",
     "MintedAccessToken",
+    "MintedScimToken",
     "OidcAuthError",
     "OidcDiscoveryDocument",
     "OidcEgressError",
@@ -78,6 +92,7 @@ __all__ = [
     "Principal",
     "RedisJwksCache",
     "RedisOidcStateStore",
+    "ScimPrincipal",
     "VerifiedOidcIdentity",
     "build_authorization_url",
     "build_oidc_http_client",
@@ -89,13 +104,18 @@ __all__ = [
     "generate_nonce",
     "generate_pkce",
     "generate_refresh_token",
+    "generate_scim_token",
     "hash_password",
     "hash_refresh_token",
+    "hash_scim_token",
+    "is_scim_token_format",
     "mint_access_token",
     "validate_oidc_provider_policy",
     "validate_oidc_url",
+    "validate_scim_token_record",
     "verify_access_token",
     "verify_id_token",
     "verify_password",
     "verify_password_async",
+    "verify_scim_bearer_token",
 ]

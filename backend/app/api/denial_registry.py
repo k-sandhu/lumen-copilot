@@ -519,6 +519,20 @@ DIRECT_RESOURCE_DENIAL_GUARDS = (
         "user.break_glass.update",
         "require_roles",
     ),
+    DenialGuardRoute(
+        "GET",
+        "/api/v1/admin/scim-tokens/{token_id}",
+        "ScimTokenService",
+        "scim_token.read",
+        "require_roles",
+    ),
+    DenialGuardRoute(
+        "DELETE",
+        "/api/v1/admin/scim-tokens/{token_id}",
+        "ScimTokenService",
+        "scim_token.revoke",
+        "require_roles",
+    ),
 )
 
 

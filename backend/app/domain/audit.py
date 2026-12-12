@@ -35,6 +35,9 @@ class AuditAction(str, enum.Enum):
     AUTH_LOGOUT = "auth.logout"
     # Enterprise identity & OIDC SSO (ADR-0043 §9, #1111) — additive to §2.4.
     AUTH_BREAK_GLASS_LOGIN = "auth.break_glass_login"
+    # Forced session revocation (ADR-0043 §9, issue #1112): SCIM deprovisioning,
+    # admin revocation, or token-reuse revocation.
+    AUTH_SESSION_REVOKED = "auth.session_revoked"
     USER_JIT_PROVISIONED = "user.jit_provisioned"
     USER_IDENTITY_LINKED = "user.identity_linked"
     USER_BREAK_GLASS_UPDATED = "user.break_glass_updated"
@@ -316,6 +319,16 @@ class AuditAction(str, enum.Enum):
     LLM_PROVIDER_DELETED = "llm_provider.deleted"
     LLM_PROVIDER_DISCOVERED = "llm_provider.discovered"
     LLM_PROVIDER_CONNECTION_TESTED = "llm_provider.connection_tested"
+    # SCIM 2.0 provisioning & bearer-token lifecycle (ADR-0043 §6/§9, issue #1112).
+    # Additive to the spec 0004 §2.4 taxonomy — deny-by-default is preserved.
+    # Never place raw tokens or hashes in audit metadata.
+    SCIM_TOKEN_CREATED = "scim.token_created"
+    SCIM_TOKEN_REVOKED = "scim.token_revoked"
+    SCIM_USER_PROVISIONED = "scim.user_provisioned"
+    SCIM_USER_UPDATED = "scim.user_updated"
+    SCIM_USER_DEPROVISIONED = "scim.user_deprovisioned"
+    SCIM_GROUP_SYNCED = "scim.group_synced"
+    SCIM_GROUP_DELETED = "scim.group_deleted"
     # Reserved for the write tiers (T2+) — see spec 0004 §2.5.
     ACTION_REQUESTED = "action.requested"
     ACTION_APPROVED = "action.approved"

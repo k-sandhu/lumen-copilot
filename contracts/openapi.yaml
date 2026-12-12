@@ -6172,6 +6172,7 @@ components:
         - auth.login
         - auth.login_failed
         - auth.logout
+        - auth.session_revoked
         - idp.created
         - idp.deleted
         - idp.tested
@@ -6251,6 +6252,13 @@ components:
         - schedule.resumed
         - schedule.run_now
         - schedule.updated
+        - scim.group_deleted
+        - scim.group_synced
+        - scim.token_created
+        - scim.token_revoked
+        - scim.user_deprovisioned
+        - scim.user_provisioned
+        - scim.user_updated
         - secret.accessed
         - secret.created
         - secret.deleted

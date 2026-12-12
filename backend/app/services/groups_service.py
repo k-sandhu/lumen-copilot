@@ -152,6 +152,15 @@ class GroupsService:
                 code="system_group_immutable",
             )
 
+    @staticmethod
+    def _reject_if_external(group: Group) -> None:
+        """SCIM-synced external groups are directory-authoritative (ADR-0043 §6)."""
+        if group.is_external:
+            raise ConflictError(
+                "This group is synchronized via SCIM 2.0 and cannot be edited manually.",
+                code="external_group_scim_managed",
+            )
+
     async def _emit(self, action: AuditAction, group_id: UUID, **metadata: str | None) -> None:
         await self._audit.emit(
             action=action,
@@ -222,6 +231,7 @@ class GroupsService:
         await self._require_admin(attempted_action="group.update", resource_id=str(group_id))
         group = await self._get_or_404(group_id, attempted_action="group.update")
         self._reject_if_system(group)
+        self._reject_if_external(group)
         cleaned = self._clean_name(name)
         self._reject_reserved_name(cleaned)
         existing = await self._groups.get_by_name(cleaned)
@@ -254,6 +264,7 @@ class GroupsService:
         await self._require_admin(attempted_action="group.delete", resource_id=str(group_id))
         group = await self._get_or_404(group_id, attempted_action="group.delete")
         self._reject_if_system(group)
+        self._reject_if_external(group)
         if not await self._groups.delete(group_id):
             raise NotFoundError("Group not found.")
         await self._emit(AuditAction.GROUP_DELETED, group_id, name=group.name)
@@ -306,6 +317,7 @@ class GroupsService:
         await self._require_admin(attempted_action="group.member.add", resource_id=str(group_id))
         group = await self._get_or_404(group_id, attempted_action="group.member.add")
         self._reject_if_system(group)
+        self._reject_if_external(group)
         # Tenant-scoped, so a tenant-B user is indistinguishable from a missing
         # one — 404, never 403, exactly as the grant path treats a grantee.
         if await self._users.get(user_id) is None:
@@ -333,6 +345,7 @@ class GroupsService:
         await self._require_admin(attempted_action="group.member.remove", resource_id=str(group_id))
         group = await self._get_or_404(group_id, attempted_action="group.member.remove")
         self._reject_if_system(group)
+        self._reject_if_external(group)
         removed = await self._groups.remove_member(group_id=group_id, user_id=user_id)
         if removed:
             await self._emit(AuditAction.GROUP_MEMBER_REMOVED, group_id, user_id=str(user_id))

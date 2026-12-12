@@ -186,10 +186,12 @@ class RetrievalService:
         in no groups gets an empty set, which narrows the allow-set
         to ownership plus their own user grants (fail closed).
         """
-        group_ids = await GroupRepository(self._session, principal.tenant_id).group_ids_for_user(
-            principal.user_id
+        group_ids, external_group_ids = await GroupRepository(
+            self._session, principal.tenant_id
+        ).user_group_principals(principal.user_id)
+        allow_set = AllowSet.for_principal(
+            principal, group_ids=group_ids, external_group_ids=external_group_ids
         )
-        allow_set = AllowSet.for_principal(principal, group_ids=group_ids)
         self._allow_set_cache[principal.user_id] = allow_set
         return allow_set
 

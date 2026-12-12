@@ -85,12 +85,18 @@ def _map_space_entry(entry: Mapping[str, object], ctx: AclMappingContext) -> str
         if not isinstance(email, str) or not email:
             return None
         return ctx.principal_for_email(email)
+    if subject_type == "group":
+        group_id = subject.get("id") or subject.get("externalId")
+        group_email = subject.get("email")
+        return ctx.principal_for_external_group(
+            external_id=group_id if isinstance(group_id, str) and group_id else None,
+            email=group_email if isinstance(group_email, str) and group_email else None,
+        )
     if subject_type == "anonymous":
         # Public Confluence space: every tenant member can read unrestricted
         # pages at the source regardless of email domain (subset proof holds).
         return ctx.tenant_principal
-    # group (unexpanded in v1), domain (no verified binding in v1), and any
-    # unknown subject type ⇒ deny.
+    # domain (no verified binding yet) and any unknown subject type ⇒ deny.
     return None
 
 
@@ -187,8 +193,20 @@ def _evaluate_restriction_layer(
         if principal is not None:
             principals.add(principal)
 
-    # Groups in group_results are unexpanded in v1 and add no principals, while
-    # still keeping ``is_active=True`` so a group-only restriction denies all.
+    for group in group_results:
+        if not isinstance(group, Mapping):
+            continue
+        if _entry_disqualified(group):
+            continue
+        group_ext_id = group.get("id") or group.get("externalId")
+        group_email = group.get("email")
+        principal = ctx.principal_for_external_group(
+            external_id=group_ext_id if isinstance(group_ext_id, str) and group_ext_id else None,
+            email=group_email if isinstance(group_email, str) and group_email else None,
+        )
+        if principal is not None:
+            principals.add(principal)
+
     return True, frozenset(principals)
 
 

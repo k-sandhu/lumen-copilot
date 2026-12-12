@@ -54,6 +54,26 @@ log = get_logger(__name__)
 _REQUEST_ID_HEADER = "x-request-id"
 _TENANT_ID_HEADER = "x-tenant-id"
 _ADMIN_DATABASE_CATALOG = "/api/v1/admin/database-catalog/"
+_SCIM_V2_PREFIX = "/api/v1/scim/v2"
+_SCIM_CONTENT_TYPE = "application/scim+json"
+_SCIM_ERROR_SCHEMA = "urn:ietf:params:scim:api:messages:2.0:Error"
+_SCIM_TYPES = frozenset(
+    {"invalidFilter", "invalidSyntax", "invalidValue", "mutability", "uniqueness"}
+)
+
+
+def _scim_error_response(
+    *, status_code: int, detail: str, scim_type: str | None = None
+) -> JSONResponse:
+    """Render an RFC 7644 SCIM error payload (``application/scim+json``)."""
+    body: dict[str, object] = {
+        "schemas": [_SCIM_ERROR_SCHEMA],
+        "status": str(status_code),
+        "detail": detail,
+    }
+    if scim_type is not None:
+        body["scimType"] = scim_type
+    return JSONResponse(status_code=status_code, content=body, media_type=_SCIM_CONTENT_TYPE)
 
 
 def _private_database_path(path: str) -> bool:
@@ -205,6 +225,15 @@ def _register_exception_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(AppError)
     async def _handle_app_error(request: Request, exc: AppError) -> JSONResponse:
+        if request.url.path.startswith(_SCIM_V2_PREFIX):
+            if exc.status >= 500:
+                log.error("scim_app_error", code=exc.code, status=exc.status, detail=exc.detail)
+            scim_type = exc.code if exc.code in _SCIM_TYPES else None
+            return _scim_error_response(
+                status_code=exc.status,
+                detail=exc.detail or exc.title,
+                scim_type=scim_type,
+            )
         if request.url.path.startswith(_ADMIN_DATABASE_CATALOG):
             if exc.status >= 500:
                 log.error("database_catalog_unavailable", code=exc.code)
@@ -222,6 +251,12 @@ def _register_exception_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(RequestValidationError)
     async def _handle_validation(request: Request, exc: RequestValidationError) -> JSONResponse:
+        if request.url.path.startswith(_SCIM_V2_PREFIX):
+            return _scim_error_response(
+                status_code=400,
+                detail="Invalid SCIM request payload.",
+                scim_type="invalidSyntax",
+            )
         if _private_database_path(request.url.path):
             # Validation paths may themselves contain private parameter names.
             return JSONResponse(
@@ -252,6 +287,12 @@ def _register_exception_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(Exception)
     async def _handle_unexpected(request: Request, exc: Exception) -> JSONResponse:
+        if request.url.path.startswith(_SCIM_V2_PREFIX):
+            log.exception("scim_unhandled_exception", path=request.url.path)
+            return _scim_error_response(
+                status_code=500,
+                detail="Internal server error.",
+            )
         if _private_database_path(request.url.path):
             log.error("database_workspace_unavailable", error=type(exc).__name__)
             return JSONResponse(

@@ -127,6 +127,7 @@ from app.domain.entities import (
     SavedSearch,
     Schedule,
     ScheduleDelivery,
+    ScimToken,
     Secret,
     SecretKind,
     SessionSummary,
@@ -209,6 +210,8 @@ def _to_user(row: models.User) -> User:
         deprovisioned_at=row.deprovisioned_at,
         token_version=int(row.token_version),
         is_break_glass=bool(row.is_break_glass),
+        scim_external_id=row.scim_external_id,
+        display_name=row.display_name,
     )
 
 
@@ -293,6 +296,22 @@ def _to_user_identity(row: models.UserIdentity) -> UserIdentity:
         last_login_at=row.last_login_at,
         created_at=row.created_at,
         updated_at=row.updated_at,
+    )
+
+
+def _to_scim_token(row: models.ScimToken) -> ScimToken:
+    return ScimToken(
+        id=row.id,
+        tenant_id=row.tenant_id,
+        name=row.name,
+        token_prefix=row.token_prefix,
+        token_hash=row.token_hash,
+        expires_at=row.expires_at,
+        revoked_at=row.revoked_at,
+        last_used_at=row.last_used_at,
+        created_by=row.created_by,
+        revoked_by=row.revoked_by,
+        created_at=row.created_at,
     )
 
 
@@ -635,6 +654,10 @@ def _to_group(row: models.Group) -> Group:
         created_by=row.created_by,
         created_at=row.created_at,
         updated_at=row.updated_at,
+        external_id=row.external_id,
+        external_email=row.external_email,
+        external_synced_at=row.external_synced_at,
+        sync_stale=row.sync_stale,
     )
 
 
@@ -1242,6 +1265,108 @@ class UserLookupRepository:
         return _to_identity_provider(row) if row is not None else None
 
 
+class ScimTokenLookupRepository:
+    """Narrow non-tenant-scoped SCIM token lookup by SHA-256 hash (ADR-0043 §6).
+
+    SCIM 2.0 requests arrive carrying only an opaque bearer token (no trusted
+    tenant header). Used **exclusively** by ``app.auth.scim_auth`` under
+    ``bind_bypass`` before immediately re-scoping the session to ``tenant_id``.
+    """
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def find_by_hash(self, token_hash: str) -> ScimToken | None:
+        stmt = select(models.ScimToken).where(models.ScimToken.token_hash == token_hash)
+        row = (await self._session.execute(stmt)).scalar_one_or_none()
+        return _to_scim_token(row) if row is not None else None
+
+
+class ScimTokenRepository(_TenantScopedRepository):
+    """Per-tenant SCIM 2.0 bearer tokens (ADR-0043 §6, INV-1)."""
+
+    async def create(
+        self,
+        *,
+        name: str,
+        token_prefix: str,
+        token_hash: str,
+        expires_at: datetime | None,
+        created_by: UUID | None,
+    ) -> ScimToken:
+        row = models.ScimToken(
+            tenant_id=self._tenant_id,
+            name=name.strip(),
+            token_prefix=token_prefix,
+            token_hash=token_hash,
+            expires_at=expires_at,
+            created_by=created_by,
+        )
+        self._session.add(row)
+        await self._session.flush()
+        return _to_scim_token(row)
+
+    async def get(self, token_id: UUID) -> ScimToken | None:
+        stmt = select(models.ScimToken).where(
+            models.ScimToken.tenant_id == self._tenant_id,
+            models.ScimToken.id == token_id,
+        )
+        row = (await self._session.execute(stmt)).scalar_one_or_none()
+        return _to_scim_token(row) if row is not None else None
+
+    async def list_all(self) -> list[ScimToken]:
+        stmt = (
+            select(models.ScimToken)
+            .where(models.ScimToken.tenant_id == self._tenant_id)
+            .order_by(models.ScimToken.created_at.desc(), models.ScimToken.id.desc())
+        )
+        rows = (await self._session.execute(stmt)).scalars().all()
+        return [_to_scim_token(r) for r in rows]
+
+    async def count_active(self, *, now: datetime | None = None) -> int:
+        reference = now if now is not None else datetime.now(UTC)
+        stmt = (
+            select(func.count())
+            .select_from(models.ScimToken)
+            .where(
+                models.ScimToken.tenant_id == self._tenant_id,
+                models.ScimToken.revoked_at.is_(None),
+                or_(
+                    models.ScimToken.expires_at.is_(None),
+                    models.ScimToken.expires_at > reference,
+                ),
+            )
+        )
+        return int((await self._session.execute(stmt)).scalar_one())
+
+    async def revoke(self, token_id: UUID, *, revoked_by: UUID | None) -> ScimToken | None:
+        stmt = select(models.ScimToken).where(
+            models.ScimToken.tenant_id == self._tenant_id,
+            models.ScimToken.id == token_id,
+        )
+        row = (await self._session.execute(stmt)).scalar_one_or_none()
+        if row is None:
+            return None
+        if row.revoked_at is None:
+            row.revoked_at = datetime.now(UTC)
+            row.revoked_by = revoked_by
+            await self._session.flush()
+            await self._session.refresh(row)
+        return _to_scim_token(row)
+
+    async def touch_last_used(self, token_id: UUID) -> None:
+        stmt = (
+            update(models.ScimToken)
+            .where(
+                models.ScimToken.tenant_id == self._tenant_id,
+                models.ScimToken.id == token_id,
+            )
+            .values(last_used_at=datetime.now(UTC))
+        )
+        await self._session.execute(stmt)
+        await self._session.flush()
+
+
 class UserRepository(_TenantScopedRepository):
     """Users within one tenant (spec 0004 §2.3)."""
 
@@ -1253,11 +1378,19 @@ class UserRepository(_TenantScopedRepository):
         roles: Sequence[Role],
         auth_source: AuthSource = AuthSource.LOCAL,
         is_active: bool = True,
+        deprovisioned_at: datetime | None = None,
         is_break_glass: bool = False,
+        scim_external_id: str | None = None,
+        display_name: str | None = None,
         email_attested_at: datetime | None = None,
         email_attested_by: UUID | None = None,
-        email_attestation_source: EmailAttestationSource | None = None,
+        email_attestation_source: EmailAttestationSource | str | None = None,
     ) -> User:
+        attestation_source_val = (
+            email_attestation_source.value
+            if isinstance(email_attestation_source, EmailAttestationSource)
+            else email_attestation_source
+        )
         row = models.User(
             tenant_id=self._tenant_id,
             email=email,
@@ -1265,12 +1398,13 @@ class UserRepository(_TenantScopedRepository):
             roles=[r.value for r in roles],
             auth_source=auth_source.value,
             is_active=is_active,
+            deprovisioned_at=deprovisioned_at,
             is_break_glass=is_break_glass,
+            scim_external_id=scim_external_id,
+            display_name=display_name,
             email_attested_at=email_attested_at,
             email_attested_by=email_attested_by,
-            email_attestation_source=(
-                email_attestation_source.value if email_attestation_source is not None else None
-            ),
+            email_attestation_source=attestation_source_val,
         )
         self._session.add(row)
         await self._session.flush()
@@ -1290,6 +1424,17 @@ class UserRepository(_TenantScopedRepository):
         row = (await self._session.execute(stmt)).scalar_one_or_none()
         return _to_user(row) if row is not None else None
 
+    async def get_auth_state(self, user_id: UUID) -> tuple[bool, int] | None:
+        """Indexed read of ``(is_active, token_version)`` for immediate revocation (ADR-0043 §1)."""
+        stmt = select(models.User.is_active, models.User.token_version).where(
+            models.User.tenant_id == self._tenant_id,
+            models.User.id == user_id,
+        )
+        row = (await self._session.execute(stmt)).one_or_none()
+        if row is None:
+            return None
+        return bool(row[0]), int(row[1])
+
     async def get_by_email(self, email: str) -> User | None:
         stmt = select(models.User).where(
             models.User.tenant_id == self._tenant_id,
@@ -1297,6 +1442,97 @@ class UserRepository(_TenantScopedRepository):
         )
         row = (await self._session.execute(stmt)).scalar_one_or_none()
         return _to_user(row) if row is not None else None
+
+    async def get_by_email_casefold(self, email: str) -> User | None:
+        """Case-insensitive tenant-scoped user lookup by email (SSO/SCIM)."""
+        normalized = email.strip().casefold()
+        stmt = select(models.User).where(
+            models.User.tenant_id == self._tenant_id,
+            func.lower(models.User.email) == normalized,
+        )
+        row = (await self._session.execute(stmt)).scalar_one_or_none()
+        return _to_user(row) if row is not None else None
+
+    async def get_by_scim_external_id(self, external_id: str) -> User | None:
+        stmt = select(models.User).where(
+            models.User.tenant_id == self._tenant_id,
+            models.User.scim_external_id == external_id,
+        )
+        row = (await self._session.execute(stmt)).scalar_one_or_none()
+        return _to_user(row) if row is not None else None
+
+    async def list_for_scim(
+        self,
+        *,
+        email_eq: str | None = None,
+        external_id_eq: str | None = None,
+        start_index: int = 1,
+        count: int = 100,
+    ) -> tuple[list[User], int]:
+        """Paginated tenant-scoped SCIM Users query (RFC 7644 1-based startIndex)."""
+        conditions = [models.User.tenant_id == self._tenant_id]
+        if email_eq is not None:
+            conditions.append(func.lower(models.User.email) == email_eq.strip().lower())
+        if external_id_eq is not None:
+            conditions.append(models.User.scim_external_id == external_id_eq)
+
+        total_stmt = select(func.count()).select_from(models.User).where(*conditions)
+        total = int((await self._session.execute(total_stmt)).scalar_one())
+
+        offset = max(0, start_index - 1)
+        limit = max(0, count)
+        if limit == 0:
+            return [], total
+        stmt = (
+            select(models.User)
+            .where(*conditions)
+            .order_by(models.User.created_at.asc(), models.User.id.asc())
+            .offset(offset)
+            .limit(limit)
+        )
+        rows = (await self._session.execute(stmt)).scalars().all()
+        return [_to_user(r) for r in rows], total
+
+    async def update_scim_fields(
+        self,
+        user_id: UUID,
+        *,
+        email: str | _Unset = _UNSET,
+        scim_external_id: str | None | _Unset = _UNSET,
+        display_name: str | None | _Unset = _UNSET,
+        is_active: bool | _Unset = _UNSET,
+        bump_token_version: bool = False,
+        attested_via_scim: bool = False,
+    ) -> User | None:
+        """Update SCIM-managed user fields in one tenant-scoped flush."""
+        stmt = select(models.User).where(
+            models.User.tenant_id == self._tenant_id,
+            models.User.id == user_id,
+        )
+        row = (await self._session.execute(stmt)).scalar_one_or_none()
+        if row is None:
+            return None
+        now = datetime.now(UTC)
+        if not isinstance(email, _Unset):
+            row.email = email
+        if not isinstance(scim_external_id, _Unset):
+            row.scim_external_id = scim_external_id
+        if not isinstance(display_name, _Unset):
+            row.display_name = display_name
+        if not isinstance(is_active, _Unset):
+            row.is_active = is_active
+            if not is_active:
+                row.deprovisioned_at = now
+            else:
+                row.deprovisioned_at = None
+        if bump_token_version:
+            row.token_version = int(row.token_version) + 1
+        if attested_via_scim:
+            row.email_attested_at = now
+            row.email_attestation_source = "scim"
+        await self._session.flush()
+        await self._session.refresh(row)
+        return _to_user(row)
 
     async def attest_email(self, user_id: UUID, *, attested_by: UUID) -> User | None:
         """Record a tenant admin's identity attestation for this user (ADR-0019 §2).
@@ -1315,22 +1551,24 @@ class UserRepository(_TenantScopedRepository):
             return None
         row.email_attested_at = datetime.now(UTC)
         row.email_attested_by = attested_by
+        row.email_attestation_source = "admin_manual"
         await self._session.flush()
         await self._session.refresh(row)
         return _to_user(row)
 
     async def attested_email_map(self) -> dict[str, UUID]:
-        """Case-folded email → user id, **attested users only** (ADR-0019 §2/§4).
+        """Case-folded email → user id, **active attested users only** (ADR-0019/0043).
 
         The sync-time identity snapshot the framework freezes into the
-        :class:`~app.connectors.base.AclMappingContext`: only users carrying an
-        audited identity attestation (``email_attested_at`` set) participate in
-        connector-ACL mapping — an unattested email maps to nothing (the
-        deliberate under-share). Tenant-scoped (INV-1).
+        :class:`~app.connectors.base.AclMappingContext`: only active users
+        carrying an audited identity attestation (``email_attested_at`` set)
+        participate in connector-ACL mapping — an unattested or deprovisioned
+        user maps to nothing (the deliberate under-share). Tenant-scoped (INV-1).
         """
         stmt = select(models.User.email, models.User.id).where(
             models.User.tenant_id == self._tenant_id,
             models.User.email_attested_at.is_not(None),
+            models.User.is_active.is_(True),
         )
         rows = (await self._session.execute(stmt)).all()
         return {str(row[0]).casefold(): row[1] for row in rows}
@@ -1355,16 +1593,6 @@ class UserRepository(_TenantScopedRepository):
         await self._session.flush()
         await self._session.refresh(row)
         return _to_user(row)
-
-    async def get_by_email_casefold(self, email: str) -> User | None:
-        """Case-insensitive tenant-scoped user lookup by email (SSO linking)."""
-        normalized = email.strip().casefold()
-        stmt = select(models.User).where(
-            models.User.tenant_id == self._tenant_id,
-            func.lower(models.User.email) == normalized,
-        )
-        row = (await self._session.execute(stmt)).scalar_one_or_none()
-        return _to_user(row) if row is not None else None
 
     async def mark_idp_attested(
         self, user_id: UUID, *, source: EmailAttestationSource = EmailAttestationSource.IDP_SSO
@@ -1564,6 +1792,21 @@ class RefreshTokenRepository(_TenantScopedRepository):
             row.revoked_at = datetime.now(UTC)
             await self._session.flush()
         return True
+
+    async def revoke_all_for_user(self, user_id: UUID) -> int:
+        """Bulk-revoke every active refresh token for ``user_id`` in this tenant (ADR-0043 §6)."""
+        stmt = (
+            update(models.RefreshToken)
+            .where(
+                models.RefreshToken.tenant_id == self._tenant_id,
+                models.RefreshToken.user_id == user_id,
+                models.RefreshToken.revoked_at.is_(None),
+            )
+            .values(revoked_at=datetime.now(UTC))
+        )
+        result = await self._session.execute(stmt)
+        await self._session.flush()
+        return int(getattr(result, "rowcount", 0) or 0)
 
 
 class CollectionRepository(_TenantScopedRepository):
@@ -5597,14 +5840,26 @@ class GroupRepository(_TenantScopedRepository):
     """
 
     async def create(
-        self, *, name: str, created_by: UUID | None, kind: GroupKind = GroupKind.USER
+        self,
+        *,
+        name: str,
+        created_by: UUID | None,
+        kind: GroupKind = GroupKind.USER,
+        external_id: str | None = None,
+        external_email: str | None = None,
+        external_synced_at: datetime | None = None,
+        sync_stale: bool = False,
     ) -> Group:
-        """Persist a group. Raises ``IntegrityError`` on a duplicate name."""
+        """Persist a group. Raises ``IntegrityError`` on a duplicate name/external_id."""
         row = models.Group(
             tenant_id=self._tenant_id,
             name=name.strip(),
             kind=kind.value,
             created_by=created_by,
+            external_id=external_id,
+            external_email=external_email.strip().lower() if external_email else None,
+            external_synced_at=external_synced_at,
+            sync_stale=sync_stale,
         )
         self._session.add(row)
         await self._session.flush()
@@ -5811,6 +6066,143 @@ class GroupRepository(_TenantScopedRepository):
         rows = (await self._session.execute(stmt)).scalars().all()
         return [_to_user(r) for r in rows]
 
+    async def get_by_external_id(self, external_id: str) -> Group | None:
+        """One external group by IdP ``external_id`` (tenant-scoped)."""
+        stmt = select(models.Group).where(
+            models.Group.tenant_id == self._tenant_id,
+            models.Group.kind == GroupKind.EXTERNAL.value,
+            models.Group.external_id == external_id,
+        )
+        row = (await self._session.execute(stmt)).scalars().one_or_none()
+        return None if row is None else _to_group(row)
+
+    async def get_by_external_email(self, external_email: str) -> Group | None:
+        """One external group by case-folded ``external_email`` (tenant-scoped)."""
+        stmt = select(models.Group).where(
+            models.Group.tenant_id == self._tenant_id,
+            models.Group.kind == GroupKind.EXTERNAL.value,
+            func.lower(models.Group.external_email) == external_email.strip().lower(),
+        )
+        row = (await self._session.execute(stmt)).scalars().one_or_none()
+        return None if row is None else _to_group(row)
+
+    async def list_for_scim(
+        self,
+        *,
+        display_name_eq: str | None = None,
+        external_id_eq: str | None = None,
+        start_index: int = 1,
+        count: int = 100,
+    ) -> tuple[list[Group], int]:
+        """Paginated tenant-scoped SCIM external groups query (RFC 7644 1-based startIndex)."""
+        conditions = [
+            models.Group.tenant_id == self._tenant_id,
+            models.Group.kind == GroupKind.EXTERNAL.value,
+        ]
+        if display_name_eq is not None:
+            conditions.append(func.lower(models.Group.name) == display_name_eq.strip().lower())
+        if external_id_eq is not None:
+            conditions.append(models.Group.external_id == external_id_eq)
+
+        total_stmt = select(func.count()).select_from(models.Group).where(*conditions)
+        total = int((await self._session.execute(total_stmt)).scalar_one())
+
+        offset = max(0, start_index - 1)
+        limit = max(0, count)
+        if limit == 0:
+            return [], total
+        stmt = (
+            select(models.Group)
+            .where(*conditions)
+            .order_by(models.Group.created_at.asc(), models.Group.id.asc())
+            .offset(offset)
+            .limit(limit)
+        )
+        rows = (await self._session.execute(stmt)).scalars().all()
+        return [_to_group(r) for r in rows], total
+
+    async def update_external_group(
+        self,
+        group_id: UUID,
+        *,
+        name: str | _Unset = _UNSET,
+        external_id: str | None | _Unset = _UNSET,
+        external_email: str | None | _Unset = _UNSET,
+        external_synced_at: datetime | None | _Unset = _UNSET,
+        sync_stale: bool | _Unset = _UNSET,
+    ) -> Group | None:
+        """Update SCIM-managed metadata on an external group (tenant-scoped)."""
+        row = await self._get_row(group_id)
+        if row is None or row.kind != GroupKind.EXTERNAL.value:
+            return None
+        if not isinstance(name, _Unset):
+            row.name = name.strip()
+        if not isinstance(external_id, _Unset):
+            row.external_id = external_id
+        if not isinstance(external_email, _Unset):
+            row.external_email = external_email.strip().lower() if external_email else None
+        if not isinstance(external_synced_at, _Unset):
+            row.external_synced_at = external_synced_at
+        if not isinstance(sync_stale, _Unset):
+            row.sync_stale = sync_stale
+        await self._session.flush()
+        await self._session.refresh(row)
+        return _to_group(row)
+
+    async def remove_user_from_all_groups(self, user_id: UUID) -> int:
+        """Delete every group membership row for ``user_id`` in this tenant (ADR-0043 §6)."""
+        stmt = delete(models.GroupMember).where(
+            models.GroupMember.tenant_id == self._tenant_id,
+            models.GroupMember.user_id == user_id,
+        )
+        result = await self._session.execute(stmt)
+        await self._session.flush()
+        return int(getattr(result, "rowcount", 0) or 0)
+
+    async def active_external_group_maps(self) -> tuple[dict[str, UUID], dict[str, UUID]]:
+        """Frozen sync-time maps for active, non-stale external groups (ADR-0043 §6).
+
+        Returns ``(email_to_group_id, external_id_to_group_id)`` over groups with
+        ``kind='external'`` and ``sync_stale=False``. Stale or non-external groups
+        are omitted so connector ``map_acl`` fails closed on them.
+        """
+        stmt = select(
+            models.Group.id,
+            models.Group.external_email,
+            models.Group.external_id,
+        ).where(
+            models.Group.tenant_id == self._tenant_id,
+            models.Group.kind == GroupKind.EXTERNAL.value,
+            models.Group.sync_stale.is_(False),
+        )
+        rows = (await self._session.execute(stmt)).all()
+        by_email: dict[str, UUID] = {}
+        by_external_id: dict[str, UUID] = {}
+        for gid, ext_email, ext_id in rows:
+            if ext_email:
+                by_email[str(ext_email).casefold()] = gid
+            if ext_id:
+                by_external_id[str(ext_id)] = gid
+        return by_email, by_external_id
+
+    def _user_not_deactivated(self, user_id: UUID) -> ColumnElement[bool]:
+        """Correlated SQL predicate: True unless a tenant user row has ``is_active=False``.
+
+        Embedded directly inside the group-resolution query so the allow-set hot
+        path stays a **single SQL round trip** (#886) while guaranteeing
+        deprovisioned users receive zero group principals (not even the derived
+        system group, ADR-0043 §6).
+        """
+        return (
+            ~select(literal(1))
+            .where(
+                models.User.tenant_id == self._tenant_id,
+                models.User.id == user_id,
+                models.User.is_active.is_(False),
+            )
+            .exists()
+        )
+
     async def group_ids_for_user(self, user_id: UUID) -> frozenset[UUID]:
         """The group principals ``user_id`` carries — the allow-set hot path.
 
@@ -5820,22 +6212,88 @@ class GroupRepository(_TenantScopedRepository):
         cached on the principal or in the token — that is precisely what makes a
         removal take effect on the next request (ADR-0022 §7).
 
-        Returns an empty set for a user with no groups; an empty set narrows the
-        allow-set to ownership plus user grants, i.e. it fails closed.
-
-        One round trip (#886): both branches are tenant-scoped and ``UNION``-ed;
-        ``uq_groups_tenant_system`` keeps the system branch to at most one row.
+        Deprovisioned users (``is_active=False``) receive an empty set (not even
+        the derived system group, ADR-0043 §6). One round trip (#886): both
+        branches are tenant-scoped and ``UNION``-ed.
         """
+        not_deactivated = self._user_not_deactivated(user_id)
         explicit = select(models.GroupMember.group_id.label("group_id")).where(
             models.GroupMember.tenant_id == self._tenant_id,
             models.GroupMember.user_id == user_id,
+            not_deactivated,
         )
         system = select(models.Group.id.label("group_id")).where(
             models.Group.tenant_id == self._tenant_id,
             models.Group.kind == GroupKind.SYSTEM.value,
+            not_deactivated,
         )
         rows = await self._session.execute(union(explicit, system))
         return frozenset(rows.scalars().all())
+
+    async def active_external_group_ids_for_user(self, user_id: UUID) -> frozenset[UUID]:
+        """Active, non-stale ``kind='external'`` group ids for ``user_id`` (ADR-0043 §6).
+
+        Feeds ``AllowSet.acl_principals`` (``group:<uuid>``) for mirrored
+        connector ACLs. Excludes deactivated users, stale external groups
+        (``sync_stale=True``), and non-external (user/system) groups.
+        """
+        stmt = (
+            select(models.Group.id)
+            .join(models.GroupMember, models.GroupMember.group_id == models.Group.id)
+            .where(
+                models.Group.tenant_id == self._tenant_id,
+                models.Group.kind == GroupKind.EXTERNAL.value,
+                models.Group.sync_stale.is_(False),
+                models.GroupMember.tenant_id == self._tenant_id,
+                models.GroupMember.user_id == user_id,
+                self._user_not_deactivated(user_id),
+            )
+        )
+        rows = (await self._session.execute(stmt)).scalars().all()
+        return frozenset(rows)
+
+    async def user_group_principals(self, user_id: UUID) -> tuple[frozenset[UUID], frozenset[UUID]]:
+        """Resolve ``(group_ids, active_external_group_ids)`` in ONE round trip (ADR-0022/0043).
+
+        * ``group_ids`` feeds the ``acl_enforced=False`` grant branch (explicit
+          memberships + derived system group).
+        * ``active_external_group_ids`` feeds the ``acl_enforced=True`` mirrored
+          connector ACL branch (``group:<uuid>`` for active, non-stale external
+          groups only).
+        * Deactivated users (``is_active=False``) receive ``(empty, empty)``.
+        """
+        not_deactivated = self._user_not_deactivated(user_id)
+        explicit_stmt = (
+            select(
+                models.Group.id,
+                models.Group.kind,
+                models.Group.sync_stale,
+            )
+            .join(models.GroupMember, models.GroupMember.group_id == models.Group.id)
+            .where(
+                models.Group.tenant_id == self._tenant_id,
+                models.GroupMember.tenant_id == self._tenant_id,
+                models.GroupMember.user_id == user_id,
+                not_deactivated,
+            )
+        )
+        system_stmt = select(
+            models.Group.id,
+            models.Group.kind,
+            models.Group.sync_stale,
+        ).where(
+            models.Group.tenant_id == self._tenant_id,
+            models.Group.kind == GroupKind.SYSTEM.value,
+            not_deactivated,
+        )
+        rows = (await self._session.execute(union(explicit_stmt, system_stmt))).all()
+        all_group_ids: set[UUID] = set()
+        external_group_ids: set[UUID] = set()
+        for gid, kind, sync_stale in rows:
+            all_group_ids.add(gid)
+            if kind == GroupKind.EXTERNAL.value and not sync_stale:
+                external_group_ids.add(gid)
+        return frozenset(all_group_ids), frozenset(external_group_ids)
 
 
 class SecretRepository(_TenantScopedRepository):
