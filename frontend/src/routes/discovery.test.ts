@@ -10,12 +10,11 @@
 import { describe, expect, it } from 'vitest';
 import { featureNavItems, featureRoutes } from './discovery';
 
-// The four routes that existed before the refactor — discovery must resolve all
-// of them, with identical paths (behavior-identical to the old manual array).
-const EXPECTED_PATHS = ['/', '/docs/*', '/features', '/documents'];
+// Representative workspace and development routes.
+const EXPECTED_PATHS = ['/', '/docs/*', '/features', '/documents', '/databases'];
 
-// The three nav-overlay links that existed before the refactor.
-const EXPECTED_NAV_TARGETS = ['/documents', '/docs', '/features'];
+// Representative navigation entries.
+const EXPECTED_NAV_TARGETS = ['/documents', '/docs', '/features', '/databases'];
 
 describe('route auto-discovery (import.meta.glob)', () => {
   it('resolves every existing feature route with its exact path', () => {

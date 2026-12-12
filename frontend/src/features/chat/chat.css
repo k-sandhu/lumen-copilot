@@ -1727,3 +1727,27 @@
 .lc-ctxpanel__retry:hover {
   color: var(--text);
 }
+
+.lc-chat__database {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-block-size: 1.85rem;
+  padding-inline: 0.55rem;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm, 0.35rem);
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: 0.78rem;
+}
+.lc-chat__database:hover {
+  color: var(--text);
+  background: var(--surface-3);
+}
+.lc-chat__database:focus-visible {
+  outline: 2px solid var(--accent);
+}
+.lc-chat__database svg {
+  inline-size: 0.9rem;
+  block-size: 0.9rem;
+}

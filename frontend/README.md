@@ -76,3 +76,6 @@ pnpm test         # Vitest + Testing Library (state coverage: loading/error/succ
 pnpm test:e2e     # Playwright smoke (loads the app, asserts shell + status)
 pnpm typecheck && pnpm lint
 ```
+
+The Databases API imports generated OpenAPI types. `pnpm typecheck` and
+`pnpm build` generate them from the repository contract automatically.
