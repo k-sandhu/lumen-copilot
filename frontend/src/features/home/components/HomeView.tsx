@@ -71,14 +71,11 @@ function AccountHome() {
     <div className="lc-home" data-layout={layout}>
       <div className="lc-home__page">
         <div className="lc-home__tools">
-          <div className="lc-home__trust">
-            <Icon name="shield-check" />
-            <span>Permissioned · Cited · Auditable</span>
-          </div>
           <div className="lc-home__controls">
             <label className="lc-home__picker">
               Home layout
               <select
+                name="home-layout"
                 value={layout}
                 aria-disabled={preference.pending || preference.loading}
                 onChange={(event) => {
@@ -128,21 +125,19 @@ function AccountHome() {
           </div>
         )}
 
-        <div className="lc-home__hero">
+        <section className="lc-home__hero" aria-labelledby="home-heading">
           <div className="lc-home__intro">
-            <div className="lc-home__eyebrow">
-              <Icon name="sparkles" />
-              <span>Lumen Workspace</span>
-            </div>
-            <h1>{LAYOUTS[layout].title}</h1>
+            <h1 id="home-heading">{LAYOUTS[layout].title}</h1>
             <form className="lc-home__question" onSubmit={ask}>
               <span className="lc-home__question-icon" aria-hidden="true">
                 <Icon name="sparkles" />
               </span>
               <input
                 ref={inputRef}
+                name="question"
+                autoComplete="off"
                 aria-label="Ask Lumen"
-                placeholder="Ask Lumen about your work"
+                placeholder="Ask Lumen about your work…"
                 required
                 value={question}
                 onChange={(event) => setQuestion(event.target.value)}
@@ -153,8 +148,8 @@ function AccountHome() {
                 className="lc-home__submit"
                 disabled={start.isPending || !question.trim()}
               >
-                <Icon name="arrow-up-right" />
                 <span>{start.isPending ? 'Opening chat…' : 'Continue in chat'}</span>
+                <Icon name="arrow-up-right" />
               </button>
             </form>
             <div className="lc-home__starters" role="group" aria-label="Suggested prompts">
@@ -169,8 +164,7 @@ function AccountHome() {
                     inputRef.current?.focus();
                   }}
                 >
-                  <Icon name="sparkles" />
-                  <span>{prompt}</span>
+                  {prompt}
                 </button>
               ))}
             </div>
@@ -184,18 +178,16 @@ function AccountHome() {
           <nav className="lc-home__actions" aria-label="Start working">
             {ACTIONS.map(({ href, label, detail, icon }) => (
               <Link to={href} key={href} className="lc-home__action">
-                <span className="lc-home__action-icon" aria-hidden="true">
-                  <Icon name={icon} />
-                </span>
+                <Icon name={icon} className="lc-home__action-icon" />
                 <span className="lc-home__action-text">
-                  {label}
+                  <span className="lc-home__action-label">{label}</span>
                   {taskLayout && <small>{detail}</small>}
                 </span>
                 {taskLayout && <Icon name="arrow-up-right" className="lc-home__action-arrow" />}
               </Link>
             ))}
           </nav>
-        </div>
+        </section>
 
         <div className="lc-home__activity-heading">
           <h2>Activity</h2>
@@ -219,14 +211,12 @@ function AccountHome() {
               aria-labelledby="home-spaces-heading"
             >
               <h2 id="home-spaces-heading">
-                <span className="lc-home-feed__head-icon" aria-hidden="true">
-                  <Icon name="inbox" />
-                </span>
+                <Icon name="inbox" className="lc-home-feed__head-icon" />
                 Spaces
               </h2>
               <div className="lc-home__spaces-body">
                 <p>Open Spaces to browse the files you can access.</p>
-                <Link to="/documents" className="lc-home__action">
+                <Link to="/documents" className="lc-home__spaces-link">
                   Browse Spaces <Icon name="arrow-up-right" />
                 </Link>
               </div>

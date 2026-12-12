@@ -15,9 +15,17 @@ export function mentionQueryOf(draft: string): string | null {
   return match ? (match[1] ?? '') : null;
 }
 
+const ONE_DECIMAL = new Intl.NumberFormat('en-US', {
+  minimumFractionDigits: 1,
+  maximumFractionDigits: 1,
+});
+const INTEGER_FORMAT = new Intl.NumberFormat('en-US', {
+  maximumFractionDigits: 0,
+});
+
 /** 12_345 → "12.3k"; 999 → "999" (the context meter's unit, spec 0007 AC-1). */
 export function formatTokens(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k`;
-  return String(n);
+  if (n >= 1_000_000) return `${ONE_DECIMAL.format(n / 1_000_000)}M`;
+  if (n >= 1_000) return `${ONE_DECIMAL.format(n / 1_000)}k`;
+  return INTEGER_FORMAT.format(n);
 }

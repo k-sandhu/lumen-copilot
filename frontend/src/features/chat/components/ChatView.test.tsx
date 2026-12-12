@@ -1413,4 +1413,36 @@ describe('Assistant Welcome Hero & empty-thread starter prompts', () => {
     expect(input).toHaveValue('Summarize the key points from my most recent documents.');
     expect(input).toHaveFocus();
   });
+
+  it('renders a calm direct-start empty canvas without brochure tile grids and launches from a starter prompt (#1142)', async () => {
+    const fetcher = installFetch(() => EMPTY_MESSAGES);
+    const normal = fetcher.getMockImplementation()!;
+    const created = { ...SESSIONS.items[0], id: 'sess-starter', title: '' };
+    fetcher.mockImplementation((input, init) => {
+      const url = typeof input === 'string' ? input : ((input as Request).url ?? String(input));
+      if (url.endsWith('/chat/sessions') && init?.method === 'POST') {
+        return Promise.resolve(json(created, 201));
+      }
+      if (url.endsWith('/chat/sessions/sess-starter')) {
+        return Promise.resolve(json(created));
+      }
+      return normal(input, init);
+    });
+    const user = userEvent.setup();
+    const { container } = renderView();
+
+    expect(container.querySelector('.lc-empty-hero__grid')).toBeNull();
+    expect(container.querySelector('.lc-empty-hero__tile')).toBeNull();
+    expect(screen.queryByLabelText('Workspace guarantees')).not.toBeInTheDocument();
+
+    const starters = screen.getByRole('group', { name: 'Suggested prompts' });
+    await user.click(
+      within(starters).getByRole('button', { name: /summarize my latest spaces documents/i }),
+    );
+
+    await waitFor(() => expect(useChatStore.getState().activeSessionId).toBe('sess-starter'));
+    expect(await screen.findByLabelText('Message')).toHaveValue(
+      'Summarize the key takeaways from my latest Spaces documents',
+    );
+  });
 });

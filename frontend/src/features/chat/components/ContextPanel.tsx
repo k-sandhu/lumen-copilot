@@ -17,6 +17,8 @@ import type { Citation, Message } from '@/api';
 import { useMessages, useSessionUsage } from '../model/queries';
 import { formatTokens } from '../model/composerHelpers';
 
+const COUNT_FORMAT = new Intl.NumberFormat(undefined);
+
 export interface ContextPanelProps {
   sessionId: string;
   /** Open a cited document in the existing source inspector. */
@@ -132,7 +134,7 @@ export function ContextPanel({
           {usage.data && (
             <ul className="lc-ctxpanel__stats">
               <li>
-                <strong>{usage.data.totals.answers}</strong> answers
+                <strong>{COUNT_FORMAT.format(usage.data.totals.answers)}</strong> answers
               </li>
               <li>
                 <strong>{formatTokens(usage.data.totals.total_tokens)}</strong> tokens total
@@ -181,7 +183,7 @@ export function ContextPanel({
                     {doc.documentName}
                   </span>
                   <span className="lc-ctxpanel__count">
-                    {doc.citations} citation{doc.citations === 1 ? '' : 's'}
+                    {COUNT_FORMAT.format(doc.citations)} citation{doc.citations === 1 ? '' : 's'}
                   </span>
                 </button>
               </li>
@@ -208,7 +210,8 @@ export function ContextPanel({
                   <Icon name="database" />
                   <span className="lc-ctxpanel__rowmain">{tool.tool}</span>
                   <span className="lc-ctxpanel__count">
-                    {tool.invocations}×{tool.failures > 0 ? ` · ${tool.failures} failed` : ''}
+                    {COUNT_FORMAT.format(tool.invocations)}×
+                    {tool.failures > 0 ? ` · ${COUNT_FORMAT.format(tool.failures)} failed` : ''}
                   </span>
                 </li>
               ))}

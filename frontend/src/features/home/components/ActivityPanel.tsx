@@ -67,20 +67,13 @@ export function ActivityPanel({ feed, iteration }: { feed: ActivityFeed; iterati
       aria-labelledby={headingId}
     >
       <h2 id={headingId} ref={heading} tabIndex={-1}>
-        <span className="lc-home-feed__head-icon" aria-hidden="true">
-          <Icon name={details.icon} />
-        </span>
+        <Icon name={details.icon} className="lc-home-feed__head-icon" />
         {details.title}
       </h2>
       <div className="lc-home-feed__body" aria-busy={page.isFetching}>
         {page.isError && !page.isFetching ? (
           <div className="lc-home-feed__empty lc-home-feed__empty--error">
-            <div
-              className="lc-home-feed__empty-icon lc-home-feed__empty-icon--error"
-              aria-hidden="true"
-            >
-              <Icon name="alert-triangle" />
-            </div>
+            <Icon name="alert-triangle" className="lc-home-feed__empty-icon" />
             <p className="lc-home-feed__state" role="alert">
               {details.failure}
             </p>
@@ -93,16 +86,19 @@ export function ActivityPanel({ feed, iteration }: { feed: ActivityFeed; iterati
             </button>
           </div>
         ) : !current ? (
-          <div className="lc-home-feed__empty">
-            <p className="lc-home-feed__state" role="status">
+          <div className="lc-home-feed__loading">
+            <div className="lc-home-feed__skeletons" aria-hidden="true">
+              <span className="lc-skeleton lc-home-feed__skeleton" />
+              <span className="lc-skeleton lc-home-feed__skeleton lc-home-feed__skeleton--short" />
+              <span className="lc-skeleton lc-home-feed__skeleton" />
+            </div>
+            <p className="sr-only" role="status">
               Loading {details.title.toLowerCase()}…
             </p>
           </div>
         ) : current.rows.length === 0 ? (
           <div className="lc-home-feed__empty">
-            <div className="lc-home-feed__empty-icon" aria-hidden="true">
-              <Icon name={details.icon} />
-            </div>
+            <Icon name={details.icon} className="lc-home-feed__empty-icon" />
             <p className="lc-home-feed__state" role="status">
               {cursor ? details.emptyPage : details.empty}
             </p>
@@ -118,9 +114,7 @@ export function ActivityPanel({ feed, iteration }: { feed: ActivityFeed; iterati
             {current.rows.map((row) => (
               <li key={row.id}>
                 <Link to={row.href} aria-label={row.label}>
-                  <span className="lc-home-feed__item-icon" aria-hidden="true">
-                    <Icon name={details.icon} />
-                  </span>
+                  <Icon name={details.icon} className="lc-home-feed__item-icon" />
                   <span className="lc-home-feed__item-main">
                     <span className="lc-home-feed__name">{row.label}</span>
                     {Number.isFinite(Date.parse(row.time)) && (

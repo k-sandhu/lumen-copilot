@@ -303,4 +303,20 @@ describe('Home', () => {
       '/documents',
     );
   });
+
+  it('keeps the Operate command canvas free of eyebrow pills and decorative trust clutter (#1142)', async () => {
+    fixture();
+    mount();
+
+    expect(
+      await screen.findByRole('heading', { name: 'What would you like to work on?' }),
+    ).toBeVisible();
+    expect(screen.queryByText(/lumen workspace/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/permissioned · cited · auditable/i)).not.toBeInTheDocument();
+    expect(screen.getByPlaceholderText('Ask Lumen about your work…')).toBeVisible();
+    // Spec 0034/0037: feed rows display only the label and date — no totals or parent names.
+    const uploadsPanel = panel('My uploads');
+    const docLink = await uploadsPanel.findByRole('link', { name: 'Notes.docx' });
+    expect(docLink.querySelector('time')).toBeInTheDocument();
+  });
 });

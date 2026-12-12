@@ -83,9 +83,11 @@ export function HistorySidebar({
           <Icon name="search" />
           <input
             type="text"
+            name="chat-search"
+            autoComplete="off"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search chats"
+            placeholder="Search chats…"
             aria-label="Search chats"
             className="lc-field__input"
           />
@@ -213,6 +215,8 @@ function SessionRow({
         >
           <input
             autoFocus
+            name="chat-title"
+            autoComplete="off"
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             onBlur={commitRename}
