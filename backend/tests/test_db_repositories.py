@@ -503,6 +503,11 @@ async def test_batched_counts_stay_tenant_scoped_and_omit_empties(
     per_document = await docs_a.count_chunks_for([chunked, unchunked, foreign_doc])
     assert per_document == {chunked: 1}
 
+    # Single-document chunk count carries the same tenant isolation (INV-1).
+    assert await docs_a.count_chunks(chunked) == 1
+    assert await docs_a.count_chunks(unchunked) == 0
+    assert await docs_a.count_chunks(foreign_doc) == 0
+
     # Empty input issues no query and returns an empty mapping.
     assert await colls_a.count_documents_for([]) == {}
     assert await docs_a.count_chunks_for([]) == {}

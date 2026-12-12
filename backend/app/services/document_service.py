@@ -402,12 +402,13 @@ class DocumentService:
                 "Document has not finished ingestion; no text is available yet.",
                 code="document_not_ready",
             )
-        chunks = await self._chunks.list_for_document(document_id)
-        text = (
-            document.source_text
-            if document.source_text is not None
-            else reassemble_chunk_texts(chunks)
-        )
+        if document.source_text is not None:
+            text = document.source_text
+            chunk_count = await self._documents.count_chunks(document_id)
+        else:
+            chunks = await self._chunks.list_for_document(document_id)
+            text = reassemble_chunk_texts(chunks)
+            chunk_count = len(chunks)
         truncated = False
         encoded = text.encode("utf-8")
         if len(encoded) > max_bytes:
@@ -424,7 +425,7 @@ class DocumentService:
             source_ip=self._source_ip,
             metadata={"filename": document.filename, "form": "text"},
         )
-        return DocumentText(text=text, chunk_count=len(chunks), truncated=truncated)
+        return DocumentText(text=text, chunk_count=chunk_count, truncated=truncated)
 
     @audited_resource("document.download", "document", "document_id", missing_result=True)
     async def presign_content(self, document_id: UUID) -> str | None:
