@@ -1,0 +1,486 @@
+name: Desktop Release (Signed Windows & macOS + Ed25519 Updater)
+
+on:
+  push:
+    tags:
+      - "desktop-v[0-9]+.[0-9]+.[0-9]+*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Desktop release tag (e.g. desktop-v0.1.0)"
+        required: true
+        type: string
+      channel:
+        description: "Desktop auto-update release channel"
+        required: false
+        default: "stable"
+        type: choice
+        options:
+          - stable
+          - beta
+          - enterprise
+      dry_run:
+        description: "Build & verify without publishing a GitHub Release"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: desktop-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  resolve-meta:
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+      channel: ${{ steps.meta.outputs.channel }}
+      dry_run: ${{ steps.meta.outputs.dry_run }}
+    steps:
+      - name: Validate desktop release tag & metadata
+        id: meta
+        shell: bash
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_CHANNEL: ${{ inputs.channel }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          TAG="${INPUT_TAG:-$REF_NAME}"
+          if ! echo "$TAG" | grep -qE '^desktop-v[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.]+)?$'; then
+            echo "Invalid desktop release tag: $TAG (expected desktop-vX.Y.Z)" >&2
+            exit 1
+          fi
+          VERSION="${TAG#desktop-v}"
+          CHANNEL="${INPUT_CHANNEL:-stable}"
+          if [ -z "${INPUT_CHANNEL:-}" ] && echo "$VERSION" | grep -q '-'; then
+            CHANNEL="beta"
+          fi
+          DRY_RUN="${INPUT_DRY_RUN:-false}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "channel=${CHANNEL}" >> "$GITHUB_OUTPUT"
+          echo "dry_run=${DRY_RUN}" >> "$GITHUB_OUTPUT"
+
+  build-macos:
+    needs: resolve-meta
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install pnpm
+        run: npm install --global pnpm@9.12.3
+
+      - name: Install Rust universal macOS targets
+        run: |
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          rustup component add rustfmt clippy
+
+      - name: Verify desktop Rust host (fmt, clippy, unit & negative tests)
+        working-directory: desktop/src-tauri
+        run: |
+          cargo fmt --check
+          cargo clippy --all-targets -- -D warnings
+          cargo test -- --nocapture
+
+      - name: Install frontend & desktop dependencies and build SPA
+        run: |
+          pnpm --dir frontend install --frozen-lockfile
+          pnpm --dir frontend build
+          pnpm --dir desktop install --frozen-lockfile
+
+      - name: Inject release version and Ed25519 updater public key into tauri.conf.json
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ needs.resolve-meta.outputs.version }}
+          DRY_RUN: ${{ needs.resolve-meta.outputs.dry_run }}
+          UPDATER_PUBKEY: ${{ secrets.TAURI_SIGNING_PUBLIC_KEY }}
+        run: |
+          set -euo pipefail
+          if [ "$DRY_RUN" != "true" ] && [ -z "${UPDATER_PUBKEY:-}" ]; then
+            echo "Missing TAURI_SIGNING_PUBLIC_KEY secret for production desktop release" >&2
+            exit 1
+          fi
+          python3 - <<'PY'
+          import json, os, pathlib
+          conf_path = pathlib.Path("desktop/src-tauri/tauri.conf.json")
+          data = json.loads(conf_path.read_text(encoding="utf-8"))
+          data["version"] = os.environ["RELEASE_VERSION"]
+          pubkey = os.environ.get("UPDATER_PUBKEY", "").strip()
+          if pubkey:
+              data.setdefault("plugins", {}).setdefault("updater", {})["pubkey"] = pubkey
+          conf_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+          PY
+
+      - name: Import Apple Developer ID signing certificate
+        shell: bash
+        env:
+          DRY_RUN: ${{ needs.resolve-meta.outputs.dry_run }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          KEYCHAIN_PASSWORD: ${{ secrets.APPLE_KEYCHAIN_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "${APPLE_CERTIFICATE:-}" ]; then
+            if [ "$DRY_RUN" = "true" ]; then
+              echo "Dry run without APPLE_CERTIFICATE; skipping Developer ID import."
+              exit 0
+            fi
+            echo "Missing APPLE_CERTIFICATE secret for signed macOS release" >&2
+            exit 1
+          fi
+          KEYCHAIN_PATH="$RUNNER_TEMP/lumen-signing.keychain-db"
+          CERT_PATH="$RUNNER_TEMP/developer-id.p12"
+          KC_PASS="${KEYCHAIN_PASSWORD:-lumen-ci-temp-keychain}"
+          echo "$APPLE_CERTIFICATE" | base64 --decode > "$CERT_PATH"
+          security create-keychain -p "$KC_PASS" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KC_PASS" "$KEYCHAIN_PATH"
+          security import "$CERT_PATH" -P "$APPLE_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KC_PASS" "$KEYCHAIN_PATH"
+          security list-keychains -d user -s "$KEYCHAIN_PATH" login.keychain-db
+          rm -f "$CERT_PATH"
+
+      - name: Build universal macOS .app & .dmg bundles with Ed25519 updater artifacts
+        working-directory: desktop
+        env:
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          pnpm exec tauri build --target universal-apple-darwin --bundles app,dmg
+
+      - name: Notarize, staple, and verify macOS universal bundle
+        shell: bash
+        env:
+          DRY_RUN: ${{ needs.resolve-meta.outputs.dry_run }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          BUNDLE_DIR="desktop/src-tauri/target/universal-apple-darwin/release/bundle"
+          APP_PATH=$(find "$BUNDLE_DIR/macos" -maxdepth 1 -name "*.app" | head -n 1)
+          DMG_PATH=$(find "$BUNDLE_DIR/dmg" -maxdepth 1 -name "*.dmg" | head -n 1)
+          if [ -z "$APP_PATH" ] || [ -z "$DMG_PATH" ]; then
+            echo "Expected .app and .dmg artifacts under $BUNDLE_DIR" >&2
+            exit 1
+          fi
+
+          if [ -z "${APPLE_ID:-}" ] || [ -z "${APPLE_PASSWORD:-}" ] || [ -z "${APPLE_TEAM_ID:-}" ]; then
+            if [ "$DRY_RUN" = "true" ]; then
+              echo "Dry run without Apple notarytool secrets; skipping notarization."
+              exit 0
+            fi
+            echo "Missing APPLE_ID / APPLE_APP_SPECIFIC_PASSWORD / APPLE_TEAM_ID for notarization" >&2
+            exit 1
+          fi
+
+          codesign --verify --deep --strict --verbose=2 "$APP_PATH"
+          xcrun notarytool submit "$DMG_PATH" \
+            --apple-id "$APPLE_ID" \
+            --password "$APPLE_PASSWORD" \
+            --team-id "$APPLE_TEAM_ID" \
+            --wait
+          xcrun stapler staple "$DMG_PATH"
+          xcrun stapler validate "$DMG_PATH"
+          spctl --assess --type execute --verbose=4 "$APP_PATH"
+
+      - name: Stage macOS release artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist-macos
+          BUNDLE_DIR="desktop/src-tauri/target/universal-apple-darwin/release/bundle"
+          cp "$BUNDLE_DIR"/dmg/*.dmg dist-macos/
+          cp "$BUNDLE_DIR"/macos/*.app.tar.gz dist-macos/ 2>/dev/null || true
+          cp "$BUNDLE_DIR"/macos/*.app.tar.gz.sig dist-macos/ 2>/dev/null || true
+          (cd dist-macos && shasum -a 256 * > SHA256SUMS-macos.txt)
+
+      - name: Cleanup temporary macOS signing keychain
+        if: always()
+        shell: bash
+        run: |
+          security delete-keychain "$RUNNER_TEMP/lumen-signing.keychain-db" 2>/dev/null || true
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-artifacts-macos
+          path: dist-macos/
+          retention-days: 7
+
+  build-windows:
+    needs: resolve-meta
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install pnpm
+        run: npm install --global pnpm@9.12.3
+
+      - name: Verify desktop Rust host (fmt, clippy, unit & negative tests)
+        shell: pwsh
+        working-directory: desktop/src-tauri
+        run: |
+          $env:CARGO_TARGET_DIR = "$env:RUNNER_TEMP\lt-release"
+          cargo fmt --check
+          cargo clippy --all-targets -- -D warnings
+          cargo test -- --nocapture
+
+      - name: Install frontend & desktop dependencies and build SPA
+        shell: pwsh
+        run: |
+          pnpm --dir frontend install --frozen-lockfile
+          pnpm --dir frontend build
+          pnpm --dir desktop install --frozen-lockfile
+
+      - name: Inject release version and Ed25519 updater public key into tauri.conf.json
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ needs.resolve-meta.outputs.version }}
+          DRY_RUN: ${{ needs.resolve-meta.outputs.dry_run }}
+          UPDATER_PUBKEY: ${{ secrets.TAURI_SIGNING_PUBLIC_KEY }}
+        run: |
+          if ($env:DRY_RUN -ne "true" -and [string]::IsNullOrWhiteSpace($env:UPDATER_PUBKEY)) {
+            Write-Error "Missing TAURI_SIGNING_PUBLIC_KEY secret for production desktop release"
+            exit 1
+          }
+          $confPath = "desktop/src-tauri/tauri.conf.json"
+          $conf = Get-Content -Raw -Path $confPath | ConvertFrom-Json
+          $conf.version = $env:RELEASE_VERSION
+          if (-not [string]::IsNullOrWhiteSpace($env:UPDATER_PUBKEY)) {
+            $conf.plugins.updater.pubkey = $env:UPDATER_PUBKEY.Trim()
+          }
+          $conf | ConvertTo-Json -Depth 10 | Set-Content -Path $confPath -Encoding UTF8
+
+      - name: Build Windows MSI & NSIS installers with Ed25519 updater artifacts
+        shell: pwsh
+        working-directory: desktop
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          pnpm exec tauri build --bundles msi,nsis
+
+      - name: Stage Windows installers
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist-windows | Out-Null
+          $bundleDir = "desktop/src-tauri/target/release/bundle"
+          Get-ChildItem "$bundleDir/msi" -Filter "*.msi*" -ErrorAction SilentlyContinue | Copy-Item -Destination dist-windows/
+          Get-ChildItem "$bundleDir/nsis" -Filter "*.exe*" -ErrorAction SilentlyContinue | Copy-Item -Destination dist-windows/
+          Get-ChildItem "$bundleDir/msi" -Filter "*.zip*" -ErrorAction SilentlyContinue | Copy-Item -Destination dist-windows/
+          Get-ChildItem "$bundleDir/nsis" -Filter "*.zip*" -ErrorAction SilentlyContinue | Copy-Item -Destination dist-windows/
+
+      - name: Sign Windows installers via Azure Trusted Signing (preferred)
+        if: ${{ secrets.AZURE_TRUSTED_SIGNING_ENDPOINT != '' }}
+        uses: azure/trusted-signing-action@v0.5.0
+        with:
+          azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          azure-client-secret: ${{ secrets.AZURE_CLIENT_SECRET }}
+          endpoint: ${{ secrets.AZURE_TRUSTED_SIGNING_ENDPOINT }}
+          trusted-signing-account-name: ${{ secrets.AZURE_TRUSTED_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ secrets.AZURE_TRUSTED_SIGNING_CERT_PROFILE }}
+          files-folder: dist-windows
+          files-folder-filter: msi,exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+
+      - name: Sign Windows installers via Authenticode EV PFX (fallback)
+        if: ${{ secrets.AZURE_TRUSTED_SIGNING_ENDPOINT == '' }}
+        shell: pwsh
+        env:
+          DRY_RUN: ${{ needs.resolve-meta.outputs.dry_run }}
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:WINDOWS_CERTIFICATE)) {
+            if ($env:DRY_RUN -eq "true") {
+              Write-Host "Dry run without Azure Trusted Signing or WINDOWS_CERTIFICATE; skipping Authenticode signing."
+              exit 0
+            }
+            Write-Error "Missing Azure Trusted Signing or WINDOWS_CERTIFICATE secret for production Windows release"
+            exit 1
+          }
+          $pfxPath = Join-Path $env:RUNNER_TEMP "lumen-authenticode.pfx"
+          [IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE))
+          try {
+            $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName -Descending | Select-Object -First 1
+            if (-not $signtool) { throw "signtool.exe not found" }
+            $files = Get-ChildItem dist-windows | Where-Object { $_.Extension -in @(".msi", ".exe") }
+            foreach ($file in $files) {
+              & $signtool.FullName sign /f $pfxPath /p $env:WINDOWS_CERTIFICATE_PASSWORD /fd sha256 /tr https://timestamp.digicert.com /td sha256 $file.FullName
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            }
+          } finally {
+            Remove-Item -Force -ErrorAction SilentlyContinue $pfxPath
+          }
+
+      - name: Verify Authenticode signatures and compute SHA-256 checksums
+        shell: pwsh
+        env:
+          DRY_RUN: ${{ needs.resolve-meta.outputs.dry_run }}
+          HAS_AZURE: ${{ secrets.AZURE_TRUSTED_SIGNING_ENDPOINT != '' }}
+          HAS_PFX: ${{ secrets.WINDOWS_CERTIFICATE != '' }}
+        run: |
+          $shouldVerify = ($env:DRY_RUN -ne "true") -or ($env:HAS_AZURE -eq "true") -or ($env:HAS_PFX -eq "true")
+          if ($shouldVerify) {
+            $installers = Get-ChildItem dist-windows | Where-Object { $_.Extension -in @(".msi", ".exe") }
+            foreach ($inst in $installers) {
+              $sig = Get-AuthenticodeSignature -FilePath $inst.FullName
+              if ($sig.Status -ne "Valid") {
+                Write-Error "Authenticode verification failed for $($inst.Name): $($sig.Status) ($($sig.StatusMessage))"
+                exit 1
+              }
+            }
+          }
+          $hashes = Get-ChildItem dist-windows -File | Sort-Object Name | ForEach-Object {
+            $h = (Get-FileHash -Algorithm SHA256 -Path $_.FullName).Hash.ToLowerInvariant()
+            "$h  $($_.Name)"
+          }
+          $hashes | Set-Content -Path dist-windows/SHA256SUMS-windows.txt -Encoding UTF8
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-artifacts-windows
+          path: dist-windows/
+          retention-days: 7
+
+  publish-release:
+    needs: [resolve-meta, build-macos, build-windows]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: desktop-artifacts-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate and Ed25519-sign latest.json update manifest
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ needs.resolve-meta.outputs.tag }}
+          RELEASE_VERSION: ${{ needs.resolve-meta.outputs.version }}
+          RELEASE_CHANNEL: ${{ needs.resolve-meta.outputs.channel }}
+          DRY_RUN: ${{ needs.resolve-meta.outputs.dry_run }}
+          REPO: ${{ github.repository }}
+          ED25519_PRIVATE_KEY_PEM: ${{ secrets.LUMEN_UPDATER_ED25519_PRIVATE_KEY }}
+          ED25519_PUBLIC_KEY_PEM: ${{ secrets.LUMEN_UPDATER_ED25519_PUBLIC_KEY }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import datetime, hashlib, json, os, pathlib
+
+          assets_dir = pathlib.Path("release-assets")
+          repo = os.environ["REPO"]
+          tag = os.environ["RELEASE_TAG"]
+          version = os.environ["RELEASE_VERSION"]
+          channel = os.environ["RELEASE_CHANNEL"]
+          base_url = f"https://github.com/{repo}/releases/download/{tag}"
+
+          def find_signed(pattern):
+              for path in sorted(assets_dir.glob(pattern)):
+                  if path.name.endswith(".sig"):
+                      continue
+                  sig_path = path.with_name(path.name + ".sig")
+                  sig = sig_path.read_text(encoding="utf-8").strip() if sig_path.exists() else ""
+                  digest = hashlib.sha256(path.read_bytes()).hexdigest()
+                  return path.name, sig, digest
+              return None
+
+          platforms = {}
+          mac_entry = find_signed("*.app.tar.gz")
+          if mac_entry:
+              name, sig, digest = mac_entry
+              entry = {"signature": sig, "url": f"{base_url}/{name}", "sha256": digest}
+              platforms["darwin-universal"] = entry
+              platforms["darwin-aarch64"] = entry
+              platforms["darwin-x86_64"] = entry
+
+          win_entry = find_signed("*.nsis.zip") or find_signed("*.msi.zip") or find_signed("*.exe") or find_signed("*.msi")
+          if win_entry:
+              name, sig, digest = win_entry
+              platforms["windows-x86_64"] = {
+                  "signature": sig,
+                  "url": f"{base_url}/{name}",
+                  "sha256": digest,
+              }
+
+          manifest = {
+              "version": version,
+              "notes": f"Lumen Copilot Desktop {tag} ({channel})",
+              "pub_date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+              "channel": channel,
+              "platforms": platforms,
+          }
+          manifest_path = assets_dir / "latest.json"
+          manifest_path.write_text(
+              json.dumps(manifest, indent=2, sort_keys=True) + "\n",
+              encoding="utf-8",
+          )
+          PY
+
+          if [ -n "${ED25519_PRIVATE_KEY_PEM:-}" ]; then
+            PRIV_FILE="$RUNNER_TEMP/updater-ed25519.priv.pem"
+            PUB_FILE="$RUNNER_TEMP/updater-ed25519.pub.pem"
+            SIG_BIN="$RUNNER_TEMP/latest.json.sig.bin"
+            printf "%s\n" "$ED25519_PRIVATE_KEY_PEM" > "$PRIV_FILE"
+            chmod 600 "$PRIV_FILE"
+            openssl pkeyutl -sign -inkey "$PRIV_FILE" -rawin \
+              -in release-assets/latest.json -out "$SIG_BIN"
+            base64 -w 0 "$SIG_BIN" > release-assets/latest.json.sig
+
+            if [ -n "${ED25519_PUBLIC_KEY_PEM:-}" ]; then
+              printf "%s\n" "$ED25519_PUBLIC_KEY_PEM" > "$PUB_FILE"
+            else
+              openssl pkey -in "$PRIV_FILE" -pubout -out "$PUB_FILE"
+            fi
+            openssl pkeyutl -verify -pubin -inkey "$PUB_FILE" -rawin \
+              -in release-assets/latest.json -sigfile "$SIG_BIN"
+            rm -f "$PRIV_FILE" "$PUB_FILE" "$SIG_BIN"
+          elif [ "$DRY_RUN" != "true" ]; then
+            echo "Missing LUMEN_UPDATER_ED25519_PRIVATE_KEY secret for signed manifest release" >&2
+            exit 1
+          fi
+
+          cat release-assets/SHA256SUMS-*.txt > release-assets/SHA256SUMS.txt 2>/dev/null || true
+          rm -f release-assets/SHA256SUMS-macos.txt release-assets/SHA256SUMS-windows.txt
+
+      - name: Publish GitHub Release
+        if: ${{ needs.resolve-meta.outputs.dry_run != 'true' }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ needs.resolve-meta.outputs.tag }}
+          RELEASE_CHANNEL: ${{ needs.resolve-meta.outputs.channel }}
+        run: |
+          set -euo pipefail
+          PRERELEASE_FLAG=""
+          if [ "$RELEASE_CHANNEL" = "beta" ]; then
+            PRERELEASE_FLAG="--prerelease"
+          fi
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" release-assets/* --clobber
+          else
+            gh release create "$RELEASE_TAG" release-assets/* \
+              --title "Lumen Copilot Desktop ${RELEASE_TAG}" \
+              --generate-notes \
+              $PRERELEASE_FLAG
+          fi
