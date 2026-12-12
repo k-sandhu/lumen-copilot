@@ -15,7 +15,7 @@ from app.api.deps import (
     CurrentUser,
     DbSession,
     SettingsDep,
-    extract_request_id,
+    authenticated_denial_context,
     require_roles,
 )
 from app.api.v1.database import Alias, Key, Value, _until_disconnect
@@ -209,8 +209,9 @@ def _catalog_service(
         settings=settings,
         session=session,
         audit=make_audit_sink(tenant),
-        request_id=extract_request_id(request) or "unknown",
-        source_ip=request.client.host if request.client else "unknown",
+        denials=authenticated_denial_context(
+            make_audit_sink, tenant_id=tenant, principal=principal, request=request
+        ),
     )
 
 

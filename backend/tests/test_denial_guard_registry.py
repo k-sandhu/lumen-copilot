@@ -22,6 +22,7 @@ from app.api.denial_registry import (
 from app.api.deps import current_user
 from app.main import app
 from app.sandbox.service import SandboxReadService, SandboxSessionService
+from app.services.admin_catalog import AdminCatalog
 from app.services.admin_service import AdminService
 from app.services.artifacts_service import ArtifactsService
 from app.services.assistant_governance_service import AssistantGovernanceService
@@ -72,6 +73,7 @@ _OWNER_SEAMS = {
     "GroupsService": GroupsService,
     "LlmProviderService": LlmProviderService,
     "AdminService": AdminService.attest_member_identity,
+    "AdminCatalog": AdminCatalog,
 }
 
 

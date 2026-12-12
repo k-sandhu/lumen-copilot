@@ -38,7 +38,7 @@ from app.db.tenant_context import bind_tenant
 from app.domain.audit import AuditAction, AuditActor
 from app.domain.direct_query import QueryRejected, parse_query
 from app.domain.entities import AuditOutcome, Role, Secret, SecretKind
-from app.services.audit import AuditSink
+from app.services.audit import AuditSink, PermissionDeniedContext, audited_resource
 from app.services.database_catalog_policy import (
     CatalogContents,
     CatalogExample,
@@ -92,15 +92,16 @@ class AdminCatalog:
         settings: Settings,
         session: AsyncSession,
         audit: AuditSink,
-        request_id: str,
-        source_ip: str,
+        denials: PermissionDeniedContext,
     ) -> None:
+        denials.assert_user(principal.tenant_id, principal.user_id)
         self._actor = principal
         self._settings = settings
         self._db = session
         self._audit = audit
-        self._request_id = request_id
-        self._source_ip = source_ip
+        self._denials = denials
+        self._request_id = denials.request_id
+        self._source_ip = denials.source_ip
         self._tenant = principal.tenant_id
         self._users = UserRepository(session, self._tenant)
         self._groups = GroupRepository(session, self._tenant)
@@ -140,6 +141,9 @@ class AdminCatalog:
             await self._db.commit()
         except AppError as exc:
             await self._db.rollback()
+            if source is not None and isinstance(exc, ForbiddenError | NotFoundError):
+                # The resource wrapper records these independently of the request transaction.
+                raise
             await bind_tenant(self._db, self._tenant)
             await self._event(
                 operation,
@@ -358,10 +362,12 @@ class AdminCatalog:
                 raise ConflictError("Database policy already registered.") from None
             return await self._detail(row)
 
+    @audited_resource("database_catalog.read", "database_catalog", "source_id")
     async def get_source(self, source_id: UUID) -> dict[str, Any]:
         async with self._operation("inspect", source_id):
             return await self._detail(await self._get(source_id))
 
+    @audited_resource("database_catalog.update", "database_catalog", "source_id")
     async def update_source(
         self,
         source_id: UUID,
@@ -396,6 +402,7 @@ class AdminCatalog:
 
         return await inspect_catalog(policy, plaintext)
 
+    @audited_resource("database_catalog.validate", "database_catalog", "source_id")
     async def validate_source(self, source_id: UUID, revision: int) -> dict[str, Any]:
         failure = False
         # Reserve the attempt before I/O. No application transaction stays
@@ -454,6 +461,7 @@ class AdminCatalog:
                 raise _unavailable()
             return await self._detail(latest)
 
+    @audited_resource("database_catalog.disable", "database_catalog", "source_id")
     async def disable_source(self, source_id: UUID, revision: int) -> dict[str, Any]:
         async with self._operation("disable", source_id):
             current = await self._get(source_id, revision)
@@ -494,6 +502,7 @@ class AdminCatalog:
                 raise _invalid()
             subjects.add(key)
 
+    @audited_resource("database_catalog.curate", "database_catalog", "source_id")
     async def curate_view(
         self,
         source_id: UUID,
@@ -530,6 +539,7 @@ class AdminCatalog:
                 )
             )
 
+    @audited_resource("database_catalog.verify_example", "database_catalog", "source_id")
     async def verify_example(
         self,
         source_id: UUID,
@@ -590,14 +600,12 @@ def build_admin_catalog(
     settings: Settings,
     session: AsyncSession,
     audit: AuditSink,
-    request_id: str,
-    source_ip: str,
+    denials: PermissionDeniedContext,
 ) -> AdminCatalog:
     return AdminCatalog(
         principal=principal,
         settings=settings,
         session=session,
         audit=audit,
-        request_id=request_id,
-        source_ip=source_ip,
+        denials=denials,
     )

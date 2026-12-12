@@ -22,6 +22,7 @@ from app.domain.entities import Role, SecretKind
 from app.services.audit import AuditSink
 from app.services.secrets_service import build_secrets_service
 from tests import test_saved_searches_api as fixtures
+from tests._audit_helpers import denial_context
 from tests.test_direct_postgres_service import target
 
 sessionmaker = fixtures.sessionmaker
@@ -72,7 +73,7 @@ def test_catalog_projection_and_explicit_order_respect_independent_field_operati
 
 @pytest.mark.parametrize("policy_changed", (False, True), ids=("runtime", "policy-revalidation"))
 async def test_catalog_uses_fresh_actor_and_exact_credential_then_curates(
-    sessionmaker, monkeypatch, policy_changed
+    sessionmaker, monkeypatch, durable_audit_ledger, policy_changed
 ):
     from app.connectors.postgres import PostgresConnector, RowPage
     from app.core.database_catalog_settings import DatabaseCatalogPolicy
@@ -165,8 +166,14 @@ async def test_catalog_uses_fresh_actor_and_exact_credential_then_curates(
                 settings=settings,
                 session=db,
                 audit=AuditSink(AuditEventRepository(db, user.tenant_id)),
-                request_id="fixture",
-                source_ip="127.0.0.1",
+                denials=denial_context(
+                    durable_audit_ledger,
+                    db,
+                    user.tenant_id,
+                    user.id,
+                    request_id="fixture",
+                    source_ip="127.0.0.1",
+                ),
             )
 
         admin = service(owner)

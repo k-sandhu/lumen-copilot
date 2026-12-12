@@ -4,9 +4,17 @@ from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+from app.api.deps import get_db_session
+from app.auth import hash_password
 from app.core.errors import DependencyError
+from app.db.audit_transactions import DurableAuditTransactions
+from app.db.models import DatabaseCatalogSource
+from app.db.repositories import AuditEventRepository, TenantRepository, UserRepository
+from app.domain.entities import Role
 from tests import test_admin_api as fixture
+from tests._db_helpers import copy_sqlite_schema
 from tests.test_admin_api import _auth, _login
 
 app = fixture.app
@@ -72,10 +80,107 @@ async def test_all_catalog_paths_require_current_admin(client):
         assert_private(await client.request(method, path, headers=headers, json={}), 403)
 
 
-async def test_inaccessible_source_has_opaque_not_found(client):
-    headers = _auth(await _login(client, "admin@globex.test"))
-    assert_private(await client.get(PATH, headers=headers), 404)
-    assert_private(await client.post(f"{PATH}/disable", headers=headers, json={"revision": 1}), 404)
+async def test_cross_tenant_catalog_denials_commit_once(app, client, tmp_path, monkeypatch):
+    url = f"sqlite+aiosqlite:///{tmp_path / 'catalog-denials.db'}"
+    request_engine = create_async_engine(url)
+    audit_engine = create_async_engine(url)
+    request_sessions = async_sessionmaker(request_engine, expire_on_commit=False)
+
+    async def request_session():
+        async with request_sessions() as db:
+            yield db
+
+    monkeypatch.setitem(app.dependency_overrides, get_db_session, request_session)
+    durable = DurableAuditTransactions(audit_engine, operation_timeout_seconds=5)
+    monkeypatch.setattr("app.api.deps.get_durable_audit_transactions", lambda *_: durable)
+    try:
+        async with request_engine.begin() as conn:
+            await conn.run_sync(copy_sqlite_schema)
+        async with request_sessions.begin() as db:
+            tenants = TenantRepository(db)
+            owner = await tenants.create(name="Catalog owner")
+            caller = await tenants.create(name="Other tenant")
+            email = "admin@catalog-denial.test"
+            admin = await UserRepository(db, caller.id).create(
+                email=email, password_hash=hash_password(fixture._PASSWORD), roles=[Role.ADMIN]
+            )
+            source = DatabaseCatalogSource(
+                tenant_id=owner.id,
+                name=PRIVATE,
+                policy_alias="reporting",
+                policy_generation=1,
+                revision=1,
+                state="ready",
+                catalog={},
+            )
+            db.add(source)
+
+        headers = _auth(await _login(client, email))
+        path = f"{BASE}/sources/{source.id}"
+        revision = {"revision": 1}
+        field = {
+            "alias": "id",
+            "description": PRIVATE,
+            "unit": None,
+            "currency": None,
+            "policy": {
+                "discoverable": False,
+                "selectable": False,
+                "filterable": False,
+                "groupable": False,
+                "sortable": False,
+                "model_visible": False,
+                "export_policy": "deny",
+            },
+        }
+        routes = (
+            ("GET", path, None, "read"),
+            ("PATCH", path, {**revision, "name": PRIVATE}, "update"),
+            ("POST", f"{path}/validate", revision, "validate"),
+            ("POST", f"{path}/disable", revision, "disable"),
+            (
+                "PUT",
+                f"{path}/views/orders",
+                {**revision, "description": PRIVATE, "grants": [], "columns": [field]},
+                "curate",
+            ),
+            (
+                "POST",
+                f"{path}/views/orders/examples/verify",
+                {
+                    **revision,
+                    "question": PRIVATE,
+                    "statement": "SELECT id FROM orders",
+                    "parameters": {},
+                },
+                "verify_example",
+            ),
+        )
+        expected = {}
+        for method, target, payload, action in routes:
+            request_id = f"catalog-denial-{action}"
+            response = await client.request(
+                method, target, headers={**headers, "x-request-id": request_id}, json=payload
+            )
+            assert_private(response, 404)
+            expected[request_id] = {
+                "attempted_action": f"database_catalog.{action}",
+                "reason": "not_visible",
+            }
+
+        async with request_sessions() as db:
+            events = await AuditEventRepository(db, caller.id).list_recent()
+            foreign = await AuditEventRepository(db, owner.id).list_recent()
+        denials = [event for event in events if event.request_id in expected]
+        assert len(denials) == len(routes) and not foreign
+        assert {event.request_id: event.metadata for event in denials} == expected
+        for event in denials:
+            assert event.action == "permission.denied" and event.outcome.value == "denied"
+            assert event.actor_id == admin.id and event.tenant_id == caller.id
+            assert event.resource_type == "database_catalog" and event.resource_id == str(source.id)
+    finally:
+        await audit_engine.dispose()
+        await request_engine.dispose()
 
 
 @pytest.mark.parametrize(
