@@ -116,7 +116,6 @@ export function AuditPanel() {
       <header className="lc-page-header">
         <div className="lc-page-header__inner">
           <div className="min-w-0">
-            <span className="lc-page-header__eyebrow">Compliance &amp; Provenance</span>
             <h1 className="lc-page-header__title">Audit log</h1>
             <p className="lc-page-header__sub">
               Every retrieval, answer, and access decision — provable after the fact.
@@ -263,7 +262,6 @@ function AuditTableBody({
     // client-side segment chip (issue #121).
     const isSegmentEmpty = !pageEmpty;
     const isFilteredEmpty = pageEmpty && hasFilters;
-    const isLedgerEmpty = pageEmpty && !hasFilters;
     const message = isSegmentEmpty
       ? 'No events of this type on this page. Pick another segment or page on.'
       : isFilteredEmpty
@@ -272,59 +270,27 @@ function AuditTableBody({
 
     return (
       <div className="overflow-y-auto py-2">
-        <div className="lc-empty-hero !py-6">
-          <span className="lc-empty-hero__icon" aria-hidden="true">
+        <div className="lc-empty-state !rounded-none !border-0 !bg-transparent !py-8">
+          <span className="lc-empty-state__icon" aria-hidden="true">
             <Icon name={isFilteredEmpty || isSegmentEmpty ? 'filter' : 'shield-check'} />
           </span>
           <div>
-            <h2 className="lc-empty-hero__title">
+            <h2 className="lc-empty-state__title">
               {segment === 'all' ? 'No audit events' : 'No events in this segment'}
             </h2>
-            <p className="lc-empty-hero__body">{message}</p>
+            <p className="lc-empty-state__body">{message}</p>
           </div>
           {isFilteredEmpty ? (
-            <div className="lc-empty-hero__actions">
+            <div className="lc-empty-state__actions">
               <button type="button" onClick={onClearFilters} className="lc-btn-secondary">
                 Clear filters
               </button>
             </div>
           ) : isSegmentEmpty ? (
-            <div className="lc-empty-hero__actions">
+            <div className="lc-empty-state__actions">
               <button type="button" onClick={onResetSegment} className="lc-btn-secondary">
                 Show all types
               </button>
-            </div>
-          ) : null}
-          {isLedgerEmpty ? (
-            <div className="lc-empty-hero__grid">
-              <div className="lc-empty-hero__tile">
-                <div className="lc-empty-hero__tile-head">
-                  <Icon name="search" />
-                  <span>Retrieval provenance</span>
-                </div>
-                <p>
-                  Captures every candidate passage considered, allowed, or excluded at query time.
-                </p>
-              </div>
-              <div className="lc-empty-hero__tile">
-                <div className="lc-empty-hero__tile-head">
-                  <Icon name="file-text" />
-                  <span>Citation lineage</span>
-                </div>
-                <p>
-                  Traces generated responses back to source documents and recorded model payloads.
-                </p>
-              </div>
-              <div className="lc-empty-hero__tile">
-                <div className="lc-empty-hero__tile-head">
-                  <Icon name="lock" />
-                  <span>Access decisions</span>
-                </div>
-                <p>
-                  Preserves permission checks and policy outcomes in a tamper-evident append-only
-                  trail.
-                </p>
-              </div>
             </div>
           ) : null}
         </div>
@@ -378,12 +344,7 @@ function AuditError({
         {forbidden ? 'The audit trail is restricted to admin and security roles.' : message}
       </p>
       {!forbidden ? (
-        <button
-          type="button"
-          onClick={onRetry}
-          disabled={busy}
-          className="rounded-md border border-border bg-surface px-3 py-1.5 hover:bg-surface-muted disabled:opacity-60"
-        >
+        <button type="button" onClick={onRetry} disabled={busy} className="lc-btn-secondary">
           {busy ? 'Retrying…' : 'Retry'}
         </button>
       ) : null}

@@ -98,7 +98,7 @@ export function SourceCard({
         <span
           aria-hidden="true"
           className={cn(
-            'grid h-10 w-10 shrink-0 place-items-center rounded-xl border text-xs font-bold tracking-tight',
+            'grid h-9 w-9 shrink-0 place-items-center rounded-[var(--r-md)] border text-xs font-semibold tracking-tight',
             managed
               ? 'border-[var(--accent-line)] bg-[var(--accent-weak)] text-[var(--accent-strong)]'
               : 'border-border bg-surface-muted text-foreground',
@@ -210,7 +210,7 @@ export function SourceCard({
               disabled={connecting || removing}
               className="lc-btn-primary !min-h-[30px] !px-2.5 !text-xs"
             >
-              <Icon name="plug" className="shrink-0" />
+              <Icon name="plug" aria-hidden="true" className="shrink-0" />
               {connecting ? 'Starting…' : needsReauthorize ? 'Reauthorize' : 'Connect'}
             </button>
           ) : (
@@ -220,7 +220,7 @@ export function SourceCard({
               disabled={inFlight || removing}
               className="lc-btn-secondary !min-h-[30px] !px-2.5 !text-xs"
             >
-              <Icon name="sparkles" className="shrink-0" />
+              <Icon name="sparkles" aria-hidden="true" className="shrink-0" />
               {inFlight ? 'Syncing…' : 'Sync now'}
             </button>
           )}
@@ -231,7 +231,7 @@ export function SourceCard({
             aria-label={`Remove ${name}`}
             className="ml-auto inline-flex min-h-[30px] items-center gap-1.5 rounded-[var(--r-md)] border border-border bg-surface px-2.5 text-xs font-medium text-danger transition-colors hover:border-danger/40 hover:bg-danger/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-danger disabled:opacity-50"
           >
-            <Icon name="x" className="shrink-0" />
+            <Icon name="x" aria-hidden="true" className="shrink-0" />
             Remove
           </button>
         </div>

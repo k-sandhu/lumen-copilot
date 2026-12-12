@@ -25,7 +25,7 @@ export function CurrentUserMenu() {
         type="button"
         onClick={() => logout.mutate()}
         disabled={logout.isPending}
-        className="rounded-md border border-border px-2 py-1 text-sm hover:bg-surface-muted disabled:opacity-60"
+        className="lc-btn-secondary !min-h-[30px] !px-2.5 !text-xs"
       >
         {logout.isPending ? 'Signing out…' : 'Sign out'}
       </button>

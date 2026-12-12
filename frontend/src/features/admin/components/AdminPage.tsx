@@ -117,7 +117,7 @@ export function AdminPage() {
                 id={ids.panel}
                 aria-labelledby={ids.tab}
                 tabIndex={0}
-                className="min-w-0 rounded-[var(--r-lg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg)] [&_.lc-surface-card]:min-h-[320px]"
+                className="min-w-0 rounded-[var(--r-lg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg)]"
               >
                 {canArrange && active !== 'database-sources' ? (
                   <WorkspacePanel

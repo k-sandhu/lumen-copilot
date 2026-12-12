@@ -199,14 +199,14 @@ function SandboxPolicyForm({ policy }: { policy: SandboxPolicy }) {
   const saving = mutation.isPending;
 
   return (
-    <div className="space-y-5 p-4">
+    <div className="space-y-5 p-5">
       {toast ? (
         <div
           role={toast.kind === 'error' ? 'alert' : 'status'}
           className={
             toast.kind === 'error'
-              ? 'rounded-md border border-danger/40 bg-danger/5 p-3 text-sm'
-              : 'rounded-md border border-border bg-surface-muted p-3 text-sm'
+              ? '-mx-5 -mt-5 border-b border-danger/30 bg-danger/5 px-5 py-3 text-sm'
+              : '-mx-5 -mt-5 border-b border-border bg-surface-muted/50 px-5 py-3 text-sm'
           }
         >
           <div className="flex items-center justify-between gap-3">
@@ -215,7 +215,7 @@ function SandboxPolicyForm({ policy }: { policy: SandboxPolicy }) {
             <button
               type="button"
               onClick={() => setToast(null)}
-              className="rounded-md border border-border px-2 py-0.5 text-xs hover:bg-surface"
+              className="lc-btn-secondary !min-h-[26px] !px-2.5 !text-xs"
             >
               Dismiss
             </button>
@@ -224,7 +224,7 @@ function SandboxPolicyForm({ policy }: { policy: SandboxPolicy }) {
       ) : null}
 
       {policy.is_default ? (
-        <p className="rounded-md border border-border bg-surface-muted p-3 text-xs text-foreground-muted">
+        <p className="border-b border-border pb-4 text-xs text-foreground-muted">
           Code execution is disabled for this tenant by default. Enable it below and set the package
           policy; changes take effect on subsequent runs.
         </p>
@@ -313,10 +313,10 @@ function SandboxPolicyForm({ policy }: { policy: SandboxPolicy }) {
               value={form[key]}
               disabled={saving}
               onChange={(event) => set(key, Number(event.target.value))}
-              className="rounded-md border border-border bg-surface px-2 py-1 text-sm"
+              className="rounded-[var(--r-md)] border border-border bg-surface px-2.5 py-1.5 text-sm tabular-nums text-foreground transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50"
             />
 
-            <span className="text-foreground-muted">
+            <span className="tabular-nums text-foreground-muted">
               Effective: {policy[key]} ·{' '}
               {policy.limit_sources[key] === 'tenant_override'
                 ? 'Tenant override'
@@ -327,7 +327,7 @@ function SandboxPolicyForm({ policy }: { policy: SandboxPolicy }) {
         ))}
       </div>
 
-      <div className="space-y-1 rounded-md border border-border p-3 text-xs text-foreground-muted">
+      <div className="space-y-1.5 border-t border-border pt-4 text-xs tabular-nums text-foreground-muted">
         <p>CPU: {policy.cpus ?? 'Not applied'} · deployment default</p>
 
         <p>Processes: {policy.pids_limit ?? 'Not applied'} · deployment default</p>

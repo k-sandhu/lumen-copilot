@@ -43,12 +43,12 @@ function AccountOverviewCard() {
         aria-label="Account overview"
         role="status"
         aria-busy="true"
-        className="lc-surface-card flex items-center gap-4 p-5"
+        className="flex items-center gap-4 border-b border-border pb-6"
       >
         <span className="sr-only">Loading account overview…</span>
         <div
           className="lc-skeleton shrink-0"
-          style={{ width: 48, height: 48, borderRadius: 999 }}
+          style={{ width: 44, height: 44, borderRadius: 999 }}
           aria-hidden="true"
         />
         <div className="min-w-0 grow space-y-2" aria-hidden="true">
@@ -69,12 +69,12 @@ function AccountOverviewCard() {
   return (
     <section
       aria-label="Account overview"
-      className="lc-surface-card flex flex-wrap items-center justify-between gap-4 p-5"
+      className="flex flex-wrap items-center justify-between gap-4 border-b border-border pb-6"
     >
-      <div className="flex min-w-0 items-center gap-4">
+      <div className="flex min-w-0 items-center gap-3.5">
         <div
           aria-hidden="true"
-          className="grid h-12 w-12 shrink-0 place-items-center overflow-hidden rounded-full border border-[var(--accent-line)] bg-[var(--accent-weak)] text-sm font-semibold leading-none tracking-tight text-[var(--accent-strong)]"
+          className="grid h-11 w-11 shrink-0 place-items-center overflow-hidden rounded-full border border-border bg-surface-muted text-sm font-semibold leading-none tracking-tight text-foreground"
         >
           {avatarSrc ? (
             <img src={avatarSrc} alt="" className="h-full w-full object-cover" />
@@ -83,12 +83,12 @@ function AccountOverviewCard() {
           )}
         </div>
         <div className="min-w-0">
-          <div className="truncate text-base font-semibold tracking-tight text-foreground">
+          <div className="truncate text-[0.9375rem] font-semibold tracking-tight text-foreground">
             {user.email}
           </div>
           <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-foreground-muted">
             <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-surface-muted px-2.5 py-0.5 font-medium text-foreground">
-              <Icon name="shield-check" className="!h-3 !w-3 text-accent" />
+              <Icon name="shield-check" aria-hidden="true" className="!h-3 !w-3 text-accent" />
               {user.tenant_name}
             </span>
             {roles.map((role) => (
@@ -108,9 +108,8 @@ export function SettingsPage() {
     <PageChrome title="Settings">
       <div className="flex h-full min-h-0 flex-col">
         <header className="lc-page-header">
-          <div className="lc-page-header__inner mx-auto max-w-4xl">
+          <div className="lc-page-header__inner mx-auto max-w-3xl">
             <div className="min-w-0">
-              <span className="lc-page-header__eyebrow">Account</span>
               <h1 className="lc-page-header__title">Settings</h1>
               <p className="lc-page-header__sub">
                 Your account preferences — synced across your devices.
@@ -120,8 +119,8 @@ export function SettingsPage() {
         </header>
 
         <div className="min-h-0 flex-1">
-          <ScrollArea viewportClassName="px-6 py-6">
-            <div className="mx-auto flex max-w-4xl flex-col gap-6">
+          <ScrollArea viewportClassName="px-6 py-7">
+            <div className="mx-auto flex max-w-3xl flex-col gap-7">
               <AccountOverviewCard />
 
               <WorkspacePanel
@@ -129,17 +128,20 @@ export function SettingsPage() {
                 panel="model"
                 label="Default model"
                 aria-labelledby="settings-model-heading"
-                className="lc-surface-card overflow-hidden"
+                className="border-b border-border pb-7"
               >
-                <header className="border-b border-border px-5 py-4">
-                  <h2 id="settings-model-heading" className="text-sm font-semibold text-foreground">
+                <header className="mb-3.5">
+                  <h2
+                    id="settings-model-heading"
+                    className="text-[0.9375rem] font-semibold tracking-tight text-foreground"
+                  >
                     Default model
                   </h2>
                   <p className="mt-0.5 text-xs text-foreground-muted">
                     Per-turn model choice is still available in chat.
                   </p>
                 </header>
-                <div className="p-5 [&_.lc-aps__label]:hidden [&_.lc-aps__section]:!p-0 [&_select]:min-h-[36px] [&_select]:w-full [&_select]:max-w-sm [&_select]:rounded-md [&_select]:border [&_select]:border-border [&_select]:bg-surface [&_select]:px-3 [&_select]:py-1.5 [&_select]:text-sm [&_select]:text-foreground [&_select]:shadow-sm [&_select]:transition-colors [&_select]:hover:border-[var(--border-strong)] [&_select]:focus-visible:outline-none [&_select]:focus-visible:ring-2 [&_select]:focus-visible:ring-accent">
+                <div className="[&_.lc-aps__label]:hidden [&_.lc-aps__section]:!p-0 [&_select]:min-h-[36px] [&_select]:w-full [&_select]:max-w-sm [&_select]:rounded-[var(--r-md)] [&_select]:border [&_select]:border-border [&_select]:bg-surface [&_select]:px-3 [&_select]:py-1.5 [&_select]:text-sm [&_select]:text-foreground [&_select]:transition-colors [&_select]:hover:border-[var(--border-strong)] [&_select]:focus-visible:outline-none [&_select]:focus-visible:ring-2 [&_select]:focus-visible:ring-accent">
                   <ErrorBoundary label="Default model">
                     <DefaultModelSetting />
                   </ErrorBoundary>
@@ -150,19 +152,14 @@ export function SettingsPage() {
                 workspace="settings"
                 panel="instructions"
                 label="Custom instructions"
-                className="lc-surface-card overflow-hidden"
+                className="border-b border-border pb-7"
               >
                 <ErrorBoundary label="Custom instructions">
                   <CustomInstructionsSetting />
                 </ErrorBoundary>
               </WorkspacePanel>
 
-              <WorkspacePanel
-                workspace="settings"
-                panel="avatar"
-                label="Profile picture"
-                className="lc-surface-card overflow-hidden"
-              >
+              <WorkspacePanel workspace="settings" panel="avatar" label="Profile picture">
                 <ErrorBoundary label="Profile picture">
                   <AvatarSetting />
                 </ErrorBoundary>

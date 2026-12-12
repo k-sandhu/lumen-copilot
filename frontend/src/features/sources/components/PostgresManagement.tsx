@@ -26,39 +26,44 @@ export function PostgresManagement({ register }: { register: boolean }) {
   }, [register]);
 
   return (
-    <ScrollArea viewportClassName="px-4 py-5 sm:px-6">
-      <div className="mx-auto grid max-w-6xl gap-4">
-        <header className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <h1 ref={heading} tabIndex={-1} className="text-xl font-semibold">
+    <div className="flex h-full min-h-0 flex-col">
+      <header className="lc-page-header">
+        <div className="lc-page-header__inner mx-auto max-w-6xl">
+          <div className="min-w-0">
+            <h1 ref={heading} tabIndex={-1} className="lc-page-header__title">
               Manage PostgreSQL
             </h1>
-            <p className="mt-1 text-sm text-foreground-muted">
+            <p className="lc-page-header__sub">
               Validate connections, curate live views, and manage query access.
             </p>
           </div>
-          <Link
-            to="/sources"
-            className="inline-flex min-h-10 items-center gap-2 rounded-md border border-border px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-          >
-            <Icon name="plug" /> Back to Sources
-          </Link>
-        </header>
-        <AdminTabs tabs={[...tabs]} value={section} onChange={setSection} idPrefix={prefix} />
-        <div role="tabpanel" id={ids.panel} aria-labelledby={ids.tab} tabIndex={0}>
-          {section === 'connections' ? (
-            <DatabaseCatalogPanel startRegistration={register} />
-          ) : (
-            <WorkspacePanel
-              workspace="sources"
-              panel="postgres-query-controls"
-              label="PostgreSQL query controls"
-            >
-              <DatabaseControlsPanel />
-            </WorkspacePanel>
-          )}
+          <div className="lc-page-header__actions">
+            <Link to="/sources" className="lc-btn-secondary">
+              <Icon name="plug" aria-hidden="true" /> Back to Sources
+            </Link>
+          </div>
         </div>
+      </header>
+      <div className="min-h-0 flex-1">
+        <ScrollArea viewportClassName="px-4 py-5 sm:px-6">
+          <div className="mx-auto grid max-w-6xl gap-4">
+            <AdminTabs tabs={[...tabs]} value={section} onChange={setSection} idPrefix={prefix} />
+            <div role="tabpanel" id={ids.panel} aria-labelledby={ids.tab} tabIndex={0}>
+              {section === 'connections' ? (
+                <DatabaseCatalogPanel startRegistration={register} />
+              ) : (
+                <WorkspacePanel
+                  workspace="sources"
+                  panel="postgres-query-controls"
+                  label="PostgreSQL query controls"
+                >
+                  <DatabaseControlsPanel />
+                </WorkspacePanel>
+              )}
+            </div>
+          </div>
+        </ScrollArea>
       </div>
-    </ScrollArea>
+    </div>
   );
 }

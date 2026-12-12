@@ -201,7 +201,7 @@ export function AddSourceModal({
       // during a pending create/connect — without this, Tab could escape to
       // the page behind the overlay.
       tabIndex={-1}
-      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/50 p-4 pt-[8vh] sm:pt-[12vh]"
+      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto overscroll-contain bg-black/50 p-4 pt-[8vh] sm:pt-[12vh]"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget && !submitting) onClose();
       }}
@@ -460,15 +460,11 @@ export function AddSourceModal({
               type="button"
               onClick={onClose}
               disabled={submitting}
-              className="rounded-md border border-border px-3 py-1.5 text-sm hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50"
+              className="lc-btn-secondary"
             >
               Cancel
             </button>
-            <button
-              type="submit"
-              disabled={submitting}
-              className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-white hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-60"
-            >
+            <button type="submit" disabled={submitting} className="lc-btn-primary">
               {kind === 'postgresql'
                 ? 'Continue to PostgreSQL'
                 : kind === 'gdrive'

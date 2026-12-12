@@ -18,7 +18,7 @@ interface LedgerFooterProps {
 export function LedgerFooter({ shown }: LedgerFooterProps) {
   return (
     <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-border/70 px-4 py-2 text-xs text-foreground-muted">
-      <span>
+      <span className="tabular-nums">
         Showing {shown} event{shown === 1 ? '' : 's'} on this page · tamper-evident
       </span>
       <StatusDot

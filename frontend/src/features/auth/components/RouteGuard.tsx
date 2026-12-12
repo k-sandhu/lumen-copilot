@@ -30,10 +30,9 @@ export function RouteGuard({ children }: { children: ReactNode }) {
         >
           <span
             aria-hidden="true"
-            className="grid h-12 w-12 place-items-center rounded-xl text-[var(--accent-contrast)] shadow-md"
-            style={{ background: 'var(--accent-grad)' }}
+            className="grid h-10 w-10 place-items-center rounded-[var(--r-md)] border border-border bg-surface-muted text-foreground-muted"
           >
-            <Icon name="sparkles" className="!h-6 !w-6" />
+            <Icon name="sparkles" className="!h-5 !w-5" />
           </span>
           <div className="space-y-1">
             <p className="text-sm font-semibold text-foreground">Restoring your session…</p>

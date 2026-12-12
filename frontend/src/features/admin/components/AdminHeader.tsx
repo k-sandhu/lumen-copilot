@@ -26,14 +26,13 @@ export function AdminHeader() {
     <header className="lc-page-header">
       <div className="lc-page-header__inner mx-auto max-w-6xl">
         <div className="min-w-0">
-          <span className="lc-page-header__eyebrow">Tenant Governance</span>
           <div className="flex flex-wrap items-center gap-2.5">
             <h1 className="lc-page-header__title">Admin</h1>
             <span
               aria-live="polite"
-              className="inline-flex items-center gap-1.5 rounded-full border border-[var(--accent-line)] bg-[var(--accent-weak)] px-2.5 py-0.5 text-xs font-medium text-[var(--accent-strong)]"
+              className="inline-flex items-center gap-1.5 rounded-full border border-border bg-surface-muted px-2.5 py-0.5 text-xs font-medium text-foreground-muted"
             >
-              <Icon name="shield-check" className="!h-3 !w-3" />
+              <Icon name="shield-check" aria-hidden="true" className="!h-3 !w-3 text-accent" />
               <span>Tenant</span>
               <span className="font-semibold text-foreground" title={idHint}>
                 {tenant}

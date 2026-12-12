@@ -116,9 +116,6 @@ function AccountWorkspace({ initialScope, sourcesLink }: WorkspaceProps) {
       <header className="lc-page-header db-workspace__page-header">
         <div className="lc-page-header__inner db-workspace__header-inner">
           <div>
-            <span className="lc-page-header__eyebrow">
-              <Icon name="database" /> Governed SQL
-            </span>
             <h1 className="lc-page-header__title">Databases</h1>
             <p className="lc-page-header__sub">
               Inspect authorized read-only views, draft questions locally, and run verifiable
@@ -128,7 +125,7 @@ function AccountWorkspace({ initialScope, sourcesLink }: WorkspaceProps) {
           <div className="lc-page-header__actions">
             {sourcesLink}
             <span className="lc-perm">
-              <Icon name="shield-check" /> Read-only governed
+              <Icon name="shield-check" aria-hidden="true" /> Read-only governed
             </span>
             <button
               type="button"
@@ -163,53 +160,27 @@ function AccountWorkspace({ initialScope, sourcesLink }: WorkspaceProps) {
         )}
 
         {noViews && (
-          <section className="lc-empty-hero db-workspace__empty-hero" aria-label="Database access">
-            <div className="lc-empty-hero__icon" aria-hidden="true">
+          <section
+            className="lc-empty-state db-workspace__empty-state"
+            aria-label="Database access"
+          >
+            <div className="lc-empty-state__icon" aria-hidden="true">
               <Icon name="database" />
             </div>
             <div>
-              <h2 className="lc-empty-hero__title">
+              <h2 className="lc-empty-state__title">
                 No database views are available for this account.
               </h2>
-              <p className="lc-empty-hero__body">
+              <p className="lc-empty-state__body">
                 Lumen Copilot only queries operator-configured, read-only PostgreSQL views granted
                 to your account. Ask your workspace administrator for view access, then refresh
                 sources.
               </p>
             </div>
-            <div className="lc-empty-hero__actions">
+            <div className="lc-empty-state__actions">
               <button type="button" className="lc-btn-secondary" onClick={db.refreshCatalog}>
                 Check access again
               </button>
-            </div>
-            <div className="lc-empty-hero__grid">
-              <div className="lc-empty-hero__tile">
-                <div className="lc-empty-hero__tile-head">
-                  <Icon name="list" /> Schema Explorer
-                </div>
-                <p>
-                  Browse logical column aliases, types, units, precision, and allowed filter, sort,
-                  or aggregate operations.
-                </p>
-              </div>
-              <div className="lc-empty-hero__tile">
-                <div className="lc-empty-hero__tile-head">
-                  <Icon name="sparkles" /> Natural-Language Drafts
-                </div>
-                <p>
-                  Draft editable SQL locally from supported questions like row counts, column
-                  selections, totals, and averages.
-                </p>
-              </div>
-              <div className="lc-empty-hero__tile">
-                <div className="lc-empty-hero__tile-head">
-                  <Icon name="shield-check" /> Governed Read-Only SQL
-                </div>
-                <p>
-                  Execute bounded, parameterized SELECT queries with live permission rechecks and
-                  cell-level evidence citations.
-                </p>
-              </div>
             </div>
           </section>
         )}
@@ -347,7 +318,7 @@ function AccountWorkspace({ initialScope, sourcesLink }: WorkspaceProps) {
                   className="lc-btn-secondary db-workspace__button"
                   disabled={!viewAvailable || busy || !db.question.trim()}
                 >
-                  <Icon name="sparkles" /> Draft query
+                  <Icon name="sparkles" aria-hidden="true" /> Draft query
                 </button>
               </form>
 
@@ -412,7 +383,7 @@ function AccountWorkspace({ initialScope, sourcesLink }: WorkspaceProps) {
                     type="submit"
                     disabled={!canRun}
                   >
-                    <Icon name="play" /> Run query
+                    <Icon name="play" aria-hidden="true" /> Run query
                   </button>
                   {(db.pending === 'planning' || db.pending === 'querying') && (
                     <button
@@ -423,7 +394,7 @@ function AccountWorkspace({ initialScope, sourcesLink }: WorkspaceProps) {
                         void db.stop();
                       }}
                     >
-                      <Icon name="x" /> Stop
+                      <Icon name="x" aria-hidden="true" /> Stop
                     </button>
                   )}
                   {resultPanelHidden ? (

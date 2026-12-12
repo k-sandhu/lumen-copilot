@@ -62,7 +62,6 @@ export function ServersPanel() {
       <header className="lc-page-header">
         <div className="lc-page-header__inner">
           <div className="min-w-0">
-            <span className="lc-page-header__eyebrow">Extensibility</span>
             <h1 className="lc-page-header__title">MCP servers</h1>
             <p className="lc-page-header__sub">
               Remote Model Context Protocol servers whose tools your assistants can use — each
@@ -71,7 +70,7 @@ export function ServersPanel() {
           </div>
           <div className="lc-page-header__actions">
             <button type="button" onClick={() => setRegisterOpen(true)} className="lc-btn-primary">
-              <Icon name="plus" className="shrink-0" />
+              <Icon name="plus" aria-hidden="true" className="shrink-0" />
               Register server
             </button>
           </div>
@@ -330,54 +329,22 @@ function LoadingGrid() {
 
 function EmptyState({ onRegister }: { onRegister: () => void }) {
   return (
-    <div className="lc-empty-hero">
-      <span className="lc-empty-hero__icon" aria-hidden="true">
+    <div className="lc-empty-state">
+      <span className="lc-empty-state__icon" aria-hidden="true">
         <Icon name="database" />
       </span>
       <div>
-        <h2 className="lc-empty-hero__title">Register your first MCP server</h2>
-        <p className="lc-empty-hero__body">
+        <h2 className="lc-empty-state__title">Register your first MCP server</h2>
+        <p className="lc-empty-state__body">
           Connect a remote Model Context Protocol server and Lumen will discover its tools so your
           assistants can use them — permissioned, tested, and scoped to you.
         </p>
       </div>
-      <div className="lc-empty-hero__actions">
+      <div className="lc-empty-state__actions">
         <button type="button" onClick={onRegister} className="lc-btn-primary">
-          <Icon name="plus" className="shrink-0" />
+          <Icon name="plus" aria-hidden="true" className="shrink-0" />
           Register server
         </button>
-      </div>
-      <div className="lc-empty-hero__grid">
-        <div className="lc-empty-hero__tile">
-          <div className="lc-empty-hero__tile-head">
-            <Icon name="sparkles" />
-            <span>Tool discovery</span>
-          </div>
-          <p>
-            Automatically inspect schemas, descriptions, and capabilities advertised by each remote
-            server.
-          </p>
-        </div>
-        <div className="lc-empty-hero__tile">
-          <div className="lc-empty-hero__tile-head">
-            <Icon name="shield-check" />
-            <span>Risk-tier governance</span>
-          </div>
-          <p>
-            Read-only tools run smoothly while consequential write actions stay gated behind
-            explicit approval.
-          </p>
-        </div>
-        <div className="lc-empty-hero__tile">
-          <div className="lc-empty-hero__tile-head">
-            <Icon name="check" />
-            <span>Connection health</span>
-          </div>
-          <p>
-            Run on-demand probes, toggle availability per server, and keep credentials write-only
-            with masked hints.
-          </p>
-        </div>
       </div>
     </div>
   );
@@ -410,12 +377,7 @@ function ErrorState({
       <p className="text-sm font-medium text-danger">Couldn’t load MCP servers</p>
       <p className="max-w-sm text-sm text-foreground-muted">{message}</p>
       {!unauthorized ? (
-        <button
-          type="button"
-          onClick={onRetry}
-          disabled={busy}
-          className="rounded-md border border-border bg-surface px-3 py-1.5 text-sm hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-60"
-        >
+        <button type="button" onClick={onRetry} disabled={busy} className="lc-btn-secondary">
           {busy ? 'Retrying…' : 'Retry'}
         </button>
       ) : null}
@@ -428,11 +390,11 @@ function RegisterTile({ onRegister }: { onRegister: () => void }) {
     <button
       type="button"
       onClick={onRegister}
-      className="group flex h-full min-h-[13.5rem] w-full flex-col items-center justify-center gap-2.5 rounded-[var(--r-lg)] border border-dashed border-[var(--border-strong)] bg-surface/70 p-5 text-sm font-medium text-foreground-muted transition-colors hover:border-accent/60 hover:bg-surface hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+      className="group flex h-full min-h-[12.5rem] w-full flex-col items-center justify-center gap-2.5 rounded-[var(--r-lg)] border border-dashed border-[var(--border-strong)] bg-surface p-5 text-sm font-medium text-foreground-muted transition-colors hover:border-accent/60 hover:bg-surface-muted/40 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
     >
       <span
         aria-hidden="true"
-        className="grid h-10 w-10 place-items-center rounded-xl border border-border bg-surface-muted text-foreground-muted transition-colors group-hover:border-[var(--accent-line)] group-hover:bg-[var(--accent-weak)] group-hover:text-[var(--accent-strong)]"
+        className="grid h-9 w-9 place-items-center rounded-[var(--r-md)] border border-border bg-surface-muted text-foreground-muted transition-colors group-hover:border-[var(--border-strong)] group-hover:text-foreground"
       >
         <Icon name="plus" />
       </span>

@@ -146,16 +146,14 @@ export function DatabaseControlsPanel() {
           {sources.map((source) => (
             <li
               key={source.connection}
-              className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
+              className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5"
             >
               <div className="min-w-0 space-y-1">
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                  <strong className="break-all text-sm">{source.connection}</strong>
-                  <span className="rounded-md bg-surface-muted px-2 py-0.5 text-xs text-foreground-muted">
-                    {source.paused ? 'Paused' : 'Accepting queries'}
-                  </span>
+                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                  <strong className="break-all text-sm font-semibold">{source.connection}</strong>
+                  <span className="lc-badge">{source.paused ? 'Paused' : 'Accepting queries'}</span>
                 </div>
-                <div className="flex flex-wrap gap-x-3 text-sm tabular-nums text-foreground-muted">
+                <div className="flex flex-wrap gap-x-3 text-xs tabular-nums text-foreground-muted">
                   <span>{source.active} active</span>
                   <span>{source.waiting} waiting</span>
                 </div>

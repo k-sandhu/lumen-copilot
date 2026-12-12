@@ -68,12 +68,15 @@ export function CustomInstructionsSetting() {
   if (prefs.isLoading) {
     return (
       <section aria-labelledby="settings-instructions-heading">
-        <header className="border-b border-border px-5 py-4">
-          <h2 id="settings-instructions-heading" className="text-sm font-semibold text-foreground">
+        <header className="mb-3.5">
+          <h2
+            id="settings-instructions-heading"
+            className="text-[0.9375rem] font-semibold tracking-tight text-foreground"
+          >
             Custom instructions
           </h2>
         </header>
-        <div role="status" aria-busy="true" aria-live="polite" className="space-y-3 p-5">
+        <div role="status" aria-busy="true" aria-live="polite" className="space-y-3">
           <span className="sr-only">Loading…</span>
           <div className="lc-skeleton" style={{ width: '100%', height: 108 }} aria-hidden="true" />
           <div className="flex items-center justify-between" aria-hidden="true">
@@ -87,8 +90,11 @@ export function CustomInstructionsSetting() {
 
   return (
     <section aria-labelledby="settings-instructions-heading">
-      <header className="border-b border-border px-5 py-4">
-        <h2 id="settings-instructions-heading" className="text-sm font-semibold text-foreground">
+      <header className="mb-3.5">
+        <h2
+          id="settings-instructions-heading"
+          className="text-[0.9375rem] font-semibold tracking-tight text-foreground"
+        >
           Custom instructions
         </h2>
         <p className="mt-0.5 text-xs text-foreground-muted">
@@ -97,7 +103,7 @@ export function CustomInstructionsSetting() {
         </p>
       </header>
 
-      <div className="space-y-3 p-5">
+      <div className="space-y-3">
         {prefs.isError ? (
           <p role="alert" className="text-xs text-danger">
             Couldn&apos;t load your instructions. Please try again.
@@ -118,7 +124,7 @@ export function CustomInstructionsSetting() {
           rows={6}
           placeholder="e.g. Always answer concisely and prefer bullet points."
           aria-describedby="settings-instructions-count"
-          className="block w-full resize-y rounded-[var(--r-md)] border border-border bg-surface p-3 text-sm text-foreground transition-colors focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/30 disabled:opacity-50"
+          className="block w-full resize-y rounded-[var(--r-md)] border border-border bg-surface p-3 text-sm text-foreground transition-colors hover:border-[var(--border-strong)] focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50"
         />
 
         <div className="flex items-center justify-between gap-3">

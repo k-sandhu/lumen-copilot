@@ -122,7 +122,7 @@ function AttestationCell({
         onClick={() => onAttest(member)}
         disabled={busy}
         aria-label={`${attested ? 'Re-attest' : 'Attest'} identity for ${member.email}`}
-        className="rounded-md border border-border px-2 py-1 text-xs font-medium hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50"
+        className="lc-btn-secondary !min-h-[28px] !px-2.5 !text-xs"
       >
         {busy ? 'Attesting…' : attested ? 'Re-attest' : 'Attest identity'}
       </button>
@@ -153,14 +153,14 @@ function MembersTable({
           Tenant members, their roles, and their identity-attestation state
         </caption>
         <thead>
-          <tr className="border-b border-border text-xs uppercase tracking-wide text-foreground-muted">
-            <th scope="col" className="px-4 py-2 font-medium">
+          <tr className="border-b border-border bg-surface-muted/30 text-xs text-foreground-muted">
+            <th scope="col" className="px-5 py-2.5 font-medium">
               Member
             </th>
-            <th scope="col" className="px-4 py-2 font-medium">
+            <th scope="col" className="px-5 py-2.5 font-medium">
               Roles
             </th>
-            <th scope="col" className="px-4 py-2 font-medium">
+            <th scope="col" className="px-5 py-2.5 font-medium">
               Identity attestation
             </th>
           </tr>
@@ -168,13 +168,13 @@ function MembersTable({
         <tbody>
           {members.map((member) => (
             <tr key={member.id} className="border-b border-border/60 last:border-0">
-              <td className="px-4 py-3 align-middle">
+              <td className="px-5 py-3 align-middle">
                 <MemberCell member={member} />
               </td>
-              <td className="px-4 py-3 align-middle">
+              <td className="px-5 py-3 align-middle">
                 <RoleBadges roles={member.role} />
               </td>
-              <td className="px-4 py-3 align-middle">
+              <td className="px-5 py-3 align-middle tabular-nums">
                 <AttestationCell
                   member={member}
                   busy={attestingId === member.id}
@@ -210,10 +210,7 @@ export function MembersPanel() {
   };
 
   return (
-    <section
-      aria-labelledby="admin-members-heading"
-      className="lc-surface-card min-h-[320px] overflow-hidden"
-    >
+    <section aria-labelledby="admin-members-heading" className="lc-surface-card overflow-hidden">
       <header className="border-b border-border px-5 py-4">
         <h2 id="admin-members-heading" className="text-sm font-semibold text-foreground">
           Members &amp; roles

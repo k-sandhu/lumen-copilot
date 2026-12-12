@@ -63,22 +63,26 @@ function PostgresAccess({ register }: { register: boolean }) {
   }
 
   return (
-    <div className="grid justify-items-start gap-3 p-5 text-sm">
+    <div className="grid justify-items-start gap-3 p-6 text-sm">
       {currentUser.isError ? (
         <>
-          <p role="alert">Could not check PostgreSQL management access.</p>
+          <p role="alert" className="text-danger">
+            Could not check PostgreSQL management access.
+          </p>
           <button
             type="button"
-            className="rounded-md border border-border px-3 py-2"
+            className="lc-btn-secondary"
             onClick={() => void currentUser.refetch()}
           >
             Try again
           </button>
         </>
       ) : (
-        <p role="status">PostgreSQL management requires an administrator.</p>
+        <p role="status" className="text-foreground-muted">
+          PostgreSQL management requires an administrator.
+        </p>
       )}
-      <Link to="/sources" className="text-accent underline">
+      <Link to="/sources" className="lc-link">
         Back to Sources
       </Link>
     </div>

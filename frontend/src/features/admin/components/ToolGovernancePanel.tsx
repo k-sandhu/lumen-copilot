@@ -195,20 +195,20 @@ function ToolPolicyTable({
       <table className="w-full border-collapse text-left text-sm">
         <caption className="sr-only">Per-tenant tool governance policy</caption>
         <thead>
-          <tr className="border-b border-border text-xs uppercase tracking-wide text-foreground-muted">
-            <th scope="col" className="px-4 py-2 font-medium">
+          <tr className="border-b border-border bg-surface-muted/30 text-xs text-foreground-muted">
+            <th scope="col" className="px-4 py-2.5 font-medium">
               Tool
             </th>
-            <th scope="col" className="px-4 py-2 font-medium">
+            <th scope="col" className="px-4 py-2.5 font-medium">
               Risk tier
             </th>
-            <th scope="col" className="px-4 py-2 font-medium">
+            <th scope="col" className="px-4 py-2.5 font-medium">
               Enabled
             </th>
-            <th scope="col" className="px-4 py-2 font-medium">
+            <th scope="col" className="px-4 py-2.5 font-medium">
               Requires approval
             </th>
-            <th scope="col" className="px-4 py-2 font-medium text-right">
+            <th scope="col" className="px-4 py-2.5 font-medium text-right">
               <span className="sr-only">Status</span>
             </th>
           </tr>
@@ -255,8 +255,8 @@ export function ToolGovernancePanel() {
           role={toast.kind === 'error' ? 'alert' : 'status'}
           className={
             toast.kind === 'error'
-              ? 'mx-4 mt-3 rounded-md border border-danger/40 bg-danger/5 p-3 text-sm'
-              : 'mx-4 mt-3 rounded-md border border-border bg-surface-muted p-3 text-sm'
+              ? 'border-b border-danger/30 bg-danger/5 px-5 py-3 text-sm'
+              : 'border-b border-border bg-surface-muted/50 px-5 py-3 text-sm'
           }
         >
           <div className="flex items-center justify-between gap-3">
@@ -264,7 +264,7 @@ export function ToolGovernancePanel() {
             <button
               type="button"
               onClick={() => setToast(null)}
-              className="rounded-md border border-border px-2 py-0.5 text-xs hover:bg-surface"
+              className="lc-btn-secondary !min-h-[26px] !px-2.5 !text-xs"
             >
               Dismiss
             </button>

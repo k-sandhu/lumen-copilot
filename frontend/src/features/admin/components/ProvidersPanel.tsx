@@ -251,7 +251,7 @@ function ProviderRow({
               type="button"
               onClick={() => onTest(selectedModel)}
               disabled={busy || selectedModel === ''}
-              className="mt-1 inline-flex items-center gap-1 rounded-md border border-border px-2 py-1 text-xs hover:bg-surface-muted disabled:opacity-50"
+              className="lc-btn-secondary mt-1.5 !min-h-[28px] !px-2.5 !text-xs"
             >
               {testing ? 'Testing connection…' : 'Test connection'}
             </button>
@@ -259,7 +259,7 @@ function ProviderRow({
         ) : null}
       </td>
       <td className="px-4 py-3">
-        <div className="text-sm text-foreground">{models.length}</div>
+        <div className="text-sm tabular-nums text-foreground">{models.length}</div>
         {models.length > 0 ? (
           <ul className="mt-1 space-y-0.5">
             {models.slice(0, 6).map((m) => (
@@ -287,7 +287,7 @@ function ProviderRow({
             type="button"
             onClick={onRefresh}
             disabled={busy}
-            className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-1 text-xs hover:bg-surface-muted disabled:opacity-50"
+            className="lc-btn-secondary !min-h-[28px] !px-2.5 !text-xs"
           >
             <Icon name="arrow-up-right" className="h-3.5 w-3.5" aria-hidden="true" />
             Revalidate
@@ -297,7 +297,7 @@ function ProviderRow({
             onClick={onDelete}
             disabled={busy}
             aria-label={`Delete ${provider.name}`}
-            className="inline-flex items-center gap-1 rounded-md border border-danger/40 px-2 py-1 text-xs text-danger hover:bg-danger/5 disabled:opacity-50"
+            className="inline-flex min-h-[28px] items-center gap-1 rounded-[var(--r-md)] border border-border bg-surface px-2.5 text-xs font-medium text-danger transition-colors hover:border-danger/40 hover:bg-danger/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-danger disabled:opacity-50"
           >
             <Icon name="trash" className="h-3.5 w-3.5" aria-hidden="true" />
             Delete
@@ -339,20 +339,20 @@ function ProviderTable({
       <table className="w-full border-collapse text-left text-sm">
         <caption className="sr-only">Registered LLM providers</caption>
         <thead>
-          <tr className="border-b border-border text-xs uppercase tracking-wide text-foreground-muted">
-            <th scope="col" className="px-4 py-2 font-medium">
+          <tr className="border-b border-border bg-surface-muted/30 text-xs text-foreground-muted">
+            <th scope="col" className="px-4 py-2.5 font-medium">
               Provider
             </th>
-            <th scope="col" className="px-4 py-2 font-medium">
+            <th scope="col" className="px-4 py-2.5 font-medium">
               Status
             </th>
-            <th scope="col" className="px-4 py-2 font-medium">
+            <th scope="col" className="px-4 py-2.5 font-medium">
               Models
             </th>
-            <th scope="col" className="px-4 py-2 font-medium">
+            <th scope="col" className="px-4 py-2.5 font-medium">
               Enabled
             </th>
-            <th scope="col" className="px-4 py-2 font-medium text-right">
+            <th scope="col" className="px-4 py-2.5 font-medium text-right">
               <span className="sr-only">Actions</span>
             </th>
           </tr>
@@ -629,29 +629,31 @@ export function ProvidersPanel() {
           role={toast.kind === 'error' ? 'alert' : 'status'}
           className={
             toast.kind === 'error'
-              ? 'mx-4 mt-3 rounded-md border border-danger/40 bg-danger/5 p-3 text-sm'
-              : 'mx-4 mt-3 rounded-md border border-border bg-surface-muted p-3 text-sm'
+              ? 'border-b border-danger/30 bg-danger/5 px-5 py-3 text-sm'
+              : 'border-b border-border bg-surface-muted/50 px-5 py-3 text-sm'
           }
         >
-          <div className="flex items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <span className="text-foreground">{toast.message}</span>
-            {toast.retry ? (
+            <div className="flex items-center gap-2">
+              {toast.retry ? (
+                <button
+                  type="button"
+                  onClick={toast.retry}
+                  disabled={testMutation.isPending}
+                  className="lc-btn-secondary !min-h-[26px] !px-2.5 !text-xs"
+                >
+                  Retry Test connection
+                </button>
+              ) : null}
               <button
                 type="button"
-                onClick={toast.retry}
-                disabled={testMutation.isPending}
-                className="rounded-md border border-border px-2 py-0.5 text-xs hover:bg-surface disabled:opacity-50"
+                onClick={() => setToast(null)}
+                className="lc-btn-secondary !min-h-[26px] !px-2.5 !text-xs"
               >
-                Retry Test connection
+                Dismiss
               </button>
-            ) : null}
-            <button
-              type="button"
-              onClick={() => setToast(null)}
-              className="rounded-md border border-border px-2 py-0.5 text-xs hover:bg-surface"
-            >
-              Dismiss
-            </button>
+            </div>
           </div>
         </div>
       ) : null}

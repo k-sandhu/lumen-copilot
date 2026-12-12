@@ -171,7 +171,7 @@ export function RegisterServerModal({ open, onClose }: RegisterServerModalProps)
       role="dialog"
       aria-modal="true"
       aria-labelledby={titleId}
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/50 p-4 pt-[10vh]"
+      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto overscroll-contain bg-black/50 p-4 pt-[10vh]"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget && !submitting) closeAndClear();
       }}
@@ -218,7 +218,7 @@ export function RegisterServerModal({ open, onClose }: RegisterServerModalProps)
                   setName(e.target.value);
                   clearServerError();
                 }}
-                className="w-full rounded-md border border-border bg-surface px-3 py-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-60"
+                className="w-full rounded-md border border-border bg-surface px-3 py-2 text-sm text-foreground outline-none transition-colors focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-60"
               />
             </div>
 
@@ -235,7 +235,7 @@ export function RegisterServerModal({ open, onClose }: RegisterServerModalProps)
                   setTransport(e.target.value as McpTransport);
                   clearServerError();
                 }}
-                className="w-full rounded-md border border-border bg-surface px-3 py-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-60"
+                className="w-full rounded-md border border-border bg-surface px-3 py-2 text-sm text-foreground outline-none transition-colors focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-60"
               >
                 {TRANSPORTS.map((t) => (
                   <option key={t.value} value={t.value}>
@@ -317,15 +317,11 @@ export function RegisterServerModal({ open, onClose }: RegisterServerModalProps)
               type="button"
               onClick={closeAndClear}
               disabled={submitting}
-              className="rounded-md border border-border px-3 py-1.5 text-sm hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50"
+              className="lc-btn-secondary"
             >
               Cancel
             </button>
-            <button
-              type="submit"
-              disabled={submitting}
-              className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-white hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-60"
-            >
+            <button type="submit" disabled={submitting} className="lc-btn-primary">
               {submitting ? 'Registering…' : 'Register server'}
             </button>
           </footer>
