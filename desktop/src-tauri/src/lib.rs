@@ -6,17 +6,20 @@
 //! - OS Keychain / Windows Credential Manager refresh-token custody (`keychain.rs`).
 //! - Authenticated HTTPS REST & WSS transport proxy with single-flight refresh (`proxy.rs`).
 //! - Canonical workspace path containment & sensitive-path denylist (`workspace.rs`).
+//! - Local `stdio` MCP server host & remote governance bridge (`local_mcp.rs`).
 //! - System tray, `CmdOrCtrl+Shift+Space` global shortcut, and strict main-window IPC commands.
 
 pub mod config;
 pub mod fs_tools;
 pub mod keychain;
+pub mod local_mcp;
 pub mod proxy;
 pub mod workspace;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use tauri::menu::{Menu, MenuItem};
@@ -38,6 +41,10 @@ use crate::fs_tools::{
     FsWriteInput, FsWriteResult, UndoStore,
 };
 use crate::keychain::{CredentialStore, OsKeychainStore};
+use crate::local_mcp::{
+    LocalApprovalAttestation, LocalMcpCallResult, LocalMcpCapabilitiesAdvertisement, LocalMcpHost,
+    LocalMcpServerConfig, LocalMcpServerStatus,
+};
 use crate::proxy::{
     AuthSessionSummary, HealthProbeResult, HttpWsProxy, ProxyHttpRequest, ProxyHttpResponse,
 };
@@ -55,6 +62,7 @@ pub struct AppState {
     pub config: RwLock<DesktopConfig>,
     pub mdm: MdmPolicy,
     pub proxy: Arc<HttpWsProxy>,
+    pub local_mcp: Arc<LocalMcpHost>,
     pub ws_tasks: RwLock<HashMap<String, JoinHandle<()>>>,
     pub undo_store: Arc<UndoStore>,
     pub approval_store: Arc<ApprovalStore>,
@@ -69,11 +77,13 @@ impl AppState {
         let mdm = mdm_loader.load().map_err(|e| e.to_string())?;
         let config = DesktopConfig::load_or_default(&config_path).map_err(|e| e.to_string())?;
         let proxy = Arc::new(HttpWsProxy::new(credentials).map_err(|e| e.to_string())?);
+        let local_mcp = Arc::new(LocalMcpHost::new());
         Ok(Self {
             config_path,
             config: RwLock::new(config),
             mdm,
             proxy,
+            local_mcp,
             ws_tasks: RwLock::new(HashMap::new()),
             undo_store: Arc::new(UndoStore::new()),
             approval_store: Arc::new(ApprovalStore::new()),
@@ -148,6 +158,16 @@ pub struct MountWorkspaceInput {
     pub read_only: bool,
     #[serde(default)]
     pub allow_dotenv: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct LocalMcpCallToolInput {
+    pub tool_name: String,
+    pub arguments: serde_json::Value,
+    #[serde(default)]
+    pub approval: Option<LocalApprovalAttestation>,
+    #[serde(default)]
+    pub timeout_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -589,6 +609,61 @@ async fn local_fs_undo(
     .map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+async fn local_mcp_start_server(
+    state: State<'_, AppState>,
+    config: LocalMcpServerConfig,
+) -> Result<LocalMcpServerStatus, String> {
+    state
+        .local_mcp
+        .start_server(config, &state.mdm, None)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn local_mcp_stop_server(state: State<'_, AppState>, slug: String) -> Result<(), String> {
+    state
+        .local_mcp
+        .stop_server(&slug)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn local_mcp_list_servers(
+    state: State<'_, AppState>,
+) -> Result<Vec<LocalMcpServerStatus>, String> {
+    Ok(state.local_mcp.list_servers().await)
+}
+
+#[tauri::command]
+async fn local_mcp_advertised_tools(
+    state: State<'_, AppState>,
+) -> Result<LocalMcpCapabilitiesAdvertisement, String> {
+    Ok(state.local_mcp.capabilities_advertisement(&state.mdm).await)
+}
+
+#[tauri::command]
+async fn local_mcp_call_tool(
+    state: State<'_, AppState>,
+    input: LocalMcpCallToolInput,
+) -> Result<LocalMcpCallResult, String> {
+    let cfg = state.config.read().await.clone();
+    let timeout_override = input.timeout_ms.map(Duration::from_millis);
+    Ok(state
+        .local_mcp
+        .call_tool_with_config(
+            &input.tool_name,
+            input.arguments,
+            &cfg,
+            &state.mdm,
+            input.approval.as_ref(),
+            timeout_override,
+        )
+        .await)
+}
+
 fn toggle_main_window(app: &AppHandle, emit_quick_ask: bool) {
     if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
         let is_visible = window.is_visible().unwrap_or(false);
@@ -723,9 +798,20 @@ pub fn run() {
             local_fs_write,
             local_fs_patch,
             local_fs_undo,
+            local_mcp_start_server,
+            local_mcp_stop_server,
+            local_mcp_list_servers,
+            local_mcp_advertised_tools,
+            local_mcp_call_tool,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Lumen Copilot desktop shell");
+        .build(tauri::generate_context!())
+        .expect("error while building Lumen Copilot desktop shell")
+        .run(|app_handle, event| {
+            if let tauri::RunEvent::Exit = event {
+                let st = app_handle.state::<AppState>();
+                tauri::async_runtime::block_on(st.local_mcp.shutdown_all());
+            }
+        });
 }
 
 #[cfg(test)]
