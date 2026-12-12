@@ -27,6 +27,7 @@ from . import (
     msteams,
     notion,
     s3_bucket,
+    salesforce,
     slack,
     synthetic,
 )
@@ -43,6 +44,7 @@ SUBJECTS: tuple[AclSubject, ...] = (
     msteams.SUBJECT,
     notion.SUBJECT,
     s3_bucket.SUBJECT,
+    salesforce.SUBJECT,
     slack.SUBJECT,
     synthetic.SUBJECT,
 )
