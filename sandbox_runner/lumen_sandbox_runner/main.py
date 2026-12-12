@@ -55,6 +55,8 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     healthcheck never turns green, it fails where an operator is already looking.
     """
     configured_token()
+    if os.environ.get("SANDBOX_PROFILE", "compatibility").strip() != "compatibility":
+        await _call(lambda: get_engine().recover_hardened_sessions(), pool=_teardown_pool)
     try:
         yield
     finally:
@@ -107,6 +109,11 @@ async def _call(method: object, *args: object, pool: ThreadPoolExecutor) -> obje
 @app.get("/health")
 async def health() -> dict[str, str]:
     return {"status": "ok"}
+
+
+@sessions.get("/ready")
+async def ready() -> object:
+    return await _call(lambda: get_engine().ready(), pool=_execution_pool)
 
 
 @sessions.put("/sessions/{session_id}")

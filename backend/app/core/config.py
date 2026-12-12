@@ -1634,6 +1634,9 @@ class Settings(PasswordHashingSettings):
     # (gVisor — the recommended production hardening; a config swap, no code change,
     # ADR-0013 §2). Anything else is rejected fail-fast.
     sandbox_runtime: str = Field(default="runc", alias="SANDBOX_RUNTIME")
+    sandbox_profile: Literal["compatibility", "hardened"] = Field(
+        default="compatibility", alias="SANDBOX_PROFILE"
+    )
     # ADR-0029 (Proposed), #589: deployment ceilings, narrowed by tenant policy.
     # The explicit emergency opt-out disables container bounds only; deadlines,
     # output budgets and tenant accounting always apply.
@@ -1698,6 +1701,17 @@ class Settings(PasswordHashingSettings):
         if value not in ("runc", "runsc"):
             raise ValueError("SANDBOX_RUNTIME must be 'runc' or 'runsc' (ADR-0013 §2)")
         return value
+
+    @model_validator(mode="after")
+    def _sandbox_hardened_controls(self) -> Settings:
+        if self.sandbox_profile == "hardened":
+            if self.sandbox_runtime != "runsc":
+                raise ValueError("the hardened sandbox requires SANDBOX_RUNTIME=runsc")
+            if "@sha256:" not in self.sandbox_image:
+                raise ValueError("the hardened sandbox requires a digest-pinned SANDBOX_IMAGE")
+            if not self.sandbox_session_limits_enabled:
+                raise ValueError("the hardened sandbox requires session limits")
+        return self
 
     @model_validator(mode="after")
     def _sandbox_requires_gvisor_outside_local(self) -> Settings:
