@@ -1,0 +1,57 @@
+apiVersion: node.k8s.io/v1
+kind: RuntimeClass
+metadata:
+  name: gvisor
+  labels:
+    app.kubernetes.io/part-of: lumen
+    lumen.dev/phase: foundation
+    lumen.dev/sandbox-runtime: gvisor
+  annotations:
+    lumen.dev/provider-target: gke
+    lumen.dev/conformance-status: supported_initial
+handler: gvisor
+overhead:
+  podFixed:
+    cpu: 100m
+    memory: 128Mi
+scheduling:
+  nodeSelector:
+    kubernetes.io/os: linux
+    lumen.dev/sandbox-pool: "true"
+    sandbox.gke.io/runtime: gvisor
+  tolerations:
+    - key: lumen.dev/workload
+      operator: Equal
+      value: sandbox
+      effect: NoSchedule
+    - key: sandbox.gke.io/runtime
+      operator: Equal
+      value: gvisor
+      effect: NoSchedule
+---
+apiVersion: node.k8s.io/v1
+kind: RuntimeClass
+metadata:
+  name: kata
+  labels:
+    app.kubernetes.io/part-of: lumen
+    lumen.dev/phase: foundation
+    lumen.dev/sandbox-runtime: kata
+  annotations:
+    lumen.dev/provider-target: aks-followup
+    lumen.dev/conformance-status: planned_unverified
+    lumen.dev/notes: "Requires provider-verified Kata node pool and CNI/PID conformance before activation (ADR-0038)."
+handler: kata
+overhead:
+  podFixed:
+    cpu: 250m
+    memory: 256Mi
+scheduling:
+  nodeSelector:
+    kubernetes.io/os: linux
+    lumen.dev/sandbox-pool: "true"
+  tolerations:
+    - key: lumen.dev/workload
+      operator: Equal
+      value: sandbox
+      effect: NoSchedule

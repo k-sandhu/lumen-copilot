@@ -18,6 +18,11 @@ from starlette.requests import ClientDisconnect
 from starlette.types import Receive, Scope, Send
 
 from lumen_sandbox_runner.auth import configured_token, require_token
+from lumen_sandbox_runner.backends import (
+    KubernetesSandboxEngine,
+    configured_backend,
+    create_engine,
+)
 from lumen_sandbox_runner.binary import (
     CHUNK,
     MEDIA_TYPE,
@@ -90,7 +95,11 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     healthcheck never turns green, it fails where an operator is already looking.
     """
     configured_token()
-    if os.environ.get("SANDBOX_PROFILE", "compatibility").strip() != "compatibility":
+    backend = configured_backend()
+    if (
+        backend == "kubernetes"
+        or os.environ.get("SANDBOX_PROFILE", "compatibility").strip() != "compatibility"
+    ):
         await _call(lambda: get_engine().recover_hardened_sessions(), pool=_teardown_pool)
     try:
         yield
@@ -122,8 +131,8 @@ sessions = APIRouter(dependencies=[Depends(require_token)])
 
 
 @lru_cache(maxsize=1)
-def get_engine() -> DockerSandboxEngine:
-    return DockerSandboxEngine()
+def get_engine() -> DockerSandboxEngine | KubernetesSandboxEngine:
+    return create_engine()
 
 
 async def _call(method: object, *args: object, pool: ThreadPoolExecutor) -> object:

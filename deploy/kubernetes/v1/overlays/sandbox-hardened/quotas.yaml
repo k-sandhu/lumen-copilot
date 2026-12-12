@@ -1,0 +1,55 @@
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: lumen-sandboxes-quota
+  namespace: lumen-sandboxes
+  labels:
+    app.kubernetes.io/part-of: lumen
+    lumen.dev/phase: foundation
+spec:
+  hard:
+    pods: "32"
+    requests.cpu: "16"
+    limits.cpu: "32"
+    requests.memory: 16Gi
+    limits.memory: 32Gi
+    requests.ephemeral-storage: 8Gi
+    limits.ephemeral-storage: 16Gi
+    persistentvolumeclaims: "0"
+    secrets: "0"
+    services: "0"
+    services.loadbalancers: "0"
+    services.nodeports: "0"
+---
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: lumen-sandboxes-limits
+  namespace: lumen-sandboxes
+  labels:
+    app.kubernetes.io/part-of: lumen
+    lumen.dev/phase: foundation
+spec:
+  limits:
+    - type: Container
+      default:
+        cpu: "1"
+        memory: 512Mi
+        ephemeral-storage: 256Mi
+      defaultRequest:
+        cpu: 250m
+        memory: 256Mi
+        ephemeral-storage: 128Mi
+      min:
+        cpu: 50m
+        memory: 64Mi
+        ephemeral-storage: 16Mi
+      max:
+        cpu: "2"
+        memory: 2Gi
+        ephemeral-storage: 1Gi
+    - type: Pod
+      max:
+        cpu: "2"
+        memory: 2Gi
+        ephemeral-storage: 1Gi

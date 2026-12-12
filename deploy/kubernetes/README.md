@@ -88,3 +88,7 @@ For each profile and intended Region, repeat the following in a disposable priva
 5. Restore from the captured checkpoint, run the same read-back and denial suite, remove synthetic objects, users and abandoned upload parts, then tear down the disposable environment.
 
 Example manifests passed offline render, schema and policy checks. Actual regional availability, release compatibility with managed services, throughput, recovery time and cost are unknown until the corresponding rehearsals run.
+
+## Hardened Kubernetes Sandbox Overlay
+
+For isolated code-execution workloads without a single-host Docker socket ([ADR-0038](../../docs/architecture/0038-kubernetes-sandbox-and-binary-staging.md), Issue #1066), see [v1/overlays/sandbox-hardened/](v1/overlays/sandbox-hardened/README.md). It provisions the restricted `lumen-sandboxes` namespace, `gvisor` and `kata` `RuntimeClass` definitions, default-deny egress/ingress `NetworkPolicy`, least-privilege namespace `Role`/`RoleBinding`, and `ResourceQuota`/`LimitRange`. GKE Standard with GKE Sandbox (`RuntimeClass: gvisor`) is the initial target and defaults to `replicas: 0` until operator canary checks pass; AKS (`kata-vm-isolation`) and EKS remain unverified follow-ups.
