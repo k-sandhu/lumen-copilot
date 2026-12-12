@@ -37,7 +37,7 @@ import json
 import math
 import time
 from collections import OrderedDict
-from collections.abc import AsyncIterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from dataclasses import replace
 from decimal import Decimal, InvalidOperation
 from numbers import Real
@@ -49,6 +49,7 @@ from uuid import UUID
 from app.core.config import Settings
 from app.core.errors import AppError, DependencyError, ValidationError
 from app.core.logging import get_logger
+from app.core.managed_model_settings import ManagedCapability
 from app.domain.llm import (
     ChatMessage,
     Completion,
@@ -63,6 +64,15 @@ from app.domain.llm import (
 )
 from app.llm.cache_scope import cache_scopes
 from app.llm.calls import mark_dispatched
+from app.llm.managed import (
+    ManagedCredentials,
+    ManagedDispatch,
+    is_managed_id,
+    managed_dispatch,
+    managed_route,
+    provider_await,
+    provider_stream,
+)
 from app.llm.provider_http import install_provider_session
 from app.llm.reasoning_guard import ReasoningGuard
 from app.llm.tool_names import ToolNameMap
@@ -494,20 +504,51 @@ class LLMGateway:
     handler maps to a 503 problem.
     """
 
-    def __init__(self, settings: Settings) -> None:
+    def __init__(
+        self, settings: Settings, *, embedding_verified: Callable[[str], bool] | None = None
+    ) -> None:
         self._settings = settings
+        self._managed_credentials = ManagedCredentials(settings)
+        self._embedding_verified = embedding_verified
 
     @property
     def enabled(self) -> bool:
-        """Whether a provider key is configured (see ``Settings.llm_enabled``)."""
-        return self._settings.llm_enabled
+        """Whether the deployment has a default chat route (no network probe)."""
+        route = self._settings.managed_model(self._settings.llm_model)
+        return self._settings.llm_enabled or (route is not None and "chat" in route.capabilities)
 
     def _require_enabled(self) -> None:
-        if not self.enabled:
+        if not self._settings.llm_enabled:
             raise DependencyError(
                 "LLM provider is not configured (OPENROUTER_API_KEY is blank).",
                 code="llm_unconfigured",
             )
+
+    async def _managed_request(
+        self,
+        model: str,
+        capability: ManagedCapability,
+        *,
+        api_key: str | None,
+        api_base: str | None,
+        messages: Sequence[ChatMessage] = (),
+        tools: bool = False,
+    ) -> ManagedDispatch | None:
+        if not is_managed_id(model):
+            self._require_enabled()
+            return None
+        route = managed_route(
+            self._settings,
+            model,
+            capability,
+            tools=tools or any(m.tool_calls or m.role.value == "tool" for m in messages),
+            credentials_override=api_key is not None or api_base is not None,
+            embedding_verified=self._embedding_verified,
+        )
+        return await provider_await(
+            managed_dispatch(self._settings, self._managed_credentials, route, capability),
+            managed=True,
+        )
 
     def _credentials(
         self, *, api_key: str | None = None, api_base: str | None = None
@@ -586,12 +627,22 @@ class LLMGateway:
         wants (e.g. the short search direct answer, #395); ``None`` ⇒ unbounded,
         unchanged.
         """
-        self._require_enabled()
+        model_id = model or self._settings.llm_model
+        managed = await self._managed_request(
+            model_id,
+            "chat",
+            api_key=api_key,
+            api_base=api_base,
+            messages=messages,
+        )
+        credentials = (
+            managed.options if managed else self._credentials(api_key=api_key, api_base=api_base)
+        )
+        wire_model = managed.model if managed else model_id
         import litellm  # lazy: no network/import cost until first use
 
         install_provider_session()  # #854: pooled, loop-scoped keep-alive
 
-        model_id = model or self._settings.llm_model
         # The LLM span (ADR-0027) is handed domain messages and non-secret
         # parameters only — never ``_credentials``.
         call = LlmCall(
@@ -602,16 +653,19 @@ class LLMGateway:
         )
         try:
             wire_messages = self._to_wire_messages(messages)
-            response = await litellm.acompletion(
-                model=model_id,
-                messages=wire_messages,
-                stream=False,
-                num_retries=0,
-                logger_fn=_provider_call_event,
-                **_accounting_options(model_id, api_base),
-                timeout=self._settings.llm_timeout_seconds,
-                **({"max_tokens": max_tokens} if max_tokens is not None else {}),
-                **self._credentials(api_key=api_key, api_base=api_base),
+            response = await provider_await(
+                litellm.acompletion(
+                    model=wire_model,
+                    messages=wire_messages,
+                    stream=False,
+                    num_retries=0,
+                    logger_fn=_provider_call_event,
+                    **_accounting_options(model_id, api_base),
+                    timeout=self._settings.llm_timeout_seconds,
+                    **({"max_tokens": max_tokens} if max_tokens is not None else {}),
+                    **credentials,
+                ),
+                managed=managed is not None,
             )
             mark_dispatched()
         except Exception as exc:  # noqa: BLE001 — mapped to a typed AppError
@@ -666,12 +720,22 @@ class LLMGateway:
         defaults when given (a per-tenant provider route, PR 2a); ``None`` ⇒ the
         default credentials, unchanged.
         """
-        self._require_enabled()
+        model_id = model or self._settings.llm_model
+        managed = await self._managed_request(
+            model_id,
+            "stream",
+            api_key=api_key,
+            api_base=api_base,
+            messages=messages,
+        )
+        credentials = (
+            managed.options if managed else self._credentials(api_key=api_key, api_base=api_base)
+        )
+        wire_model = managed.model if managed else model_id
         import litellm  # lazy
 
         install_provider_session()  # #854: pooled, loop-scoped keep-alive
 
-        model_id = model or self._settings.llm_model
         call = LlmCall(
             method="stream",
             model=model_id,
@@ -680,15 +744,23 @@ class LLMGateway:
         )
         try:
             wire_messages = self._to_wire_messages(messages)
-            response = await litellm.acompletion(
-                model=model_id,
-                messages=wire_messages,
-                stream=True,
-                num_retries=0,
-                logger_fn=_provider_call_event,
-                **_accounting_options(model_id, api_base, streaming=True),
-                timeout=self._settings.llm_timeout_seconds,
-                **self._credentials(api_key=api_key, api_base=api_base),
+            response = await provider_await(
+                litellm.acompletion(
+                    model=wire_model,
+                    messages=wire_messages,
+                    stream=True,
+                    num_retries=0,
+                    logger_fn=_provider_call_event,
+                    **_accounting_options(model_id, api_base, streaming=True),
+                    **(
+                        {"stream_options": {"include_usage": True}}
+                        if managed is not None and managed.stream_usage_flag
+                        else {}
+                    ),
+                    timeout=self._settings.llm_timeout_seconds,
+                    **credentials,
+                ),
+                managed=managed is not None,
             )
             mark_dispatched()
         except Exception as exc:  # noqa: BLE001 — mapped to a typed AppError
@@ -706,7 +778,7 @@ class LLMGateway:
         # only content the span may record (ADR-0027).
         guard = ReasoningGuard()
         try:
-            async for part in response:
+            async for part in provider_stream(response, managed=managed is not None):
                 if getattr(part, "usage", None) is not None:
                     yield CompletionChunk(
                         delta="", index=index, usage=_extract_usage(part, response)
@@ -831,16 +903,28 @@ class LLMGateway:
         qualification. A missing/failed hook stays false; ordinary callers keep
         the existing best-effort cleanup and error behaviour.
         """
-        self._require_enabled()
+        model_id = model or self._settings.llm_model
+        managed = await self._managed_request(
+            model_id,
+            "stream",
+            api_key=api_key,
+            api_base=api_base,
+            messages=messages,
+            tools=tool_choice != "none" and (bool(tools) or tool_choice is not None),
+        )
+        credentials = (
+            managed.options if managed else self._credentials(api_key=api_key, api_base=api_base)
+        )
+        wire_model = managed.model if managed else model_id
         import litellm  # lazy
 
         install_provider_session()  # #854: pooled, loop-scoped keep-alive
 
-        model_id = model or self._settings.llm_model
         # ``tool_choice`` is optional: only send it when set so the default turn
         # (auto tool selection) keeps the exact wire shape it has today.
         extra: dict[str, Any] = _accounting_options(model_id, api_base)
-        if tool_choice is not None:
+        managed_tool_free = managed is not None and tool_choice == "none"
+        if tool_choice is not None and not managed_tool_free:
             extra["tool_choice"] = tool_choice
         # Output cap (#488): only sent when set, so the default (unbounded) turn
         # keeps its exact pre-#488 wire. Distinct key from tool_choice/extra_body,
@@ -904,17 +988,28 @@ class LLMGateway:
                 self._to_wire_messages(provider_messages), family
             )
             wire_tool_specs = self._to_wire_tools(provider_tools)
-            response = await litellm.acompletion(
-                model=model_id,
-                messages=wire_messages,
-                tools=wire_tool_specs,
-                stream=True,
-                num_retries=0,
-                logger_fn=_provider_call_event,
-                stream_options={"include_usage": True},
-                timeout=self._settings.llm_timeout_seconds,
-                **extra,
-                **self._credentials(api_key=api_key, api_base=api_base),
+            response = await provider_await(
+                litellm.acompletion(
+                    model=wire_model,
+                    messages=wire_messages,
+                    **(
+                        {"tools": wire_tool_specs}
+                        if managed is None or (wire_tool_specs and not managed_tool_free)
+                        else {}
+                    ),
+                    stream=True,
+                    num_retries=0,
+                    logger_fn=_provider_call_event,
+                    **(
+                        {"stream_options": {"include_usage": True}}
+                        if managed is None or managed.stream_usage_flag
+                        else {}
+                    ),
+                    timeout=self._settings.llm_timeout_seconds,
+                    **extra,
+                    **credentials,
+                ),
+                managed=managed is not None,
             )
             mark_dispatched()
         except Exception as exc:  # noqa: BLE001 — mapped to a typed AppError
@@ -935,7 +1030,7 @@ class LLMGateway:
         usage: TokenUsage | None = None
         text_parts: list[str] = []
         try:
-            async for part in response:
+            async for part in provider_stream(response, managed=managed is not None):
                 usage = _extract_usage(part, response) if getattr(part, "usage", None) else usage
                 choices = getattr(part, "choices", None)
                 if not choices:
@@ -1056,12 +1151,14 @@ class LLMGateway:
         cache_namespace: str | None,
         span: EmbeddingSpan,
     ) -> list[Embedding]:
-        self._require_enabled()
+        model_id = model or self._settings.llm_embedding_model
+        managed = await self._managed_request(
+            model_id, "embedding", api_key=api_key, api_base=api_base
+        )
         import litellm  # lazy
 
         install_provider_session()  # #854: pooled, loop-scoped keep-alive
 
-        model_id = model or self._settings.llm_embedding_model
         # OpenRouter embeddings ride its OpenAI-compatible endpoint (#32): send
         # api_base when configured. Chat does not — it uses the native route. A
         # per-call ``api_base`` overrides the configured embedding base.
@@ -1075,7 +1172,8 @@ class LLMGateway:
         # singleton final batch — always go to the provider, and entries are
         # never shared across namespaces. Credential overrides also bypass.
         cacheable = (
-            cache_namespace is not None
+            managed is None
+            and cache_namespace is not None
             and len(inputs) == 1
             and api_key is None
             and api_base is None
@@ -1108,30 +1206,32 @@ class LLMGateway:
         try:
             from app.llm.embedding_clients import embedding_client
 
-            credentials = self._credentials(api_key=api_key, api_base=effective_api_base or None)
-            client = embedding_client(
-                model=model_id,
-                api_key=credentials["api_key"],
-                api_base=credentials.get("api_base"),
-                timeout=self._settings.llm_timeout_seconds,
-            )
-            client_kwargs = {"client": client} if client is not None else {}
-            wire_inputs = list(inputs)
-            response = await litellm.aembedding(
-                model=model_id,
-                input=wire_inputs,
-                logger_fn=_provider_call_event,
-                timeout=self._settings.llm_timeout_seconds,
-                # Pin the response encoding: the OpenAI SDK under LiteLLM defaults
-                # to base64, which some OpenAI-compatible providers reject —
-                # OpenRouter's NVIDIA embedding models answer base64 with a
-                # 200-wrapped error ("use float instead"), surfacing as an opaque
-                # "No embedding data received" (#430). Floats are what this
-                # gateway consumes; every provider serves them.
-                encoding_format="float",
-                **_accounting_options(model_id, effective_api_base),
-                **credentials,
-                **client_kwargs,
+            if managed is None:
+                credentials = self._credentials(
+                    api_key=api_key, api_base=effective_api_base or None
+                )
+                client = embedding_client(
+                    model=model_id,
+                    api_key=credentials["api_key"],
+                    api_base=credentials.get("api_base"),
+                    timeout=self._settings.llm_timeout_seconds,
+                )
+                if client is not None:
+                    credentials["client"] = client
+                # Existing OpenRouter embeddings pin floats (#430).
+                credentials["encoding_format"] = "float"
+                credentials.update(_accounting_options(model_id, effective_api_base))
+            else:
+                credentials = {**managed.options, "max_retries": 0}
+            response = await provider_await(
+                litellm.aembedding(
+                    model=managed.model if managed else model_id,
+                    input=list(inputs),
+                    logger_fn=_provider_call_event,
+                    timeout=self._settings.llm_timeout_seconds,
+                    **credentials,
+                ),
+                managed=managed is not None,
             )
             mark_dispatched()
         except Exception as exc:  # noqa: BLE001 — mapped to a typed AppError

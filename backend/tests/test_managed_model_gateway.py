@@ -1,0 +1,578 @@
+"""Managed-model route denial and dispatch probes, with no cloud accounts."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import litellm
+import pytest
+
+from app.core.config import Settings
+from app.core.errors import AppError
+from app.domain.llm import ChatMessage, Role, ToolSpec
+from app.llm import LLMGateway
+
+_MESSAGES = [ChatMessage(role=Role.USER, content="Fixture question.")]
+_MODEL_IDS = ("managed-bedrock/primary", "managed-azure/primary", "managed-vertex-ai/primary")
+
+
+@pytest.fixture
+def configured() -> Settings:
+    return Settings(
+        OPENROUTER_API_KEY="",
+        LLM_MANAGED_MODELS=[
+            {
+                "id": "managed-bedrock/primary",
+                "provider": "bedrock",
+                "region": "us-west-2",
+                "deployment": "amazon.nova-lite-v1:0",
+                "capabilities": ["chat", "stream", "tools"],
+            },
+            {
+                "id": "managed-azure/primary",
+                "provider": "azure",
+                "region": "eastus2",
+                "deployment": "fixture-chat",
+                "azure_resource": "fixture-azure",
+                "azure_api_version": "2024-10-21",
+                "capabilities": ["chat", "stream"],
+            },
+            {
+                "id": "managed-vertex-ai/primary",
+                "provider": "vertex_ai",
+                "region": "us-central1",
+                "deployment": "gemini-2.0-flash-001",
+                "vertex_project": "fixture-project",
+                "capabilities": ["chat", "stream", "tools"],
+            },
+        ],
+        LLM_MANAGED_REGIONS={
+            "bedrock": ["us-west-2"],
+            "azure": ["eastus2"],
+            "vertex_ai": ["us-central1"],
+        },
+    )
+
+
+async def test_managed_provider_never_falls_back_for_unknown_id(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    mock = AsyncMock(
+        return_value=SimpleNamespace(
+            choices=[
+                SimpleNamespace(
+                    message=SimpleNamespace(content="fixture response"), finish_reason="stop"
+                )
+            ],
+            usage=None,
+        )
+    )
+    monkeypatch.setattr(litellm, "acompletion", mock)
+    gateway = LLMGateway(Settings(OPENROUTER_API_KEY="preexisting-fixture"))
+    for model in _MODEL_IDS:
+        with pytest.raises(AppError) as exc:
+            await gateway.chat(_MESSAGES, model=model)
+        assert exc.value.code == "managed_model_unconfigured"
+    mock.assert_not_awaited()
+
+
+async def test_managed_tool_permission_is_checked_before_credentials(
+    configured: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mock = AsyncMock()
+    monkeypatch.setattr(litellm, "acompletion", mock)
+    gateway = LLMGateway(configured)
+    with pytest.raises(AppError) as exc:
+        async for _ in gateway.stream_tools(
+            _MESSAGES,
+            tools=[ToolSpec(name="fixture", description="fixture", parameters={})],
+            model="managed-azure/primary",
+        ):
+            pass
+    assert exc.value.code == "managed_capability_denied"
+    mock.assert_not_awaited()
+
+
+async def test_managed_route_rejects_tenant_credentials(
+    configured: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mock = AsyncMock()
+    monkeypatch.setattr(litellm, "acompletion", mock)
+    with pytest.raises(AppError) as exc:
+        await LLMGateway(configured).chat(
+            _MESSAGES, model="managed-bedrock/primary", api_base="https://invalid.example"
+        )
+    assert exc.value.code == "managed_model_override_denied"
+    mock.assert_not_awaited()
+
+
+async def test_managed_embedding_cannot_bypass_reindex(
+    configured: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mock = AsyncMock(return_value=SimpleNamespace(data=[]))
+    monkeypatch.setattr(litellm, "aembedding", mock)
+    with pytest.raises(AppError) as exc:
+        await LLMGateway(configured).embed(["fixture"], model="managed-vertex-ai/primary")
+    assert exc.value.code == "managed_capability_denied"
+    mock.assert_not_awaited()
+
+
+@pytest.fixture
+def credentials(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.llm.managed import ManagedCredentials
+
+    monkeypatch.setattr(
+        ManagedCredentials,
+        "aws_options",
+        AsyncMock(return_value={"aws_region_name": "us-west-2", "aws_session_token": "fixture"}),
+    )
+    monkeypatch.setattr(ManagedCredentials, "azure_token", AsyncMock(return_value="fixture"))
+    monkeypatch.setattr(ManagedCredentials, "vertex_credentials", AsyncMock(return_value="fixture"))
+
+
+@pytest.mark.parametrize(
+    ("alias", "target", "routing_key", "routing_value"),
+    [
+        (
+            "managed-bedrock/primary",
+            "bedrock/converse/amazon.nova-lite-v1:0",
+            "aws_region_name",
+            "us-west-2",
+        ),
+        ("managed-azure/primary", "azure/fixture-chat", "api_version", "2024-10-21"),
+        (
+            "managed-vertex-ai/primary",
+            "vertex_ai/gemini-2.0-flash-001",
+            "vertex_location",
+            "us-central1",
+        ),
+    ],
+)
+async def test_managed_chat_uses_only_its_native_route(
+    configured: Settings,
+    credentials: None,
+    monkeypatch: pytest.MonkeyPatch,
+    alias: str,
+    target: str,
+    routing_key: str,
+    routing_value: str,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    import logging
+
+    class _ModelResponse:
+        choices = [
+            SimpleNamespace(
+                message=SimpleNamespace(content="Fixture answer."), finish_reason="stop"
+            )
+        ]
+        usage = SimpleNamespace(prompt_tokens=7, completion_tokens=4, total_tokens=11)
+
+    async def call(**_kw: object) -> _ModelResponse:
+        logging.getLogger("LiteLLM").warning("credential that must stay private")
+        return _ModelResponse()
+
+    mock = AsyncMock(side_effect=call)
+    monkeypatch.setattr(litellm, "acompletion", mock)
+    actual = await LLMGateway(configured).chat(_MESSAGES, model=alias)
+    assert actual.model == alias
+    assert actual.content == "Fixture answer."
+    assert actual.usage.total_tokens == 11 and actual.usage.cost_usd is None
+    assert mock.call_args.kwargs["model"] == target
+    assert mock.call_args.kwargs[routing_key] == routing_value
+    assert mock.call_args.kwargs["num_retries"] == 0
+    assert "api_key" not in mock.call_args.kwargs
+    assert "credential that must stay private" not in caplog.text
+
+
+def _part(
+    *,
+    content: str = "",
+    tools: list | None = None,
+    finish: str | None = None,
+    usage: SimpleNamespace | None = None,
+) -> SimpleNamespace:
+    delta = SimpleNamespace(content=content, tool_calls=tools)
+    return SimpleNamespace(
+        choices=[SimpleNamespace(delta=delta, finish_reason=finish)], usage=usage
+    )
+
+
+@pytest.mark.parametrize("model", ["managed-bedrock/primary", "managed-vertex-ai/primary"])
+async def test_managed_tool_stream_returns_usage_tools_and_closes(
+    configured: Settings, credentials: None, monkeypatch: pytest.MonkeyPatch, model: str
+) -> None:
+    from tests.test_llm_tool_calling import _FakeStream
+
+    usage = SimpleNamespace(prompt_tokens=5, completion_tokens=3, total_tokens=8, cost=0.0125)
+    stream = _FakeStream(
+        [
+            _part(content="Fixture stream."),
+            _part(
+                tools=[
+                    SimpleNamespace(
+                        index=0,
+                        id="fixture-tool-id",
+                        function=SimpleNamespace(
+                            name="search_text", arguments='{"query":"budget"}'
+                        ),
+                    )
+                ],
+                finish="tool_calls",
+                usage=usage,
+            ),
+        ]
+    )
+    mock = AsyncMock(return_value=stream)
+    monkeypatch.setattr(litellm, "acompletion", mock)
+    events = [
+        event
+        async for event in LLMGateway(configured).stream_tools(
+            _MESSAGES,
+            tools=[ToolSpec(name="search_text", description="Search", parameters={})],
+            model=model,
+        )
+    ]
+    assert "".join(event.text for event in events if event.text) == "Fixture stream."
+    assert events[-1].tool_calls[0].arguments == {"query": "budget"}
+    terminal = events[-1].usage
+    assert terminal is not None and terminal.total_tokens == 8
+    from decimal import Decimal
+
+    assert terminal.cost_usd == Decimal("0.0125")
+    assert stream.closed
+    assert "stream_options" not in mock.call_args.kwargs
+
+
+async def test_managed_azure_stream_requests_usage_and_closes_on_cancel(
+    configured: Settings, credentials: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import asyncio
+
+    entered = asyncio.Event()
+
+    class BlockedStream:
+        closed = False
+
+        def __aiter__(self) -> BlockedStream:
+            return self
+
+        async def __anext__(self) -> object:
+            entered.set()
+            await asyncio.Event().wait()
+            raise StopAsyncIteration
+
+        async def aclose(self) -> None:
+            self.closed = True
+
+    upstream = BlockedStream()
+    mock = AsyncMock(return_value=upstream)
+    monkeypatch.setattr(litellm, "acompletion", mock)
+    stream = LLMGateway(configured).stream(_MESSAGES, model="managed-azure/primary")
+    reader = asyncio.create_task(anext(stream))
+    try:
+        await asyncio.wait_for(entered.wait(), timeout=3)
+        reader.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await reader
+    finally:
+        if not reader.done():
+            reader.cancel()
+            await asyncio.gather(reader, return_exceptions=True)
+        await stream.aclose()
+    assert upstream.closed
+    assert mock.call_args.kwargs["stream_options"] == {"include_usage": True}
+
+
+async def test_denied_region_and_missing_workload_identity_dispatch_nothing(
+    configured: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mock = AsyncMock()
+    monkeypatch.setattr(litellm, "acompletion", mock)
+    denied = configured.model_copy(update={"llm_managed_regions": {}})
+    with pytest.raises(AppError) as wrong_region:
+        await LLMGateway(denied).chat(_MESSAGES, model="managed-azure/primary")
+    assert wrong_region.value.code == "managed_region_denied"
+    with pytest.raises(AppError) as missing_identity:
+        await LLMGateway(configured).chat(_MESSAGES, model="managed-azure/primary")
+    assert missing_identity.value.code == "managed_identity_unavailable"
+    mock.assert_not_awaited()
+
+
+async def test_embedding_requires_exact_verified_fingerprint(
+    configured: Settings,
+    credentials: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.core.managed_model_settings import ManagedModelSetting
+
+    route = ManagedModelSetting(
+        id="managed-vertex-ai/vectors",
+        provider="vertex_ai",
+        region="us-central1",
+        deployment="gemini-embedding-001",
+        vertex_project="fixture-project",
+        capabilities=["embedding"],
+        embedding_dimensions=2048,
+        model_space_revision="fixture-v1",
+    )
+    active = configured.model_copy(
+        update={
+            "llm_managed_models": (*configured.llm_managed_models, route),
+            "llm_embedding_model": route.id,
+        }
+    )
+    fingerprint = active.embedding_space_fingerprint
+    assert fingerprint != configured.embedding_space_fingerprint
+    other_route = route.model_copy(update={"deployment": "gemini-embedding-002"})
+    other = active.model_copy(update={"llm_managed_models": (other_route,)})
+    vector = [1.0] + [0.0] * 2047
+    mock = AsyncMock(return_value=SimpleNamespace(data=[{"embedding": vector, "index": 0}]))
+    monkeypatch.setattr(litellm, "aembedding", mock)
+    with pytest.raises(AppError) as unverified:
+        await LLMGateway(other, embedding_verified=lambda fp: fp == fingerprint).embed(["fixture"])
+    assert unverified.value.code == "managed_embedding_unverified"
+    mock.assert_not_awaited()
+    [actual] = await LLMGateway(active, embedding_verified=lambda fp: fp == fingerprint).embed(
+        ["fixture"]
+    )
+    assert actual.vector == vector
+    assert mock.call_args.kwargs["dimensions"] == 2048
+    assert mock.call_args.kwargs["model"] == "vertex_ai/gemini-embedding-001"
+
+
+@pytest.mark.parametrize(
+    ("alias", "adapter", "locator", "expected"),
+    [
+        ("managed-bedrock/primary", "bedrock_converse_chat_completion", "api_base", None),
+        (
+            "managed-azure/primary",
+            "azure_chat_completions",
+            "api_base",
+            "https://fixture-azure.openai.azure.com",
+        ),
+        ("managed-vertex-ai/primary", "vertex_chat_completion", "vertex_location", "us-central1"),
+    ],
+)
+async def test_pinned_litellm_chooses_the_expected_provider_adapter(
+    configured: Settings,
+    credentials: None,
+    monkeypatch: pytest.MonkeyPatch,
+    alias: str,
+    adapter: str,
+    locator: str,
+    expected: str | None,
+) -> None:
+    from importlib import import_module
+    from importlib.metadata import version
+
+    import httpx
+
+    assert version("litellm") == "1.55.9"
+    routed = {}
+
+    def reply(**kwargs: object) -> litellm.ModelResponse:
+        routed.update(kwargs)
+        return litellm.ModelResponse(
+            choices=[{"message": {"content": "Fixture routed reply.", "role": "assistant"}}]
+        )
+
+    async def no_network(*_a: object, **_kw: object) -> None:
+        pytest.fail("pinned dispatch escaped its mocked provider boundary")
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", no_network)
+    native = import_module("litellm.main")
+    monkeypatch.setattr(getattr(native, adapter), "completion", reply)
+    result = await LLMGateway(configured).chat(_MESSAGES, model=alias)
+    assert result.content == "Fixture routed reply."
+    if expected is not None:
+        assert routed[locator] == expected
+    if alias.startswith("managed-azure"):
+        assert routed["azure_ad_token"] == "fixture"
+    if alias.startswith("managed-bedrock"):
+        assert routed["optional_params"]["aws_region_name"] == "us-west-2"
+
+
+async def test_aws_selects_one_workload_method_and_refreshes(
+    configured: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import aiobotocore.session
+
+    from app.llm.managed import ManagedCredentials
+
+    resolve = AsyncMock(
+        side_effect=[
+            SimpleNamespace(access_key="fixture", secret_key="fixture", token="first"),
+            SimpleNamespace(access_key="fixture", secret_key="fixture", token="second"),
+        ]
+    )
+    role = SimpleNamespace(method="container-role", get_frozen_credentials=resolve)
+    resolver = SimpleNamespace(
+        providers=[
+            SimpleNamespace(METHOD="env"),
+            SimpleNamespace(METHOD="container-role"),
+            SimpleNamespace(METHOD="iam-role"),
+        ]
+    )
+
+    class FakeSession:
+        def set_config_variable(self, key: str, value: str) -> None:
+            assert (key, value) == ("region", "us-west-2")
+
+        def get_component(self, name: str) -> SimpleNamespace:
+            assert name == "credential_provider"
+            return resolver
+
+        async def get_credentials(self) -> SimpleNamespace:
+            return role
+
+    monkeypatch.setattr(aiobotocore.session, "get_session", FakeSession)
+    config = configured.model_copy(update={"llm_managed_aws_identity": "container"})
+    provider = ManagedCredentials(config)
+    assert (await provider.aws_options("us-west-2"))["aws_session_token"] == "first"
+    assert (await provider.aws_options("us-west-2"))["aws_session_token"] == "second"
+    assert [value.METHOD for value in resolver.providers] == ["container-role"]
+
+
+async def test_managed_azure_federated_token_refresh_and_expiry(
+    configured: Settings, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from uuid import UUID
+
+    import azure.identity.aio
+
+    from app.llm import managed
+
+    now = 0
+    token_responses = [
+        SimpleNamespace(token="first", expires_on=100),
+        SimpleNamespace(token="second", expires_on=220),
+        SimpleNamespace(token="expired", expires_on=200),
+    ]
+    get_token = AsyncMock(side_effect=token_responses)
+    monkeypatch.setattr(managed, "time", SimpleNamespace(time=lambda: now))
+
+    class FakeCredential:
+        def __init__(self, **kwargs: str) -> None:
+            assert kwargs["token_file_path"] == str(tmp_path / "identity.json")
+
+        async def __aenter__(self) -> FakeCredential:
+            return self
+
+        async def __aexit__(self, *_args: object) -> None:
+            pass
+
+        async def get_token(self, scope: str) -> SimpleNamespace:
+            assert scope == "https://cognitiveservices.azure.com/.default"
+            return await get_token()
+
+    monkeypatch.setattr(azure.identity.aio, "WorkloadIdentityCredential", FakeCredential)
+    config = configured.model_copy(
+        update={
+            "llm_managed_azure_tenant_id": UUID(int=1),
+            "llm_managed_azure_client_id": UUID(int=2),
+            "llm_managed_azure_token_file": tmp_path / "identity.json",
+        }
+    )
+    provider = managed.ManagedCredentials(config)
+    assert await provider.azure_token() == "first"
+    assert await provider.azure_token() == "first"
+    assert get_token.await_count == 1
+    now = 99
+    assert await provider.azure_token() == "second"
+    now = 230
+    with pytest.raises(ValueError, match="expired"):
+        await provider.azure_token()
+
+
+def test_vertex_uses_only_trusted_external_account_file(
+    tmp_path: Path,
+) -> None:
+    import json
+
+    from app.llm.managed import _vertex_external_account
+
+    token = tmp_path / "subject.txt"
+    token.write_text("fixture identity input", encoding="utf-8")
+    config = tmp_path / "credentials.json"
+    value = {
+        "type": "external_account",
+        "subject_token_type": "urn:ietf:params:oauth:token-type:jwt",
+        "token_url": "https://sts.googleapis.com/v1/token",
+        "audience": "//iam.googleapis.com/projects/123/locations/global/"
+        "workloadIdentityPools/fixture/providers/fixture",
+        "credential_source": {"file": str(token)},
+    }
+    config.write_text(json.dumps(value), encoding="utf-8")
+    assert json.loads(_vertex_external_account(config)) == value
+    value["token_url"] = "https://wrong.example/token"
+    config.write_text(json.dumps(value), encoding="utf-8")
+    with pytest.raises(ValueError, match="external-account"):
+        _vertex_external_account(config)
+
+
+@pytest.mark.parametrize("fault", ["authentication", "timeout"])
+async def test_provider_failure_has_safe_classification_without_switch(
+    configured: Settings,
+    credentials: None,
+    monkeypatch: pytest.MonkeyPatch,
+    fault: str,
+) -> None:
+    from app.llm import LlmProviderError
+
+    error_class = litellm.AuthenticationError if fault == "authentication" else litellm.Timeout
+    mock = AsyncMock(
+        side_effect=error_class(
+            message="private diagnostic",
+            model="fixture",
+            llm_provider="azure",
+        )
+    )
+    monkeypatch.setattr(litellm, "acompletion", mock)
+    with pytest.raises(LlmProviderError) as error:
+        await LLMGateway(configured).chat(_MESSAGES, model="managed-azure/primary")
+    assert error.value.retryable is (fault == "timeout")
+    assert "private diagnostic" not in str(error.value)
+    assert mock.await_count == 1
+
+
+async def test_managed_route_reports_latency_under_public_route_id(
+    configured: Settings,
+    credentials: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.observability import shutdown_telemetry
+    from tests.test_llm_tool_calling import _FakeStream
+    from tests.test_observability import _configure
+
+    shutdown_telemetry()
+    try:
+        telemetry = _configure(TELEMETRY_CAPTURE_CONTENT="false")
+        monkeypatch.setattr(
+            litellm,
+            "acompletion",
+            AsyncMock(
+                return_value=_FakeStream(
+                    [
+                        _part(content="Fixture answer."),
+                        _part(finish="stop"),
+                    ]
+                )
+            ),
+        )
+        _ = [
+            part
+            async for part in LLMGateway(configured).stream(
+                _MESSAGES, model="managed-azure/primary"
+            )
+        ]
+        for name in ("gen_ai.client.operation.duration", "lumen.llm.time_to_first_token"):
+            [point] = telemetry.metric_points(name)
+            assert point.attributes["gen_ai.request.model"] == "managed-azure/primary"
+        [span] = telemetry.named("llm.stream")
+        assert span.attributes["llm.model_name"] == "managed-azure/primary"
+        assert "Fixture question." not in str(span.attributes)
+    finally:
+        shutdown_telemetry()
