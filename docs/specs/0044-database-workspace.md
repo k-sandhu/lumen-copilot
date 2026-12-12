@@ -18,18 +18,36 @@ Use a named query parameter such as `:region` for a filter. Provide an
 editable statement and typed JSON parameters, a keyboard Run action, Stop,
 and a deliberate retry. Parameter names are lowercase. Restrict integer input
 to the exact JSON range from −9007199254740991 through 9007199254740991.
-Pass decimals as strings. A user can also ask a question in natural language.
-The dedicated agent can propose a read with one tool call using only the
-question and the selected authorized schema. Apply tenant model and tool
-policy. Use the existing model gateway. Refuse unsupported requests and
-validate generated SQL and parameters before returning a draft. Show the
-exact draft for editing and explicit execution. Do not let a model select
-another connection or silently run a read. No database content enters the
-general chat transcript, web search, personal memory or browser persistence.
+Pass decimals as strings.
+
+## Planning
+
+A user can draft a read in the dedicated workspace using these exact local
+forms. The matcher accepts case-insensitive words, spacing and one optional
+trailing question mark.
+
+- `show <column>` selects one column. Use commas or `and` to select up to
+  sixteen approved columns. The parser accepts an Oxford comma.
+- `how many rows` counts the rows visible in the chosen view.
+- `total <column>` and `average <column>` require an authorized numeric column
+  marked aggregatable.
+
+Match each requested field against its logical alias or its humanized label.
+Refuse duplicate, ambiguous or unavailable fields and any extra clauses or
+constraints. Use the SQL editor for filters, ordering, grouped calculations
+and other supported SQL. The local planner never invents filter values. It
+applies the tenant's dedicated draft policy, keeps the chosen source and view,
+and returns an editable draft only after compiler and authorization checks.
+Execution still requires a deliberate Run action. A provider-backed planner
+remains disabled pending the admission and usage accounting boundary in #1064.
+No database content enters the general chat transcript, web search, personal
+memory or browser persistence.
 
 ## Execution, evidence and privacy
 
-Recheck access at execution and for every continuation. Bind the selected
+Recheck access at execution and for every continuation. Repeat the grant and
+source identity checks after a queued read and withhold the entire response
+on changes. Never publish a cursor for those rows. Bind the selected
 view to the parsed statement. All queries use the same process-scoped
 connector, deadlines and data budgets as #1038. Interpret Stop as aborting
 the current HTTP request. Detect disconnect after reading the body, cancel
