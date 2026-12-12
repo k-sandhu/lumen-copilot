@@ -20,7 +20,7 @@ export function AppShell() {
   useLayoutEffect(
     () =>
       registerPrincipalScopedReset(() => {
-        if (pathname.startsWith('/c/')) navigate('/', { replace: true });
+        if (pathname === '/c' || pathname.startsWith('/c/')) navigate('/', { replace: true });
       }),
     [navigate, pathname],
   );

@@ -6,6 +6,7 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, waitFor } from '@testing-library/react';
+import { PRINCIPAL_SCOPED_PREFIX, registerPrincipalScopedReset } from '@/lib/principalScopedState';
 import { useBootstrapSession, resetBootstrapForTests } from './useBootstrapSession';
 import { useAuthStore } from './authStore';
 import { clearAccessToken } from '@/api';
@@ -56,5 +57,24 @@ describe('useBootstrapSession', () => {
     rerender();
 
     expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('wipes principal-scoped memory and sessionStorage when boot refresh fails (#903)', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(unauthorized());
+    const reset = vi.fn();
+    const unregister = registerPrincipalScopedReset(reset);
+    const key = `${PRINCIPAL_SCOPED_PREFIX}chat-drafts`;
+    sessionStorage.setItem(key, JSON.stringify({ state: { drafts: { 'sess-a': 'secret' } } }));
+
+    try {
+      renderHook(() => useBootstrapSession());
+
+      await waitFor(() => expect(useAuthStore.getState().status).toBe('unauthenticated'));
+      expect(reset).toHaveBeenCalledTimes(1);
+      expect(sessionStorage.getItem(key)).toBeNull();
+    } finally {
+      unregister();
+      sessionStorage.clear();
+    }
   });
 });
