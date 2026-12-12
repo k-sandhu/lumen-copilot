@@ -222,6 +222,8 @@ async def main():
 async def run():
     try:
         await main()
+    except Exception:
+        raise SystemExit("The vault operation failed. Check config and audit.") from None
     finally:
         await dispose_engine()
 
