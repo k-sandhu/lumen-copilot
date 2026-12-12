@@ -55,7 +55,8 @@ Verify it using the same bounded compiler and approved logical field policy,
 without executing source SQL or exposing rows. Save a logical reference and
 the verification revision. Return its question, verification time and verified
 or stale status. Do not echo the statement, bind text or bind values. A
-material policy or schema change makes affected verification stale.
+material policy or schema change makes affected verification stale. Each view
+can retain up to 32 examples.
 
 ## Access, revisions and recovery
 
@@ -90,3 +91,140 @@ privilege checks against an authorized disposable PostgreSQL fixture with
 round-trip validation, disconnect and teardown. Verify keyboard and mobile
 flows in Chromium through Ready, Validated and Disabled states, including
 conflict recovery and account switches.
+
+## Operator runbook
+
+1. Start with an isolated application database at the current migration head
+   and a disposable PostgreSQL source with a dedicated read-only login. Use
+   separate credentials and the intended CA and hostname. Limit the login to
+   the approved security-barrier views and remove write, ownership, temporary
+   object and inherited administrative privileges. Match the source identity
+   and tenant guards in [ADR-0037](../architecture/0037-governed-query-boundary.md).
+2. In an interactive terminal with the application's operator environment, use
+   the vault procedure below to create a dedicated `postgres_read` credential.
+   Keep the credential in the vault. Supply the returned opaque reference to
+   the policy and to the tenant administrator. An operator may provision a
+   replacement under a fresh vault name to avoid affecting another source.
+3. Set `DATABASE_CATALOG_POLICIES` in the operator-controlled application
+   configuration. It is a JSON array and defaults to empty. Each entry takes
+   `policy_alias`, `label`, `tenant_id`, `generation`, `host`, `port`, `database`,
+   `role`, `secret_ref`, optional absolute `ca_file`, `pinned_ip`,
+   `allow_networks`, `deny_networks`, `source_principals` and `views`. The
+   address allowlist must include the exact pin and all allowed DNS answers.
+   Cover every deployment infrastructure range in the deny inventory. Keep
+   `allow_private` and `activate_queries` false for initial registration and
+   review. A dedicated pinned endpoint is required for reliable cancellation
+   and connection recovery proofs.
+4. For each approved view, supply its logical `alias`, private `schema` and
+   `relation`, private `tenant_column` and `principal_column`, stable `page_key`
+   and a list of allowed `columns`. Use the [direct PostgreSQL
+   configuration](0043-direct-postgres-query.md) for column kinds and
+   capabilities. Map approved Lumen user UUIDs to native source principals in
+   `source_principals`. Increment `generation` when the endpoint, credential
+   binding or approved view definitions change. Treat network settings, CA,
+   native identity mappings and physical columns as deployment-private.
+5. In Lumen, register and validate. Confirm a member with no effective grant
+   cannot discover the source. Record operator approval of the separate
+   deployment gates before enabling `activate_queries`. Confirm the query
+   governor admits the intended source and readers and denies revoked readers.
+   Use the scoped disposable TLS and application database tests for rehearsal.
+   The production network guard rejects loopback independently of tenant
+   configuration. The integration test supplies an explicitly isolated
+   loopback fixture at its test-only seam.
+6. To roll back an activation, disable the source in Admin and remove its
+   activation from the operator policy. Apply that configuration across
+   replicas. Check that discovery, direct requests and continuation are
+   denied. Revoke the dedicated source login and retire its sessions with
+   the source DBA. Delete the vault credential after confirming it is
+   dedicated to the retiring policy. Keep the encrypted application backup and
+   audit history according to the existing retention policy. For a disposable
+   fixture, tear down the source, application database and test CA. A database
+   schema rollback is destructive to administrative catalog records. Use the
+   ordinary backup, migration and restore procedure if one is required.
+
+### Vault provisioning and revocation
+
+Save the following code as a temporary `database_catalog_vault.py` in the
+`backend` working directory and run `uv run python database_catalog_vault.py`.
+The environment must use the same application database and encryption key as
+the intended isolated deployment. Enter its tenant UUID and your current
+tenant admin UUID as credential owner. Enter the new password at the
+masked prompt in an interactive terminal. It is kept out of command arguments,
+environment variables, shell history and input files. For revocation, choose
+`revoke` and enter the exact retired reference. Remove the temporary script
+after the operation.
+
+```python
+import asyncio
+import warnings
+from getpass import GetPassWarning, getpass
+from uuid import UUID, uuid4
+
+from app.core.config import get_settings
+from app.db.repositories import AuditEventRepository, SecretRepository, UserRepository
+from app.db.session import dispose_engine, tenant_session_scope
+from app.domain.entities import Role, SecretKind
+from app.services.audit import AuditSink
+from app.services.secrets_service import build_secrets_service
+
+
+async def main():
+    action = input("Action (create/revoke): ").strip()
+    if action not in {"create", "revoke"}:
+        raise SystemExit("Choose create or revoke.")
+    tenant = UUID(input("Tenant UUID: ").strip())
+    admin_id = UUID(input("Your tenant admin UUID: ").strip())
+    reference = None
+    async with tenant_session_scope(tenant) as session:
+        admin = await UserRepository(session, tenant).get(admin_id, refresh=True)
+        if admin is None or Role.ADMIN not in admin.roles:
+            raise SystemExit("The admin does not belong to this tenant.")
+        vault = build_secrets_service(
+            session,
+            settings=get_settings(),
+            tenant_id=tenant,
+            owner_id=admin_id,
+            roles=(Role.ADMIN,),
+            audit=AuditSink(AuditEventRepository(session, tenant)),
+            request_id=uuid4().hex,
+            source_ip="127.0.0.1",
+        )
+        credentials = SecretRepository(session, tenant)
+        if action == "create":
+            name = input("Dedicated credential name: ").strip()
+            if await credentials.get_by_owner_name(owner_id=admin_id, name=name):
+                raise SystemExit("Choose a fresh credential name.")
+            with warnings.catch_warnings():
+                warnings.simplefilter("error", GetPassWarning)
+                password = getpass("Dedicated PostgreSQL password: ")
+            try:
+                saved = await vault.store_secret(
+                    name=name,
+                    kind=SecretKind.POSTGRES_READ,
+                    plaintext=password,
+                    include_hint=False,
+                )
+            finally:
+                del password
+            reference = saved.id
+        else:
+            identifier = UUID(input("Retired credential UUID: ").strip())
+            row = await credentials.get(identifier)
+            if row is None or row.owner_id != admin_id or row.kind != SecretKind.POSTGRES_READ:
+                raise SystemExit("Credential unavailable for this tenant and owner.")
+            await vault.delete_secret(identifier)
+    if reference is not None:
+        print(f"Credential reference: {reference}")
+    else:
+        print("Credential revoked.")
+
+
+async def run():
+    try:
+        await main()
+    finally:
+        await dispose_engine()
+
+
+asyncio.run(run())
+```
