@@ -45,5 +45,9 @@ For a dated visual walkthrough of the decisions, supersessions, and implementati
 | [0039](0039-task-planning-and-single-lane-workers.md) | Task planning and single-lane workers | Accepted |
 | [0040](0040-governed-analytical-lineage.md) | Governed analytical datasets and lineage | Accepted |
 | [0042](0042-evidence-and-memory-boundaries.md) | Evidence in memory, compaction and delegated answers (amends 0016, 0017 and 0018) | Accepted |
+| [0043](0043-enterprise-identity-sso-scim.md) | Enterprise identity & federation — per-tenant OIDC 1.0, SAML 2.0, native PKCE & SCIM 2.0 | Accepted |
+| [0044](0044-configurable-approval-and-auto-approve-protocol.md) | Configurable approval posture & unified interactive HITL approval protocol | Accepted |
+| [0045](0045-native-desktop-app-and-local-tool-execution.md) | Native desktop app (Tauri v2) & governed client-side tool execution | Accepted |
+| [0046](0046-knowledge-factory-contract.md) | Knowledge Factory contract — audience-safe signal capture, scoped curator agent & staged promotion | Accepted |
 
 > The remaining `.claude/` harness work (OD-6 remainder) is tracked in [../specs/0001-open-decisions.md](../specs/0001-open-decisions.md). CI (OD-7) closed through #655 and ADR-0026. Each costly, non-obvious choice gets its own ADR before code lands.

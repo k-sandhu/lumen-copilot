@@ -782,9 +782,6 @@
   justify-content: space-between;
   gap: calc(10px * var(--space)) calc(16px * var(--space));
 }
-.lc-page-header__eyebrow {
-  display: none;
-}
 .lc-page-header__title {
   margin: 0;
   font-size: 1.25rem;
@@ -880,43 +877,6 @@
   justify-content: center;
   gap: calc(8px * var(--space));
   margin-top: calc(4px * var(--space));
-}
-.lc-empty-hero__grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(13.5rem, 100%), 1fr));
-  gap: calc(10px * var(--space));
-  width: 100%;
-  max-width: 48rem;
-  margin-top: calc(10px * var(--space));
-  padding-top: calc(14px * var(--space));
-  border-top: 1px solid var(--border);
-  text-align: left;
-}
-.lc-empty-hero__tile {
-  display: flex;
-  flex-direction: column;
-  gap: calc(4px * var(--space));
-  padding: calc(12px * var(--space));
-  border: 1px solid var(--border);
-  border-radius: var(--r-md);
-  background: var(--surface-2);
-}
-.lc-empty-hero__tile-head {
-  display: flex;
-  align-items: center;
-  gap: calc(7px * var(--space));
-  font-size: 0.8125rem;
-  font-weight: 600;
-  color: var(--text);
-}
-.lc-empty-hero__tile-head .lc-icon {
-  color: var(--text-muted);
-}
-.lc-empty-hero__tile p {
-  margin: 0;
-  font-size: 0.75rem;
-  line-height: 1.45;
-  color: var(--text-muted);
 }
 
 /* Primary & secondary button primitives — flat crisp controls */
