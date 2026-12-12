@@ -358,6 +358,8 @@ ALLOWED_DEPLOYMENT_CONFIG: frozenset[str] = frozenset(
         "ingestion_embed_concurrency",
         "ingestion_max_retries",
         "ingestion_retry_backoff_seconds",
+        "intercom_oauth_client_id",
+        "intercom_oauth_client_secret",
         "jira_oauth_client_id",
         "jira_oauth_client_secret",
         "jwt_algorithm",
