@@ -273,4 +273,34 @@ describe('RunDetail', () => {
     // The typed error code is surfaced too (never a raw vendor string).
     expect(within(alert).getByText(/code: ambiguous/i)).toBeInTheDocument();
   });
+
+  it('requires confirmation before cancelling an ESCALATED run (#900)', async () => {
+    const cancelledEscalated: Run = {
+      ...ESCALATED,
+      status: 'failed',
+      finished_at: new Date().toISOString(),
+      error: { code: 'cancelled', message: 'The run was cancelled by its owner.' },
+    };
+    getRun.mockResolvedValueOnce(ESCALATED).mockResolvedValue(cancelledEscalated);
+    cancelRun.mockResolvedValue(cancelledEscalated);
+    const user = userEvent.setup();
+    render('r3');
+
+    const trigger = await screen.findByRole('button', { name: /^cancel run$/i });
+    await user.click(trigger);
+    expect(cancelRun).not.toHaveBeenCalled();
+
+    const dialog = await screen.findByRole('alertdialog', { name: /cancel this run\?/i });
+    await user.click(within(dialog).getByRole('button', { name: /keep run/i }));
+    expect(cancelRun).not.toHaveBeenCalled();
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+
+    await user.click(trigger);
+    const reopened = await screen.findByRole('alertdialog', { name: /cancel this run\?/i });
+    await user.click(within(reopened).getByRole('button', { name: /yes, cancel run/i }));
+
+    await waitFor(() => expect(cancelRun).toHaveBeenCalledWith('r3'));
+    expect(await screen.findByText(/this run was cancelled/i)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^cancel run$/i })).not.toBeInTheDocument();
+  });
 });
