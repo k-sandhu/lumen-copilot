@@ -5,7 +5,7 @@
 >
 > **One principle governs everything: _prose ↔ mechanism._** Every rule here should be backed by an executable mechanism that survives a cold agent session — a smoke check, a hook, a test, a CI gate. A rule with nothing that fails when it's violated is not yet real. As the stack lands, every rule below earns its mechanism; until then, the rules are enforced by review and the Definition of Done.
 
-**Repo status (2026-06-17): stack landed.** Now **decided**: product **scope & mission** (OD-1, [spec 0003](docs/specs/0003-product-scope-and-mission.md); §2), the **application stack** (OD-2, [ADR-0003](docs/architecture/0003-application-stack.md); §3), **architecture boundaries & adapters** (OD-3, [ADR-0004](docs/architecture/0004-architecture-boundaries-and-adapters.md); §6), and the **local-run path** (OD-5, [ADR-0005](docs/architecture/0005-local-run-and-developer-workflow.md)). **Still open — do not default, ask:** **security & domain invariants** (OD-4), **CI** (OD-7), and the remainder of the **`.claude/` harness** (OD-6, partial). Any section still marked **🔓 OPEN DECISION** is deliberately unfilled and tracked in [docs/specs/0001-open-decisions.md](docs/specs/0001-open-decisions.md).
+**Repo status (2026-12-12): stack & CI landed.** **Decided**: product **scope & mission** (OD-1, [spec 0003](docs/specs/0003-product-scope-and-mission.md); §2), the **application stack** (OD-2, [ADR-0003](docs/architecture/0003-application-stack.md); §3), **architecture boundaries & adapters** (OD-3, [ADR-0004](docs/architecture/0004-architecture-boundaries-and-adapters.md); §6), **security & domain invariants** (OD-4, [spec 0004](docs/specs/0004-security-and-domain-invariants.md); §9), the **local-run path** (OD-5, [ADR-0005](docs/architecture/0005-local-run-and-developer-workflow.md)), and **path-filtered light CI + private LAN test offload + tag-triggered releases** (OD-7, [ADR-0026](docs/architecture/0026-continuous-integration.md); §10–§11). **Still open — do not default, ask:** the remainder of the **`.claude/` harness** (OD-6, partial). Any section still marked **🔓 OPEN DECISION** is deliberately unfilled and tracked in [docs/specs/0001-open-decisions.md](docs/specs/0001-open-decisions.md).
 
 ---
 
@@ -40,7 +40,7 @@ Per-tier coding contracts live next to the code: [`backend/AGENTS.md`](backend/A
 ## 4. Source-of-truth precedence
 When sources conflict, resolve in this order:
 1. **Explicit user instructions** (this session).
-2. **Security & privacy invariants** (🔓 to be defined; until then default to least exposure and ask).
+2. **Security & privacy invariants** ([spec 0004](docs/specs/0004-security-and-domain-invariants.md), INV-1..INV-8; default to least exposure and ask when novel).
 3. **Specs & ADRs** under `docs/`.
 4. **This contract** (`AGENTS.md`).
 5. **Existing code & tests.**
@@ -99,17 +99,19 @@ Write the test → watch it fail for the *right reason* → smallest change to g
 - A **regression test for every bug fix.**
 - **Negative tests required** — concrete categories fixed by [spec 0004](docs/specs/0004-security-and-domain-invariants.md) (INV-1..INV-8): cross-tenant → 404 (INV-1) · unauthorized retrieval → excluded / direct fetch → 404 (INV-2) · uncited-or-forbidden citation → blocked (INV-3) · missing/expired token → 401 (INV-4) · wrong-role → 403 (INV-5) · missing audit event → fail (INV-6) · unapproved T2+ action → forbidden (INV-7) · malformed input → 422 / illegal transition → 409 (INV-8).
 
-## 10. Verification — tiers & named gates
-🔓 Mechanisms are **pending the stack** (OD-5). The intended shape (do not build yet):
-- **Smoke** — dependency-light *structural* checks (files exist, contract links resolve, no `:latest`, env vars present, doc-freshness). Seconds. Runs in hooks + CI.
-- **Unit** — per-service fast tests. Seconds.
-- **Live** — real HTTP against the running stack, with **round-trip read-back** and **teardown**. Minutes.
-- Named gates `/verify` (smoke → unit → compose config) and `/verify-live` will wrap these; CI will run the identical fast-gate chain (local/CI parity).
+## 10. Verification — tiers, CI & local LAN offload
+Decided in [ADR-0026](docs/architecture/0026-continuous-integration.md) (closes OD-7):
+- **Pre-push local / private LAN offload (mandatory before pushing ready PRs):** Run `python scripts/test_offload.py changed` before pushing or marking a PR ready. It classifies changed files and runs the full affected suites (`backend` ruff/mypy/pytest, `frontend` lint/typecheck/vitest/build, `sandbox-runner` ruff/pytest, `infra` root tests, `qa-tracking`), automatically prioritizing developer-owned LAN machine(s) defined in git-ignored `.env.offload.local` and falling back locally when unreachable ([local-test-offload.md](docs/runbooks/local-test-offload.md)). Never attach a GitHub self-hosted runner to this public repo.
+- **Path-filtered lightweight PR CI:** On non-draft PRs, GitHub Actions runs a fast `changes` job and executes **only** affected lanes (`backend` lint/format/cached mypy, `frontend` lint/typecheck/vite build, `sandbox-runner` ruff+pytest, `infra` root `tests/test_*.py` + `docker compose config`, `qa-tracking`). Docs-only PRs skip heavy lanes; `push` to `main` does not re-run CI.
+- **Full offline suite (on demand):** Run `python scripts/test_offload.py all` locally/offloaded, or trigger GitHub Actions via `gh workflow run ci.yml -f full_suite=true` (retains JUnit QA provenance artifacts for 30 days, skipping cancelled runs).
+- **Live verification:** For endpoint, data, auth, or UI changes, exercise against the running Docker Compose stack with **round-trip read-back** and **teardown** (record QA passes per [docs/qa/README.md](docs/qa/README.md)).
 
-## 11. Git & scope
+## 11. Git, push & release discipline
 - Short-lived branch (or worktree) **per issue**; merge fast via PR.
-- Conventional Commits; one logical change per commit. (Auto-push-on-commit arrives with the `.claude/` harness so nothing is stranded.)
+- Conventional Commits; one logical change per commit.
 - Keep each PR scoped to one issue; body carries `Closes #<N>`.
+- **Use Draft PRs while iterating:** Draft PRs skip GitHub Actions completely; run `python scripts/test_offload.py changed` and mark the PR Ready once verified so PR CI runs cleanly once.
+- **Deliberate, QA-gated releases only:** Never tag or cut a release on routine merges or pushes. Releases (`v*.*.*` tags → GHCR images + GitHub Release) are cut only after full offline + live QA verification passes — see [docs/runbooks/releasing.md](docs/runbooks/releasing.md).
 
 ## 12. Repo layout (current)
 ```
@@ -146,25 +148,32 @@ powershell -File .\scripts\setup-board-and-labels.ps1      # base labels + board
 powershell -File .\scripts\stories-to-issues.ps1           # preview the issues (DEFAULT: dry run)
 powershell -File .\scripts\stories-to-issues.ps1 -Execute  # create them (only after stories settle)
 
+# Pre-push verification (prioritizes private LAN offload in .env.offload.local, falls back locally)
+python scripts/test_offload.py --check
+python scripts/test_offload.py changed
+python scripts/test_offload.py all
+
 # Daily git
 git switch -c feat/<issue#>-<slug>
 git commit -m "feat: summary"        # Conventional Commits
-gh pr create --fill                   # body must contain: Closes #<N>
+gh pr create --draft --fill          # draft skips CI while iterating; body must contain: Closes #<N>
+gh pr ready                          # triggers path-filtered PR CI once verified
 ```
 
 ## 14. Operational gotchas
 - **Windows symlinks:** `CLAUDE.md` is a symlink to `AGENTS.md` where the OS permits; otherwise it's a one-line pointer file. Either way **edit only `AGENTS.md`.**
 - **Issue creation is gated on the user stories settling.** `stories-to-issues.ps1` defaults to dry-run precisely so a half-written story set isn't turned into real issues.
 
-## 15. Definition of Done (current phase)
+## 15. Definition of Done
 A change is done only when:
 - [ ] It traces to a GitHub issue; the board item is updated.
-- [ ] It's on a branch; a PR is open with `Closes #<N>`; the branch is pushed.
+- [ ] It's on a branch; a non-draft PR is open with `Closes #<N>`; the branch is pushed.
 - [ ] Commits are Conventional, one logical change each.
+- [ ] Spec/ADR exists & matches; test written first (including negative cases per [spec 0004](docs/specs/0004-security-and-domain-invariants.md)).
+- [ ] Affected local/offload tests (`python scripts/test_offload.py changed`) passed and are recorded in the PR body; path-filtered PR CI is green; scoped live check passed (with round-trip + teardown) for endpoint/data/auth/UI changes.
 - [ ] Any doc/ADR the change affects is updated in the **same** PR.
 - [ ] `[~]`/`[s]` status markers (if any) carry date + reason + residual risk.
 - [ ] A final report is delivered (what changed, what ran, what was deferred + risk).
-- [ ] *(binds once the stack exists)* spec/ADR exists & matches; test written first; `/verify` green; scoped `/verify-live` passed with round-trip + teardown.
 
 ## 16. Review checklist (self-audit before finishing)
 - [ ] Did I claim an issue and branch **before** editing?
@@ -186,8 +195,11 @@ A change is done only when:
 | The FE/BE wire contract | [contracts/AGENTS.md](contracts/AGENTS.md) |
 | How cross-tier features are built | [ADR-0006](docs/architecture/0006-contract-first-parallel-implementation.md) |
 | How to run the stack locally | `docker compose up` ([ADR-0005](docs/architecture/0005-local-run-and-developer-workflow.md)) |
+| CI & path-filtered gates | [ADR-0026](docs/architecture/0026-continuous-integration.md) · `.github/workflows/ci.yml` |
+| Private LAN test offload | [docs/runbooks/local-test-offload.md](docs/runbooks/local-test-offload.md) · `scripts/test_offload.py` |
+| Releasing & GHCR packages | [docs/runbooks/releasing.md](docs/runbooks/releasing.md) · `.github/workflows/release.yml` |
 | Turning user stories into issues | [docs/WORK_TRACKING.md](docs/WORK_TRACKING.md) + `scripts/stories-to-issues.ps1` |
-| Tool-specific automation | `.claude/` *(pending — OD-6)* |
+| Tool-specific automation | `.claude/` *(partial — OD-6)* |
 
 ---
-*Last reviewed: 2026-06-17. Product scope & mission (§2), the application stack (§3, [ADR-0003](docs/architecture/0003-application-stack.md)), boundaries (§6, [ADR-0004](docs/architecture/0004-architecture-boundaries-and-adapters.md)), and the local-run path ([ADR-0005](docs/architecture/0005-local-run-and-developer-workflow.md)) are decided; security & domain invariants (OD-4), CI (OD-7), and the rest of the harness (OD-6) remain open by design.*
+*Last reviewed: 2026-12-12. Product scope & mission (§2), application stack (§3, [ADR-0003](docs/architecture/0003-application-stack.md)), boundaries (§6, [ADR-0004](docs/architecture/0004-architecture-boundaries-and-adapters.md)), security & domain invariants ([spec 0004](docs/specs/0004-security-and-domain-invariants.md)), local-run path ([ADR-0005](docs/architecture/0005-local-run-and-developer-workflow.md)), and path-filtered CI + private LAN offload + QA-gated releases ([ADR-0026](docs/architecture/0026-continuous-integration.md)) are decided; the remainder of the `.claude/` harness (OD-6) remains partial.*
