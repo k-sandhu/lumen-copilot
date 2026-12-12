@@ -32,7 +32,7 @@ import re
 from dataclasses import dataclass, field
 from uuid import UUID
 
-from tests.eval.accounting import CaseStatus
+from tests.eval.accounting import AccountingReport, CaseStatus
 
 
 @dataclass(frozen=True, slots=True)
@@ -215,6 +215,7 @@ class AggregateScore:
     """
 
     items: tuple[ItemScore, ...] = field(default_factory=tuple)
+    accounting: AccountingReport | None = None
 
     @property
     def groundedness(self) -> float:

@@ -40,15 +40,16 @@ manifest fingerprint that must be copied into the capture envelope.
 records the following fields:
 
 - `case_id` and `status` of `completed`, `refused`, `failed`,
-  `timed_out` or `unrun`. Omitted case IDs are reconciled as unrun.
+  `timed_out` or `unrun`. Omitted case IDs are reconciled as unrun. An explicit
+  unrun capture carries no execution evidence.
 - `answer` contains the final observed answer exactly as shown. For
   `visible`, record `{"passage_id": "...", "text": "..."}` for the exact
   excerpt the candidate saw. Passage IDs must be drawn from the frozen corpus.
   Supply `cited` as a list of the passage IDs the answer actually cites.
 - `retrieved` is the independently observed ranked list of passage IDs.
   Omit it if retrieval was unobserved. An empty list records an observed
-  search that returned no passages. Retrieval can still be observed when
-  generation fails.
+  search that returned no passages. List repeated hits in their original
+  positions. Retrieval can still be observed when generation fails.
 - `integrity_failures` optionally records observed `permission`,
   `citation` or `approval` failures. Any of them blocks a case.
 

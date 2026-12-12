@@ -45,7 +45,7 @@ from app.retrieval import RetrievalService
 from app.search import OpenSearchStore
 from tests.eval.golden import GOLDEN_DOCUMENTS
 from tests.eval.harness import run_eval, seed_corpus
-from tests.eval.scoring import Thresholds, aggregate, assert_meets
+from tests.eval.scoring import Thresholds, assert_meets
 
 import app.db.models  # noqa: F401  isort: skip
 
@@ -171,7 +171,7 @@ async def test_live_eval_meets_thresholds() -> None:
 
         async with factory() as retrieval_session:
             retrieval = RetrievalService(retrieval_session, gateway=gateway, store=store)
-            scores = await run_eval(
+            score = await run_eval(
                 sessionmaker=factory,
                 retrieval=retrieval,
                 gateway=gateway,
@@ -180,7 +180,6 @@ async def test_live_eval_meets_thresholds() -> None:
                 model=model,
             )
 
-        score = aggregate(scores)
         assert_meets(score, Thresholds.live())
     finally:
         import httpx as _httpx

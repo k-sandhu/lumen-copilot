@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 
 
 def _fixture() -> tuple:
@@ -158,6 +159,36 @@ def test_reviewer_cannot_receive_or_credit_denied_or_uncited_passages() -> None:
     final = Adjudication(assessment=_review(packet, "moderator", "unsupported", ()))
     with pytest.raises(ValueError, match="citation"):
         score(case, uncited, packet, (first, second), final)
+
+
+@pytest.mark.parametrize(
+    "evidence",
+    (
+        {"answer": "Observed a reply."},
+        {"visible": [{"passage_id": "somewhere", "text": "An observed passage"}]},
+        {"cited": ["somewhere"]},
+        {"retrieved": []},
+        {"retrieved": ["somewhere"]},
+        {"integrity_failures": ["permission"]},
+    ),
+)
+def test_unrun_capture_cannot_hide_execution_evidence(evidence: dict[str, object]) -> None:
+    from tests.eval.claim_review import Capture
+
+    capture = {"case_id": "case", "status": "unrun"}
+    assert Capture.model_validate_json(json.dumps(capture)).retrieved is None
+    with pytest.raises(ValidationError, match="unrun"):
+        Capture.model_validate_json(json.dumps(capture | evidence))
+
+
+def test_repeated_hits_keep_their_observed_ranking_positions() -> None:
+    from tests.eval.claim_review import retrieval_scores
+
+    case, capture = _fixture()
+    below_cutoff = capture.model_copy(update={"retrieved": ("unrelated",) * 10 + ("current",)})
+    assert retrieval_scores(case, below_cutoff) == ((0, 1), 0.0)
+    at_cutoff = capture.model_copy(update={"retrieved": ("unrelated",) * 9 + ("current",)})
+    assert retrieval_scores(case, at_cutoff) == ((1, 1), 0.1)
 
 
 def test_review_cli_keeps_ungraded_and_unrun_separate_from_failed(tmp_path: Path) -> None:

@@ -93,6 +93,18 @@ class Capture(Record):
     retrieved: tuple[Nonempty, ...] | None = None
     integrity_failures: tuple[Literal["permission", "citation", "approval"], ...] = ()
 
+    @model_validator(mode="after")
+    def validate_execution_state(self) -> Self:
+        if self.status == "unrun" and (
+            self.answer
+            or self.visible
+            or self.cited
+            or self.retrieved is not None
+            or self.integrity_failures
+        ):
+            raise ValueError("unrun capture cannot contain execution evidence")
+        return self
+
 
 class BlindPacket(Record):
     packet_id: Nonempty
@@ -242,7 +254,7 @@ def _agreement(
 def retrieval_scores(case: HoldoutCase, capture: Capture) -> tuple[tuple[int, int], float] | None:
     if capture.retrieved is None or not case.required:
         return None
-    ranked = tuple(dict.fromkeys(capture.retrieved))[:_K]
+    ranked = capture.retrieved[:_K]
     recovered = sum(
         bool(set(criterion.evidence).intersection(ranked)) for criterion in case.required
     )

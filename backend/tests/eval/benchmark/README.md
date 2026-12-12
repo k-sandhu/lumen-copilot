@@ -186,7 +186,9 @@ docs = golden_documents(subset="smoke")   # or "full" (embeds a lot more text)
 questions = golden_questions(subset="smoke")
 # then exactly like tests/eval/test_eval_live.py:
 #   seed_corpus(..., documents=docs, store=...)
-#   scores = await run_eval(..., questions=questions)
+#   score = await run_eval(..., questions=questions)
+#   assert_meets(score, thresholds)
+#   print(score.accounting)
 ```
 
 - `subset="smoke"` — one real file per format (~1.5 MB total), cheap enough for
@@ -463,6 +465,10 @@ failure or interruption. Success divides successful tasks by **attempted**
 tasks. Failed and timed-out requests count as attempts. Unrun tasks appear
 under coverage, and zero attempts produces a null success value. Compare only
 reports with matching manifest fingerprints, modes and attempted case IDs.
+Matching manifests prove the same case selection. The HTTP runner reuses
+documents by filename, and `--skip-upload` assumes ingestion. For comparisons
+that require the same source bytes, verify the pinned corpus and ingest it
+into isolated collections before measuring each candidate.
 
 The original keys continue to describe the structural checks from the
 reference run below. The new structural task-success rule requires all literal

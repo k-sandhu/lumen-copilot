@@ -113,16 +113,17 @@ def score_item(question: GoldenQuestion, observed: ObservedAnswer) -> ItemScore:
     )
 
 
-def aggregate(scores: list[ItemScore]) -> AggregateScore:
+def aggregate(scores: list[ItemScore], *, manifest: RunManifest | None = None) -> AggregateScore:
     """Roll per-item scores into the aggregate the thresholds compare against."""
-    return AggregateScore(items=tuple(scores))
+    return AggregateScore(
+        items=tuple(scores),
+        accounting=golden_accounting(manifest, scores) if manifest is not None else None,
+    )
 
 
-def golden_accounting(
-    questions: Sequence[GoldenQuestion], scores: Sequence[ItemScore]
-) -> AccountingReport:
-    """Separate the golden harness's structural results from claim-level grades."""
-    manifest = RunManifest(
+def golden_manifest(questions: Sequence[GoldenQuestion]) -> RunManifest:
+    """Freeze the requested golden items before opening any sessions."""
+    return RunManifest(
         cases=tuple(
             ManifestCase(
                 question.qid,
@@ -133,6 +134,10 @@ def golden_accounting(
         ),
         mode="golden_structural",
     )
+
+
+def golden_accounting(manifest: RunManifest, scores: Sequence[ItemScore]) -> AccountingReport:
+    """Separate the golden harness's structural results from claim-level grades."""
     return reconcile(
         manifest,
         (
@@ -158,6 +163,10 @@ def assert_meets(score: AggregateScore, thresholds: Thresholds) -> None:
     its threshold fails here with the offending number, the failing item ids, and
     the full aggregate summary so the failure is actionable, not opaque.
     """
+    if not score.items:
+        raise AssertionError("an empty golden evaluation cannot meet thresholds")
+    if score.accounting is not None and not score.accounting["overall"]["complete_coverage"]:
+        raise AssertionError("an incomplete golden evaluation cannot meet thresholds")
     failures: list[str] = []
     if score.groundedness < thresholds.groundedness:
         ungrounded = [s.qid for s in score.items if not s.grounded]

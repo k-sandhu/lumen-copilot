@@ -34,7 +34,7 @@ from app.domain.llm import StreamEvent
 from tests._db_helpers import copy_sqlite_schema
 from tests.eval.golden import GOLDEN_DOCUMENTS, GOLDEN_QUESTIONS, GoldenQuestion
 from tests.eval.harness import answer_question, grounded_gateway, run_eval, seed_corpus
-from tests.eval.scoring import Thresholds, aggregate, assert_meets, golden_accounting, score_item
+from tests.eval.scoring import Thresholds, aggregate, assert_meets, score_item
 from tests.eval.support import DeterministicEmbedder, OfflineRetrieval
 
 import app.db.models  # noqa: F401  isort: skip
@@ -116,7 +116,7 @@ def _retrieval(ctx: _EvalCtx) -> OfflineRetrieval:
 
 async def test_offline_eval_meets_thresholds(eval_ctx: _EvalCtx) -> None:
     """The full golden set scores at the offline (perfect) bar — the harness proof."""
-    scores = await run_eval(
+    score = await run_eval(
         sessionmaker=eval_ctx.sessionmaker,
         retrieval=_retrieval(eval_ctx),
         gateway=grounded_gateway(refusal_text=_REFUSAL),
@@ -125,9 +125,12 @@ async def test_offline_eval_meets_thresholds(eval_ctx: _EvalCtx) -> None:
         model=_MODEL,
         refusal_text=_REFUSAL,
     )
-    score = aggregate(scores)
     # Every metric must be perfect on the deterministic corpus.
     assert_meets(score, Thresholds())
+    assert score.accounting is not None
+    assert score.accounting["overall"]["requested"] == len(GOLDEN_QUESTIONS)
+    assert score.accounting["overall"]["attempted"] == len(GOLDEN_QUESTIONS)
+    assert score.accounting["overall"]["complete_coverage"]
     assert score.groundedness == 1.0, score.summary()
     assert score.citation_correctness == 1.0, score.summary()
     assert score.retrieval_recall == 1.0, score.summary()
@@ -154,14 +157,19 @@ async def test_offline_eval_refusal_item_has_zero_citations(eval_ctx: _EvalCtx) 
     assert item.citation_correct is True
 
 
-async def test_runtime_failure_cannot_be_scored_as_a_correct_refusal(eval_ctx: _EvalCtx) -> None:
+@pytest.mark.parametrize(
+    ("failure", "outcome"), [(RuntimeError, "failed"), (TimeoutError, "timed_out")]
+)
+async def test_runtime_failure_cannot_be_scored_as_a_correct_refusal(
+    eval_ctx: _EvalCtx, failure: type[Exception], outcome: str
+) -> None:
     class FailedGateway:
         async def stream_tools(self, *args: object, **kwargs: object) -> AsyncIterator[StreamEvent]:
             yield StreamEvent()
-            raise RuntimeError("synthetic provider failure")
+            raise failure("synthetic provider failure")
 
     question = next(q for q in GOLDEN_QUESTIONS if not q.is_answerable)
-    scores = await run_eval(
+    score = await run_eval(
         sessionmaker=eval_ctx.sessionmaker,
         retrieval=_retrieval(eval_ctx),
         gateway=FailedGateway(),
@@ -171,11 +179,47 @@ async def test_runtime_failure_cannot_be_scored_as_a_correct_refusal(eval_ctx: _
         refusal_text=_REFUSAL,
         questions=(question,),
     )
-    assert not scores[0].grounded
-    assert not scores[0].citation_correct
-    accounting = golden_accounting((question,), scores)
-    assert accounting["overall"]["failed"] == 1
-    assert accounting["overall"]["success"]["value"] == 0
+    assert not score.items[0].grounded
+    assert not score.items[0].citation_correct
+    assert score.accounting is not None
+    assert score.accounting["overall"][outcome] == 1
+    assert score.accounting["overall"]["success"]["value"] == 0
+
+
+async def test_truncated_refusal_is_an_unsuccessful_execution(eval_ctx: _EvalCtx) -> None:
+    class TruncatedGateway:
+        async def stream_tools(self, *args: object, **kwargs: object) -> AsyncIterator[StreamEvent]:
+            yield StreamEvent(text=_REFUSAL)
+            yield StreamEvent(finish_reason="length")
+
+    question = next(q for q in GOLDEN_QUESTIONS if not q.is_answerable)
+    observed = await answer_question(
+        sessionmaker=eval_ctx.sessionmaker,
+        retrieval=_retrieval(eval_ctx),
+        gateway=TruncatedGateway(),
+        principal=eval_ctx.principal,
+        session_id=await _session_factory(eval_ctx)(),
+        question=question,
+        model=_MODEL,
+        refusal_text=_REFUSAL,
+    )
+    assert observed.execution_status == "failed"
+    assert not score_item(question, observed).citation_correct
+
+
+async def test_empty_golden_selection_cannot_pass(eval_ctx: _EvalCtx) -> None:
+    with pytest.raises(AssertionError, match="empty"):
+        assert_meets(aggregate([]), Thresholds())
+    with pytest.raises(ValueError, match="at least one"):
+        await run_eval(
+            sessionmaker=eval_ctx.sessionmaker,
+            retrieval=_retrieval(eval_ctx),
+            gateway=grounded_gateway(refusal_text=_REFUSAL),
+            principal=eval_ctx.principal,
+            new_session_id=_session_factory(eval_ctx),
+            model=_MODEL,
+            questions=(),
+        )
 
 
 async def test_offline_eval_catches_an_ungrounded_answer(eval_ctx: _EvalCtx) -> None:
@@ -205,7 +249,7 @@ async def test_offline_eval_catches_an_ungrounded_answer(eval_ctx: _EvalCtx) -> 
             yield StreamEvent(text="The standard deduction is $14,600.")
             yield StreamEvent(finish_reason="stop")
 
-    scores = await run_eval(
+    score = await run_eval(
         sessionmaker=eval_ctx.sessionmaker,
         retrieval=_retrieval(eval_ctx),
         gateway=_UngroundedGateway(),
@@ -214,7 +258,6 @@ async def test_offline_eval_catches_an_ungrounded_answer(eval_ctx: _EvalCtx) -> 
         model=_MODEL,
         questions=[q for q in GOLDEN_QUESTIONS if q.is_answerable],
     )
-    score = aggregate(scores)
     # Answerable questions answered with no citations → groundedness collapses.
     assert score.groundedness < 1.0
     with pytest.raises(AssertionError, match="groundedness"):

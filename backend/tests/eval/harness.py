@@ -47,8 +47,8 @@ from app.services.chat_runtime import ChatRuntime
 from tests.eval.accounting import CaseStatus
 from tests.eval.golden import GOLDEN_QUESTIONS, GoldenDocument, GoldenQuestion
 from tests.eval.latency import fold_answer_text
-from tests.eval.metrics import ItemScore, ObservedAnswer, ObservedPassage
-from tests.eval.scoring import aggregate, score_item
+from tests.eval.metrics import AggregateScore, ItemScore, ObservedAnswer, ObservedPassage
+from tests.eval.scoring import aggregate, golden_manifest, score_item
 from tests.eval.support import RetrievalLike
 
 # Chunking config for the offline ingest of the (short) golden documents. Smaller
@@ -288,11 +288,23 @@ async def answer_question(
     status: CaseStatus = "failed"
     for event in events:
         if event.get("type") == "done":
-            status = "completed"
+            data = event.get("data")
+            if isinstance(data, dict) and data.get("finishReason") not in {
+                "ask_user",
+                "cancelled",
+                "length",
+            }:
+                status = "completed"
             break
         if event.get("type") in {"error", "cancelled"}:
             problem = event.get("problem")
-            if isinstance(problem, dict) and problem.get("status") == 504:
+            if isinstance(problem, dict) and (
+                problem.get("status") in {408, 504}
+                or (
+                    problem.get("code") == "answer_budget_exhausted"
+                    and problem.get("detail") == "The answer wall-clock budget was exhausted."
+                )
+            ):
                 status = "timed_out"
             break
     async with sessionmaker() as session:
@@ -355,14 +367,15 @@ async def run_eval(
     model: str,
     refusal_text: str = ("I couldn't find anything in your sources that answers that."),
     questions: Sequence[GoldenQuestion] = GOLDEN_QUESTIONS,
-) -> list[ItemScore]:
-    """Run the whole golden set and return the per-item scores.
+) -> AggregateScore:
+    """Run the frozen golden selection and return its scores and attempt report.
 
     ``new_session_id`` is an async callable returning a fresh chat-session id per
     question (so each turn persists independently); the offline/live test supplies
-    it bound to its own DB. Returns the list of :class:`ItemScore` the test then
-    aggregates + asserts against the thresholds.
+    it bound to its own DB. The caller can inspect the individual items and check
+    the aggregate against its thresholds.
     """
+    manifest = golden_manifest(questions)
     scores: list[ItemScore] = []
     for question in questions:
         session_id = await new_session_id()  # type: ignore[operator]
@@ -377,7 +390,7 @@ async def run_eval(
             refusal_text=refusal_text,
         )
         scores.append(score_item(question, observed))
-    return scores
+    return aggregate(scores, manifest=manifest)
 
 
 def grounded_gateway(*, refusal_text: str) -> object:
