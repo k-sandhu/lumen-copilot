@@ -49,9 +49,9 @@ export function EscalationActions({ run }: { run: Run }) {
           type="button"
           onClick={() => resume.mutate(run.id)}
           disabled={busy}
-          className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-white hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-60"
+          className="lc-btn-primary"
         >
-          <Icon name="corner-down-left" className="shrink-0" />
+          <Icon name="corner-down-left" className="shrink-0" aria-hidden="true" />
           {resume.isPending ? 'Resuming…' : 'Resume'}
         </button>
 
@@ -60,9 +60,9 @@ export function EscalationActions({ run }: { run: Run }) {
           onClick={() => setRerouteOpen((v) => !v)}
           disabled={busy}
           aria-expanded={rerouteOpen}
-          className="inline-flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-sm font-medium hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-60"
+          className="lc-btn-secondary"
         >
-          <Icon name="corner-down-left" className="shrink-0" />
+          <Icon name="corner-down-left" className="shrink-0" aria-hidden="true" />
           Reroute…
         </button>
 
@@ -70,9 +70,9 @@ export function EscalationActions({ run }: { run: Run }) {
           type="button"
           onClick={() => cancel.mutate(run.id)}
           disabled={busy}
-          className="inline-flex items-center gap-1.5 rounded-md border border-danger/50 px-3 py-1.5 text-sm font-medium text-danger hover:bg-danger/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-danger disabled:opacity-60"
+          className="lc-btn-secondary border-danger/50 text-danger hover:bg-danger/10"
         >
-          <Icon name="x" className="shrink-0" />
+          <Icon name="x" className="shrink-0" aria-hidden="true" />
           {cancel.isPending ? 'Cancelling…' : 'Cancel run'}
         </button>
       </div>
@@ -90,17 +90,15 @@ export function EscalationActions({ run }: { run: Run }) {
             <input
               type="text"
               value={toOwnerId}
+              spellCheck={false}
+              autoComplete="off"
               onChange={(e) => setToOwnerId(e.target.value)}
               placeholder="00000000-0000-0000-0000-000000000000"
-              className="w-72 rounded-md border border-border bg-surface px-2 py-1 font-mono text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+              className="w-72 rounded-lg border border-border bg-surface px-2.5 py-1.5 font-mono text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
               aria-invalid={toOwnerId.length > 0 && !targetValid}
             />
           </label>
-          <button
-            type="submit"
-            disabled={busy || !targetValid}
-            className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-white hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-60"
-          >
+          <button type="submit" disabled={busy || !targetValid} className="lc-btn-primary">
             {reroute.isPending ? 'Rerouting…' : 'Reroute'}
           </button>
         </form>

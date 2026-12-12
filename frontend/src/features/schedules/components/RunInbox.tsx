@@ -9,7 +9,7 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ScrollArea } from '@/components/ScrollArea';
-import { Icon, KpiCard } from '@/ui';
+import { Icon } from '@/ui';
 import { useMarkDeliveryRead, useRunDeliveries } from '../model/queries';
 import { DeliveryRow } from './DeliveryRow';
 import { EmptyState, ErrorState, Pagination, SkeletonRows } from './StateViews';
@@ -39,26 +39,31 @@ export function RunInbox() {
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="min-h-0 flex-1">
-        <ScrollArea viewportClassName="px-6 py-6">
-          <div className="mx-auto max-w-6xl space-y-5">
-            {deliveries.isSuccess && items.length > 0 ? (
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                <KpiCard label="Deliveries" value={items.length} />
-                <KpiCard
-                  label="Unread"
-                  value={unreadCount}
-                  delta={unreadCount > 0 ? 'Awaiting review' : 'All caught up'}
-                  trend={unreadCount > 0 ? 'up' : 'flat'}
-                />
-                <KpiCard label="Read" value={readCount} />
+        <ScrollArea viewportClassName="px-6 py-5">
+          <div className="mx-auto max-w-6xl space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3">
+              <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-foreground-muted tabular-nums">
+                {deliveries.isSuccess && items.length > 0 ? (
+                  <>
+                    <span>
+                      Deliveries{' '}
+                      <strong className="font-semibold text-foreground">{items.length}</strong>
+                    </span>
+                    <span>
+                      Unread{' '}
+                      <strong className="font-semibold text-foreground">{unreadCount}</strong>
+                    </span>
+                    <span>
+                      Read <strong className="font-semibold text-foreground">{readCount}</strong>
+                    </span>
+                  </>
+                ) : (
+                  <span>
+                    Completed runs delivered to you — open one for its full cited transcript.
+                  </span>
+                )}
               </div>
-            ) : null}
-
-            <div className="lc-surface-card flex flex-wrap items-center justify-between gap-3 px-4 py-3">
-              <p className="text-sm text-foreground-muted">
-                Completed runs delivered to you — open one for its full cited transcript.
-              </p>
-              <label className="inline-flex cursor-pointer items-center gap-2.5 text-sm font-medium text-foreground">
+              <label className="inline-flex cursor-pointer items-center gap-2.5 text-xs font-medium text-foreground">
                 <input
                   type="checkbox"
                   checked={unreadOnly}
@@ -134,37 +139,31 @@ function InboxBody({
         message="When a scheduled or manual run completes, its result lands here."
         action={
           <Link to="/schedules" className="lc-btn-primary">
-            <Icon name="calendar" className="shrink-0" />
+            <Icon name="calendar" className="shrink-0" aria-hidden="true" />
             Create a schedule
           </Link>
         }
-        tiles={[
-          {
-            icon: 'inbox',
-            title: 'Inbox briefings',
-            body: 'Completed scheduled runs deliver concise executive summaries straight to your inbox.',
-          },
-          {
-            icon: 'file-text',
-            title: 'Cited transcripts',
-            body: 'Open any delivery in one click to inspect the complete grounded answer and sources.',
-          },
-          {
-            icon: 'check',
-            title: 'Read tracking',
-            body: 'Filter down to unread deliveries and mark briefings read as you work through them.',
-          },
-        ]}
       />
     );
   }
   return (
-    <ul aria-label="Run deliveries" className="space-y-3">
-      {query.data.items.map((delivery) => (
-        <li key={delivery.id}>
-          <DeliveryRow delivery={delivery} onMarkRead={onMarkRead} markingRead={markingRead} />
-        </li>
-      ))}
-    </ul>
+    <div className="lc-surface-card overflow-hidden">
+      <div
+        aria-hidden="true"
+        className="hidden border-b border-border bg-[var(--surface-2)] px-4 py-2 text-xs font-medium text-foreground-muted lg:grid lg:grid-cols-[8.5rem_minmax(0,1fr)_7rem_12rem] lg:items-center lg:gap-4"
+      >
+        <span>Status</span>
+        <span>Summary</span>
+        <span>Arrived</span>
+        <span className="text-right">Actions</span>
+      </div>
+      <ul aria-label="Run deliveries" className="divide-y divide-border">
+        {query.data.items.map((delivery) => (
+          <li key={delivery.id}>
+            <DeliveryRow delivery={delivery} onMarkRead={onMarkRead} markingRead={markingRead} />
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }

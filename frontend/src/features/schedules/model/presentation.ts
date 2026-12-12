@@ -163,3 +163,26 @@ export function relativeTime(iso: string | null | undefined, now: number = Date.
   const unit = labels[idx] ?? 'w';
   return past ? `${value}${unit} ago` : `in ${value}${unit}`;
 }
+
+/**
+ * Compact tabular duration between two ISO timestamps ("<1s", "14s", "2m 18s",
+ * "1h 4m"), or "—" when either bound is absent or inverted.
+ */
+export function formatDuration(
+  startedAt: string | null | undefined,
+  finishedAt: string | null | undefined,
+): string {
+  if (!startedAt || !finishedAt) return '—';
+  const start = Date.parse(startedAt);
+  const end = Date.parse(finishedAt);
+  if (Number.isNaN(start) || Number.isNaN(end) || end < start) return '—';
+  const totalSec = Math.round((end - start) / 1000);
+  if (totalSec < 1) return '<1s';
+  if (totalSec < 60) return `${totalSec}s`;
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  if (mins < 60) return secs > 0 ? `${mins}m ${secs}s` : `${mins}m`;
+  const hours = Math.floor(mins / 60);
+  const remMins = mins % 60;
+  return remMins > 0 ? `${hours}h ${remMins}m` : `${hours}h`;
+}

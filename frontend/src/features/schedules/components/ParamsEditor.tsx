@@ -53,21 +53,16 @@ export function ParamsEditor({ rows, onChange, disabled }: ParamsEditorProps) {
                 onClick={() => removeRow(i)}
                 disabled={disabled}
                 aria-label={`Remove input ${i + 1}`}
-                className="rounded-md border border-border p-1.5 hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-60"
+                className="lc-iconbtn"
               >
-                <Icon name="trash" />
+                <Icon name="trash" aria-hidden="true" />
               </button>
             </li>
           ))}
         </ul>
       )}
-      <button
-        type="button"
-        onClick={addRow}
-        disabled={disabled}
-        className="inline-flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-sm hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-60"
-      >
-        <Icon name="plus" className="shrink-0" />
+      <button type="button" onClick={addRow} disabled={disabled} className="lc-btn-secondary">
+        <Icon name="plus" className="shrink-0" aria-hidden="true" />
         Add input
       </button>
     </div>

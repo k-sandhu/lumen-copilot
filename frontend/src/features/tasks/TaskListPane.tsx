@@ -68,7 +68,7 @@ export function TaskListPane({
       <div className="tasks-card-header tasks-list__header">
         <div className="tasks-list__heading">
           <p className="tasks-kind-pill" data-kind={list.kind}>
-            <Icon name={list.kind === 'team' ? 'user' : 'lock'} />{' '}
+            <Icon name={list.kind === 'team' ? 'user' : 'lock'} aria-hidden="true" />{' '}
             {list.kind === 'team' ? 'Team list' : 'Personal list'}
           </p>
           <h2>{list.name}</h2>
@@ -81,7 +81,7 @@ export function TaskListPane({
             data-active={members || undefined}
             onClick={() => setMembers(!members)}
           >
-            <Icon name="user" /> Members
+            <Icon name="user" aria-hidden="true" /> Members
           </button>
         )}
       </div>
@@ -161,8 +161,8 @@ export function TaskListPane({
                       to={taskHref(list.id, task.id)}
                       data-done={isDone || undefined}
                     >
-                      <span className="tasks-status-dot" data-done={isDone}>
-                        {isDone && <Icon name="check" />}
+                      <span className="tasks-status-dot" data-done={isDone} aria-hidden="true">
+                        {isDone && <Icon name="check" aria-hidden="true" />}
                       </span>
                       <span className="tasks-row-text">
                         <strong>{task.title}</strong>
@@ -171,17 +171,21 @@ export function TaskListPane({
                             {isDone ? 'Completed' : 'Open'}
                           </span>
                           <span className="tasks-meta-chip">
-                            <Icon name="user" /> {assigneeLabel}
+                            <Icon name="user" aria-hidden="true" /> {assigneeLabel}
                           </span>
                           {task.due_date && (
                             <span className="tasks-due-chip">
-                              <Icon name="calendar" /> Due{' '}
+                              <Icon name="calendar" aria-hidden="true" /> Due{' '}
                               <time dateTime={task.due_date}>{task.due_date}</time>
                             </span>
                           )}
                         </span>
                       </span>
-                      <Icon name="arrow-up-right" className="tasks-row-chevron" />
+                      <Icon
+                        name="arrow-up-right"
+                        className="tasks-row-chevron"
+                        aria-hidden="true"
+                      />
                     </TaskLink>
                   </li>
                 );
@@ -266,6 +270,7 @@ function QuickCreateTask({
           <input
             placeholder="Add a task…"
             required
+            autoComplete="off"
             maxLength={240}
             value={title}
             onChange={(event) => {
@@ -279,7 +284,7 @@ function QuickCreateTask({
           type="submit"
           disabled={action.busy || !title.trim()}
         >
-          <Icon name="plus" /> Add task
+          <Icon name="plus" aria-hidden="true" /> Add task
         </button>
       </form>
       {result === 'failed' ? (

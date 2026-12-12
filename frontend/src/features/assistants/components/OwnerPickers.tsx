@@ -73,7 +73,7 @@ export function OwnerPickers({
           <button
             type="button"
             onClick={onRetry}
-            className="mt-1.5 rounded-md border border-border bg-surface px-2 py-1 text-xs hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            className="lc-btn-secondary mt-1.5 min-h-[28px] px-2.5 text-xs"
           >
             Retry
           </button>
@@ -95,7 +95,7 @@ export function OwnerPickers({
           value={owner ?? ''}
           disabled={disabled}
           onChange={(e) => onOwnerChange(e.target.value || null)}
-          className="w-full rounded-md border border-border bg-surface px-3 py-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-60"
+          className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground outline-none transition-[border-color] duration-150 focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-60"
         >
           <option value="">Select an owner…</option>
           {roster.map((m) => (
@@ -115,7 +115,7 @@ export function OwnerPickers({
           value={backupOwner ?? ''}
           disabled={disabled}
           onChange={(e) => onBackupChange(e.target.value || null)}
-          className="w-full rounded-md border border-border bg-surface px-3 py-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-60"
+          className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground outline-none transition-[border-color] duration-150 focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-60"
         >
           <option value="">Select a backup…</option>
           {roster

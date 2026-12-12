@@ -30,6 +30,7 @@ import {
   RUN_STATUS_TONE,
   TRIGGER_LABEL,
   formatDateTime,
+  formatDuration,
   isCancellable,
   isCancelled,
   isFailureOrEscalation,
@@ -136,10 +137,11 @@ function RunBody({ run, live }: { run: Run; live: boolean }) {
               </span>
             </div>
 
-            <dl className="flex flex-wrap gap-2 text-xs text-foreground-muted">
+            <dl className="flex flex-wrap gap-x-5 gap-y-1.5 border-t border-border/70 pt-3 text-xs text-foreground-muted tabular-nums">
               <Meta label="Queued" value={formatDateTime(run.created_at)} />
               <Meta label="Started" value={formatDateTime(run.started_at)} />
               <Meta label="Finished" value={formatDateTime(run.finished_at)} />
+              <Meta label="Duration" value={formatDuration(run.started_at, run.finished_at)} />
             </dl>
 
             {/* A stuck run must not read as healthy (#376): an age-based cue. */}
@@ -164,8 +166,8 @@ function RunBody({ run, live }: { run: Run; live: boolean }) {
                 cancelled
                   ? 'lc-surface-card space-y-1.5 bg-[var(--surface-2)] p-5'
                   : run.status === 'failed'
-                    ? 'space-y-1.5 rounded-xl border border-danger/50 bg-danger/10 p-5 shadow-sm'
-                    : 'space-y-1.5 rounded-xl border border-warn/50 bg-warn/10 p-5 shadow-sm'
+                    ? 'space-y-1.5 rounded-xl border border-danger/50 bg-danger/10 p-5'
+                    : 'space-y-1.5 rounded-xl border border-warn/50 bg-warn/10 p-5'
               }
             >
               <p
@@ -310,10 +312,10 @@ function RunBody({ run, live }: { run: Run; live: boolean }) {
               ) : null}
             </>
           ) : (
-            <div className="flex flex-col items-center gap-3 rounded-xl border border-border bg-[var(--surface-2)] px-5 py-10 text-center">
+            <div className="flex flex-col items-center gap-2.5 rounded-lg border border-border bg-[var(--surface-2)] px-5 py-8 text-center">
               <span
                 aria-hidden="true"
-                className="grid h-12 w-12 place-items-center rounded-xl border border-[var(--accent-line)] bg-[var(--accent-weak)] text-[var(--accent-strong)]"
+                className="grid h-10 w-10 place-items-center rounded-lg border border-border bg-surface text-foreground-muted"
               >
                 <Icon name="file-text" />
               </span>
@@ -322,7 +324,7 @@ function RunBody({ run, live }: { run: Run; live: boolean }) {
                 <p className="text-xs leading-relaxed text-foreground-muted">
                   Select a citation to view its source.
                 </p>
-                <p className="text-xs text-[var(--text-subtle)]">
+                <p className="text-xs text-[var(--text-subtle)] tabular-nums">
                   {citations.length > 0
                     ? `${citations.length} grounded citation${citations.length === 1 ? '' : 's'} available in this run.`
                     : 'No citations were attached to this run.'}
@@ -338,9 +340,9 @@ function RunBody({ run, live }: { run: Run; live: boolean }) {
 
 function Meta({ label, value }: { label: string; value: string }) {
   return (
-    <div className="flex items-center gap-1.5 rounded-lg border border-border/80 bg-[var(--surface-2)] px-2.5 py-1">
-      <dt className="font-medium text-foreground">{label}:</dt>
-      <dd>{value}</dd>
+    <div className="flex items-baseline gap-1.5">
+      <dt className="text-[var(--text-subtle)]">{label}</dt>
+      <dd className="font-medium text-foreground">{value}</dd>
     </div>
   );
 }

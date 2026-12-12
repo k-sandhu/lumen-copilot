@@ -87,7 +87,7 @@ export function DeleteAssistant({ assistant }: { assistant: Assistant }) {
           setError(null);
           setConfirming(true);
         }}
-        className="inline-flex items-center gap-1.5 rounded-md border border-danger/60 px-3 py-1.5 text-sm font-medium text-danger hover:bg-danger/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-danger disabled:cursor-not-allowed disabled:opacity-50"
+        className="lc-btn-secondary border-danger/50 text-danger hover:bg-danger/10 disabled:cursor-not-allowed"
       >
         <Icon name="trash" className="shrink-0" aria-hidden="true" />
         {deletable ? 'Delete draft' : 'Delete'}

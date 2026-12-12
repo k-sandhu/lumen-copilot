@@ -39,49 +39,41 @@ export function ScheduleRow({
 }: ScheduleRowProps) {
   const { enabled } = schedule;
   return (
-    <div className="lc-surface-card lc-surface-card--interactive grid grid-cols-1 gap-4 p-4 lg:grid-cols-[minmax(0,1.25fr)_auto_auto] lg:items-center">
-      <div className="flex min-w-0 items-start gap-3">
-        <span
-          aria-hidden="true"
-          className={
-            enabled
-              ? 'grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-[var(--accent-line)] bg-[var(--accent-weak)] text-[var(--accent-strong)]'
-              : 'grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-border bg-[var(--surface-2)] text-foreground-muted'
-          }
-        >
-          <Icon name="calendar" />
-        </span>
-        <div className="min-w-0 space-y-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="truncate text-sm font-semibold tracking-tight">{assistantName}</span>
-            <StatusDot
-              tone={enabled ? lastStatusTone(schedule.last_status) : 'muted'}
-              label={enabled ? lastStatusLabel(schedule.last_status) : 'Paused'}
-            />
-          </div>
-          <p className="flex flex-wrap items-center gap-1.5 text-sm text-foreground-muted">
-            <Icon name="clock" className="shrink-0 text-[var(--text-subtle)]" aria-hidden="true" />
-            <span>
-              {describeCadence(schedule.cadence)} · {schedule.timezone}
-            </span>
-          </p>
-        </div>
+    <div className="grid grid-cols-1 gap-3 px-4 py-3 transition-colors duration-150 hover:bg-[var(--surface-2)] lg:grid-cols-[minmax(0,1.5fr)_7.5rem_7.5rem_7.5rem_15.5rem] lg:items-center lg:gap-4">
+      <div className="min-w-0 space-y-0.5">
+        <p className="truncate text-sm font-semibold tracking-tight text-foreground">
+          {assistantName}
+        </p>
+        <p className="truncate text-xs text-foreground-muted tabular-nums">
+          {describeCadence(schedule.cadence)} · {schedule.timezone}
+        </p>
       </div>
 
-      <dl className="flex flex-wrap gap-2 text-xs text-foreground-muted">
-        <div className="flex items-center gap-1.5 rounded-lg border border-border/80 bg-[var(--surface-2)] px-2.5 py-1.5">
-          <dt className="font-medium text-foreground">Next run:</dt>
-          <dd title={formatDateTime(schedule.next_run_at)}>
-            {enabled ? relativeTime(schedule.next_run_at) : 'Paused'}
-          </dd>
-        </div>
-        <div className="flex items-center gap-1.5 rounded-lg border border-border/80 bg-[var(--surface-2)] px-2.5 py-1.5">
-          <dt className="font-medium text-foreground">Last run:</dt>
-          <dd title={formatDateTime(schedule.last_run_at)}>{relativeTime(schedule.last_run_at)}</dd>
-        </div>
-      </dl>
+      <div className="flex items-center">
+        <StatusDot
+          tone={enabled ? lastStatusTone(schedule.last_status) : 'muted'}
+          label={enabled ? lastStatusLabel(schedule.last_status) : 'Paused'}
+        />
+      </div>
 
-      <div className="flex flex-wrap items-center gap-2 lg:justify-end">
+      <div className="flex items-baseline gap-1.5 text-xs tabular-nums lg:block">
+        <span className="text-[var(--text-subtle)] lg:hidden">Next:</span>
+        <span
+          className={enabled ? 'text-foreground' : 'text-foreground-muted'}
+          title={formatDateTime(schedule.next_run_at)}
+        >
+          {enabled ? relativeTime(schedule.next_run_at) : 'Paused'}
+        </span>
+      </div>
+
+      <div className="flex items-baseline gap-1.5 text-xs text-foreground-muted tabular-nums lg:block">
+        <span className="text-[var(--text-subtle)] lg:hidden">Last:</span>
+        <span title={formatDateTime(schedule.last_run_at)}>
+          {relativeTime(schedule.last_run_at)}
+        </span>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-1.5 lg:justify-end">
         <button
           type="button"
           role="switch"
@@ -89,9 +81,9 @@ export function ScheduleRow({
           aria-label={`${enabled ? 'Pause' : 'Resume'} schedule for ${assistantName}`}
           disabled={toggling}
           onClick={() => onToggleEnabled(schedule)}
-          className="lc-btn-secondary min-h-[34px] px-3 text-xs"
+          className="lc-btn-secondary min-h-[30px] px-2.5 text-xs"
         >
-          <Icon name={enabled ? 'pause' : 'play'} className="shrink-0" />
+          <Icon name={enabled ? 'pause' : 'play'} className="shrink-0" aria-hidden="true" />
           {toggling ? '…' : enabled ? 'Pause' : 'Resume'}
         </button>
 
@@ -100,18 +92,17 @@ export function ScheduleRow({
           onClick={() => onRunNow(schedule)}
           disabled={running}
           aria-label={`Run ${assistantName} now`}
-          className="lc-btn-secondary min-h-[34px] border-[var(--accent-line)] px-3 text-xs font-semibold text-[var(--accent-strong)]"
+          className="lc-btn-secondary min-h-[30px] border-[var(--accent-line)] px-2.5 text-xs font-semibold text-[var(--accent-strong)]"
         >
-          <Icon name="play" className="shrink-0" />
+          <Icon name="play" className="shrink-0" aria-hidden="true" />
           {running ? 'Starting…' : 'Run now'}
         </button>
 
         <Link
           to={`/schedules/${schedule.id}`}
           aria-label={`Edit schedule for ${assistantName}`}
-          className="lc-btn-secondary min-h-[34px] px-3 text-xs"
+          className="lc-btn-secondary min-h-[30px] px-2.5 text-xs"
         >
-          <Icon name="settings" className="shrink-0" />
           Edit
         </Link>
       </div>

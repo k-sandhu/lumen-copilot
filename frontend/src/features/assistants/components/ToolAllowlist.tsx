@@ -135,8 +135,8 @@ function ToolRow({
             {!tool.catalogued ? (
               // No authoritative tier for an uncatalogued grant — say "unknown" rather
               // than render a `T0` badge we cannot stand behind (#505 review).
-              <span className="rounded bg-surface-muted px-1.5 py-0.5 text-[0.65rem] font-medium uppercase tracking-wide text-foreground-muted">
-                risk unknown
+              <span className="rounded-full border border-border bg-[var(--surface-2)] px-2 py-0.5 text-[0.6875rem] font-medium text-foreground-muted">
+                Risk unknown
               </span>
             ) : tool.riskTier !== 'T0' ? (
               <RiskTierBadge tier={tool.riskTier} />
@@ -202,7 +202,7 @@ function ToolsError({ error, onRetry }: { error: unknown; onRetry: () => void })
         <button
           type="button"
           onClick={onRetry}
-          className="rounded-md border border-border bg-surface px-2 py-1 hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          className="lc-btn-secondary min-h-[28px] px-2.5 text-xs"
         >
           Retry
         </button>

@@ -42,10 +42,6 @@ function TabbedRuns({ tab }: { tab: 'history' | 'inbox' }) {
       <header className="lc-page-header">
         <div className="lc-page-header__inner">
           <div className="min-w-0">
-            <span className="lc-page-header__eyebrow">
-              <Icon name="inbox" aria-hidden="true" />
-              Execution &amp; Delivery
-            </span>
             <h1 className="lc-page-header__title">Run history</h1>
             <p className="lc-page-header__sub">
               Every scheduled and manual run — inspect grounded transcripts, citations, and inbox
@@ -55,13 +51,13 @@ function TabbedRuns({ tab }: { tab: 'history' | 'inbox' }) {
           <div className="lc-page-header__actions">
             <nav
               aria-label="Runs views"
-              className="inline-flex items-center gap-1 rounded-lg border border-border bg-[var(--surface-3)] p-1"
+              className="inline-flex items-center gap-1 rounded-lg border border-border bg-[var(--surface-2)] p-1"
             >
               <RunsTab to="/runs" end label="History" icon="list" />
               <RunsTab to="/runs/inbox" label="Inbox" icon="inbox" />
             </nav>
             <Link to="/schedules" className="lc-btn-secondary">
-              <Icon name="calendar" className="shrink-0" />
+              <Icon name="calendar" className="shrink-0" aria-hidden="true" />
               Schedules
             </Link>
           </div>
@@ -99,10 +95,10 @@ function RunsTab({
       to={to}
       end={end}
       className={({ isActive }) =>
-        `inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+        `inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
           isActive
-            ? 'bg-surface font-semibold text-foreground shadow-sm'
-            : 'text-foreground-muted hover:text-foreground'
+            ? 'border-border bg-surface font-semibold text-foreground'
+            : 'border-transparent text-foreground-muted hover:text-foreground'
         }`
       }
     >

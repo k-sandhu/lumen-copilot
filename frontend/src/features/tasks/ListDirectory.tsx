@@ -38,7 +38,7 @@ export function ListDirectory({
           aria-expanded={creating}
           onClick={() => onCreatingChange(!creating)}
         >
-          <Icon name="plus" /> New list
+          <Icon name="plus" aria-hidden="true" /> New list
         </button>
       </div>
       {creating && (
@@ -68,8 +68,8 @@ export function ListDirectory({
                     to={listHref(list.id)}
                     activeForChildren
                   >
-                    <span className="tasks-row-icon" data-kind={list.kind}>
-                      <Icon name={list.kind === 'team' ? 'user' : 'lock'} />
+                    <span className="tasks-row-icon" data-kind={list.kind} aria-hidden="true">
+                      <Icon name={list.kind === 'team' ? 'user' : 'lock'} aria-hidden="true" />
                     </span>
                     <span className="tasks-row-text">
                       <strong>{list.name}</strong>
@@ -127,7 +127,9 @@ function CreateListForm({ close }: { close: () => void }) {
         <input
           autoFocus
           required
+          autoComplete="off"
           maxLength={100}
+          placeholder="e.g. Launch checklist…"
           value={name}
           onChange={(event) => setName(event.target.value)}
         />

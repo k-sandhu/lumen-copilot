@@ -26,41 +26,32 @@ export function DeliveryRow({
 }) {
   const unread = delivery.status !== 'read';
   const failed = delivery.status === 'failed';
-  const border = failed
-    ? 'border-danger/50'
+  const tint = failed
+    ? 'bg-danger/[0.04] hover:bg-danger/[0.07]'
     : unread
-      ? 'border-[var(--accent-line)]'
-      : 'border-border';
+      ? 'bg-[var(--surface-2)]/60 hover:bg-[var(--surface-2)]'
+      : 'hover:bg-[var(--surface-2)]';
 
   return (
     <div
-      className={`lc-surface-card lc-surface-card--interactive border ${border} p-4`}
+      className={`grid grid-cols-1 gap-2.5 px-4 py-3 transition-colors duration-150 lg:grid-cols-[8.5rem_minmax(0,1fr)_7rem_12rem] lg:items-center lg:gap-4 ${tint}`}
       aria-label={`Run delivery — ${DELIVERY_STATUS_LABEL[delivery.status]}`}
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <StatusDot
-            tone={DELIVERY_STATUS_TONE[delivery.status]}
-            label={DELIVERY_STATUS_LABEL[delivery.status]}
-          />
-          {unread ? (
-            <span className="rounded-full border border-[var(--accent-line)] bg-[var(--accent-weak)] px-2.5 py-0.5 text-xs font-semibold text-[var(--accent-strong)]">
-              Unread
-            </span>
-          ) : null}
-        </div>
-        <span
-          className="inline-flex items-center gap-1.5 text-xs text-foreground-muted"
-          title={formatDateTime(delivery.created_at)}
-        >
-          <Icon name="clock" className="shrink-0 text-[var(--text-subtle)]" aria-hidden="true" />
-          {relativeTime(delivery.created_at)}
-        </span>
+      <div className="flex items-center gap-2">
+        <StatusDot
+          tone={DELIVERY_STATUS_TONE[delivery.status]}
+          label={DELIVERY_STATUS_LABEL[delivery.status]}
+        />
+        {unread && !failed ? (
+          <span className="rounded-full border border-[var(--accent-line)] bg-[var(--accent-weak)] px-2 py-0.5 text-[0.6875rem] font-semibold text-[var(--accent-strong)]">
+            Unread
+          </span>
+        ) : null}
       </div>
 
       <p
-        className={`mt-2 line-clamp-2 text-sm leading-relaxed ${
-          failed ? 'text-danger' : 'text-foreground-muted'
+        className={`min-w-0 line-clamp-2 text-sm leading-relaxed ${
+          failed ? 'text-danger' : unread ? 'font-medium text-foreground' : 'text-foreground-muted'
         }`}
       >
         {delivery.summary ??
@@ -69,10 +60,18 @@ export function DeliveryRow({
             : 'A run completed.')}
       </p>
 
-      <div className="mt-3 flex flex-wrap items-center gap-2 text-sm">
+      <time
+        dateTime={delivery.created_at}
+        className="text-xs text-foreground-muted tabular-nums"
+        title={formatDateTime(delivery.created_at)}
+      >
+        {relativeTime(delivery.created_at)}
+      </time>
+
+      <div className="flex flex-wrap items-center gap-1.5 lg:justify-end">
         <Link
           to={`/runs/${delivery.run_id}`}
-          className="lc-btn-secondary min-h-[34px] px-3 text-xs"
+          className="lc-btn-secondary min-h-[30px] px-2.5 text-xs"
         >
           <Icon name="arrow-up-right" className="shrink-0" aria-hidden="true" />
           Open run
@@ -82,7 +81,7 @@ export function DeliveryRow({
             type="button"
             onClick={() => onMarkRead(delivery.id)}
             disabled={markingRead}
-            className="inline-flex min-h-[34px] items-center gap-1.5 rounded-md px-3 text-xs font-medium text-foreground-muted transition-colors hover:bg-[var(--surface-3)] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-60"
+            className="inline-flex min-h-[30px] items-center gap-1 rounded-md px-2.5 text-xs font-medium text-foreground-muted transition-colors duration-150 hover:bg-[var(--surface-3)] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-60"
           >
             <Icon name="check" className="shrink-0" aria-hidden="true" />
             {markingRead ? 'Marking…' : 'Mark read'}

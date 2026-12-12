@@ -7,6 +7,7 @@ import { describe, it, expect } from 'vitest';
 import {
   RUN_STALL_AFTER_MS,
   durationLabel,
+  formatDuration,
   isCancellable,
   isCancelled,
   runStallCue,
@@ -67,5 +68,16 @@ describe('durationLabel', () => {
     expect(durationLabel(60 * 60_000)).toBe('1 hour');
     expect(durationLabel(47 * 3_600_000)).toBe('47 hours');
     expect(durationLabel(2 * 86_400_000)).toBe('2 days');
+  });
+});
+
+describe('formatDuration', () => {
+  it('formats compact durations and returns em-dash for missing or inverted bounds', () => {
+    expect(formatDuration(null, '2026-07-15T12:00:05Z')).toBe('—');
+    expect(formatDuration('2026-07-15T12:00:10Z', '2026-07-15T12:00:05Z')).toBe('—');
+    expect(formatDuration('2026-07-15T12:00:00.000Z', '2026-07-15T12:00:00.300Z')).toBe('<1s');
+    expect(formatDuration('2026-07-15T12:00:00Z', '2026-07-15T12:00:14Z')).toBe('14s');
+    expect(formatDuration('2026-07-15T12:00:00Z', '2026-07-15T12:02:18Z')).toBe('2m 18s');
+    expect(formatDuration('2026-07-15T12:00:00Z', '2026-07-15T13:04:00Z')).toBe('1h 4m');
   });
 });

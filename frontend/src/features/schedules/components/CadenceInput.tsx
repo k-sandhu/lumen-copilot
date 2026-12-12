@@ -42,8 +42,7 @@ export function CadenceInput({ value, onChange, disabled, error }: CadenceInputP
 
   // Live (as-you-type) validation for the active mode, so the message appears
   // before submit; the parent error (a server 422) takes precedence when present.
-  const liveError =
-    value.mode === 'cron' ? validateCron(value.cron) : validateTimeOfDay(value.at);
+  const liveError = value.mode === 'cron' ? validateCron(value.cron) : validateTimeOfDay(value.at);
   const shownError = error ?? liveError;
   const errId = `${cronId}-error`;
 
@@ -112,7 +111,7 @@ export function CadenceInput({ value, onChange, disabled, error }: CadenceInputP
                 max={31}
                 value={value.dayOfMonth}
                 onChange={(e) => set('dayOfMonth', Number(e.target.value))}
-                className="w-24 rounded-md border border-border bg-surface px-3 py-1.5 text-sm"
+                className="w-24 rounded-md border border-border bg-surface px-3 py-1.5 text-sm text-foreground tabular-nums"
               />
             </label>
           ) : null}
@@ -127,7 +126,7 @@ export function CadenceInput({ value, onChange, disabled, error }: CadenceInputP
                 aria-invalid={shownError ? true : undefined}
                 aria-describedby={shownError ? errId : undefined}
                 onChange={(e) => set('at', e.target.value)}
-                className="w-32 rounded-md border border-border bg-surface px-3 py-1.5 text-sm aria-[invalid=true]:border-danger"
+                className="w-32 rounded-md border border-border bg-surface px-3 py-1.5 text-sm text-foreground tabular-nums aria-[invalid=true]:border-danger"
               />
             </label>
           ) : (
@@ -141,7 +140,7 @@ export function CadenceInput({ value, onChange, disabled, error }: CadenceInputP
                 aria-describedby={shownError ? errId : undefined}
                 onChange={(e) => set('at', e.target.value)}
                 placeholder="HH:MM"
-                className="w-32 rounded-md border border-border bg-surface px-3 py-1.5 text-sm aria-[invalid=true]:border-danger"
+                className="w-32 rounded-md border border-border bg-surface px-3 py-1.5 text-sm text-foreground tabular-nums aria-[invalid=true]:border-danger"
               />
             </label>
           )}

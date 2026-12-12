@@ -70,7 +70,7 @@ export function TaskDetail({
         <div hidden={!visible} className="tasks-detail-body">
           <header className="tasks-detail-header">
             <p className="tasks-status-pill" data-done={Boolean(task.data.completed_at)}>
-              <Icon name={task.data.completed_at ? 'check' : 'clock'} />
+              <Icon name={task.data.completed_at ? 'check' : 'clock'} aria-hidden="true" />
               {task.data.completed_at ? 'Completed' : 'Open'}
             </p>
             <h2>{task.data.title}</h2>
@@ -314,6 +314,7 @@ function TaskEditor({
           Task title
           <input
             required
+            autoComplete="off"
             maxLength={240}
             value={title}
             onChange={(event) => change({ title: event.target.value })}

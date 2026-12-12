@@ -13,60 +13,69 @@ import {
   RUN_STATUS_TONE,
   TRIGGER_LABEL,
   formatDateTime,
+  formatDuration,
   isFailureOrEscalation,
 } from '../model/presentation';
 
 export function RunRow({ run, assistantName }: { run: Run; assistantName: string }) {
   const flagged = isFailureOrEscalation(run.status);
-  const border = flagged
+  const tint = flagged
     ? run.status === 'failed'
-      ? 'border-danger/50'
-      : 'border-warn/50'
-    : 'border-border';
+      ? 'bg-danger/[0.04] hover:bg-danger/[0.07]'
+      : 'bg-warn/[0.05] hover:bg-warn/[0.08]'
+    : 'hover:bg-[var(--surface-2)]';
+  const duration = formatDuration(run.started_at, run.finished_at);
 
   return (
     <Link
       to={`/runs/${run.id}`}
-      className={`lc-surface-card lc-surface-card--interactive block border ${border} p-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent`}
+      className={`grid grid-cols-1 gap-2 px-4 py-3 transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent lg:grid-cols-[7.5rem_minmax(0,1fr)_6.5rem_11rem_5rem] lg:items-center lg:gap-4 ${tint}`}
       aria-label={`Run of ${assistantName} — ${RUN_STATUS_LABEL[run.status]}`}
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex min-w-0 flex-wrap items-center gap-2.5">
-          <StatusDot tone={RUN_STATUS_TONE[run.status]} label={RUN_STATUS_LABEL[run.status]} />
-          <span className="truncate text-sm font-semibold tracking-tight">{assistantName}</span>
-          <span className="rounded-full border border-border bg-[var(--surface-2)] px-2.5 py-0.5 text-xs font-medium text-foreground-muted">
-            {TRIGGER_LABEL[run.trigger]}
-          </span>
-        </div>
-        <span
-          className="inline-flex items-center gap-1.5 text-xs text-foreground-muted"
-          title={formatDateTime(run.created_at)}
-        >
-          <Icon name="clock" className="shrink-0 text-[var(--text-subtle)]" aria-hidden="true" />
-          {formatDateTime(run.started_at ?? run.created_at)}
+      <div className="flex items-center">
+        <StatusDot tone={RUN_STATUS_TONE[run.status]} label={RUN_STATUS_LABEL[run.status]} />
+      </div>
+
+      <div className="min-w-0 space-y-0.5">
+        <p className="truncate text-sm font-semibold tracking-tight text-foreground">
+          {assistantName}
+        </p>
+        {run.summary ? (
+          <p className="line-clamp-1 text-xs leading-relaxed text-foreground-muted">
+            {run.summary}
+          </p>
+        ) : flagged && run.error ? (
+          <p className="line-clamp-1 text-xs text-danger">{run.error.message}</p>
+        ) : null}
+        {flagged ? (
+          <p
+            className={`inline-flex items-center gap-1 text-xs font-medium ${
+              run.status === 'failed' ? 'text-danger' : 'text-warn'
+            }`}
+          >
+            <Icon name="alert-triangle" className="shrink-0" aria-hidden="true" />
+            {run.status === 'failed'
+              ? 'This run failed — open it for the reason.'
+              : 'This run needs a human — open it to review.'}
+          </p>
+        ) : null}
+      </div>
+
+      <div className="text-xs text-foreground-muted">
+        <span className="rounded-full border border-border bg-[var(--surface-2)] px-2 py-0.5 font-medium">
+          {TRIGGER_LABEL[run.trigger]}
         </span>
       </div>
 
-      {run.summary ? (
-        <p className="mt-2 line-clamp-2 text-sm leading-relaxed text-foreground-muted">
-          {run.summary}
-        </p>
-      ) : flagged && run.error ? (
-        <p className="mt-2 text-sm text-danger">{run.error.message}</p>
-      ) : null}
+      <time
+        dateTime={run.started_at ?? run.created_at}
+        className="text-xs text-foreground-muted tabular-nums"
+        title={formatDateTime(run.created_at)}
+      >
+        {formatDateTime(run.started_at ?? run.created_at)}
+      </time>
 
-      {flagged ? (
-        <p
-          className={`mt-2.5 inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium ${
-            run.status === 'failed' ? 'bg-danger/10 text-danger' : 'bg-warn/10 text-warn'
-          }`}
-        >
-          <Icon name="alert-triangle" className="shrink-0" aria-hidden="true" />
-          {run.status === 'failed'
-            ? 'This run failed — open it for the reason.'
-            : 'This run needs a human — open it to review.'}
-        </p>
-      ) : null}
+      <span className="text-xs text-foreground-muted tabular-nums lg:text-right">{duration}</span>
     </Link>
   );
 }
