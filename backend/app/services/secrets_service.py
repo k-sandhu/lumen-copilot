@@ -40,6 +40,8 @@ atomically with the secret change.
 
 from __future__ import annotations
 
+import base64
+import hmac
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -51,6 +53,32 @@ from app.db.repositories import LlmProviderRepository, SecretRepository
 from app.domain.audit import AuditAction, AuditActor
 from app.domain.entities import AuditOutcome, LlmProvider, Role, Secret, SecretKind, SecretRef
 from app.services.audit import AuditSink
+
+
+class ChatSnapshotCipher:
+    """Use a separate, account-scoped key for ephemeral chat evidence (spec 0044)."""
+
+    def __init__(self, settings: Settings, tenant_id: UUID, user_id: UUID) -> None:
+        key = hmac.digest(
+            base64.b64decode(settings.secrets_encryption_key, validate=True),
+            b"lumen/chat-sql/v1/" + tenant_id.bytes + user_id.bytes,
+            "sha256",
+        )
+        self._cipher = SecretsCipher(base64.b64encode(key).decode())
+
+    def seal(self, content: str) -> str:
+        box = self._cipher.encrypt(content)
+        return base64.urlsafe_b64encode(box.nonce + box.ciphertext).decode()
+
+    def open(self, token: str) -> str:
+        try:
+            data = base64.b64decode(token, altchars=b"-_", validate=True)
+            if len(data) < 28 or base64.urlsafe_b64encode(data).decode() != token:
+                raise ValueError
+            return self._cipher.decrypt(EncryptedSecret(data[12:], data[:12], 1))
+        except (ValueError, SecretDecryptionError):
+            raise NotFoundError() from None
+
 
 # The masked tail length for a secret's ``hint`` (the UI shows "which secret"
 # without the value). Only the last few characters, and only when the plaintext is

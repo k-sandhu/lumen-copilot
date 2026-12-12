@@ -6,7 +6,7 @@ import asyncio
 from collections.abc import Coroutine
 from datetime import UTC, datetime
 from time import monotonic
-from typing import Annotated, Any, Self
+from typing import Annotated, Any, Literal, Self
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request
@@ -18,13 +18,18 @@ from app.api.deps import (
     CurrentUser,
     DbSession,
     SettingsDep,
+    authenticated_denial_context,
     extract_request_id,
     require_roles,
 )
+from app.api.v1.search import RetrievalDep
 from app.core.errors import DependencyError
 from app.domain.direct_query import ColumnType
 from app.domain.entities import Role
+from app.domain.ui_blocks import MAX_ROW_INDEX, UiBlockCitationRef
+from app.services.agent_governed_sql import AgentGovernedSql
 from app.services.database_workspace import DatabaseWorkspace
+from app.services.direct_postgres_service import DirectQueryPage
 
 router = APIRouter(prefix="/database", tags=["sources"])
 Alias = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,47}$")]
@@ -54,14 +59,17 @@ class DatabaseDraft(_Scope):
     parameters: dict[Key, Value] = Field(max_length=8)
 
 
-OperationID = Annotated[
+UUIDText = Annotated[
     str,
-    Field(pattern=r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"),
+    Field(
+        pattern=r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+        json_schema_extra={"format": "uuid"},
+    ),
 ]
 
 
 class DatabaseCancel(_Body):
-    operation_id: OperationID
+    operation_id: UUIDText
 
 
 class DatabaseCancellation(_Body):
@@ -84,7 +92,7 @@ class DatabaseControls(_Body):
 
 
 class DatabaseQuery(DatabaseDraft):
-    operation_id: OperationID | None = None
+    operation_id: UUIDText | None = None
     limit: int | None = Field(default=None, ge=1, le=100)
     cursor: str | None = Field(default=None, min_length=1, max_length=512)
 
@@ -143,6 +151,46 @@ class DatabasePage(_Body):
     next_cursor: str | None
 
 
+class ChatSqlRun(DatabaseDraft):
+    operation_id: UUIDText
+
+
+class _DatasetRevision(_Body):
+    dataset_id: UUIDText
+    revision_id: UUIDText
+
+
+class _DatasetCell(_Body):
+    """Only the snake_case dataset_cell subset of the shared UI citation is valid here."""
+
+    kind: Literal["dataset_cell"]
+    handle: str = Field(pattern=r"^[SQRAWL][1-9][0-9]*$", max_length=32)
+    ref_id: UUIDText
+    dataset_ref: _DatasetRevision
+    row_index: int = Field(ge=0, le=MAX_ROW_INDEX)
+    field_id: UUIDText
+
+
+Snapshot = Annotated[str, Field(min_length=1, max_length=1_048_576)]
+
+
+class ChatSqlResult(_Body):
+    page: DatabasePage
+    citations: list[_DatasetCell] = Field(max_length=160)
+    snapshot: Snapshot
+
+
+class ChatSqlOpen(_Body):
+    snapshot: Snapshot
+    citation: _DatasetCell
+
+
+class ChatSqlCell(_Body):
+    citation: _DatasetCell
+    column: str
+    value: str | bool | None
+
+
 def _workspace(
     request: Request,
     principal: CurrentUser,
@@ -162,6 +210,25 @@ def _workspace(
 
 
 Workspace = Annotated[DatabaseWorkspace, Depends(_workspace)]
+
+
+def _governed_sql(
+    request: Request,
+    workspace: Workspace,
+    tenant: CurrentTenant,
+    make_audit_sink: AuditSinkFactory,
+    retrieval: RetrievalDep,
+) -> AgentGovernedSql:
+    return AgentGovernedSql(
+        workspace=workspace,
+        denials=authenticated_denial_context(
+            make_audit_sink, tenant_id=tenant, principal=workspace.principal, request=request
+        ),
+        retrieval=retrieval,
+    )
+
+
+GovernedSql = Annotated[AgentGovernedSql, Depends(_governed_sql)]
 
 
 def _label(alias: str) -> str:
@@ -268,6 +335,10 @@ async def run_database_query(
             operation_id=UUID(body.operation_id) if body.operation_id else None,
         ),
     )
+    return _database_page(page, started)
+
+
+def _database_page(page: DirectQueryPage, started: float) -> DatabasePage:
     return DatabasePage(
         columns=[DatabaseOutput.model_validate(c, from_attributes=True) for c in page.columns],
         rows=[
@@ -281,6 +352,55 @@ async def run_database_query(
         truncated=page.truncated,
         next_cursor=page.next_cursor,
     )
+
+
+@router.post("/chat/plan", operation_id="planGovernedSql")
+async def plan_governed_sql(
+    request: Request, body: DatabaseQuestion, service: GovernedSql
+) -> DatabaseDraft:
+    statement, parameters = await _until_disconnect(
+        request,
+        service.plan(connection=body.connection, view=body.view, question=body.question),
+    )
+    return DatabaseDraft(
+        connection=body.connection, view=body.view, statement=statement, parameters=parameters
+    )
+
+
+@router.post("/chat/run", operation_id="executeGovernedSql")
+async def execute_governed_sql(
+    request: Request, body: ChatSqlRun, service: GovernedSql
+) -> ChatSqlResult:
+    started = monotonic()
+    result = await _until_disconnect(
+        request,
+        service.run(
+            connection=body.connection,
+            view=body.view,
+            statement=body.statement,
+            parameters=body.parameters,
+            operation_id=UUID(body.operation_id),
+        ),
+    )
+    return ChatSqlResult(
+        page=_database_page(result.page, started),
+        citations=[
+            _DatasetCell.model_validate(ref.model_dump(mode="json", exclude_none=True))
+            for ref in result.citations
+        ],
+        snapshot=result.snapshot,
+    )
+
+
+@router.post("/chat/cell", operation_id="openGovernedCell")
+async def open_governed_cell(
+    request: Request, body: ChatSqlOpen, service: GovernedSql
+) -> ChatSqlCell:
+    citation = UiBlockCitationRef.model_validate(body.citation.model_dump())
+    column, value = await _until_disconnect(
+        request, service.cell(snapshot=body.snapshot, citation=citation)
+    )
+    return ChatSqlCell(citation=body.citation, column=column, value=value)
 
 
 @router.post("/cancel", operation_id="cancelDatabaseQuery")

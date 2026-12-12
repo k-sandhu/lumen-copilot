@@ -22,13 +22,16 @@ class DenialGuardRoute:
 
 # These non-path-target operations have confirmed denial ownership: upload
 # checks a body-selected collection, chat/schedule creation select an assistant,
-# and managed-source creation has a service-local role guard. Other list/create
-# routes are intentionally absent.
+# database chat selects a view or evidence cell in the body, and managed-source
+# creation has a service-local role guard. Other list/create routes are absent.
 EXPLICIT_GUARDED_NON_TARGET_ROUTES = frozenset(
     {
         ("POST", "/api/v2/document-uploads"),
         ("POST", "/api/v1/sources"),
         ("POST", "/api/v1/chat/sessions"),
+        ("POST", "/api/v1/database/chat/plan"),
+        ("POST", "/api/v1/database/chat/run"),
+        ("POST", "/api/v1/database/chat/cell"),
         ("POST", "/api/v1/schedules"),
         ("POST", "/api/v1/web-imports/commit"),
     }
@@ -75,6 +78,13 @@ NON_RESOURCE_DENIAL_SEAMS = {
 DIRECT_RESOURCE_DENIAL_GUARDS = (
     DenialGuardRoute(
         "WEBSOCKET", "/ws/chat/{stream_id}", "ChatStreamAccessService", "chat.stream.subscribe"
+    ),
+    DenialGuardRoute(
+        "POST", "/api/v1/database/chat/plan", "AgentGovernedSql", "database.chat.plan"
+    ),
+    DenialGuardRoute("POST", "/api/v1/database/chat/run", "AgentGovernedSql", "database.chat.run"),
+    DenialGuardRoute(
+        "POST", "/api/v1/database/chat/cell", "AgentGovernedSql", "database.chat.cell"
     ),
     DenialGuardRoute(
         "POST",

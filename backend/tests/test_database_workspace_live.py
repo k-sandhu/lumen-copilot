@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from uuid import uuid4
+
 import pytest
 
 from app.api.deps import get_settings_dep
@@ -68,7 +70,25 @@ async def test_database_api_against_disposable_governed_view(
     del count["cursor"]
     result = await client.post(root + "query", headers=headers, json=count)
     assert result.json()["rows"] == [["3"]]
+    # A private turn pins one source read. Editing the source cannot rewrite a citation.
+    scope = {"connection": "warehouse", "view": "sales"}
+    draft = await client.post(
+        root + "chat/plan", headers=headers, json={**scope, "question": "show amount"}
+    )
+    assert draft.status_code == 200, draft.text
+    chat = await client.post(
+        root + "chat/run", headers=headers, json={**draft.json(), "operation_id": str(uuid4())}
+    )
+    assert chat.status_code == 200, chat.text
+    data = chat.json()
+    assert data["page"]["rows"][0] == ["12.3400"]
+    locator = {"citation": data["citations"][0], "snapshot": data["snapshot"]}
+    await direct_fixture.execute("UPDATE reporting.raw_sales SET amount=21 WHERE row_id=1")
+    opened = await client.post(root + "chat/cell", headers=headers, json=locator)
+    assert opened.status_code == 200 and opened.json()["value"] == "12.3400"
     app.dependency_overrides.pop(get_settings_dep)
+    denied = await client.post(root + "chat/cell", headers=headers, json=locator)
+    assert denied.status_code == 404 and "12.3400" not in denied.text
     revoked = await client.post(root + "query", headers=headers, json=query)
     assert revoked.status_code == 404
     assert "first" not in revoked.text

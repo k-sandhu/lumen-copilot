@@ -492,6 +492,8 @@ class ToolContext:
     #: Optional turn-scoped, principal-bound delegated Outlook read seam (#957).
     #: ``None`` unless the user explicitly opted into Outlook for this turn.
     outlook: OutlookDelegatedReader | None = None
+    # One reviewed operation. Absent in ordinary, delegated and headless turns.
+    governed_sql: Callable[[str, Principal], Awaitable[ToolHandlerResult]] | None = None
 
 
 # The signature every tool handler satisfies: given the model-supplied ``args`` and

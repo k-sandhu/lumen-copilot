@@ -1283,6 +1283,25 @@ async def test_workspace_e2e_bigquery_and_snowflake_with_vault_secret_and_contro
     assert bq_res.status_code == 200, bq_res.text
     assert bq_res.json()["rows"] == [["emea-private-row", "42.5000"]]
 
+    # Chat uses the same cost-gated connectors and preserves exact decimal evidence.
+    for connection, value in (("bq_analytics", "42.5000"), ("sf_analytics", "99.9500")):
+        draft = await client.post(
+            BASE + "chat/plan",
+            headers=alice_headers,
+            json={"connection": connection, "view": "sales", "question": "show region and amount"},
+        )
+        assert draft.status_code == 200, draft.text
+        chat = await client.post(
+            BASE + "chat/run",
+            headers=alice_headers,
+            json={**draft.json(), "operation_id": str(uuid4())},
+        )
+        assert chat.status_code == 200, chat.text
+        data = chat.json()
+        locator = {"citation": data["citations"][1], "snapshot": data["snapshot"]}
+        cell = await client.post(BASE + "chat/cell", headers=alice_headers, json=locator)
+        assert cell.status_code == 200 and cell.json()["value"] == value
+
     # 4. BigQuery scan budget exceeded -> blocked before execution (503)
     bq_dry_run_bytes["bytes"] = "999999999"
     over_res = await client.post(
@@ -1348,6 +1367,9 @@ async def test_workspace_e2e_bigquery_and_snowflake_with_vault_secret_and_contro
         },
     )
     assert paused_query.status_code == 404
+
+    withheld = await client.post(BASE + "chat/cell", headers=alice_headers, json=locator)
+    assert withheld.status_code == 404 and "99.9500" not in withheld.text
 
     # 8. INV-6: Verify durable audit records exist and NEVER leak SQL, cells, or vault secrets
     async with sessionmaker() as session:
