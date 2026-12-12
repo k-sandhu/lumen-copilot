@@ -2227,6 +2227,36 @@ class ChatRuntime:
                         if local_blocks:
                             local_section = "\n\n".join(local_blocks)
                             content = f"{content}\n\n{local_section}" if content else local_section
+                elif result.ok and result.payload.get("sourceType") == "outlook":
+                    # Ephemeral delegated Outlook citations (#957, INV-2/INV-3):
+                    # server-minted W# handles pointing to validated Outlook
+                    # deep links; ephemeral=True keeps private mail/event snippets
+                    # out of persisted shared handle/corpus/memory tables.
+                    outlook_blocks: list[str] = []
+                    for item in result.payload.get("results", []):
+                        if not isinstance(item, dict):
+                            continue
+                        url = str(item.get("url") or "").strip()
+                        title = str(item.get("title") or "").strip()
+                        visible = str(item.get("snippet") or "").strip()[:400]
+                        if not url or not title:
+                            continue
+                        handle = handles.web(url, title, visible or title, ephemeral=True)
+                        try:
+                            web_evidence[handle] = WebCitation(
+                                id=uuid.uuid4(),
+                                handle=handle,
+                                url=url,
+                                title=title,
+                                snippet=visible or title,
+                            )
+                        except ValueError:
+                            continue
+                        available_handles.add(handle)
+                        outlook_blocks.append(f"[{handle}] {title} ({url})")
+                    if outlook_blocks:
+                        cite_section = "Outlook citation handles:\n" + "\n".join(outlook_blocks)
+                        content = f"{content}\n\n{cite_section}" if content else cite_section
                 for document_id in result.document_ids:
                     handle = handles.document(document_id)
                     content = content.replace(str(document_id), handle)

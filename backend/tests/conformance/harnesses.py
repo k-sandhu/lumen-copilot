@@ -7241,6 +7241,330 @@ _SHAREPOINT = _SharePointHarness(
 )
 
 
+# --- outlook -----------------------------------------------------------------
+
+_OUTLOOK_ALICE = uuid.uuid4()
+_OUTLOOK_BOB = uuid.uuid4()
+_OUTLOOK_CTX = AclMappingContext(
+    email_to_user_id={
+        "alice@acme.test": _OUTLOOK_ALICE,
+        "bob@acme.test": _OUTLOOK_BOB,
+    },
+    evaluated_at=datetime(2026, 7, 18, tzinfo=UTC),
+)
+
+
+def _outlook_cursor(mail_token: str, cal_token: str = "cal-1") -> str:
+    return json.dumps(
+        {
+            "v": 1,
+            "mailbox": "alice@acme.test",
+            "mail_deltas": {
+                "inbox": f"https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages/delta?$deltatoken={mail_token}"
+            },
+            "calendar_deltas": {
+                "cal-primary": f"https://graph.microsoft.com/v1.0/me/calendars/cal-primary/calendarView/delta?$deltatoken={cal_token}"
+            },
+        },
+        separators=(",", ":"),
+        sort_keys=True,
+    )
+
+
+class _FakeOutlookConformance:
+    """Offline Microsoft Graph v1.0 Outlook Mail & Calendar fake for conformance."""
+
+    def __init__(self) -> None:
+        self.fail_all = False
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        if self.fail_all:
+            return httpx.Response(500, json={"error": {"code": "InternalServerError"}})
+        path = request.url.path
+        query = str(request.url.query.decode("utf-8")) if request.url.query else ""
+
+        if path == "/v1.0/me":
+            return httpx.Response(
+                200,
+                json={"mail": "alice@acme.test", "userPrincipalName": "alice@acme.test"},
+            )
+        if path == "/v1.0/me/mailFolders":
+            return httpx.Response(
+                200,
+                json={
+                    "value": [
+                        {
+                            "id": "inbox",
+                            "displayName": "Inbox",
+                            "totalItemCount": 1,
+                            "unreadItemCount": 0,
+                        }
+                    ]
+                },
+            )
+        if path == "/v1.0/me/mailFolders/inbox/messages/delta":
+            if "deltatoken=expired" in query:
+                return httpx.Response(
+                    410,
+                    json={"error": {"code": "syncStateNotFound", "message": "expired"}},
+                )
+            if "deltatoken=fault" in query:
+                return httpx.Response(503, json={"error": {"code": "ServiceUnavailable"}})
+            if "deltatoken=cascade" in query:
+                return httpx.Response(
+                    200,
+                    json={
+                        "value": [
+                            {
+                                "id": "msg-deleted",
+                                "@removed": {"reason": "deleted"},
+                            }
+                        ],
+                        "@odata.deltaLink": "https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages/delta?$deltatoken=cascade-next",
+                    },
+                )
+            if "deltatoken=incomplete" in query:
+                return httpx.Response(
+                    200,
+                    json={
+                        "value": [
+                            {"subject": "malformed-missing-id"},
+                        ],
+                        "@odata.deltaLink": "https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages/delta?$deltatoken=incomplete-next",
+                    },
+                )
+            if "deltatoken=next" in query:
+                return httpx.Response(
+                    200,
+                    json={
+                        "value": [],
+                        "@odata.deltaLink": "https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages/delta?$deltatoken=next",
+                    },
+                )
+            return httpx.Response(
+                200,
+                json={
+                    "value": [
+                        {
+                            "id": "msg-1",
+                            "conversationId": "conv-1",
+                            "subject": "Q4 Launch Plan",
+                            "from": {
+                                "emailAddress": {
+                                    "name": "Alice",
+                                    "address": "alice@acme.test",
+                                }
+                            },
+                            "toRecipients": [
+                                {
+                                    "emailAddress": {
+                                        "name": "Bob",
+                                        "address": "bob@acme.test",
+                                    }
+                                }
+                            ],
+                            "receivedDateTime": "2026-07-18T10:00:00Z",
+                            "lastModifiedDateTime": "2026-07-18T10:00:00Z",
+                            "body": {
+                                "contentType": "html",
+                                "content": "<p>Launch checklist is ready.</p>",
+                            },
+                            "bodyPreview": "Launch checklist is ready.",
+                            "hasAttachments": False,
+                            "parentFolderId": "inbox",
+                            "webLink": "https://outlook.office.com/mail/id/msg-1",
+                        }
+                    ],
+                    "@odata.deltaLink": "https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages/delta?$deltatoken=next",
+                },
+            )
+        if path == "/v1.0/me/calendars":
+            return httpx.Response(
+                200,
+                json={
+                    "value": [
+                        {
+                            "id": "cal-primary",
+                            "name": "Calendar",
+                            "isDefaultCalendar": True,
+                        }
+                    ]
+                },
+            )
+        if path == "/v1.0/me/calendars/cal-primary/calendarView/delta":
+            if "deltatoken=cal-next" in query:
+                return httpx.Response(
+                    200,
+                    json={
+                        "value": [],
+                        "@odata.deltaLink": "https://graph.microsoft.com/v1.0/me/calendars/cal-primary/calendarView/delta?$deltatoken=cal-next",
+                    },
+                )
+            return httpx.Response(
+                200,
+                json={
+                    "value": [
+                        {
+                            "id": "evt-1",
+                            "subject": "Architecture Review",
+                            "start": {"dateTime": "2026-07-18T14:00:00", "timeZone": "UTC"},
+                            "end": {"dateTime": "2026-07-18T15:00:00", "timeZone": "UTC"},
+                            "location": {"displayName": "Room 4B"},
+                            "organizer": {
+                                "emailAddress": {"name": "Alice", "address": "alice@acme.test"}
+                            },
+                            "attendees": [],
+                            "isAllDay": False,
+                            "isCancelled": False,
+                            "sensitivity": "normal",
+                            "bodyPreview": "Review Q4 architecture.",
+                            "lastModifiedDateTime": "2026-07-18T09:00:00Z",
+                            "webLink": "https://outlook.office.com/calendar/item/evt-1",
+                        }
+                    ],
+                    "@odata.deltaLink": "https://graph.microsoft.com/v1.0/me/calendars/cal-primary/calendarView/delta?$deltatoken=cal-next",
+                },
+            )
+        return httpx.Response(404, json={"error": {"code": "ResourceNotFound"}})
+
+
+class _OutlookHarness(ConnectorHarness):
+    """Managed Outlook Mail & Calendar connector harness over the real guarded client."""
+
+    @asynccontextmanager
+    async def run(self, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[ConnectorRun]:
+        async with self._client(monkeypatch, _FakeOutlookConformance()) as http:
+            yield ConnectorRun(http=http, acl_context=_OUTLOOK_CTX)
+
+    @asynccontextmanager
+    async def faulting_run(self, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[ConnectorRun]:
+        fake = _FakeOutlookConformance()
+        fake.fail_all = True
+        async with self._client(monkeypatch, fake) as http:
+            yield ConnectorRun(http=http, acl_context=_OUTLOOK_CTX)
+
+    @asynccontextmanager
+    async def _client(
+        self, monkeypatch: pytest.MonkeyPatch, fake: _FakeOutlookConformance
+    ) -> AsyncIterator[httpx.AsyncClient]:
+        from app.connectors.oauth import build_authenticated_client
+        from app.connectors.registry import get_connector
+
+        monkeypatch.setattr(net_egress, "resolve_safe_ip", lambda host: "20.190.159.0")
+        monkeypatch.setattr(net_egress, "pin_url_to_ip", lambda url, ip: url)
+        spec = get_connector("outlook").oauth_spec()  # type: ignore[attr-defined]
+        client = build_authenticated_client(
+            spec,
+            access_token="outlook-conformance-token",
+            timeout=5.0,
+            inner_transport=httpx.MockTransport(fake.handler),
+        )
+        try:
+            yield client
+        finally:
+            await client.aclose()
+
+
+_OUTLOOK = _OutlookHarness(
+    name="outlook",
+    valid_config={
+        "include_mail": True,
+        "include_calendar": True,
+        "folder_ids": ["inbox"],
+        "calendar_ids": ["cal-primary"],
+        "timezone": "UTC",
+    },
+    invalid_configs=(
+        {"unknown_key": "nope"},
+        {"include_mail": False, "include_calendar": False},
+        {"include_mail": "yes"},
+        {"folder_ids": "inbox"},
+        {"folder_ids": ["inbox/../admin"]},
+        {"folder_ids": ["inbox"], "exclude_folder_ids": ["inbox"]},
+        {"timezone": "UTC\r\nX-Injected: 1"},
+        {"calendar_window_past_days": 0},
+        {"max_messages": True},
+    ),
+    sync_fault_code="outlook_api_error",
+    changes_fault_code="outlook_api_error",
+    start_cursor=_outlook_cursor("start", "cal-1"),
+    expired_cursor=_outlook_cursor("expired", "cal-1"),
+    fault_cursor=_outlook_cursor("fault", "cal-1"),
+    cascade_cursor=_outlook_cursor("cascade", "cal-1"),
+    cascade_scope_id="folder:inbox",
+    incomplete_cursor=_outlook_cursor("incomplete", "cal-1"),
+    acl_context=_OUTLOOK_CTX,
+    acl_cases=(
+        AclCase(
+            label="attested delegated owner maps exclusively to owner principal",
+            raw={
+                "grants": [
+                    {
+                        "type": "owner",
+                        "role": "owner",
+                        "email": "alice@acme.test",
+                        "origin": "direct",
+                    },
+                    {
+                        "type": "owner",
+                        "role": "owner",
+                        "email": "unattested@acme.test",
+                        "origin": "direct",
+                    },
+                ],
+                "direct_only": True,
+            },
+            source_allow=frozenset({f"user:{_OUTLOOK_ALICE}", "user:<unattested>"}),
+            expected=frozenset({f"user:{_OUTLOOK_ALICE}"}),
+        ),
+        AclCase(
+            label="mailbox delegate fails closed in v1",
+            raw={
+                "grants": [
+                    {
+                        "type": "delegate",
+                        "role": "reader",
+                        "email": "bob@acme.test",
+                        "origin": "direct",
+                    }
+                ],
+                "direct_only": True,
+            },
+            source_allow=frozenset({f"user:{_OUTLOOK_BOB}"}),
+            expected=frozenset(),
+        ),
+        AclCase(
+            label="private sensitivity denies inherited and anyone grants",
+            raw={
+                "grants": [
+                    {
+                        "type": "owner",
+                        "role": "owner",
+                        "email": "alice@acme.test",
+                        "origin": "direct",
+                    },
+                    {
+                        "type": "user",
+                        "role": "reader",
+                        "email": "bob@acme.test",
+                        "origin": "inherited",
+                    },
+                    {
+                        "type": "anyone",
+                        "role": "reader",
+                        "origin": "direct",
+                    },
+                ],
+                "direct_only": False,
+                "sensitivity": "private",
+            },
+            source_allow=frozenset({f"user:{_OUTLOOK_ALICE}"}),
+            expected=frozenset({f"user:{_OUTLOOK_ALICE}"}),
+        ),
+    ),
+)
+
+
 _HARNESSES: dict[str, ConnectorHarness] = {
     _WEB.name: _WEB,
     _GDRIVE.name: _GDRIVE,
@@ -7252,6 +7576,7 @@ _HARNESSES: dict[str, ConnectorHarness] = {
     _LINEAR.name: _LINEAR,
     _GMAIL.name: _GMAIL,
     _MSTEAMS.name: _MSTEAMS,
+    _OUTLOOK.name: _OUTLOOK,
     _S3_BUCKET.name: _S3_BUCKET,
     _GCAL.name: _GCAL,
     _SALESFORCE.name: _SALESFORCE,

@@ -471,6 +471,11 @@ class Settings(PasswordHashingSettings):
     sharepoint_fetch_max_bytes: int = Field(
         default=20 * 1024 * 1024, ge=1, alias="SHAREPOINT_FETCH_MAX_BYTES"
     )
+    # --- Outlook Mail & Calendar connector (Issue #957, ADR-0019) ---
+    # Optional deployment-level Microsoft Entra ID OAuth 2.0 app registration for
+    # delegated read-only Outlook Mail and Calendar access.
+    outlook_oauth_client_id: str = Field(default="", alias="OUTLOOK_OAUTH_CLIENT_ID")
+    outlook_oauth_client_secret: str = Field(default="", alias="OUTLOOK_OAUTH_CLIENT_SECRET")
     # --- Cloud Object Storage connector (Issue #1161, ADR-0019) ---
     # Per-object download size cap for the S3-compatible bucket connector (bytes).
     s3_bucket_fetch_max_bytes: int = Field(
