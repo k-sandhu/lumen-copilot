@@ -318,6 +318,8 @@ ALLOWED_DEPLOYMENT_CONFIG: frozenset[str] = frozenset(
         "gdrive_fetch_max_bytes",
         "gdrive_oauth_client_id",
         "gdrive_oauth_client_secret",
+        "jira_oauth_client_id",
+        "jira_oauth_client_secret",
         "ingestion_chunk_overlap",
         "ingestion_chunk_size",
         "ingestion_embed_batch_size",

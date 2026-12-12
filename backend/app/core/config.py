@@ -414,6 +414,10 @@ class Settings(PasswordHashingSettings):
     # Blank defaults let local/deployed stacks without Notion configured boot cleanly.
     notion_oauth_client_id: str = Field(default="", alias="NOTION_OAUTH_CLIENT_ID")
     notion_oauth_client_secret: str = Field(default="", alias="NOTION_OAUTH_CLIENT_SECRET")
+    # --- Jira Cloud connector (issue #1128, ADR-0019) ---
+    # Optional deployment-level Atlassian OAuth 2.0 (3LO) app registration.
+    jira_oauth_client_id: str = Field(default="", alias="JIRA_OAUTH_CLIENT_ID")
+    jira_oauth_client_secret: str = Field(default="", alias="JIRA_OAUTH_CLIENT_SECRET")
     # Mirrored-ACL freshness window (ADR-0019 §2, spec 0004 §2.2): a mirrored
     # ACL older than this is DENIED at retrieval — a stalled sync progressively
     # hides connector content rather than serving stale rights. This is also the
