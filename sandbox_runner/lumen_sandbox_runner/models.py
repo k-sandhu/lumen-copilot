@@ -89,6 +89,7 @@ class ExecuteRequest(BaseModel):
 
     generation: int = Field(ge=1)
     profile: SandboxProfile = "compatibility"
+    analytical: bool = Field(default=False, strict=True)
     container: ContainerPolicy | None = None
     execution_id: UUID
     code: str = Field(min_length=1)

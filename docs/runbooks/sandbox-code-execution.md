@@ -460,13 +460,31 @@ docker exec lumen-copilot-postgres-1 psql -U lumen -d lumen -tAc \
 - `status=failed` / `sandbox_limit_output` with a missing file, with *"Only part of the
   output directory was collected"* in `stderr` → the run wrote more than
   `SANDBOX_OUTPUT_BYTES_CAP` (default 32 MiB). Collection is budgeted because the
-  runner reads those bytes into its own memory and is the single Docker-socket
-  holder; a file the budget cuts in half is dropped rather than delivered corrupt.
+  runner spools those bytes on disk and is the single Docker-socket holder. Files
+  that exceed the remaining budget are withheld.
   Collection follows archive order, so one oversized file also costs you the files
   after it — verified live: with the cap set to 4 KiB, a run writing `big.bin` (2 MB)
   and `small.txt` returned **no** files and that stderr note. The bounded runner
   reports `failed` / `sandbox_limit_output`. Write fewer/smaller files, or raise the cap (the runner
   clamps it to 64 MiB).
+
+
+### Private binary transfer rollout
+
+Upgrade the worker and runner together so the worker uses the authenticated,
+versioned binary endpoint. Keep the runner on the internal network and use the
+same runner token on both sides. A stale runner refuses the new endpoint. The
+worker has no automatic protocol fallback. The runner retains the earlier JSON
+endpoint for explicit compatibility, with a 2 MiB decoded file budget.
+
+The binary transfer uses temporary disk for staged inputs and verified outputs.
+Keep scratch disk available on the worker and runner hosts. Each request can
+stage up to 32 MiB, and each runner process admits at most two binary transfers
+at once. The worker limits in-flight transfers and retained output spools to four
+per process. Output is limited by the smaller of the configured budget and 64 MiB.
+The artifact store applies its own file limit. Governed analytical inputs
+require the enrolled hardened profile and the separately enrolled application
+resolver. See [spec 0051](../specs/0051-bounded-sandbox-transfer.md).
 
 ## 6. Verify it automatically — the live execution test (#506)
 

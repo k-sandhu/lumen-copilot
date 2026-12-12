@@ -29,6 +29,7 @@ import re
 import unicodedata
 
 from app.core.errors import ForbiddenError, ValidationError
+from app.storage.file_data import FileData
 
 # A conservative allowlist for the safe-filename slug: ASCII letters, digits, and
 # a small set of separators. Everything else is collapsed to ``_`` so the key can
@@ -109,7 +110,7 @@ _ARTIFACT_PREFIX = "artifacts"
 
 
 def build_artifact_key(
-    tenant_id: str, data: bytes, filename: str, *, object_id: str | None = None
+    tenant_id: str, data: bytes | FileData, filename: str, *, object_id: str | None = None
 ) -> str:
     """Assemble the artifact object key (issue #208, AC-5).
 
@@ -127,9 +128,12 @@ def build_artifact_key(
     # A unique identity lets transactional tool writes compensate independently,
     # even when concurrent requests produce identical bytes and filenames.
     scope = f"{validate_tenant_id(object_id)}/" if object_id is not None else ""
+    digest = sha256_hex(data) if isinstance(data, bytes) else data.sha256
+    if re.fullmatch(r"[0-9a-f]{64}", digest) is None:
+        raise ValidationError("invalid artifact checksum", code="invalid_artifact_checksum")
     return (
         f"{_ARTIFACT_PREFIX}/{validate_tenant_id(tenant_id)}/"
-        f"{scope}{sha256_hex(data)}/{safe_filename(filename)}"
+        f"{scope}{digest}/{safe_filename(filename)}"
     )
 
 

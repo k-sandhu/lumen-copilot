@@ -2316,6 +2316,9 @@ class SandboxSession(TenantScopedMixin, Base):
         nullable=False,
     )
     generation: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    # Opaque resolver references to flattened staged roots for this generation.
+    # NULL marks a workspace created before lineage tracking existed.
+    staged_lineage_roots: Mapped[list[str] | None] = mapped_column(_JSON, nullable=True)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="active")
     image_digest: Mapped[str] = mapped_column(String(255), nullable=False)
     created_at: Mapped[datetime] = mapped_column(

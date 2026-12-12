@@ -74,6 +74,7 @@ SANDBOX_REASON_RUNNER_UNAVAILABLE = "sandbox_runner_unavailable"
 #: The runner ANSWERED and refused the request (4xx) — an unresolvable package
 #: requirement, a rejected staged path, a generation it no longer holds. It is up.
 SANDBOX_REASON_RUNNER_REJECTED = "sandbox_runner_rejected"
+SANDBOX_REASON_LINEAGE_UNAVAILABLE = "sandbox_lineage_unavailable"
 #: The runner ANSWERED with an internal failure (5xx) — reachable, but it could not
 #: carry the run out (e.g. the execution image is missing from the host daemon).
 SANDBOX_REASON_RUNNER_ERROR = "sandbox_runner_error"
@@ -157,6 +158,7 @@ SANDBOX_REASON_MESSAGES: dict[str, str] = {
         "or a session generation it no longer holds. The service is up — its log has "
         "the rejected request."
     ),
+    SANDBOX_REASON_LINEAGE_UNAVAILABLE: "No authorized release for the sandbox's staged lineage.",
     SANDBOX_REASON_RUNNER_ERROR: (
         "The sandbox-runner service answered with an internal error (5xx): it is "
         "reachable but could not carry the run out. Check its log, and that the "
@@ -234,6 +236,7 @@ SANDBOX_REASON_PUBLIC_MESSAGES: dict[str, str] = {
         "The code sandbox could not prepare this run. Try again without extra "
         "packages, or with different ones."
     ),
+    SANDBOX_REASON_LINEAGE_UNAVAILABLE: "The staged inputs are unavailable for this run.",
     SANDBOX_REASON_RUNNER_ERROR: ("The code sandbox could not run this code. Try again shortly."),
     SANDBOX_REASON_DAILY_RUNTIME_EXCEEDED: (
         "This workspace has used its daily code-execution allowance. Try again "
@@ -301,6 +304,7 @@ __all__ = [
     "SANDBOX_REASON_RUNNER_ERROR",
     "SANDBOX_REASON_CONCURRENCY_EXCEEDED",
     "SANDBOX_REASON_RUNNER_REJECTED",
+    "SANDBOX_REASON_LINEAGE_UNAVAILABLE",
     "SANDBOX_REASON_RUNNER_UNAUTHORIZED",
     "SANDBOX_REASON_RUNNER_UNAVAILABLE",
     "SANDBOX_REASON_RUN_ERROR",

@@ -10,11 +10,24 @@ from contextlib import asynccontextmanager
 from functools import lru_cache
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
+from fastapi.responses import StreamingResponse
+from pydantic import ValidationError
+from starlette.background import BackgroundTask
+from starlette.requests import ClientDisconnect
 
 from lumen_sandbox_runner.auth import configured_token, require_token
+from lumen_sandbox_runner.binary import (
+    CHUNK,
+    MEDIA_TYPE,
+    InvalidTransfer,
+    Transfer,
+    read_legacy,
+    receive,
+    result_header,
+)
 from lumen_sandbox_runner.engine import DockerSandboxEngine, RunnerError
-from lumen_sandbox_runner.models import CancelRequest, EnsureSessionRequest, ExecuteRequest
+from lumen_sandbox_runner.models import CancelRequest, EnsureSessionRequest
 
 # --- Thread pools: teardown must never queue behind execution (#519) -----------
 #
@@ -43,6 +56,7 @@ _execution_pool = ThreadPoolExecutor(
 _teardown_pool = ThreadPoolExecutor(
     max_workers=_TEARDOWN_THREADS, thread_name_prefix="sandbox-teardown"
 )
+_binary_slots = asyncio.BoundedSemaphore(2)
 
 
 @asynccontextmanager
@@ -127,8 +141,74 @@ async def inspect_session(session_id: UUID) -> object:
 
 
 @sessions.post("/sessions/{session_id}/executions")
-async def execute(session_id: UUID, body: ExecuteRequest) -> object:
+async def execute(session_id: UUID, request: Request) -> object:
+    try:
+        async with asyncio.timeout(60):
+            body = await read_legacy(request.stream())
+    except (ValueError, TimeoutError, ClientDisconnect) as exc:
+        raise HTTPException(status_code=422, detail="invalid legacy sandbox request") from exc
+    if body.analytical:
+        raise HTTPException(status_code=422, detail="analytical sandbox requires binary transfer")
     return await _call(get_engine().execute_existing, session_id, body, pool=_execution_pool)
+
+
+@sessions.post("/sessions/{session_id}/binary-executions")
+async def execute_binary(session_id: UUID, request: Request) -> StreamingResponse:
+    if request.headers.get("content-type") != MEDIA_TYPE:
+        raise HTTPException(status_code=415, detail="unsupported sandbox transfer media")
+    if _binary_slots.locked():
+        raise HTTPException(status_code=503, detail="sandbox transfer capacity unavailable")
+    await _binary_slots.acquire()
+    transfer = Transfer()
+    released = False
+    engine_owns_transfer = False
+
+    def release() -> None:
+        nonlocal released
+        if not released:
+            released = True
+            transfer.close()
+            _binary_slots.release()
+
+    def release_after_engine(task: asyncio.Task[object]) -> None:
+        if not task.cancelled():
+            task.exception()
+        release()
+
+    async def stream(header: bytes) -> AsyncIterator[bytes]:
+        try:
+            yield header
+            for file in transfer.outputs:
+                while data := file.body.read(CHUNK):
+                    yield data
+        finally:
+            release()
+
+    try:
+        async with asyncio.timeout(60):
+            run = await receive(request.stream(), transfer)
+        # An ASGI task cancellation cannot close a spool while the blocking
+        # engine thread still owns it. The engine has a separate absolute limit.
+        execution = asyncio.create_task(
+            _call(get_engine().execute_existing, session_id, run, transfer, pool=_execution_pool)
+        )
+        try:
+            result = await asyncio.shield(execution)
+        except asyncio.CancelledError:
+            engine_owns_transfer = True
+            execution.add_done_callback(release_after_engine)
+            raise
+        header = result_header(session_id, run, result, transfer)
+        return StreamingResponse(
+            stream(header), media_type=MEDIA_TYPE, background=BackgroundTask(release)
+        )
+    except (InvalidTransfer, ValidationError, TimeoutError, ClientDisconnect) as exc:
+        release()
+        raise HTTPException(status_code=422, detail="invalid sandbox binary transfer") from exc
+    except BaseException:
+        if not engine_owns_transfer:
+            release()
+        raise
 
 
 @sessions.delete("/sessions/{session_id}")

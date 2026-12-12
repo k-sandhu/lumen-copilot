@@ -1,5 +1,16 @@
 """Trusted in-container housekeeping; never executed on the runner host."""
 
+# Run only after isolated interpreter startup. Import paths for the model's
+# workspace are never installed for provisioning or housekeeping commands.
+MODEL_LAUNCH = """
+import runpy, sys
+path, profile = sys.argv[1:3]
+sys.argv[:] = [path]
+if profile == 'compatibility':
+    sys.path[:0] = ['/workspace/.packages', '/workspace']
+runpy.run_path(path, run_name='__main__')
+"""
+
 PROCESS_SNAPSHOT = """
 import json, os
 from pathlib import Path

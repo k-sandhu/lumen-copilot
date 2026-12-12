@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 import pytest_asyncio
@@ -31,7 +31,7 @@ from app.sandbox.service import (
     SandboxService,
     SandboxSessionService,
 )
-from app.sandbox.spec import OutputFile, RunResult, RunSpec, SandboxSessionSpec
+from app.sandbox.spec import OutputFile, RunResult, RunSpec, SandboxSessionSpec, StagedInput
 from app.storage.keys import build_artifact_key
 from tests._audit_helpers import denial_context_from_session
 from tests._db_helpers import copy_sqlite_schema
@@ -169,6 +169,60 @@ async def _enable(
         max_concurrency=2,
         updated_by=None,
     )
+
+
+async def test_staged_lineage_is_owner_and_generation_bound(session: AsyncSession) -> None:
+    tenant, owner, chat = await _principal_chat(session)
+    other_tenant, other_owner, _ = await _principal_chat(
+        session, name="Other", email="other@example.test"
+    )
+    repo = SandboxSessionRepository(session, tenant)
+    current = await repo.get_or_create(owner_id=owner, chat_session_id=chat, image_digest="python")
+    first, second = uuid4(), uuid4()
+    assert await repo.merge_staged_lineage(current.id, owner, current.generation, (first,)) == (
+        first,
+    )
+    assert await repo.merge_staged_lineage(
+        current.id, owner, current.generation, (first, second)
+    ) == tuple(sorted((first, second)))
+    assert await repo.staged_lineage(current.id, other_owner, current.generation) is None
+    assert (
+        await SandboxSessionRepository(session, other_tenant).staged_lineage(
+            current.id, owner, current.generation
+        )
+        is None
+    )
+    with pytest.raises(ValueError, match="lineage"):
+        await repo.merge_staged_lineage(
+            current.id, owner, current.generation, tuple(uuid4() for _ in range(65))
+        )
+    replacement = await repo.advance_generation(current.id, expected_generation=current.generation)
+    assert replacement is not None
+    assert await repo.staged_lineage(current.id, owner, replacement.generation) == ()
+    assert await repo.merge_staged_lineage(current.id, owner, current.generation, (first,)) is None
+
+
+async def test_staging_refuses_missing_release_and_closes_previously_staged_generation(
+    session: AsyncSession,
+) -> None:
+    tenant, owner, chat = await _principal_chat(session)
+    await _enable(session, tenant)
+    runner = _FakeRunner()
+    service = _service(tenant, owner, runner, _FakeStore())
+    run = await _run(session, tenant, owner, chat)
+    outcome = await service.execute_outcome(
+        session, run.id, inputs=(StagedInput(uuid4(), "data.csv", b"private"),)
+    )
+    assert outcome.status is CodeRunStatus.DENIED
+    assert not runner.ensured and not runner.executions
+
+    repo = SandboxSessionRepository(session, tenant)
+    current = await repo.get_or_create(owner_id=owner, chat_session_id=chat, image_digest="python")
+    await repo.merge_staged_lineage(current.id, owner, current.generation, (uuid4(),))
+    later = await _run(session, tenant, owner, chat)
+    assert (await service.execute_outcome(session, later.id)).status is CodeRunStatus.DENIED
+    assert len(runner.closed) == 1
+    assert not runner.executions
 
 
 def _service(

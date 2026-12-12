@@ -16,6 +16,7 @@ import pytest
 from test_engine import _Api, _Client, _Container, _Containers
 
 from lumen_sandbox_runner import hardened
+from lumen_sandbox_runner.binary import InputFile, InputManifest, Transfer
 from lumen_sandbox_runner.engine import DockerSandboxEngine, RunnerError
 from lumen_sandbox_runner.models import EnsureSessionRequest, ExecuteRequest
 
@@ -46,7 +47,14 @@ class HardenedContainers(_Containers):
             }
         )
         value.attrs["Mounts"] = [
-            {"Type": "volume", "Driver": "local", "Destination": "/workspace", "RW": True}
+            {
+                "Type": "volume",
+                "Driver": "local",
+                "Destination": mount["Target"],
+                "Name": mount.get("Source", "anonymous"),
+                "RW": not mount.get("ReadOnly", False),
+            }
+            for mount in kwargs.get("mounts", [])
         ]
         value.image = SimpleNamespace(id=IMAGE_ID, attrs={"RepoDigests": [IMAGE]})
         value.status = "created"
@@ -77,6 +85,14 @@ class Daemon(_Client):
             attrs={"RepoDigests": [IMAGE], "Os": "linux", "Config": {"Env": [], "Volumes": {}}},
         )
         self.images.get = lambda name: self.image if name == IMAGE else None
+        self.named_volumes: list[Any] = []
+        self.volumes = SimpleNamespace(create=self._volume, list=lambda **_: [])
+
+    def _volume(self, *, name, **kwargs):
+        volume = SimpleNamespace(name=name, removed=False, attrs=kwargs)
+        volume.remove = lambda **_: setattr(volume, "removed", True)
+        self.named_volumes.append(volume)
+        return volume
 
     def info(self) -> dict[str, Any]:
         return deepcopy(self.inspection)
@@ -203,6 +219,44 @@ def test_ready_requires_the_pinned_image_and_safe_metadata(daemon: Daemon) -> No
     with pytest.raises(RunnerError, match="hardened"):
         engine.ready()
     assert not daemon.images.pulls
+
+
+def test_analytical_input_uses_a_fresh_non_root_workload_and_readonly_mount(daemon: Daemon) -> None:
+    engine = DockerSandboxEngine(daemon)
+    session = uuid4()
+    engine.ensure(session, session_request())
+    data = b"fixture"
+    transfer = Transfer(
+        inputs=[
+            InputFile(
+                InputManifest(
+                    ref_id=uuid4(),
+                    revision_id=uuid4(),
+                    dest_path="sample.csv",
+                    size=len(data),
+                    sha256="0" * 64,
+                ),
+                io.BytesIO(data),
+            )
+        ]
+    )
+    try:
+        result = engine.execute_existing(session, execute_request(analytical=True), transfer)
+    finally:
+        transfer.close()
+    assert result["status"] == "succeeded"
+    reusable, staging, workload = daemon.containers.values
+    assert reusable.python_calls == staging.python_calls == 0
+    assert workload.python_calls == 1
+    assert workload.attrs["Config"]["User"] == hardened.HARDENED_USER
+    assert workload.attrs["HostConfig"]["NetworkMode"] == "none"
+    inputs = next(
+        mount for mount in workload.attrs["Mounts"] if mount["Destination"] == "/workspace/inputs"
+    )
+    assert inputs["RW"] is False
+    assert inputs["Name"] == daemon.named_volumes[0].name
+    assert staging.removed and workload.removed and daemon.named_volumes[0].removed
+    assert not reusable.removed
 
 
 def test_launch_inspects_controls_and_packages_cannot_reach_the_resolver(daemon: Daemon) -> None:
