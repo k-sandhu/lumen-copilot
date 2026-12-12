@@ -29,6 +29,7 @@ from pydantic import BaseModel, Field, StrictInt, field_validator, model_validat
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 from app import __version__ as _APP_VERSION
+from app.core.direct_postgres_settings import DirectPostgresTarget
 from app.core.managed_model_settings import ManagedModelSetting, ManagedProvider
 from app.domain.models import ModelTier
 
@@ -430,6 +431,19 @@ class Settings(PasswordHashingSettings):
 
     # --- Datastores / infra (required: misconfig should fail fast) ---
     database_url: str = Field(alias="DATABASE_URL")
+    direct_postgres_targets: tuple[DirectPostgresTarget, ...] = Field(
+        default=(), alias="DIRECT_POSTGRES_TARGETS", repr=False
+    )
+
+    @field_validator("direct_postgres_targets")
+    @classmethod
+    def _direct_postgres_target_aliases(
+        cls, targets: tuple[DirectPostgresTarget, ...]
+    ) -> tuple[DirectPostgresTarget, ...]:
+        if len({target.alias for target in targets}) != len(targets):
+            raise ValueError("Direct PostgreSQL target aliases must be unique.")
+        return targets
+
     # Authenticated denials must survive the request rollback without ever
     # re-entering/committing the caller's pool transaction (#579, R1-001).  The
     # durable-audit engine therefore owns a small bounded pool over the same

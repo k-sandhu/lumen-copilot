@@ -25,6 +25,23 @@ This spec is the source of truth for `AGENTS.md` §9's negative-test set. It **c
 - **No cross-tenant learning or leakage** (non-goal, [spec 0003](0003-product-scope-and-mission.md) §6): tenant content never trains shared models nor crosses the boundary.
 - **Existence non-disclosure:** a cross-tenant resource access returns **404**, never 403 — tenant A must not learn that tenant B's resource exists.
 
+#### Restricted database roles and system discovery (#644)
+
+Revision `0059_rls_sentinel` updates the 40 tenant policies at the Home
+layout revision that still cast the raw tenant setting to a UUID. The
+embedding rollback archive already guards this conversion. Apply the same
+guard to both the read predicate and the write check on future tables.
+Convert both an empty setting left by a recycled connection and the explicit
+`bypass` sentinel to SQL NULL before the UUID cast. Only the separate exact
+sentinel comparison admits a system operation. An absent or empty setting
+admits no rows, and all other malformed identifiers must fail closed.
+
+The migration changes no roles or grants. Use a non-superuser role without
+BYPASSRLS for login and expired-upload discovery. Bind the sentinel only
+on the existing transaction-local paths, then bind the actual tenant
+for each mutation. Verify in an isolated database. A downgrade restores the
+earlier expressions, including the risk of a failed system lookup.
+
 ### 2.2 Permission / ACL model (CC-1, [#18])
 
 - **"Permitted to see"** = `same tenant` **AND** `requester ∈ resource.effective_allow_set`, where the allow-set is computed from **ownership + explicit grants + mirrored source ACL**. The same predicate gates **retrieval candidates and citations** — a citation can never point to a passage the user could not have retrieved.

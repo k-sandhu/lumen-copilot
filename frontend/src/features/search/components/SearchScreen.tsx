@@ -37,6 +37,7 @@ import { ResultPreviewDrawer } from './ResultPreviewDrawer';
 import { validMediaTimeSpan } from '@/lib/mediaTime';
 import { SearchResultRow } from './SearchResultRow';
 import { SearchFilters, type SearchFilterState } from './SearchFilters';
+import { WorkspacePanel } from '@/components/workspacePanels/WorkspacePanel';
 import { SavedSearchesPanel } from './SavedSearchesPanel';
 import { TrimNotice } from './TrimNotice';
 
@@ -175,7 +176,15 @@ export function SearchScreen() {
               {/* LEFT: filter sidebar — backed by the real contract only. Kept
                   visible even on a filtered-empty result so the active scope is
                   always visible and clearable. */}
-              <aside className="shrink-0 md:w-60">
+              <WorkspacePanel
+                as="aside"
+                workspace="search"
+                panel="filters"
+                label="Search filters"
+                initialWidth={240}
+                maxWideWidth={0.38}
+                className="shrink-0"
+              >
                 <div className="rounded-lg border border-border bg-surface p-4 md:sticky md:top-0">
                   <SearchFilters
                     state={filters}
@@ -185,7 +194,7 @@ export function SearchScreen() {
                     results={results}
                   />
                 </div>
-              </aside>
+              </WorkspacePanel>
 
               {/* RIGHT: direct answer + ranked results. */}
               <div className="min-w-0 flex-1 space-y-4">
@@ -413,9 +422,15 @@ function InitialState({
           Results are permission-trimmed — you only ever see what you can access.
         </p>
       </div>
-      <div className="w-full max-w-2xl">
+      <WorkspacePanel
+        workspace="search"
+        panel="saved"
+        label="Saved searches"
+        initialWidth={640}
+        className="w-full max-w-2xl"
+      >
         <SavedSearchesPanel collectionNames={collectionNames} onRun={onRunSaved} />
-      </div>
+      </WorkspacePanel>
     </div>
   );
 }

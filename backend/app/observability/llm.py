@@ -52,8 +52,10 @@ def _tool_call_attributes(
     content: dict[str, Any] = {}
     for index, call in enumerate(calls):
         base = f"{prefix}{MessageAttributes.MESSAGE_TOOL_CALLS}.{index}."
-        structure[base + ToolCallAttributes.TOOL_CALL_ID] = call.id
         structure[base + ToolCallAttributes.TOOL_CALL_FUNCTION_NAME] = call.name
+        if call.name == "web_search":
+            continue
+        structure[base + ToolCallAttributes.TOOL_CALL_ID] = call.id
         content[base + ToolCallAttributes.TOOL_CALL_FUNCTION_ARGUMENTS_JSON] = to_json(
             call.arguments
         )
@@ -74,8 +76,10 @@ def _message_attributes(
         base = f"{key}.{index}."
         structure[base + MessageAttributes.MESSAGE_ROLE] = message.role.value
         structure[base + MessageAttributes.MESSAGE_NAME] = message.name
-        structure[base + MessageAttributes.MESSAGE_TOOL_CALL_ID] = message.tool_call_id
-        content[base + MessageAttributes.MESSAGE_CONTENT] = message.content
+        if message.name != "web_search":
+            structure[base + MessageAttributes.MESSAGE_TOOL_CALL_ID] = message.tool_call_id
+        if not any(call.name == "web_search" for call in message.tool_calls):
+            content[base + MessageAttributes.MESSAGE_CONTENT] = message.content
         calls_structure, calls_content = _tool_call_attributes(base, message.tool_calls)
         structure.update(calls_structure)
         content.update(calls_content)
@@ -95,6 +99,11 @@ class LlmCall:
         invocation_parameters: Mapping[str, Any] | None = None,
     ) -> None:
         self._model = model
+        self._web_context = any(tool.name == "web_search" for tool in tools) or any(
+            message.name == "web_search"
+            or any(call.name == "web_search" for call in message.tool_calls)
+            for message in messages
+        )
         self._started = time.monotonic()
         self._first_chunk_at: float | None = None
         self._ended = False
@@ -115,7 +124,8 @@ class LlmCall:
             return
         structure, content = _message_attributes(SpanAttributes.LLM_INPUT_MESSAGES, messages)
         self._span.set(structure)
-        self._span.set_content(content)
+        if not self._web_context:
+            self._span.set_content(content)
         if tools:
             self._span.set({"lumen.llm.tool_names": [tool.name for tool in tools]})
             self._span.set_content(
@@ -133,13 +143,13 @@ class LlmCall:
                     for index, tool in enumerate(tools)
                 }
             )
-        if messages:
+        if messages and not self._web_context:
             self._span.set_input(messages[-1].content)
 
     @property
     def records_content(self) -> bool:
         """Whether this call records content, so streams can skip retaining text."""
-        return self._span.recording and telemetry.capture_content()
+        return self._span.recording and telemetry.capture_content() and not self._web_context
 
     def first_chunk(self) -> None:
         """Mark the first streamed content or tool-call chunk (time to first token)."""
@@ -171,15 +181,16 @@ class LlmCall:
                     **structure,
                 }
             )
-            self._span.set_content(
-                {prefix + MessageAttributes.MESSAGE_CONTENT: content, **calls_content}
-            )
-            if tool_calls and not content:
-                self._span.set_output(
-                    [{"name": call.name, "arguments": call.arguments} for call in tool_calls]
+            if not self._web_context and all(call.name != "web_search" for call in tool_calls):
+                self._span.set_content(
+                    {prefix + MessageAttributes.MESSAGE_CONTENT: content, **calls_content}
                 )
-            else:
-                self._span.set_output(content)
+                if tool_calls and not content:
+                    self._span.set_output(
+                        [{"name": call.name, "arguments": call.arguments} for call in tool_calls]
+                    )
+                else:
+                    self._span.set_output(content)
         if usage is not None:
             self._record_usage(usage)
         self._span.ok()

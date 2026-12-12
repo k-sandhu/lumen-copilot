@@ -1,5 +1,6 @@
 import { useRef, type MouseEvent } from 'react';
 import { Link, useLocation } from 'react-router-dom';
+import { WorkspacePanel } from '@/components/workspacePanels/WorkspacePanel';
 import { Icon } from '@/ui';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/Tooltip';
 import { cn } from '@/lib/cn';
@@ -92,22 +93,33 @@ export function NavRail({
   const groups = buildRailGroups(featureNavItems, featureRoutes, roles);
 
   return (
-    <nav id={NAVIGATION_ID} className="lc-shell__rail" aria-label="Primary">
-      {groups.map((group) => (
-        <div key={group.label}>
-          <div className="lc-rail__group-label">{group.label}</div>
-          {group.links.map((link) => (
-            <RailItem
-              key={link.to}
-              link={link}
-              active={isActive(pathname, link.to)}
-              compact={compact}
-              onNavigate={onNavigate}
-            />
-          ))}
-        </div>
-      ))}
-    </nav>
+    <WorkspacePanel
+      as="aside"
+      workspace="shell"
+      panel="navigation"
+      label="Primary navigation"
+      className="lc-shell__rail"
+      maxWideWidth={0.35}
+      clampParentHeight
+      reveal={!!onNavigate}
+    >
+      <nav id={NAVIGATION_ID} aria-label="Primary">
+        {groups.map((group) => (
+          <div key={group.label}>
+            <div className="lc-rail__group-label">{group.label}</div>
+            {group.links.map((link) => (
+              <RailItem
+                key={link.to}
+                link={link}
+                active={isActive(pathname, link.to)}
+                compact={compact}
+                onNavigate={onNavigate}
+              />
+            ))}
+          </div>
+        ))}
+      </nav>
+    </WorkspacePanel>
   );
 }
 

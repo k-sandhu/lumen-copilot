@@ -17,7 +17,7 @@
      past the viewport and, with overflow:hidden below, clips it unreachably
      (#246). minmax(0, …) lets the track shrink so children with their own
      min-width:0 + overflow scroll/ellipsis internally instead. */
-  grid-template-columns: var(--lc-rail-w) minmax(0, 1fr);
+  grid-template-columns: max-content minmax(0, 1fr);
   grid-template-rows: var(--lc-topbar-h) 1fr;
   grid-template-areas:
     'brand topbar'
@@ -303,10 +303,27 @@
   background: color-mix(in srgb, var(--surface) 55%, transparent);
   display: flex;
   flex-direction: column;
-  padding: 12px 12px 14px;
-  gap: 2px;
-  overflow-y: auto;
+  overflow: hidden;
   min-height: 0;
+}
+.lc-shell__rail.lc-workspace-panel {
+  --lc-panel-default-width: var(--lc-rail-w);
+  --lc-panel-default-height: 100%;
+  align-self: start;
+}
+.lc-shell__rail nav {
+  padding: 8px 12px 14px;
+}
+.lc-shell[data-rail='collapsed'] .lc-shell__rail {
+  --lc-panel-default-width: var(--lc-rail-w-collapsed);
+}
+.lc-shell[data-rail='collapsed'] .lc-shell__rail .lc-workspace-panel__handle {
+  visibility: hidden;
+}
+.lc-shell[data-rail='collapsed'] .lc-shell__rail .lc-workspace-panel__tools {
+  flex-wrap: wrap;
+  justify-content: center;
+  padding-inline: 0.15rem;
 }
 .lc-rail__group-label {
   font-size: 10.5px;
@@ -544,10 +561,11 @@
     font-size: 1rem;
     font-weight: 640;
   }
-  .lc-shell__navigation-dialog .lc-shell__rail {
-    flex: 1;
+  .lc-shell__navigation-dialog .lc-shell__rail.lc-workspace-panel {
+    --lc-panel-default-width: 100%;
+    --lc-panel-default-height: calc(100% - 3.5rem);
     min-height: 0;
-    width: 100%;
+    max-block-size: min(calc(100dvh - 3.5rem), var(--lc-panel-limit-height, 100%));
     border: 0;
     overscroll-behavior: contain;
   }

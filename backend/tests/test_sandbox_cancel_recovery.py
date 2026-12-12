@@ -5,11 +5,12 @@ from __future__ import annotations
 import asyncio
 import uuid
 from datetime import UTC, datetime, timedelta
-from types import SimpleNamespace
+from types import SimpleNamespace, TracebackType
 from typing import Any
 
 import pytest
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import DependencyError
 from app.db import models
@@ -17,7 +18,6 @@ from app.db.repositories import TenantSandboxPolicyRepository, TenantToolPolicyR
 from app.domain.entities import CodeRunStatus
 from app.domain.llm import StreamEvent, ToolCall
 from app.realtime.backplane import InMemoryBackplane, StreamOwner, is_terminal
-from app.sandbox.accounting import InMemorySandboxAccounting
 from app.sandbox.runner import SandboxRunnerUnavailable
 from app.sandbox.spec import RunResult, RunSpec, SandboxSessionSpec
 from app.sandbox.tool_runner import ChatSandboxToolRunner
@@ -26,6 +26,7 @@ from app.services.assistant_runtime import AssistantRunConfig
 from app.services.chat_runtime import ChatRuntime, SandboxContext
 from app.services.stream_cancellation import StreamCancellationService
 from app.services.stream_registry import StreamRegistry
+from app.services.tools.types import ToolCancellationPending
 from tests._audit_helpers import RecordingDurableAuditTransactions, denial_context
 from tests._sandbox_helpers import sandbox_settings
 from tests.test_cancellation_regressions import (
@@ -39,26 +40,29 @@ from tests.test_cancellation_regressions import (
     deterministic_token_counts as deterministic_token_counts,
 )
 from tests.test_chat_runtime import _Ctx, _FakeRetrieval, _ScriptedGateway
-from tests.test_sandbox_pending_cleanup import BarrierSleep
+from tests.test_sandbox_pending_cleanup import BarrierSleep, CountingAccounting
 from tests.test_sandbox_pending_cleanup import admission_day as admission_day
 from tests.test_sandbox_tool_runner import _FakeRunner, _FakeStore
 
 
 @pytest.mark.parametrize("failures", [1, 2])
 @pytest.mark.parametrize("same_replica", [False, True])
-@pytest.mark.parametrize("interrupt_kill", [False, True])
+@pytest.mark.parametrize("interrupt_at", ["none", "kill", "submit_close", "answer_close"])
 async def test_failed_sandbox_kill_stays_unconfirmed_until_same_execution_is_reaped(
     ctx: _Ctx,  # noqa: F811 — imported shared fixture
     monkeypatch: pytest.MonkeyPatch,
     durable_audit_ledger: RecordingDurableAuditTransactions,
     failures: int,
     same_replica: bool,
-    interrupt_kill: bool,
+    interrupt_at: str,
 ) -> None:
     heartbeat = BarrierSleep()
     clock = {"now": datetime(2026, 10, 30, 12, tzinfo=UTC)}
     entered = asyncio.Event()
     kill_entered = asyncio.Event()
+    session_close_entered = asyncio.Event()
+    close_to_interrupt = {"submit_close": 1, "answer_close": 2}.get(interrupt_at)
+    close_count = 0
     retries: asyncio.Queue[asyncio.Future[None]] = asyncio.Queue()
     barriers: list[asyncio.Future[None]] = []
     retry_delays: list[float] = []
@@ -75,6 +79,27 @@ async def test_failed_sandbox_kill_stays_unconfirmed_until_same_execution_is_rea
     # the shared module would capture their finished timers before Stop starts.
     # Rescheduling the real service timeout tests 503 without a clock wait.
     monkeypatch.setattr(stream_cancellation, "asyncio", SimpleNamespace(timeout=controlled_timeout))
+
+    if close_to_interrupt is not None:
+        original_exit = AsyncSession.__aexit__
+
+        async def parked_exit(
+            session: AsyncSession,
+            exc_type: type[BaseException] | None,
+            exc: BaseException | None,
+            traceback: TracebackType | None,
+        ) -> None:
+            nonlocal close_count
+            try:
+                if isinstance(exc, ToolCancellationPending):
+                    close_count += 1
+                    if close_count == close_to_interrupt:
+                        session_close_entered.set()
+                        await asyncio.Event().wait()
+            finally:
+                await original_exit(session, exc_type, exc, traceback)
+
+        monkeypatch.setattr(AsyncSession, "__aexit__", parked_exit)
 
     async def retry_barrier(_delay: float) -> None:
         retry_delays.append(_delay)
@@ -102,7 +127,7 @@ async def test_failed_sandbox_kill_stays_unconfirmed_until_same_execution_is_rea
 
         async def cancel(self, value: SandboxSessionSpec, execution_id: uuid.UUID) -> None:
             self.kills.append((value, execution_id))
-            if interrupt_kill and len(self.kills) == 1:
+            if interrupt_at == "kill" and len(self.kills) == 1:
                 kill_entered.set()
                 await asyncio.Event().wait()
             if len(self.kills) <= failures:
@@ -130,14 +155,7 @@ async def test_failed_sandbox_kill_stays_unconfirmed_until_same_execution_is_rea
         )
         await session.commit()
 
-    class Accounting(InMemorySandboxAccounting):
-        settlements = 0
-
-        async def settle_daily(self, *args: Any, **kwargs: Any) -> None:
-            await super().settle_daily(*args, **kwargs)
-            self.settlements += 1
-
-    accounting = Accounting(now=lambda: clock["now"])
+    accounting = CountingAccounting(now=lambda: clock["now"])
     runner = Runner()
     backplane = InMemoryBackplane()
     stream_id = uuid.uuid4().hex
@@ -215,10 +233,15 @@ async def test_failed_sandbox_kill_stays_unconfirmed_until_same_execution_is_rea
                 )
                 requests.append(request)
                 timeout = await asyncio.wait_for(timeouts.get(), 30)
-                if interrupt_kill and _attempt == 0:
+                if interrupt_at == "kill" and _attempt == 0:
                     await asyncio.wait_for(kill_entered.wait(), 30)
                     # Shutdown/deadline cancellation may interrupt the kill HTTP
                     # request itself; that is still an unconfirmed remote kill.
+                    producer.cancel()
+                elif close_to_interrupt is not None and _attempt == 0:
+                    # The first failed kill already handed cleanup onward. Deliver
+                    # another cancellation at the chosen session-exit boundary.
+                    await asyncio.wait_for(session_close_entered.wait(), 30)
                     producer.cancel()
                 pending_retry = asyncio.create_task(retries.get())
                 done, _ = await asyncio.wait(
@@ -254,6 +277,7 @@ async def test_failed_sandbox_kill_stays_unconfirmed_until_same_execution_is_rea
                 ), "Live unconfirmed cleanup must retain its slot beyond the original TTL"
                 assert await accounting.usage(ctx.tenant_id) == (1, 30)
                 assert accounting.settlements == 0
+                assert accounting.releases == 0
                 assert local.is_active(stream_id)
                 assert await backplane.get_terminal(stream_id) is None
                 async with ctx.sessionmaker() as check:
@@ -304,6 +328,7 @@ async def test_failed_sandbox_kill_stays_unconfirmed_until_same_execution_is_rea
             assert not runner.remote_running
             assert (await accounting.usage(ctx.tenant_id))[0] == 0
             assert accounting.settlements == 1
+            assert accounting.releases == 1
             assert len(runner.executions) == 1
             assert len(runner.kills) == failures + 1
             assert all(kill == runner.kills[0] for kill in runner.kills)

@@ -13,6 +13,7 @@
  */
 import { NavLink, Navigate, Route, Routes, useParams } from 'react-router-dom';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
+import { WorkspacePanel } from '@/components/workspacePanels/WorkspacePanel';
 import { PageChrome } from '@/components/PageChrome';
 import { RunHistory } from './RunHistory';
 import { RunInbox } from './RunInbox';
@@ -37,14 +38,21 @@ export function RunsPage() {
 function TabbedRuns({ tab }: { tab: 'history' | 'inbox' }) {
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <nav
-        aria-label="Runs views"
-        className="flex shrink-0 gap-1 border-b border-border px-4 pt-2"
-      >
+      <nav aria-label="Runs views" className="flex shrink-0 gap-1 border-b border-border px-4 pt-2">
         <RunsTab to="/runs" end label="History" />
         <RunsTab to="/runs/inbox" label="Inbox" />
       </nav>
-      <div className="min-h-0 flex-1">{tab === 'inbox' ? <RunInbox /> : <RunHistory />}</div>
+      <div className="min-h-0 flex-1">
+        <WorkspacePanel
+          workspace="runs"
+          panel={tab}
+          label={tab === 'inbox' ? 'Run inbox' : 'Run history'}
+          clampParentHeight
+          className="lc-workspace-panel--fill"
+        >
+          {tab === 'inbox' ? <RunInbox /> : <RunHistory />}
+        </WorkspacePanel>
+      </div>
     </div>
   );
 }

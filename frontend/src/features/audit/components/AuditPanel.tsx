@@ -22,6 +22,7 @@ import { useMemo, useState } from 'react';
 import { ApiError } from '@/api';
 import type { AuditEvent } from '@/api';
 import { ScrollArea } from '@/components/ScrollArea';
+import { WorkspacePanel } from '@/components/workspacePanels/WorkspacePanel';
 import { AuditRow, ProvenanceDrawer, Icon } from '@/ui';
 import { useAuditEvents, type AuditFilters as WireFilters } from '../model/queries';
 import { toKitRow, toProvenanceDetail } from '../model/presentation';
@@ -116,32 +117,47 @@ export function AuditPanel() {
         <p className="text-sm text-foreground-muted">
           Every retrieval, answer, and access decision — provable after the fact.
         </p>
-        {showSummary && <AuditKpis metrics={metrics} loading={false} />}
+        {showSummary && (
+          <WorkspacePanel workspace="audit" panel="summary" label="Audit summary">
+            <AuditKpis metrics={metrics} loading={false} />
+          </WorkspacePanel>
+        )}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <AuditSegmented value={segment} onChange={setSegment} counts={counts} />
           <ExportButton events={visibleEvents} />
         </div>
       </div>
 
-      <AuditFilters
-        draft={draft}
-        onChange={setDraft}
-        onApply={apply}
-        onClear={clear}
-        fetching={query.isFetching}
-      />
+      <WorkspacePanel workspace="audit" panel="filters" label="Audit filters">
+        <AuditFilters
+          draft={draft}
+          onChange={setDraft}
+          onApply={apply}
+          onClear={clear}
+          fetching={query.isFetching}
+        />
+      </WorkspacePanel>
 
       <div className="min-h-0 flex-1">
-        <ScrollArea viewportClassName="px-4 py-3">
-          <AuditTableBody
-            query={query}
-            events={visibleEvents}
-            hasFilters={hasFilters}
-            segment={segment}
-            onSelect={setSelected}
-            selectedId={selected?.id ?? null}
-          />
-        </ScrollArea>
+        <WorkspacePanel
+          workspace="audit"
+          panel="events"
+          label="Audit events"
+          canHide={!query.isError}
+          clampParentHeight
+          className="lc-workspace-panel--fill"
+        >
+          <ScrollArea viewportClassName="px-4 py-3">
+            <AuditTableBody
+              query={query}
+              events={visibleEvents}
+              hasFilters={hasFilters}
+              segment={segment}
+              onSelect={setSelected}
+              selectedId={selected?.id ?? null}
+            />
+          </ScrollArea>
+        </WorkspacePanel>
       </div>
 
       <Pagination

@@ -64,7 +64,11 @@ from app.sandbox.admission import AdmissionOwnership
 from app.sandbox.runner import SandboxRunner
 from app.sandbox.service import SandboxService, SandboxSessionService, _failure_reason
 from app.services.audit import AuditSink, PermissionDeniedContext, PermissionDeniedRecorder
-from app.services.tools.types import SandboxRun, ToolCancellationPending
+from app.services.tools.types import (
+    SandboxRun,
+    ToolCancellationPending,
+    preserve_tool_cleanup_on_close,
+)
 from app.storage import ObjectStore
 
 log = get_logger(__name__)
@@ -144,7 +148,7 @@ class ChatSandboxToolRunner:
         requirements are policy-checked and installed by the runner before
         tenant inputs are staged. The runner enforces the effective execution deadline.
         """
-        async with self._sessionmaker() as session:
+        async with preserve_tool_cleanup_on_close(self._sessionmaker()) as session:
             try:
                 await bind_tenant(session, self._tenant_id)
                 code_runs = CodeRunRepository(session, self._tenant_id)
@@ -212,8 +216,7 @@ class ChatSandboxToolRunner:
                 await session.commit()
             except ToolCancellationPending:
                 # Pending cleanup carries the execution's admission
-                # ownership onward; a rollback await here must never be
-                # allowed to replace it with a bare cancellation (TF3).
+                # ownership onward. Close without a separate rollback await.
                 raise
             except Exception:
                 await session.rollback()

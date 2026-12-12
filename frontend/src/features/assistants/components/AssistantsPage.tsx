@@ -18,6 +18,7 @@
  */
 import { Navigate, Route, Routes, useParams } from 'react-router-dom';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
+import { WorkspacePanel } from '@/components/workspacePanels/WorkspacePanel';
 import { PageChrome } from '@/components/PageChrome';
 import { AssistantLibrary } from './AssistantLibrary';
 import { AssistantEditor } from './AssistantEditor';
@@ -28,7 +29,20 @@ export function AssistantsPage() {
     <PageChrome title="Assistants">
       <ErrorBoundary label="Assistants">
         <Routes>
-          <Route index element={<AssistantLibrary />} />
+          <Route
+            index
+            element={
+              <WorkspacePanel
+                workspace="assistants"
+                panel="library"
+                label="Assistant library"
+                clampParentHeight
+                className="lc-workspace-panel--fill"
+              >
+                <AssistantLibrary />
+              </WorkspacePanel>
+            }
+          />
           <Route path="describe" element={<DescribeAssistant />} />
           <Route path="new" element={<AssistantEditor assistantId={null} />} />
           <Route path=":assistantId" element={<EditorRoute />} />

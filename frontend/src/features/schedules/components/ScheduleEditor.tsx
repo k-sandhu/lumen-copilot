@@ -11,6 +11,7 @@
  * load (loading / error+retry / success), the assistant roster (loading / empty /
  * error), and the save mutation (busy / error banner) — no blank panes.
  */
+import { WorkspacePanel } from '@/components/workspacePanels/WorkspacePanel';
 import { useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ApiError } from '@/api';
@@ -195,126 +196,158 @@ function EditorForm({
       ) : null}
 
       {/* --- Assistant --- */}
-      <section className="space-y-2">
-        <label htmlFor="sched-form-assistant" className="block text-sm font-medium">
-          Assistant<span className="text-danger"> *</span>
-        </label>
-        <AssistantSelect
-          selectRef={assistantRef}
-          value={form.assistantId}
-          disabled={busy || !isNew}
-          isPending={assistants.isPending}
-          isError={assistants.isError}
-          items={assistants.data?.items}
-          onRetry={() => void assistants.refetch()}
-          onChange={(id) => {
-            set('assistantId', id);
-            if (errors.assistantId) setErrors((e) => ({ ...e, assistantId: undefined }));
-          }}
-          error={errors.assistantId}
-        />
-        {!isNew ? (
-          <p className="text-xs text-foreground-muted">
-            The assistant is fixed for an existing schedule. Create a new schedule to run a different one.
-          </p>
-        ) : null}
-      </section>
+      <WorkspacePanel
+        workspace="schedules"
+        panel="assistant"
+        label="Schedule assistant"
+        canHide={!errors.assistantId}
+      >
+        <section className="space-y-2">
+          <label htmlFor="sched-form-assistant" className="block text-sm font-medium">
+            Assistant<span className="text-danger"> *</span>
+          </label>
+          <AssistantSelect
+            selectRef={assistantRef}
+            value={form.assistantId}
+            disabled={busy || !isNew}
+            isPending={assistants.isPending}
+            isError={assistants.isError}
+            items={assistants.data?.items}
+            onRetry={() => void assistants.refetch()}
+            onChange={(id) => {
+              set('assistantId', id);
+              if (errors.assistantId) setErrors((e) => ({ ...e, assistantId: undefined }));
+            }}
+            error={errors.assistantId}
+          />
+          {!isNew ? (
+            <p className="text-xs text-foreground-muted">
+              The assistant is fixed for an existing schedule. Create a new schedule to run a
+              different one.
+            </p>
+          ) : null}
+        </section>
+      </WorkspacePanel>
 
       {/* --- Cadence + timezone --- */}
-      <section className="space-y-4 rounded-lg border border-border p-4">
-        <CadenceInput
-          value={form.cadence}
-          disabled={busy}
-          error={errors.cadence}
-          onChange={(cadence) => {
-            set('cadence', cadence);
-            if (errors.cadence) setErrors((e) => ({ ...e, cadence: undefined }));
-          }}
-        />
-        <TimezoneInput
-          value={form.timezone}
-          disabled={busy}
-          error={errors.timezone}
-          onChange={(tz) => {
-            set('timezone', tz);
-            if (errors.timezone) setErrors((e) => ({ ...e, timezone: undefined }));
-          }}
-        />
-      </section>
+      <WorkspacePanel
+        workspace="schedules"
+        panel="cadence"
+        label="Schedule cadence"
+        canHide={!errors.cadence && !errors.timezone}
+      >
+        <section className="space-y-4 rounded-lg border border-border p-4">
+          <CadenceInput
+            value={form.cadence}
+            disabled={busy}
+            error={errors.cadence}
+            onChange={(cadence) => {
+              set('cadence', cadence);
+              if (errors.cadence) setErrors((e) => ({ ...e, cadence: undefined }));
+            }}
+          />
+          <TimezoneInput
+            value={form.timezone}
+            disabled={busy}
+            error={errors.timezone}
+            onChange={(tz) => {
+              set('timezone', tz);
+              if (errors.timezone) setErrors((e) => ({ ...e, timezone: undefined }));
+            }}
+          />
+        </section>
+      </WorkspacePanel>
 
       {/* --- Inputs --- */}
-      <section className="space-y-2">
-        <h2 className="text-sm font-medium">Inputs</h2>
-        <ParamsEditor rows={form.params} disabled={busy} onChange={(rows) => set('params', rows)} />
-      </section>
+      <WorkspacePanel workspace="schedules" panel="inputs" label="Schedule inputs">
+        <section className="space-y-2">
+          <h2 className="text-sm font-medium">Inputs</h2>
+          <ParamsEditor
+            rows={form.params}
+            disabled={busy}
+            onChange={(rows) => set('params', rows)}
+          />
+        </section>
+      </WorkspacePanel>
 
       {/* --- Delivery --- */}
-      <section className="space-y-3">
-        <h2 className="text-sm font-medium">Delivery</h2>
-        <label className="flex items-center gap-2 text-sm">
-          <input
-            type="checkbox"
-            checked={form.deliverInbox}
-            disabled={busy}
-            onChange={(e) => set('deliverInbox', e.target.checked)}
-            className="rounded border-border"
-          />
-          Land completed runs in the in-app run inbox
-        </label>
-        <label htmlFor="sched-digest" className="flex flex-col gap-1 text-xs text-foreground-muted">
-          <span>Digest</span>
-          <select
-            id="sched-digest"
-            value={form.digest}
-            disabled={busy}
-            onChange={(e) => set('digest', e.target.value as ScheduleFormState['digest'])}
-            className="w-48 rounded-md border border-border bg-surface px-3 py-1.5 text-sm"
+      <WorkspacePanel workspace="schedules" panel="delivery" label="Schedule delivery">
+        <section className="space-y-3">
+          <h2 className="text-sm font-medium">Delivery</h2>
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={form.deliverInbox}
+              disabled={busy}
+              onChange={(e) => set('deliverInbox', e.target.checked)}
+              className="rounded border-border"
+            />
+            Land completed runs in the in-app run inbox
+          </label>
+          <label
+            htmlFor="sched-digest"
+            className="flex flex-col gap-1 text-xs text-foreground-muted"
           >
-            {DIGEST_OPTIONS.map((o) => (
+            <span>Digest</span>
+            <select
+              id="sched-digest"
+              value={form.digest}
+              disabled={busy}
+              onChange={(e) => set('digest', e.target.value as ScheduleFormState['digest'])}
+              className="w-48 rounded-md border border-border bg-surface px-3 py-1.5 text-sm"
+            >
+              {DIGEST_OPTIONS.map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <p className="text-xs text-foreground-muted">
+            External channels (email / Slack) aren’t configured here yet — runs land in-app.
+          </p>
+        </section>
+      </WorkspacePanel>
+
+      {/* --- Overlap --- */}
+      <WorkspacePanel workspace="schedules" panel="overlap" label="Schedule overlap">
+        <section className="space-y-2">
+          <label htmlFor="sched-overlap" className="block text-sm font-medium">
+            When a run is still active
+          </label>
+          <select
+            id="sched-overlap"
+            value={form.overlapPolicy}
+            disabled={busy}
+            onChange={(e) =>
+              set('overlapPolicy', e.target.value as ScheduleFormState['overlapPolicy'])
+            }
+            className="w-full max-w-sm rounded-md border border-border bg-surface px-3 py-2 text-sm"
+          >
+            {OVERLAP_OPTIONS.map((o) => (
               <option key={o.value} value={o.value}>
-                {o.label}
+                {o.label} — {o.hint}
               </option>
             ))}
           </select>
-        </label>
-        <p className="text-xs text-foreground-muted">
-          External channels (email / Slack) aren’t configured here yet — runs land in-app.
-        </p>
-      </section>
-
-      {/* --- Overlap --- */}
-      <section className="space-y-2">
-        <label htmlFor="sched-overlap" className="block text-sm font-medium">
-          When a run is still active
-        </label>
-        <select
-          id="sched-overlap"
-          value={form.overlapPolicy}
-          disabled={busy}
-          onChange={(e) => set('overlapPolicy', e.target.value as ScheduleFormState['overlapPolicy'])}
-          className="w-full max-w-sm rounded-md border border-border bg-surface px-3 py-2 text-sm"
-        >
-          {OVERLAP_OPTIONS.map((o) => (
-            <option key={o.value} value={o.value}>
-              {o.label} — {o.hint}
-            </option>
-          ))}
-        </select>
-      </section>
+        </section>
+      </WorkspacePanel>
 
       {/* --- Enabled --- */}
-      <section>
-        <label className="flex items-center gap-2 text-sm">
-          <input
-            type="checkbox"
-            checked={form.enabled}
-            disabled={busy}
-            onChange={(e) => set('enabled', e.target.checked)}
-            className="rounded border-border"
-          />
-          {isNew ? 'Start firing immediately' : 'Enabled'}
-        </label>
-      </section>
+      <WorkspacePanel workspace="schedules" panel="enabled" label="Schedule activation">
+        <section>
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={form.enabled}
+              disabled={busy}
+              onChange={(e) => set('enabled', e.target.checked)}
+              className="rounded border-border"
+            />
+            {isNew ? 'Start firing immediately' : 'Enabled'}
+          </label>
+        </section>
+      </WorkspacePanel>
 
       {/* --- Actions --- */}
       <div className="flex flex-wrap items-center gap-2 border-t border-border pt-4">
@@ -380,7 +413,14 @@ function AssistantSelect({
   error?: string;
 }) {
   if (isPending) {
-    return <div role="status" aria-label="Loading assistants" className="lc-skeleton" style={{ width: '50%' }} />;
+    return (
+      <div
+        role="status"
+        aria-label="Loading assistants"
+        className="lc-skeleton"
+        style={{ width: '50%' }}
+      />
+    );
   }
   if (isError) {
     return (
