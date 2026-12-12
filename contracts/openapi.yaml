@@ -1802,7 +1802,8 @@ paths:
       operationId: getPreferences
       summary: The caller's account preferences.
       description: >
-        Per-user, tenant-scoped settings (spec 0005). A fresh user has
+        Per-user, tenant-scoped settings (specs 0005 and 0034). A fresh user has
+        `home_layout: ask_resume` and
         `default_model_id: null` (meaning "use the server default"). Always the
         CALLER's row — there is no id in the path and no way to read another user's
         preferences (INV-2).
@@ -1818,7 +1819,8 @@ paths:
       operationId: updatePreferences
       summary: Update the caller's account preferences.
       description: >
-        Sets the caller's preferences. `default_model_id` must be an id from
+        Sets the caller's preferences. Omit `home_layout` to keep the current layout
+        or send null to restore Ask and resume. `default_model_id` must be an id from
         `/models` (else 422 `unknown_model`); send `null` to clear the override and
         fall back to the server default. Stored as an override, validated
         fail-closed at chat time (a model later removed from the registry falls back
@@ -5965,6 +5967,11 @@ components:
       additionalProperties: false
       required: [default_model_id, custom_instructions, updated_at]
       properties:
+        home_layout:
+          type: string
+          enum: [ask_resume, start_task, team_workspace]
+          default: ask_resume
+          description: Effective Home layout across devices. Older servers may omit this field.
         default_model_id:
           type: [string, "null"]
           description: >
@@ -5994,6 +6001,10 @@ components:
       additionalProperties: false
       minProperties: 1
       properties:
+        home_layout:
+          type: [string, "null"]
+          enum: [ask_resume, start_task, team_workspace, null]
+          description: Save the selected layout across devices. Null restores Ask and resume.
         default_model_id:
           type: [string, "null"]
           description: >

@@ -49,6 +49,23 @@ def test_home_request_is_bounded_authenticated_and_read_only(spec: dict[str, Any
     )
 
 
+def test_only_known_layouts_can_be_saved_and_reset(spec: dict[str, Any]) -> None:
+    schemas = spec["components"]["schemas"]
+    update = Draft202012Validator(schemas["UserPreferencesUpdate"])
+    read = Draft202012Validator(schemas["UserPreferences"])
+    fresh = {"default_model_id": None, "custom_instructions": None, "updated_at": None}
+    read.validate(fresh)  # Compatible with servers predating Home.
+    for layout in ("ask_resume", "start_task", "team_workspace"):
+        update.validate({"home_layout": layout})
+        read.validate({**fresh, "home_layout": layout})
+    update.validate({"home_layout": None})
+    update.validate({"default_model_id": None})
+    assert not read.is_valid({**fresh, "home_layout": None})
+    assert not update.is_valid({"home_layout": "other"})
+    assert not update.is_valid({"home_layout": "ask_resume", "user_id": "another"})
+    assert not update.is_valid({})
+
+
 def test_home_response_cannot_disclose_extra_metadata(spec: dict[str, Any]) -> None:
     schemas = spec["components"]["schemas"]
     validator = Draft202012Validator(

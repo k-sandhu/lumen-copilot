@@ -30,6 +30,23 @@ field. Tokens must contain 1–512 characters. A removed boundary
 row must not prevent the next read. Return 422 for malformed or mismatched
 cursors and 401 for missing or expired credentials.
 
+## Account layout
+
+Home opens in **Ask and resume** for a new user. Users can switch to
+**Start a task** or **Team workspace**. All three layouts use the same feeds,
+permissions and deep links. Switching layouts never shares content.
+
+The December 11 account-sync decision extends the
+[account preference contract](0005-user-preferences-saved-searches-and-suggestions.md).
+`GET /preferences` returns the effective `home_layout` as `ask_resume`,
+`start_task` or `team_workspace`. A fresh read requires no write. Clients
+during rollout treat an absent field as `ask_resume`. A layout change sends
+only `home_layout` to `PATCH /preferences`. Omission leaves the stored layout
+untouched, null clears it, and other strings return 422. Read the saved choice
+on another device under the same principal. Never carry it across accounts.
+If saving fails, surface the failure and restore the last confirmed choice.
+Storage is tracked in [#995](https://github.com/k-sandhu/lumen-copilot/issues/995).
+
 ## Disclosure and verification
 
 Expose only the document ID, filename and creation time, plus a nullable
