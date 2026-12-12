@@ -31,6 +31,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from typing import Annotated
+from urllib.parse import quote
 from uuid import UUID
 
 from fastapi import APIRouter, Query, Request, Response, status
@@ -229,7 +230,7 @@ async def get_artifact_content(
 ) -> Response:
     """Download / view the artifact bytes; not visible → 404.
 
-    Default (``DOCUMENT_CONTENT_REDIRECT=true``): respond **302** to a short-TTL
+    HTML/SVG always return an attachment. Other types can **302** to a short-TTL
     presigned GET URL (CC-12) via the #22 ``ObjectStore.presign_get_artifact``,
     with the ``Location`` header — the client follows it and the bytes transfer
     directly from storage, not through the API process. When the flag is false,
@@ -248,29 +249,23 @@ async def get_artifact_content(
     )
 
     if settings.document_content_redirect:
-        url = await service.presign_artifact_content(artifact_id)
-        if url is None:
-            raise NotFoundError("Artifact not found.")
-        await session.commit()
-        # 302 + Location per the frozen contract; the client must follow it.
-        return RedirectResponse(url=url, status_code=status.HTTP_302_FOUND)
-
-    content = await service.get_artifact_content(artifact_id)
+        content = await service.presign_artifact_content(artifact_id)
+        if isinstance(content, str):
+            await session.commit()
+            return RedirectResponse(url=content, status_code=status.HTTP_302_FOUND)
+    else:
+        content = await service.get_artifact_content(artifact_id)
     if content is None:
         raise NotFoundError("Artifact not found.")
     await session.commit()
-    # Stream with the artifact's own (allowlisted) content-type so a browser can
-    # render a preview inline. The artifact allowlist admits image/svg+xml and
-    # text/html, which CAN carry active content — so this same-origin inline path
-    # is served with an attachment disposition (forces download, never inline
-    # render) and no-sniff, so the browser never executes an artifact as a page.
-    # The redirect path (default) sidesteps this entirely by handing off to a
-    # presigned storage URL. The UI's own preview sanitises separately (#222).
+    # Encode the filename without allowing header delimiters or non-Latin-1 bytes.
+    filename = quote(content.filename, safe="")
     return StreamingResponse(
         iter((content.data,)),
         media_type=content.mime_type,
         headers={
-            "Content-Disposition": f'attachment; filename="{content.filename}"',
+            "Content-Disposition": f"attachment; filename*=UTF-8''{filename}",
+            "Cache-Control": "private, no-store",
             "Content-Length": str(len(content.data)),
             "X-Content-Type-Options": "nosniff",
         },

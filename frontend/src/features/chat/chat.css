@@ -484,16 +484,6 @@
   height: calc(22px * var(--fs));
   margin-top: calc(1px * var(--space));
 }
-.lc-web-source__favicon {
-  position: relative;
-  z-index: 1;
-  width: calc(16px * var(--fs));
-  height: calc(16px * var(--fs));
-  border-radius: var(--r-sm);
-  background: var(--surface);
-}
-/* the globe sits beneath the favicon as an always-present fallback: if the
-   favicon image fails to load it shows through as the alt affordance. */
 .lc-web-source__globe {
   position: absolute;
   inset: 0;

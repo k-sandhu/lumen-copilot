@@ -360,6 +360,9 @@ class ArtifactsService:
         artifact = await self._visible(artifact_id, attempted_action="artifact.download")
         if artifact is None:
             return None
+        return await self._attachment(artifact)
+
+    async def _attachment(self, artifact: Artifact) -> ArtifactContent:
         data = await self._store.get_artifact(str(self._tenant_id), artifact.storage_key)
         await self._audit.emit(
             action=AuditAction.ARTIFACT_DOWNLOADED,
@@ -378,8 +381,8 @@ class ArtifactsService:
         )
 
     @audited_resource("artifact.download", "artifact", "artifact_id", missing_result=True)
-    async def presign_artifact_content(self, artifact_id: UUID) -> str | None:
-        """Mint a short-TTL presigned GET URL for one of the caller's artifacts (AC-1).
+    async def presign_artifact_content(self, artifact_id: UUID) -> str | ArtifactContent | None:
+        """Redirect inert formats only. Serve active formats as attachments (spec 0047).
 
         Visibility-checked first (INV-1/INV-2 → 404 via ``None``). The URL comes
         from the #22 ``ObjectStore.presign_get_artifact`` (tenant-prefix checked
@@ -390,6 +393,13 @@ class ArtifactsService:
         artifact = await self._visible(artifact_id, attempted_action="artifact.download")
         if artifact is None:
             return None
+        media = artifact.mime_type.partition(";")[0].strip().lower()
+        if media in {"text/html", "image/svg+xml", "application/xhtml+xml"} or (
+            artifact.filename.rstrip(" .")
+            .lower()
+            .endswith((".htm", ".html", ".xhtml", ".svg", ".svgz"))
+        ):
+            return await self._attachment(artifact)
         url = await self._store.presign_get_artifact(str(self._tenant_id), artifact.storage_key)
         await self._audit.emit(
             action=AuditAction.ARTIFACT_DOWNLOADED,

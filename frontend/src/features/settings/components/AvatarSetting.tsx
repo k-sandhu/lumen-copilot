@@ -14,6 +14,7 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { ApiError } from '@/api';
+import { useAccountImage } from '@/api/useAccountImage';
 import { useCurrentUser } from '@/features/auth';
 import { useClearAvatar, useUpdateAvatar } from '../model/queries';
 
@@ -76,6 +77,7 @@ export function AvatarSetting() {
   }, [file]);
 
   const currentAvatarUrl = me.data?.avatar_url ?? null;
+  const visibleImage = useAccountImage(currentAvatarUrl);
   const saving = uploadMutation.isPending || clearMutation.isPending;
 
   const handleSelect = (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -166,9 +168,9 @@ export function AvatarSetting() {
           >
             {me.isLoading ? (
               <span className="text-xs">…</span>
-            ) : currentAvatarUrl ? (
+            ) : visibleImage ? (
               <img
-                src={currentAvatarUrl}
+                src={visibleImage}
                 alt=""
                 className="h-full w-full object-cover"
                 data-testid="current-avatar"

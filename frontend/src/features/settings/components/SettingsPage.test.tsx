@@ -77,7 +77,7 @@ beforeEach(() => {
   getPreferences.mockReset().mockResolvedValue(PREFS);
   updatePreferences.mockReset().mockResolvedValue(PREFS);
   getCurrentUser.mockReset().mockResolvedValue(ME);
-  updateAvatar.mockReset().mockResolvedValue({ avatar_url: 'https://storage.test/a.png' });
+  updateAvatar.mockReset().mockResolvedValue({ avatar_url: '/test-storage/a.png' });
   clearAvatar.mockReset().mockResolvedValue(undefined);
   listModels.mockReset().mockResolvedValue(MODELS);
   hasAccessToken.mockReturnValue(true);
@@ -139,10 +139,10 @@ describe('SettingsPage', () => {
   });
 
   it('renders the current avatar image when /auth/me carries an avatar_url', async () => {
-    getCurrentUser.mockResolvedValue({ ...ME, avatar_url: 'https://storage.test/current.png' });
+    getCurrentUser.mockResolvedValue({ ...ME, avatar_url: '/test-storage/current.png' });
     renderPage(<SettingsPage />);
 
     const img = await screen.findByTestId('current-avatar');
-    expect(img).toHaveAttribute('src', 'https://storage.test/current.png');
+    expect(img).toHaveAttribute('src', '/test-storage/current.png');
   });
 });

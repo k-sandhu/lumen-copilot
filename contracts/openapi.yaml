@@ -666,7 +666,8 @@ paths:
       operationId: getArtifactContent
       summary: Download / view the artifact's bytes.
       description: >
-        Returns the stored bytes for download or inline preview. Like
+        Returns the stored bytes for download or inline preview. HTML and SVG
+        always return 200 attachments with nosniff when authorized. For other formats, like
         `/documents/{documentId}/content`, the server may instead respond **302**
         to a short-TTL presigned URL (CC-12); clients must follow it. Visibility
         is identical to `GET /artifacts/{artifactId}` (not visible → 404, never
@@ -674,7 +675,14 @@ paths:
       tags: [artifacts]
       responses:
         "200":
-          description: The raw artifact bytes.
+          description: The raw artifact bytes with attachment and nosniff headers.
+          headers:
+            Content-Disposition:
+              required: true
+              schema: { type: string, pattern: '^attachment(?:\s*;|$)' }
+            X-Content-Type-Options:
+              required: true
+              schema: { type: string, const: nosniff }
           content:
             application/octet-stream:
               schema: { type: string, format: binary }

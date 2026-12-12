@@ -17,6 +17,7 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { ApiError } from '@/api';
+import { useAccountImage } from '@/api/useAccountImage';
 import { useCurrentUser } from '@/features/auth';
 import { useClearTenantBranding, useUpdateTenantBranding } from '../model/queries';
 
@@ -72,6 +73,7 @@ export function BrandingPanel() {
   }, [file]);
 
   const currentLogoUrl = me.data?.logo_url ?? null;
+  const visibleImage = useAccountImage(currentLogoUrl);
   const saving = uploadMutation.isPending || clearMutation.isPending;
 
   const handleSelect = (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -162,9 +164,9 @@ export function BrandingPanel() {
           >
             {me.isLoading ? (
               <span className="text-xs text-foreground-muted">…</span>
-            ) : currentLogoUrl ? (
+            ) : visibleImage ? (
               <img
-                src={currentLogoUrl}
+                src={visibleImage}
                 alt=""
                 className="h-full w-full object-contain"
                 data-testid="current-logo"
