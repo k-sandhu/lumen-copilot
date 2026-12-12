@@ -7,13 +7,14 @@
  * disabled rather than as a dead link.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { TooltipProvider } from '@/components/Tooltip';
 import { setAccessToken, clearAccessToken } from '@/api';
 import { AppShell } from './AppShell';
+import { PrincipalLifecycle } from '@/features/auth';
 
 const ME = {
   id: '11111111-1111-1111-1111-111111111111',
@@ -39,21 +40,23 @@ function renderShell(initialPath = '/') {
   });
   return render(
     <QueryClientProvider client={queryClient}>
-      <TooltipProvider delayDuration={0}>
-        <MemoryRouter initialEntries={[initialPath]}>
-          <Routes>
-            <Route element={<AppShell />}>
-              <Route path="/" element={<div>chat screen</div>} />
-              <Route path="/search" element={<div>search screen</div>} />
-              <Route path="/documents" element={<div>documents screen</div>} />
-              <Route path="/audit" element={<div>audit screen</div>} />
-              <Route path="/admin" element={<div>admin screen</div>} />
-              {/* Deep links into the #374 surfaces still render the shell. */}
-              <Route path="*" element={<div>feature screen</div>} />
-            </Route>
-          </Routes>
-        </MemoryRouter>
-      </TooltipProvider>
+      <PrincipalLifecycle>
+        <TooltipProvider delayDuration={0}>
+          <MemoryRouter initialEntries={[initialPath]}>
+            <Routes>
+              <Route element={<AppShell />}>
+                <Route path="/" element={<div>chat screen</div>} />
+                <Route path="/search" element={<div>search screen</div>} />
+                <Route path="/documents" element={<div>documents screen</div>} />
+                <Route path="/audit" element={<div>audit screen</div>} />
+                <Route path="/admin" element={<div>admin screen</div>} />
+                {/* Deep links into the #374 surfaces still render the shell. */}
+                <Route path="*" element={<div>feature screen</div>} />
+              </Route>
+            </Routes>
+          </MemoryRouter>
+        </TooltipProvider>
+      </PrincipalLifecycle>
     </QueryClientProvider>,
   );
 }
@@ -69,6 +72,61 @@ afterEach(() => {
 });
 
 describe('AppShell', () => {
+  it('keeps mobile navigation out of the tab order and traps focus while open', async () => {
+    const real = window.matchMedia.bind(window);
+    vi.spyOn(window, 'matchMedia').mockImplementation((query) =>
+      query === '(max-width: 880px)' ? { ...real(query), matches: true } : real(query),
+    );
+    const user = userEvent.setup();
+    renderShell();
+    const main = screen.getByRole('main');
+    const toggle = screen.getByRole('button', { name: /toggle navigation rail/i });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('navigation', { name: 'Primary' })).toBeNull();
+
+    await user.click(toggle);
+    const menu = screen.getByRole('dialog', { name: 'Navigation' });
+    const dismiss = within(menu).getByRole('button', { name: 'Close navigation' });
+    await waitFor(() => expect(dismiss).toHaveFocus());
+    await user.tab({ shift: true });
+    expect(menu).toContainElement(document.activeElement as HTMLElement);
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog', { name: 'Navigation' })).toBeNull();
+    expect(toggle).toHaveFocus();
+
+    await user.click(toggle);
+    await user.click(
+      within(screen.getByRole('navigation', { name: 'Primary' })).getByRole('link', {
+        name: 'Search',
+      }),
+    );
+    expect(screen.queryByRole('dialog', { name: 'Navigation' })).toBeNull();
+    await waitFor(() => expect(main).toHaveFocus());
+    expect(screen.getByText('search screen')).toBeVisible();
+  });
+
+  it('contains the keyboard in the palette and forgets its contents on an account switch', async () => {
+    const user = userEvent.setup();
+    renderShell();
+    await user.keyboard('{Control>}k{/Control}');
+    const search = screen.getByRole('combobox', { name: 'Search commands' });
+    expect(search).toHaveFocus();
+    await user.tab();
+    expect(search).toHaveFocus();
+    await user.type(search, 'private draft query');
+    act(() => setAccessToken('another-person', 'login'));
+    expect(screen.queryByRole('dialog', { name: /command palette/i })).toBeNull();
+    await user.keyboard('{Control>}k{/Control}');
+    expect(screen.getByRole('combobox', { name: 'Search commands' })).toHaveValue('');
+  });
+
+  it('returns to Home on a principal transition from a prior chat link', async () => {
+    renderShell('/c/previous-principal-session');
+    expect(screen.getByText('feature screen')).toBeVisible();
+    act(() => setAccessToken('replacement-principal', 'login'));
+    expect(await screen.findByText('chat screen')).toBeVisible();
+    expect(screen.queryByText('feature screen')).toBeNull();
+  });
   it('renders the brand cell and both rail groups', () => {
     renderShell();
     expect(screen.getByText('Lumen')).toBeInTheDocument();

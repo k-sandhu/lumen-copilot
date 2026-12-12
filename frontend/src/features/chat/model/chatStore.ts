@@ -169,6 +169,13 @@ export const useChatStore = create<ChatUiState>()(
   ),
 );
 
-// A principal transition (logout / switch user) wipes every draft in memory;
-// the shared reset then removes the persisted copy (#381).
-registerPrincipalScopedReset(() => useChatStore.setState({ drafts: {} }));
+registerPrincipalScopedReset(() => {
+  useChatStore.setState({
+    activeSessionId: null,
+    activeStreamId: null,
+    pendingModel: null,
+    viewer: null,
+    panel: null,
+    drafts: {},
+  });
+});

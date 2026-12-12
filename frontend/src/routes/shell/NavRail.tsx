@@ -1,20 +1,14 @@
-/**
- * Left nav rail (issue #110) — the grouped navigation that REPLACES the floating
- * NavOverlay. Grouping is owned by the shell (`navModel.ts` path→group map); the
- * labels are resolved from the auto-discovered nav (`routes/discovery`
- * featureNavItems) so each feature keeps label ownership (ADR-0008 §3). Developer
- * pages (`/docs`, `/features`) are absent because they are not in the map.
- *
- * Active state highlights the current route (exact for `/`, prefix for the rest).
- * A path with no discovered route (e.g. `/sources`, pending #20/#27) renders as a
- * disabled "Soon" entry rather than a dead link. Icons come from `ui/Icon`.
- */
+import { useRef, type MouseEvent } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { Icon } from '@/ui';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/Tooltip';
 import { cn } from '@/lib/cn';
+import { useFocusTrap } from '@/lib/useFocusTrap';
 import { useCurrentUser } from '@/features/auth';
 import { featureNavItems, featureRoutes } from '@/routes/discovery';
 import { buildRailGroups, type RailLink } from './navModel';
+
+export const NAVIGATION_ID = 'workspace-navigation';
 
 function isActive(pathname: string, to: string): boolean {
   if (to === '/') return pathname === '/';
@@ -22,12 +16,22 @@ function isActive(pathname: string, to: string): boolean {
   return pathname === to || pathname.startsWith(`${to}/`);
 }
 
-function RailItem({ link, active }: { link: RailLink; active: boolean }) {
+function RailItem({
+  link,
+  active,
+  compact,
+  onNavigate,
+}: {
+  link: RailLink;
+  active: boolean;
+  compact: boolean;
+  onNavigate?: () => void;
+}) {
   const body = (
     <>
       <Icon name={link.icon} />
       <span className="lc-navlink__label">{link.label}</span>
-      {!link.available ? <span className="lc-navlink__soon">Soon</span> : null}
+      {!link.available && <span className="lc-navlink__soon">Soon</span>}
     </>
   );
 
@@ -43,38 +47,113 @@ function RailItem({ link, active }: { link: RailLink; active: boolean }) {
     );
   }
 
-  return (
+  function follow(event: MouseEvent<HTMLAnchorElement>) {
+    if (
+      event.button === 0 &&
+      !event.metaKey &&
+      !event.ctrlKey &&
+      !event.shiftKey &&
+      !event.altKey
+    ) {
+      onNavigate?.();
+    }
+  }
+
+  const destination = (
     <Link
       to={link.to}
       className={cn('lc-navlink', active && 'is-active')}
       aria-current={active ? 'page' : undefined}
+      aria-label={compact ? link.label : undefined}
+      onClick={follow}
     >
       {body}
     </Link>
   );
+
+  if (!compact) return destination;
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>{destination}</TooltipTrigger>
+      <TooltipContent side="right">{link.label}</TooltipContent>
+    </Tooltip>
+  );
 }
 
-interface NavRailProps {
-  /** Called when a link is followed — lets the mobile overlay close itself. */
+export function NavRail({
+  compact = false,
+  onNavigate,
+}: {
+  compact?: boolean;
   onNavigate?: () => void;
-}
-
-export function NavRail({ onNavigate }: NavRailProps) {
+}) {
   const { pathname } = useLocation();
-  // Roles gate capability items (#363); unknown while /auth/me loads → omitted.
   const roles = useCurrentUser().data?.roles;
   const groups = buildRailGroups(featureNavItems, featureRoutes, roles);
 
   return (
-    <nav className="lc-shell__rail" aria-label="Primary" onClick={onNavigate}>
+    <nav id={NAVIGATION_ID} className="lc-shell__rail" aria-label="Primary">
       {groups.map((group) => (
         <div key={group.label}>
           <div className="lc-rail__group-label">{group.label}</div>
           {group.links.map((link) => (
-            <RailItem key={link.to} link={link} active={isActive(pathname, link.to)} />
+            <RailItem
+              key={link.to}
+              link={link}
+              active={isActive(pathname, link.to)}
+              compact={compact}
+              onNavigate={onNavigate}
+            />
           ))}
         </div>
       ))}
     </nav>
+  );
+}
+
+export function MobileNavigation({
+  onClose,
+  onNavigate,
+}: {
+  onClose: () => void;
+  onNavigate: () => void;
+}) {
+  const drawer = useRef<HTMLDivElement>(null);
+  const close = useRef<HTMLButtonElement>(null);
+  useFocusTrap(true, drawer, onClose, { initialFocus: close });
+
+  return (
+    <div className="lc-shell__navigation-overlay">
+      <button
+        type="button"
+        className="lc-shell__scrim"
+        aria-hidden="true"
+        tabIndex={-1}
+        onClick={onClose}
+        aria-label="Dismiss navigation"
+      />
+      <div
+        ref={drawer}
+        className="lc-shell__navigation-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Navigation"
+        tabIndex={-1}
+      >
+        <header className="lc-shell__navigation-head">
+          <h2>Navigate</h2>
+          <button
+            ref={close}
+            type="button"
+            className="lc-iconbtn--ghost"
+            aria-label="Close navigation"
+            onClick={onClose}
+          >
+            <Icon name="x" />
+          </button>
+        </header>
+        <NavRail onNavigate={onNavigate} />
+      </div>
+    </div>
   );
 }

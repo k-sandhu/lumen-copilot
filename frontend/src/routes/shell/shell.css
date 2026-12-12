@@ -495,67 +495,73 @@
   background: var(--surface-3);
 }
 
-/* ---- mobile / narrow: rail becomes an overlay ------------------------- */
+/* On smaller screens the navigation is a modal, mounted only when open. */
 @media (max-width: 880px) {
-  .lc-shell {
-    grid-template-columns: 1fr;
-    grid-template-areas:
-      'topbar'
-      'main';
-    grid-template-rows: var(--lc-topbar-h) 1fr;
+  .lc-shell,
+  .lc-shell[data-rail='collapsed'] {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: 'topbar' 'main';
+    grid-template-rows: var(--lc-topbar-h) minmax(0, 1fr);
+    height: 100dvh;
   }
-  .lc-shell__brand {
+  .lc-shell > .lc-shell__brand {
     display: none;
   }
-  .lc-shell__rail {
-    position: fixed;
-    top: 0;
-    left: 0;
-    bottom: 0;
-    width: min(82vw, var(--lc-rail-w));
-    z-index: 50;
-    background: var(--surface);
-    box-shadow: var(--shadow-lg);
-    transform: translateX(-100%);
-    transition: transform var(--dur-2) var(--ease);
-  }
-  .lc-shell[data-rail='open'] .lc-shell__rail {
-    transform: translateX(0);
-  }
-  /* on mobile the collapsed-vs-full distinction is irrelevant: always show labels */
-  .lc-shell[data-rail='collapsed'] .lc-navlink__label,
-  .lc-shell[data-rail='collapsed'] .lc-navlink__soon,
-  .lc-shell[data-rail='collapsed'] .lc-rail__group-label {
-    display: revert;
-  }
-  .lc-shell[data-rail='collapsed'] .lc-rail__group-label {
-    height: auto;
-    text-indent: 0;
-    padding: 14px 10px 6px;
-  }
-  .lc-shell[data-rail='collapsed'] .lc-navlink {
-    justify-content: flex-start;
-    padding: 8px 10px;
-  }
-  .lc-shell__scrim {
+  .lc-shell__navigation-overlay {
     position: fixed;
     inset: 0;
-    z-index: 40;
+    z-index: 75;
+  }
+  .lc-shell__scrim {
+    position: absolute;
+    inset: 0;
+    width: 100%;
     background: var(--backdrop);
-    border: none;
+    border: 0;
   }
-  .lc-omni__label {
-    display: none;
+  .lc-shell__navigation-dialog {
+    position: absolute;
+    inset-block: 0;
+    inset-inline-start: 0;
+    display: flex;
+    flex-direction: column;
+    width: min(21rem, calc(100vw - 2rem));
+    background: var(--surface);
+    border-inline-end: 1px solid var(--border);
+    box-shadow: var(--shadow-lg);
   }
-  .lc-omni {
-    flex: none;
-    width: 40px;
+  .lc-shell__navigation-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.25rem;
+    padding-inline-end: 0.6rem;
+    border-bottom: 1px solid var(--border);
+  }
+  .lc-shell__navigation-head h2 {
+    margin: 0;
+    padding: 0.75rem 0 0.75rem 1rem;
+    font-size: 1rem;
+    font-weight: 640;
+  }
+  .lc-shell__navigation-dialog .lc-shell__rail {
+    flex: 1;
+    min-height: 0;
+    width: 100%;
+    border: 0;
+    overscroll-behavior: contain;
+  }
+  .lc-shell__navigation-dialog .lc-navlink {
+    min-height: 2.75rem;
+  }
+  .lc-shell .lc-omni {
+    flex: 0 1 2.75rem;
+    min-width: 2.5rem;
     padding: 0;
     justify-content: center;
   }
-  .lc-omni .lc-kbd {
-    display: none;
-  }
+  .lc-omni__label,
+  .lc-omni .lc-kbd,
   .lc-tenant__name {
     display: none;
   }

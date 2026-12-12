@@ -23,6 +23,30 @@ afterEach(() => {
 });
 
 describe('chat composer drafts', () => {
+  it('forgets all previous conversation state when the authenticated principal changes', () => {
+    act(() => setAccessToken('jwt-a', 'login'));
+    renderWithQuery(<div>lifecycle harness</div>);
+    act(() => {
+      const chat = useChatStore.getState();
+      chat.openSession('private-session');
+      chat.startStream('private-stream');
+      chat.setPendingModel('private-model');
+      chat.openPanel('artifacts');
+      chat.setDraft('private-session', 'private draft');
+    });
+
+    act(() => setAccessToken('jwt-b', 'login'));
+
+    expect(useChatStore.getState()).toMatchObject({
+      activeSessionId: null,
+      activeStreamId: null,
+      pendingModel: null,
+      viewer: null,
+      panel: null,
+      drafts: {},
+    });
+    expect(sessionStorage.getItem(STORAGE_KEY)).toBeNull();
+  });
   it('keeps one draft per session', () => {
     const { setDraft } = useChatStore.getState();
     setDraft('s1', 'half a question');

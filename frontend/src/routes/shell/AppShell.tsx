@@ -1,27 +1,12 @@
-/**
- * AppShell (issue #110) — the cohesive chrome that wraps EVERY authenticated
- * screen: a grid of brand cell + top bar + left nav rail + main. The routed
- * screen renders into `<Outlet/>` in the independently-scrollable main; the chrome
- * stays pinned. Structure/feel matches docs/wireframes (buildChrome) but is built
- * on the PRODUCTION token system (styles/tokens.css via @/ui) — no wireframe CSS
- * is copied verbatim.
- *
- * The omni bar opens the EXISTING command palette (`ui/CommandPalette` +
- * `useCommandPalette`); ⌘/Ctrl-K toggles it globally. The rail is collapsible to
- * an icons-only strip on desktop and an overlay on narrow widths, driven by the
- * top-bar toggle.
- *
- * Quality bar (ADR-0006): keyboard-navigable with focus-visible rings (kit
- * tokens), honors prefers-reduced-motion (global rule + token durations), rail and
- * main scroll independently (min-height:0 grid), and works in light + dark.
- */
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { Outlet, useLocation } from 'react-router-dom';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { CommandPalette, useCommandPalette } from '@/ui';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
+import { registerPrincipalScopedReset } from '@/lib/principalScopedState';
+import { usePrincipalScopeKey } from '@/lib/usePrincipalScopeKey';
 import { Brand } from './Brand';
 import { TopBar } from './TopBar';
-import { NavRail } from './NavRail';
+import { NavRail, MobileNavigation, NAVIGATION_ID } from './NavRail';
 import { useShellCommands } from './useShellCommands';
 import { InAppShellProvider } from './ShellContext';
 import './shell.css';
@@ -29,57 +14,71 @@ import './shell.css';
 const MOBILE_QUERY = '(max-width: 880px)';
 
 function useIsMobile(): boolean {
-  const [isMobile, setIsMobile] = useState(
-    () => typeof window !== 'undefined' && window.matchMedia(MOBILE_QUERY).matches,
-  );
+  const [isMobile, setIsMobile] = useState(() => window.matchMedia(MOBILE_QUERY).matches);
   useEffect(() => {
-    if (typeof window === 'undefined') return undefined;
     const mql = window.matchMedia(MOBILE_QUERY);
-    const onChange = (): void => setIsMobile(mql.matches);
-    onChange();
-    if (typeof mql.addEventListener === 'function') {
-      mql.addEventListener('change', onChange);
-      return () => mql.removeEventListener('change', onChange);
-    }
-    mql.addListener(onChange);
-    return () => mql.removeListener(onChange);
+    const update = () => setIsMobile(mql.matches);
+    mql.addEventListener('change', update);
+    return () => mql.removeEventListener('change', update);
   }, []);
   return isMobile;
 }
 
 export function AppShell() {
-  const palette = useCommandPalette();
+  const scope = usePrincipalScopeKey();
+  const navigate = useNavigate();
+  const { pathname } = useLocation();
+
+  useLayoutEffect(
+    () =>
+      registerPrincipalScopedReset(() => {
+        if (pathname.startsWith('/c/')) navigate('/', { replace: true });
+      }),
+    [navigate, pathname],
+  );
+
+  return <AccountShell key={scope} />;
+}
+
+function AccountShell() {
+  const { open: paletteOpen, setOpen: setPaletteOpen } = useCommandPalette();
   const commands = useShellCommands();
   const isMobile = useIsMobile();
-  const location = useLocation();
+  const { pathname } = useLocation();
   const mainRef = useRef<HTMLElement>(null);
-
-  // Desktop: collapse to an icons-only rail. Mobile: open/close an overlay rail.
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const mobileVisible = isMobile && mobileOpen && !paletteOpen;
 
-  // Leaving mobile width drops any open overlay so the desktop rail is correct.
-  useEffect(() => {
-    if (!isMobile) setMobileOpen(false);
-  }, [isMobile]);
-
-  // On route change, move focus to <main> (tabIndex=-1) and reset its scroll so
-  // a keyboard/SR user lands on the new screen instead of the clicked nav link,
-  // and the new screen starts from the top rather than the previous scroll spot.
-  useEffect(() => {
+  const focusMain = useCallback(() => {
     mainRef.current?.focus();
     mainRef.current?.scrollTo?.(0, 0);
-  }, [location.pathname]);
+  }, []);
 
-  const toggleRail = useCallback(() => {
-    if (isMobile) setMobileOpen((v) => !v);
-    else setCollapsed((v) => !v);
-  }, [isMobile]);
+  useEffect(() => {
+    if (!isMobile || paletteOpen) setMobileOpen(false);
+  }, [isMobile, paletteOpen]);
+
+  useEffect(() => {
+    setMobileOpen(false);
+    setPaletteOpen(false);
+    focusMain();
+  }, [pathname, setPaletteOpen, focusMain]);
 
   const closeMobile = useCallback(() => setMobileOpen(false), []);
+  const followMobileLink = useCallback(() => {
+    closeMobile();
+    // Focus the destination after the modal has restored its opener. This
+    // also handles selecting the link for the current page.
+    requestAnimationFrame(() => mainRef.current?.focus());
+  }, [closeMobile]);
+  const toggleRail = useCallback(() => {
+    if (isMobile) setMobileOpen((value) => !value);
+    else setCollapsed((value) => !value);
+  }, [isMobile]);
 
   const railState = isMobile
-    ? mobileOpen
+    ? mobileVisible
       ? 'open'
       : 'closed'
     : collapsed
@@ -88,23 +87,18 @@ export function AppShell() {
 
   return (
     <div className="lc-shell" data-rail={railState}>
-      {/* First focusable element on the page: lets keyboard users jump past the
-          chrome straight to the routed screen. Off-screen until focused. */}
       <a href="#main-content" className="lc-skip">
         Skip to content
       </a>
       <Brand />
-      <TopBar onOpenPalette={() => palette.setOpen(true)} onToggleRail={toggleRail} />
-      <NavRail onNavigate={isMobile ? closeMobile : undefined} />
-
-      {isMobile && mobileOpen ? (
-        <button
-          type="button"
-          className="lc-shell__scrim"
-          aria-label="Close navigation"
-          onClick={closeMobile}
-        />
-      ) : null}
+      <TopBar
+        onOpenPalette={() => setPaletteOpen(true)}
+        onToggleRail={toggleRail}
+        navigationExpanded={isMobile ? mobileVisible : !collapsed}
+        navigationId={!isMobile || mobileVisible ? NAVIGATION_ID : undefined}
+      />
+      {!isMobile && <NavRail compact={collapsed} />}
+      {mobileVisible && <MobileNavigation onClose={closeMobile} onNavigate={followMobileLink} />}
 
       <main className="lc-shell__main" id="main-content" ref={mainRef} tabIndex={-1}>
         <ErrorBoundary label="Screen">
@@ -115,10 +109,10 @@ export function AppShell() {
       </main>
 
       <CommandPalette
-        open={palette.open}
-        onClose={() => palette.setOpen(false)}
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
         items={commands}
-        placeholder="Search or ask across your workspace…"
+        placeholder="Search commands…"
       />
     </div>
   );
