@@ -330,6 +330,16 @@ def get_oidc_http_client_dep() -> httpx.AsyncClient | None:
 OidcHttpClientDep = Annotated[httpx.AsyncClient | None, Depends(get_oidc_http_client_dep)]
 
 
+def get_web_import_http_client_dep() -> httpx.AsyncClient | None:
+    """Optional injected HTTP client for web-import I/O (tests override with MockTransport)."""
+    return None
+
+
+WebImportHttpClientDep = Annotated[
+    httpx.AsyncClient | None, Depends(get_web_import_http_client_dep)
+]
+
+
 @lru_cache(maxsize=1)
 def get_object_store() -> ObjectStore:
     """Process-wide object-store adapter singleton."""

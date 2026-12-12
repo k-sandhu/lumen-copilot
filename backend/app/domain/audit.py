@@ -92,6 +92,11 @@ class AuditAction(str, enum.Enum):
     # a sync-stage refresh failure rides SOURCE_SYNCED outcome=error. Metadata
     # carries the account email + scopes — never tokens/codes/verifiers.
     SOURCE_CONNECTED = "source.connected"
+    # Bounded, goal-directed web imports (spec 0054, issue #958). Additive to
+    # spec 0004 §2.4: every bounded preview discovery and every selected commit
+    # into a collection emits a content-free audit event (INV-6).
+    WEB_IMPORT_DISCOVERED = "web_import.discovered"
+    WEB_IMPORT_COMMITTED = "web_import.committed"
     # Identity attestation for connector-ACL mapping (ADR-0019 §2): a tenant
     # admin attested a member's email identity (incl. the provider-verified
     # auto-attestation of the connecting admin at OAuth callback).

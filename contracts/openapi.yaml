@@ -7600,6 +7600,8 @@ components:
         - tool_policy.updated
         - user.avatar_updated
         - user.identity_attested
+        - web_import.committed
+        - web_import.discovered
 
     AuditDecision:
       type: string
