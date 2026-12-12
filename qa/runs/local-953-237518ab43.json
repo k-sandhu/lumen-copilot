@@ -1,0 +1,80 @@
+{
+  "schema_version": 1,
+  "kind": "suite",
+  "run_id": "local-953-237518ab43",
+  "started_at": "2026-12-12T22:57:05Z",
+  "finished_at": "2026-12-12T22:58:18.637851Z",
+  "application": {
+    "source_state": "clean",
+    "images": [
+      {
+        "service": "backend",
+        "digest": "sha256:1ca9a91a3e1486da1d2dcf62922af03805235554a7ccd1c7818c24b822c5cca3"
+      },
+      {
+        "service": "postgres",
+        "digest": "sha256:7b822b0aac60967beb1ea5e576b8602c94c300a157d187f385ae3e0da199b90a"
+      },
+      {
+        "service": "opensearch",
+        "digest": "sha256:72fe2fc84be8295906b8efca020b46c58ed45c8da60cd9b8b49e1991e38e89a4"
+      },
+      {
+        "service": "fixture",
+        "digest": "sha256:1ca9a91a3e1486da1d2dcf62922af03805235554a7ccd1c7818c24b822c5cca3"
+      },
+      {
+        "service": "redis",
+        "digest": "sha256:8da19c7399dca900c6822a1cf30f9d2285585e2c4b457ff4095b0f4500054d3f"
+      },
+      {
+        "service": "minio",
+        "digest": "sha256:aede38fc5025cfcb5460593f29c3cd9249f7a212f8ff0b4c73c9f26e5e1b823c"
+      }
+    ],
+    "commit": "237518ab4349eba58ce2f3f755745d29952d0762"
+  },
+  "definitions": {
+    "commit": "237518ab4349eba58ce2f3f755745d29952d0762",
+    "dirty": false,
+    "catalog_sha256": "dcb615a9fe8541cb3882fd4ae26cb5af749ec28cceb394f9bbf4f3a68e00af2c",
+    "cases_sha256": "b4d0d6c2803e32d73cd0f1ac763341ffd19a0e2898040e072da796080eb706d7"
+  },
+  "environment": {
+    "label": "Isolated Compose lumen953 with repository backend bind mount",
+    "kind": "live_local",
+    "browser": null,
+    "models": [
+      "vllm/fixture",
+      "vllm/embed"
+    ],
+    "database_schema": "0073_knowledge_factory",
+    "data": {
+      "fixture_sha256": "fa8db9edf276f4effba9ef13828956f49bd1ae450413a15b30c65481d51e4733"
+    },
+    "configuration": {
+      "local_provider": "OpenAI-compatible deterministic HTTP fixture",
+      "embedding_dimensions": 2048
+    }
+  },
+  "ci": null,
+  "notes": "POST /api/v1/answers/structured verified 401 and remote reference 422. The local fixture used LiteLLM and 2048-dimensional embeddings. A permitted Space returned Toronto with its seeded chunk ID. An empty source intersection refused. A fresh PostgreSQL session read back two retrieval.query and two answer.generated events without plaintext. Provider quality was outside this check.",
+  "suite": {
+    "name": "structured-answers-compose",
+    "outcome": "passed",
+    "reason": "",
+    "counts": {
+      "passed": 1,
+      "failed": 0,
+      "errored": 0,
+      "skipped": 0
+    },
+    "tests": [
+      {
+        "test_id": "structured-answers-compose::test_live_953::test_scoped_extraction",
+        "outcome": "passed"
+      }
+    ],
+    "report_sha256": "afca217ddf1140ecece829e3c16bbd40dc254c2d6b913fb69c82b90f9e224879"
+  }
+}
