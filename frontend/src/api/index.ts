@@ -279,6 +279,9 @@ export {
 
 export {
   cancelDatabaseQuery,
+  executeGovernedSql,
+  openGovernedCell,
+  planGovernedSql,
   changeDatabaseControl,
   listDatabaseControls,
   listDatabaseSources,
@@ -287,6 +290,8 @@ export {
 } from './database';
 export type {
   DatabaseCatalog,
+  ChatSqlCell,
+  ChatSqlResult,
   DatabaseControl,
   DatabaseControlChange,
   DatabaseControls,

@@ -83,7 +83,8 @@ test('draft, run, cite and invalidate a read from the dedicated database mode', 
   });
 
   await page.goto('/chat');
-  await page.getByRole('link', { name: 'Ask a database', exact: true }).click();
+  await page.getByRole('button', { name: 'Ask a database', exact: true }).click();
+  await page.getByRole('link', { name: 'Open SQL workspace' }).click();
   await page.getByRole('combobox', { name: 'Connection' }).selectOption(scope.connection);
   await page.getByRole('combobox', { name: 'View' }).selectOption(scope.view);
   await page.getByRole('textbox', { name: 'Ask a question' }).fill(question);
@@ -108,6 +109,105 @@ test('draft, run, cite and invalidate a read from the dedicated database mode', 
   await expect(page.getByText('No database views are available for this account.')).toBeVisible();
   await expect(cell).toHaveCount(0);
   await expect(editor).toHaveValue('');
+});
+
+test('private database turn stays in chat and rechecks on each tap', async ({ page, baseURL }) => {
+  await installJourneyScenario(page, baseURL!);
+  await page.setViewportSize({ width: 360, height: 800 });
+  const citation = {
+    kind: 'dataset_cell',
+    handle: 'Q1',
+    ref_id: evidence.id,
+    row_index: 0,
+    field_id: '00000000-0000-4000-8000-000000000034',
+    dataset_ref: {
+      dataset_id: '00000000-0000-4000-8000-000000000035',
+      revision_id: '00000000-0000-4000-8000-000000000036',
+    },
+  };
+  const snapshot = 'synthetic-snapshot';
+  let opens = 0;
+  let reads = 0;
+  const headers = privateHeaders;
+  await page.route('**/api/v1/database/**', async (route) => {
+    const request = route.request();
+    const path = new URL(request.url());
+    expect(path.search).toBe('');
+    if (path.pathname.endsWith('/catalog')) return route.fulfill({ headers, json: catalog });
+    expect(request.method()).toBe('POST');
+    if (path.pathname.endsWith('/chat/plan')) {
+      expect(request.postDataJSON()).toEqual({ ...scope, question });
+      return route.fulfill({ headers, json: { ...scope, statement, parameters: {} } });
+    }
+    if (path.pathname.endsWith('/chat/run')) {
+      reads++;
+      expect(request.postDataJSON()).toEqual({
+        ...scope,
+        statement,
+        parameters: {},
+        operation_id: expect.stringMatching(uuid),
+      });
+      return route.fulfill({
+        headers,
+        json: {
+          snapshot,
+          citations: [citation],
+          page: {
+            evidence,
+            columns: [amount],
+            rows: [[exact]],
+            display_timezone: 'UTC',
+            elapsed_ms: 25,
+            completed_at: evidence.occurred_at,
+            truncated: false,
+            next_cursor: null,
+          },
+        },
+      });
+    }
+    expect(path.pathname).toBe('/api/v1/database/chat/cell');
+    expect(request.postDataJSON()).toEqual({ snapshot, citation });
+    if (++opens > 1) return route.fulfill({ headers, status: 404, json: {} });
+    return route.fulfill({ headers, json: { citation, column: 'amount', value: exact } });
+  });
+  await page.goto('/chat');
+  await page.getByRole('button', { name: 'Ask a database' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Ask a database' });
+  await dialog.getByLabel('Connection').selectOption(scope.connection);
+  await dialog.getByLabel('View', { exact: true }).selectOption(scope.view);
+  await dialog.getByLabel('Ask a question').fill(question);
+  const start = performance.now();
+  await dialog.getByRole('button', { name: 'Draft query' }).click();
+  await expect(dialog.getByLabel('SQL statement')).toHaveValue(statement);
+  const planned = performance.now();
+  await dialog.getByRole('button', { name: 'Run query' }).click();
+  const ref = dialog.getByRole('button', { name: 'Show row 1, amount' });
+  await expect(ref).toBeVisible();
+  test.info().annotations.push({
+    type: 'fixture-ms',
+    description: JSON.stringify({
+      draft: Math.round(planned - start),
+      run: Math.round(performance.now() - planned),
+    }),
+  });
+  expect(await dialog.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+  await ref.click();
+  await expect(dialog.getByRole('cell', { name: exact })).toBeFocused();
+  await ref.click();
+  await expect(dialog.getByRole('alert')).toBeVisible();
+  await expect(dialog.getByText(exact)).toHaveCount(0);
+  expect(opens).toBe(2);
+  expect(reads).toBe(1);
+  await expect(page).toHaveURL(/\/chat\/?$/);
+  const state = await page.evaluate(() =>
+    JSON.stringify([location.href, sessionStorage, localStorage]),
+  );
+  for (const privateValue of [statement, question, exact, snapshot])
+    expect(state).not.toContain(privateValue);
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'Ask a database' })).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  expect(reads).toBe(1);
 });
 
 test('Stop requests cancellation of the pending read on a narrow keyboard layout', async ({

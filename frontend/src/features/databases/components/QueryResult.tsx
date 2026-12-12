@@ -1,4 +1,4 @@
-import { useId, useRef } from 'react';
+import { useEffect, useId, useRef } from 'react';
 import type { DatabaseResult } from '../model/useDatabaseWorkspace';
 
 const NUMERIC_KINDS = new Set([
@@ -30,14 +30,22 @@ function printTime(value: string, timezone: string) {
 export function QueryResult({
   result,
   onNextPage,
+  onOpenCell,
 }: {
   result: DatabaseResult;
-  onNextPage: () => void;
+  onNextPage?: () => void;
+  onOpenCell?: (index: number) => void;
 }) {
   const { page, input, pageNumber } = result;
   const tableId = useId();
   const cells = useRef<Array<HTMLTableCellElement | null>>([]);
   const rowCount = page.rows.length;
+  const answer = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!result.chat) return;
+    if (result.chat.focusIndex !== undefined) focusCell(result.chat.focusIndex);
+    else answer.current?.focus();
+  }, [result]);
 
   function focusCell(index: number) {
     const cell = cells.current[index];
@@ -46,7 +54,7 @@ export function QueryResult({
   }
 
   return (
-    <div className="db-result">
+    <div className="db-result" ref={answer} tabIndex={-1}>
       <div className="db-result__status">
         <strong className="db-result__count">
           {rowCount} {rowCount === 1 ? 'row' : 'rows'} · Page {pageNumber}
@@ -94,11 +102,12 @@ export function QueryResult({
                     <button
                       type="button"
                       className="db-result__reference"
-                      onClick={() => focusCell(index)}
+                      onClick={() => (result.chat ? onOpenCell?.(index) : focusCell(index))}
                       aria-label={`Show row 1, ${column.name}`}
                       aria-controls={tableId}
                     >
                       {value === null ? 'NULL' : String(value)}
+                      {result.chat && <small> [{result.chat.citations[index]?.handle}]</small>}
                     </button>
                   </dd>
                 </div>
@@ -153,12 +162,38 @@ export function QueryResult({
                             cells.current[rowIndex * page.columns.length + columnIndex] = cell;
                           }}
                           data-evidence={page.evidence.id}
+                          aria-label={result.chat ? (isNull ? 'NULL' : String(value)) : undefined}
                           data-page={pageNumber}
                           data-row={rowIndex + 1}
                           data-column={column.name}
                           className={cellClass || undefined}
                         >
-                          {isNull ? 'NULL' : String(value)}
+                          {result.chat ? (
+                            <button
+                              type="button"
+                              className="db-chat__citation"
+                              aria-label={`Verify row ${rowIndex + 1}, ${column.name}, ${isNull ? 'NULL' : String(value)}`}
+                              onClick={() =>
+                                onOpenCell?.(rowIndex * page.columns.length + columnIndex)
+                              }
+                            >
+                              {isNull ? 'NULL' : String(value)}
+                              <small>
+                                {' '}
+                                [
+                                {
+                                  result.chat.citations[
+                                    rowIndex * page.columns.length + columnIndex
+                                  ]?.handle
+                                }
+                                ]
+                              </small>
+                            </button>
+                          ) : isNull ? (
+                            'NULL'
+                          ) : (
+                            String(value)
+                          )}
                         </td>
                       );
                     })}

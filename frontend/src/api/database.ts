@@ -3,6 +3,10 @@ import type { components } from './generated/schema';
 
 type DatabaseSchemas = components['schemas'];
 
+export type ChatSqlRun = DatabaseSchemas['ChatSqlRun'];
+export type ChatSqlResult = DatabaseSchemas['ChatSqlResult'];
+export type ChatSqlOpen = DatabaseSchemas['ChatSqlOpen'];
+export type ChatSqlCell = DatabaseSchemas['ChatSqlCell'];
 export type DatabaseCatalog = DatabaseSchemas['DatabaseCatalog'];
 export type DatabaseCancel = DatabaseSchemas['DatabaseCancel'];
 export type DatabaseCancellation = DatabaseSchemas['DatabaseCancellation'];
@@ -16,6 +20,28 @@ export type DatabaseQuery = DatabaseSchemas['DatabaseQuery'];
 export type DatabaseQuestion = DatabaseSchemas['DatabaseQuestion'];
 export type DatabaseSource = DatabaseSchemas['DatabaseSource'];
 export type DatabaseView = DatabaseSchemas['DatabaseView'];
+
+const privateTurn = {
+  method: 'POST',
+  cache: 'no-store',
+  noAuthRetry: true,
+  redirect: 'error',
+} as const;
+
+export function planGovernedSql(
+  json: DatabaseQuestion,
+  signal: AbortSignal,
+): Promise<DatabaseDraft> {
+  return request('/database/chat/plan', { ...privateTurn, json, signal });
+}
+
+export function executeGovernedSql(json: ChatSqlRun, signal: AbortSignal): Promise<ChatSqlResult> {
+  return request('/database/chat/run', { ...privateTurn, json, signal });
+}
+
+export function openGovernedCell(json: ChatSqlOpen, signal: AbortSignal): Promise<ChatSqlCell> {
+  return request('/database/chat/cell', { ...privateTurn, json, signal });
+}
 
 export function listDatabaseSources(signal: AbortSignal): Promise<DatabaseCatalog> {
   return request('/database/catalog', { cache: 'no-store', signal });

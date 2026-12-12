@@ -12,6 +12,38 @@
   margin-inline: auto;
 }
 
+.db-workspace.db-chat {
+  inline-size: min(100%, 42rem);
+  min-block-size: 0;
+  max-block-size: calc(100dvh - 1.5rem);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+.db-chat > :is(header, footer) {
+  padding: 0.8rem 1rem;
+}
+.db-chat__body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.85rem;
+  padding: 1rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-block: 1px solid var(--border);
+}
+.db-chat__citation,
+.db-chat .db-result__reference {
+  min-block-size: 2.5rem;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+.db-chat__citation small,
+.db-chat .db-result__reference small {
+  color: var(--accent);
+}
+
 .db-workspace__content {
   inline-size: min(100%, 90rem);
   min-inline-size: 0;

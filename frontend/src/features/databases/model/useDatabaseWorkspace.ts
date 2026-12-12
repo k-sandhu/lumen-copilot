@@ -2,6 +2,10 @@ import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import {
   ApiError,
   cancelDatabaseQuery,
+  executeGovernedSql,
+  openGovernedCell,
+  planGovernedSql,
+  type ChatSqlResult,
   listDatabaseSources,
   planDatabaseQuery,
   runDatabaseQuery,
@@ -13,16 +17,20 @@ import {
 import { parseDatabaseParameters } from '@/api/databaseParameters';
 import { registerPrincipalScopedReset } from '@/lib/principalScopedState';
 import type { DatabaseScope } from '../links';
+import { hasCompleteEvidence, matchesCell } from './chatEvidence';
 
 type Scope = DatabaseScope;
 type Catalog = { status: 'loading' | 'error' } | { status: 'ready'; data: DatabaseCatalog };
-type Operation = { kind: 'planning' | 'stopping' } | { kind: 'querying'; operationId: string };
+type Operation =
+  | { kind: 'planning' | 'stopping' | 'checking' }
+  | { kind: 'querying'; operationId: string };
 type Pending = Operation['kind'];
 
 export interface DatabaseResult {
   page: DatabasePage;
   input: Omit<DatabaseQuery, 'operation_id'>;
   pageNumber: number;
+  chat?: ChatSqlResult & { expiresAt: number; focusIndex?: number };
 }
 
 const emptyScope: Scope = { connection: '', view: '' };
@@ -50,11 +58,15 @@ function queryErrorMessage(cause: unknown) {
   }
 }
 
-export function useDatabaseWorkspace(initialScope?: Scope) {
+export function useDatabaseWorkspace(
+  initialScope?: Scope,
+  mode: 'workspace' | 'chat' = 'workspace',
+) {
+  const chat = mode === 'chat';
   const [catalog, setCatalog] = useState<Catalog>({ status: 'loading' });
   const [scope, setScope] = useState<Scope>(emptyScope);
   const [question, setQuestion] = useState('');
-  const [statement, setStatement] = useState('');
+  const [statement, setStatement] = useState<string | null>(null);
   const [parameters, setParameters] = useState('{}');
   const [pending, setPending] = useState<Pending | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -63,6 +75,15 @@ export function useDatabaseWorkspace(initialScope?: Scope) {
   const catalogJob = useRef<AbortController>();
   const linkedScope = useRef(initialScope);
   const operation = useRef<Operation & { controller: AbortController }>();
+  const expiresAt = result?.chat?.expiresAt;
+  useLayoutEffect(() => {
+    if (!expiresAt) return;
+    const timeout = window.setTimeout(() => {
+      setResult(null);
+      setNotice('This private answer expired. Run again to request a new read.');
+    }, expiresAt - Date.now());
+    return () => window.clearTimeout(timeout);
+  }, [expiresAt]);
 
   const dismissOperation = useCallback(() => {
     operation.current?.controller.abort();
@@ -74,7 +95,7 @@ export function useDatabaseWorkspace(initialScope?: Scope) {
     dismissOperation();
     setResult(null);
     setQuestion('');
-    setStatement('');
+    setStatement(null);
     setParameters('{}');
     setError(null);
     setNotice(null);
@@ -178,7 +199,13 @@ export function useDatabaseWorkspace(initialScope?: Scope) {
     const controller = begin({ kind: 'planning' });
     if (!controller) return;
     try {
-      const draft = await planDatabaseQuery({ ...scope, question }, controller.signal);
+      if (chat) {
+        setResult(null);
+        setStatement(null);
+        setParameters('{}');
+      }
+      const planner = chat ? planGovernedSql : planDatabaseQuery;
+      const draft = await planner({ ...scope, question }, controller.signal);
       if (controller.signal.aborted) return;
       if (!matchesScope(scope, draft)) throw new Error('Mismatched database scope.');
       setStatement(draft.statement);
@@ -186,7 +213,7 @@ export function useDatabaseWorkspace(initialScope?: Scope) {
       setNotice('Draft ready. Review the SQL before running it.');
     } catch (cause) {
       if (controller.signal.aborted) return;
-      if (cause instanceof ApiError && [401, 404].includes(cause.status)) refreshCatalog();
+      if (cause instanceof ApiError && [401, 403, 404].includes(cause.status)) refreshCatalog();
       setError(
         'Could not draft a query. Try “how many rows?” or use SQL for filters and other conditions.',
       );
@@ -201,13 +228,23 @@ export function useDatabaseWorkspace(initialScope?: Scope) {
     if (!controller) return;
     setResult(null);
     try {
-      const page = await runDatabaseQuery(
-        { ...input, operation_id: operationId },
-        controller.signal,
-      );
+      const query = { ...input, operation_id: operationId };
+      // Start the client deadline before dispatch so a slow response never extends a turn.
+      const deadline = Date.now() + 300_000;
+      const answer = chat ? await executeGovernedSql(query, controller.signal) : null;
+      const page = chat ? answer?.page : await runDatabaseQuery(query, controller.signal);
       if (controller.signal.aborted) return;
-      if (!matchesScope(input, page.evidence)) throw new Error('Mismatched database scope.');
-      setResult({ page, input, pageNumber });
+      if (!page || !matchesScope(input, page.evidence))
+        throw new Error('Mismatched database scope.');
+      if (chat && (!answer || !hasCompleteEvidence(answer) || deadline <= Date.now())) {
+        throw new Error('Invalid private evidence.');
+      }
+      setResult({
+        page,
+        input,
+        pageNumber,
+        chat: answer ? { ...answer, expiresAt: deadline } : undefined,
+      });
       setNotice(page.rows.length === 0 ? 'Query finished with no rows.' : 'Query finished.');
     } catch (cause) {
       if (controller.signal.aborted) return;
@@ -223,7 +260,7 @@ export function useDatabaseWorkspace(initialScope?: Scope) {
   }
 
   function run() {
-    if (!selectedView || !statement.trim() || operation.current) return;
+    if (!selectedView || !statement?.trim() || operation.current) return;
     let parsed: DatabaseParameters;
     try {
       parsed = parseDatabaseParameters(parameters);
@@ -238,8 +275,36 @@ export function useDatabaseWorkspace(initialScope?: Scope) {
   }
 
   function nextPage() {
-    if (!result?.page.next_cursor) return;
+    if (chat || !result?.page.next_cursor) return;
     void execute({ ...result.input, cursor: result.page.next_cursor }, result.pageNumber + 1);
+  }
+
+  async function openCell(index: number) {
+    const evidence = result?.chat;
+    const citation = evidence?.citations[index];
+    if (!result || !evidence || !citation) return;
+    const controller = begin({ kind: 'checking' });
+    if (!controller) return;
+    // Remove all dependent content before reauthorization. Never rerun the query.
+    setResult(null);
+    try {
+      const cell = await openGovernedCell(
+        { snapshot: evidence.snapshot, citation },
+        controller.signal,
+      );
+      if (controller.signal.aborted) return;
+      if (Date.now() >= evidence.expiresAt || !matchesCell(evidence, index, cell)) {
+        throw new Error('Evidence mismatch.');
+      }
+      setResult({ ...result, chat: { ...evidence, focusIndex: index } });
+      setNotice('Cell verified.');
+    } catch {
+      if (controller.signal.aborted) return;
+      refreshCatalog();
+      setError('Could not verify this cell. The answer was removed. Check access and try again.');
+    } finally {
+      finish(controller);
+    }
   }
 
   async function stop() {
@@ -247,7 +312,9 @@ export function useDatabaseWorkspace(initialScope?: Scope) {
     if (!running || running.kind === 'stopping') return;
     dismissOperation();
     if (running.kind !== 'querying') {
-      setNotice('Draft stopped.');
+      setNotice(
+        running.kind === 'checking' ? 'Verification stopped. Answer removed.' : 'Draft stopped.',
+      );
       return;
     }
     // The Stop POST must survive aborting the original query transport.
@@ -298,11 +365,21 @@ export function useDatabaseWorkspace(initialScope?: Scope) {
     scope,
     select,
     question,
-    setQuestion,
-    statement,
-    setStatement,
+    setQuestion: (next: string) => {
+      if (chat) clearScopeData();
+      setQuestion(next);
+    },
+    draftReady: statement !== null,
+    statement: statement ?? '',
+    setStatement: (next: string) => {
+      if (chat) setResult(null);
+      setStatement(next);
+    },
     parameters,
-    setParameters,
+    setParameters: (next: string) => {
+      if (chat) setResult(null);
+      setParameters(next);
+    },
     pending,
     error,
     notice,
@@ -312,6 +389,7 @@ export function useDatabaseWorkspace(initialScope?: Scope) {
     plan,
     run,
     nextPage,
+    openCell,
     stop,
   };
 }

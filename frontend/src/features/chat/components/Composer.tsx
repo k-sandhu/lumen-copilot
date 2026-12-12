@@ -35,6 +35,7 @@ import {
 } from 'react';
 import type { ChatModelInfo, KnowledgeMode } from '@/api';
 import { Icon } from '@/ui';
+import { DatabaseChat } from '@/features/databases';
 import { useMentionSuggestions } from '../model/queries';
 import { mentionQueryOf, type PinnedDocument } from '../model/composerHelpers';
 import { ModelPicker } from './ModelPicker';
@@ -346,9 +347,7 @@ function ComposerComponent({
           disabled={disabled || streaming}
           readOnly={modesReadOnly}
         />
-        <a className="lc-chat__database" href="/databases">
-          <Icon name="database" /> Ask a database
-        </a>
+        <DatabaseChat className="lc-chat__database" disabled={busy || disabled || streaming} />
         {/* Pinned-document pills (spec 0007 #432): sticky retrieval scope for
             subsequent sends; each × unpins. */}
         {pinnedDocuments.length > 0 && (
