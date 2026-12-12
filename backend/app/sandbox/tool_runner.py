@@ -62,7 +62,13 @@ from app.realtime.backplane import Backplane
 from app.sandbox.accounting import SandboxAccounting
 from app.sandbox.admission import AdmissionOwnership
 from app.sandbox.runner import SandboxRunner
-from app.sandbox.service import SandboxService, SandboxSessionService, _failure_reason
+from app.sandbox.service import (
+    ExecutionOutcome,
+    SandboxService,
+    SandboxSessionService,
+    _failure_reason,
+)
+from app.services.artifacts_service import ArtifactWriteJournal
 from app.services.audit import AuditSink, PermissionDeniedContext, PermissionDeniedRecorder
 from app.services.tools.types import (
     SandboxRun,
@@ -109,6 +115,7 @@ class ChatSandboxToolRunner:
         next_seq: Callable[[], int],
         session_id: UUID | None = None,
         message_id: UUID | None = None,
+        parent_run_id: UUID | None = None,
         accounting: SandboxAccounting | None = None,
         retry_sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         lease_sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
@@ -129,6 +136,7 @@ class ChatSandboxToolRunner:
         self._next_seq = next_seq
         self._session_id = session_id
         self._message_id = message_id
+        self._parent_run_id = parent_run_id
         self._accounting = accounting
         self._retry_sleep, self._lease_sleep = retry_sleep, lease_sleep
         # R3-002 on the chat Stop path, matching the sandbox service: every
@@ -138,7 +146,9 @@ class ChatSandboxToolRunner:
         self._kill_attempts: dict[UUID, int] = {}
         self._kill_failure_audited: set[UUID] = set()
 
-    async def submit(self, *, code: str, packages: tuple[str, ...] = ()) -> SandboxRun:
+    async def submit(
+        self, *, code: str, packages: tuple[str, ...] = (), tool_invocation_id: UUID | None = None
+    ) -> SandboxRun:
         """Run ``code`` to a terminal status; stream its output; return the summary.
 
         Creates the ``queued`` ``code_run`` (linked to the parent session + the
@@ -148,7 +158,11 @@ class ChatSandboxToolRunner:
         requirements are policy-checked and installed by the runner before
         tenant inputs are staged. The runner enforces the effective execution deadline.
         """
-        async with preserve_tool_cleanup_on_close(self._sessionmaker()) as session:
+        writes = ArtifactWriteJournal(self._tenant_id, self._store)
+        async with (
+            writes.until_session_closed(self._sessionmaker),
+            preserve_tool_cleanup_on_close(self._sessionmaker()) as session,
+        ):
             try:
                 await bind_tenant(session, self._tenant_id)
                 code_runs = CodeRunRepository(session, self._tenant_id)
@@ -160,6 +174,9 @@ class ChatSandboxToolRunner:
                     # message id doubles as the trace id until the agent-trace tables
                     # land (mirrors the row's documented ``trace_id`` semantics).
                     trace_id=self._message_id,
+                    message_id=self._message_id,
+                    tool_invocation_id=tool_invocation_id,
+                    run_id=self._parent_run_id,
                     requested_packages=packages,
                 )
                 run_id = run.id
@@ -181,6 +198,7 @@ class ChatSandboxToolRunner:
                     retry_sleep=self._retry_sleep,
                     lease_sleep=self._lease_sleep,
                     cancellation_cleanup=self._cancel_run,
+                    artifact_writes=writes,
                 )
                 # The service walks the row through the deny-by-default gate → running
                 # → terminal, capturing stdout/stderr/exit/artifacts and auditing every
@@ -194,6 +212,10 @@ class ChatSandboxToolRunner:
                 # truncated sentence (issue #502).
                 try:
                     outcome = await service.execute_outcome(session, run_id)
+                    terminal = await code_runs.get(run_id)
+                    await session.commit()
+                except ToolCancellationPending:
+                    raise
                 except asyncio.CancelledError:
                     # Closing the HTTP await alone cannot terminate code in the
                     # runner. The service already confirmed the kill when the
@@ -212,8 +234,15 @@ class ChatSandboxToolRunner:
                         # only confirmed cleanup may acknowledge successful Stop.
                         raise ToolCancellationPending(partial(self._cancel_run, run_id)) from exc
                     raise
-                terminal = await code_runs.get(run_id)
-                await session.commit()
+                except Exception as exc:
+                    log.warning("sandbox.result_commit_recovery", error_type=type(exc).__name__)
+                    terminal = await service.recover_result(session, run_id)
+                    outcome = ExecutionOutcome(
+                        terminal.status if terminal else CodeRunStatus.FAILED,
+                        terminal.termination_reason
+                        if terminal and terminal.status is not CodeRunStatus.SUCCEEDED
+                        else None,
+                    )
             except ToolCancellationPending:
                 # Pending cleanup carries the execution's admission
                 # ownership onward. Close without a separate rollback await.
@@ -442,6 +471,11 @@ class ChatSandboxToolRunner:
                     "exitCode": run.exit_code,
                     "durationMs": run.duration_ms,
                     "artifactIds": [str(a) for a in run.artifact_ids],
+                    **(
+                        {"outputCaptureStatus": run.output_capture_status.value}
+                        if run.output_capture_status is not None
+                        else {}
+                    ),
                     "sandboxSessionId": (
                         str(run.sandbox_session_id) if run.sandbox_session_id else None
                     ),
@@ -469,6 +503,7 @@ def _to_summary(run: CodeRun, *, reason_code: str | None = None) -> SandboxRun:
         sandbox_session_id=run.sandbox_session_id,
         sandbox_generation=run.sandbox_generation,
         reason_code=reason_code,
+        output_capture_status=run.output_capture_status,
     )
 
 

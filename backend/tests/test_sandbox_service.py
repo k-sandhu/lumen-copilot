@@ -14,6 +14,7 @@ from sqlalchemy.pool import StaticPool
 from app.core.config import Settings
 from app.core.errors import ConflictError, NotFoundError
 from app.db.repositories import (
+    ArtifactRepository,
     AuditEventRepository,
     ChatSessionRepository,
     CodeRunRepository,
@@ -44,21 +45,30 @@ class _FakeStore:
         self.objects: dict[tuple[str, str], bytes] = {}
 
     async def put_artifact(
-        self, tenant_id: str, data: bytes, content_type: str, filename: str
+        self,
+        tenant_id: str,
+        data: bytes,
+        content_type: str,
+        filename: str,
+        *,
+        object_id: str | None = None,
     ) -> object:
         from app.storage.object_store import StoredObject
 
-        key = build_artifact_key(tenant_id, data, filename)
+        key = build_artifact_key(tenant_id, data, filename, object_id=object_id)
         self.objects[(tenant_id, key)] = data
         return StoredObject(
             key=key,
-            sha256=key.split("/")[2],
+            sha256=key.split("/")[-2],
             size_bytes=len(data),
             content_type=content_type,
         )
 
     async def get_artifact(self, tenant_id: str, key: str) -> bytes:
         return self.objects[(tenant_id, key)]
+
+    async def delete_artifact(self, tenant_id: str, key: str) -> None:
+        self.objects.pop((tenant_id, key), None)
 
 
 class _FakeRunner:
@@ -399,6 +409,37 @@ async def test_output_files_become_tenant_scoped_artifacts(session: AsyncSession
     persisted = await CodeRunRepository(session, tenant).get(value.id)
     assert persisted is not None and len(persisted.artifact_ids) == 1
     assert list(store.objects.values()) == [b"a,b\n1,2\n"]
+    artifact = await ArtifactRepository(session, tenant).get(persisted.artifact_ids[0])
+    assert artifact is not None
+    assert artifact.id != persisted.id
+    assert artifact.run_id is None
+    assert getattr(artifact, "code_run_id", None) == persisted.id
+
+
+async def test_only_valid_output_members_are_reported_and_capture_is_partial(
+    session: AsyncSession,
+) -> None:
+    tenant, owner, chat = await _principal_chat(session)
+    await _enable(session, tenant)
+    result = RunResult(
+        status=CodeRunStatus.SUCCEEDED,
+        exit_code=0,
+        stdout="fixture completed",
+        stderr="",
+        duration_ms=5,
+        output_files=(
+            OutputFile("metadata.txt", "text/plain", b"valid"),
+            OutputFile("nested/../invalid.txt", "text/plain", b"invalid"),
+            OutputFile("forbidden.txt", "application/unsupported", b"invalid"),
+        ),
+    )
+    store = _FakeStore()
+    run = await _run(session, tenant, owner, chat)
+    await _service(tenant, owner, _FakeRunner(result=result), store).execute(session, run.id)
+    assert list(store.objects.values()) == [b"valid"]
+    persisted = await CodeRunRepository(session, tenant).get(run.id)
+    assert persisted is not None and len(persisted.artifact_ids) == 1
+    assert getattr(persisted, "output_capture_status", None) == "partial"
 
 
 async def test_duplicate_delivery_does_not_execute_twice(session: AsyncSession) -> None:
@@ -430,14 +471,26 @@ async def test_cancel_winning_completion_race_keeps_killed_terminal_state(
             )
             return await super().execute(sandbox, run)
 
-    runner = _CancelWinsRunner()
-    status = await _service(tenant, owner, runner, _FakeStore()).execute(session, value.id)
+    runner = _CancelWinsRunner(
+        result=RunResult(
+            status=CodeRunStatus.SUCCEEDED,
+            exit_code=0,
+            stdout="done",
+            stderr="",
+            duration_ms=4,
+            output_files=(OutputFile("late.txt", "text/plain", b"Late result"),),
+        )
+    )
+    store = _FakeStore()
+    status = await _service(tenant, owner, runner, store).execute(session, value.id)
     persisted = await CodeRunRepository(session, tenant).get(value.id)
 
     assert status is CodeRunStatus.KILLED
     assert persisted is not None
     assert persisted.status is CodeRunStatus.KILLED
     assert persisted.stderr == "Code execution was cancelled."
+    assert not store.objects
+    assert "artifact.created" not in await _actions(session, tenant)
 
 
 async def test_cancel_before_running_transition_never_reaches_execution(

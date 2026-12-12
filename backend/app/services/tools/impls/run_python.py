@@ -39,7 +39,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.core.config import get_settings
-from app.domain.entities import CodeRunStatus
+from app.domain.entities import CodeRunStatus, SandboxOutputCaptureStatus
 from app.domain.tools import ERROR_BAD_ARGS, RiskTier, ToolHandlerResult
 from app.services.tools.types import SandboxRun, ToolContext, ToolDefinition
 
@@ -57,6 +57,7 @@ ERROR_CODE_EXECUTION_DENIED = "code_execution_denied"
 ERROR_CODE_EXECUTION_TIMEOUT = "code_execution_timeout"
 #: The run was explicitly killed or exited non-zero (a run-level failure).
 ERROR_CODE_EXECUTION_FAILED = "code_execution_failed"
+ERROR_CODE_OUTPUT_CAPTURE = "code_output_capture_incomplete"
 
 # How much of each captured stream to surface back to the model. The full,
 # captured record is inspectable at GET /code-runs/{runId}; only the model-facing
@@ -85,13 +86,11 @@ def _packages(value: object) -> tuple[str, ...] | None:
 def _rendered(run: SandboxRun) -> str:
     """Render a finished run as the tool reply the model reads.
 
-    Carries the exit status, the stdout/stderr tails, the produced artifact ids, and
-    the ``code_run`` id so the model can reference the inspectable record. Kept within
-    the tail budget; the full record lives at ``GET /code-runs/{runId}``.
+    Carries the exit status, bounded stdout/stderr tails, and confirmed artifact ids.
+    The code-run identity stays in the typed result payload for inspection.
     """
     lines = [
-        f"Code run {run.code_run_id} finished with status {run.status.value}"
-        f" (exit code {run.exit_code}).",
+        f"Python finished with status {run.status.value}" f" (exit code {run.exit_code}).",
     ]
     if run.stdout:
         lines.append(f"stdout:\n{_tail(run.stdout)}")
@@ -99,7 +98,17 @@ def _rendered(run: SandboxRun) -> str:
         lines.append(f"stderr:\n{_tail(run.stderr)}")
     if run.artifact_ids:
         ids = ", ".join(str(a) for a in run.artifact_ids)
-        lines.append(f"Produced {len(run.artifact_ids)} artifact(s): {ids}")
+        lines.append(f"Confirmed downloadable artifacts ({len(run.artifact_ids)}): {ids}")
+    if run.output_capture_status is SandboxOutputCaptureStatus.COMPLETE and not run.artifact_ids:
+        lines.append("No output files were produced.")
+    elif run.output_capture_status is SandboxOutputCaptureStatus.PARTIAL:
+        lines.append(
+            "Some output files could not be captured. Only the listed IDs are downloadable."
+        )
+    elif run.output_capture_status is SandboxOutputCaptureStatus.FAILED:
+        lines.append("Output capture failed. No downloadable artifact was confirmed.")
+    elif run.output_capture_status is None:
+        lines.append("Completeness of output capture is unknown.")
     return "\n\n".join(lines)
 
 
@@ -111,6 +120,11 @@ def _payload(run: SandboxRun) -> dict[str, Any]:
         "exitCode": run.exit_code,
         "durationMs": run.duration_ms,
         "artifactIds": [str(a) for a in run.artifact_ids],
+        **(
+            {"outputCaptureStatus": run.output_capture_status.value}
+            if run.output_capture_status is not None
+            else {}
+        ),
         "sandboxSessionId": (
             str(run.sandbox_session_id) if run.sandbox_session_id is not None else None
         ),
@@ -204,9 +218,22 @@ async def _run_python(args: dict[str, Any], ctx: ToolContext) -> ToolHandlerResu
     # hold by delegation. A disabled/package-denied request comes back as a ``denied`` run,
     # NOT a raised exception — but a genuinely unexpected seam error must still be a
     # result, so the runner's bounded-execute wrapper (#207 §7) is the backstop.
-    run = await ctx.sandbox.submit(code=code, packages=packages)
+    run = await ctx.sandbox.submit(
+        code=code, packages=packages, tool_invocation_id=ctx.tool_invocation_id
+    )
 
     if run.status is CodeRunStatus.SUCCEEDED:
+        if run.output_capture_status in (
+            SandboxOutputCaptureStatus.PARTIAL,
+            SandboxOutputCaptureStatus.FAILED,
+        ):
+            return ToolHandlerResult(
+                content=_rendered(run),
+                summary="Output capture incomplete",
+                ok=False,
+                error=ERROR_CODE_OUTPUT_CAPTURE,
+                payload=_payload(run),
+            )
         return ToolHandlerResult(
             content=_rendered(run),
             summary=(
@@ -242,10 +269,9 @@ TOOLS: tuple[ToolDefinition, ...] = (
             "Write and run Python in an isolated sandbox to compute a result or "
             "produce a file (e.g. analyse an uploaded dataset, build a chart or a "
             "report). The chat reuses one isolated, writable environment across turns. "
-            "Code runs as root inside it, with no model-code network route, host mounts, "
-            "engine socket, or application secrets. Policy-admitted packages persist; "
-            "any files it writes to the output directory become downloadable "
-            "artifacts. Returns the exit status, the stdout/stderr tails, and the ids "
+            "The code has no model-code network route, host mounts, engine socket, "
+            "or application secrets. Policy-admitted packages persist. Valid output "
+            "files may become downloadable artifacts. Returns exit status, stdout/stderr, "
             "of any artifacts produced. Use this to actually run analysis, not just "
             "describe it."
         ),

@@ -72,6 +72,7 @@ class ArtifactResponse(BaseModel):
     session_id: UUID | None = None
     run_id: UUID | None = None
     tool_invocation_id: UUID | None = None
+    code_run_id: UUID | None = None
 
 
 class ArtifactListResponse(BaseModel):
@@ -98,6 +99,7 @@ def _to_response(artifact: Artifact) -> ArtifactResponse:
         session_id=artifact.session_id,
         run_id=artifact.run_id,
         tool_invocation_id=artifact.tool_invocation_id,
+        code_run_id=artifact.code_run_id,
     )
 
 

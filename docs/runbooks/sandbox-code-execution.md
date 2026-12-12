@@ -580,3 +580,25 @@ offline tests; §5 remains the end-to-end check through chat.
 5. Rebuild (§1), then **reset** existing chat sandboxes so they pick it up. Re-run the
    live suite (§6): it asserts that the image on the host really ships the configured
    pins at the configured versions, which is the one check that catches a stale build.
+
+
+## Inspect committed Python outputs
+
+[Spec 0048](../specs/0048-sandbox-output-and-tool-accounting.md) distinguishes
+Python execution from the file capture attempt. For a successful process with
+partial or failed capture, inspect the code run and use only the artifact links
+that were confirmed. A complete empty capture means the run produced no files.
+An absent capture status on a historical run or an older runner means there is
+no reliable completeness record.
+
+Use the code-run ID to inspect execution. Use the artifact ID for the download.
+The artifact's code-run, message, invocation and parent run provenance come from
+the controlled execution context. The code run appears with the tool invocation
+when a saved answer is reopened. The Context tools section counts persisted
+invocations across the session, independent of visible message history.
+
+Capture respects the artifact MIME and size rules and the runner's count and
+byte ceilings. On a write failure, inspect the safe result status and
+`code_run.finished` metadata. Successful siblings may remain available.
+An unavailable read-back leaves reserved object bytes for reconciliation in
+[#819](https://github.com/k-sandhu/lumen-copilot/issues/819).

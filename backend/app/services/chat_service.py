@@ -48,6 +48,7 @@ from app.db.repositories import (
     ChatSessionRepository,
     CitationRepository,
     CitationView,
+    CodeRunRepository,
     GroupRepository,
     LlmProviderRepository,
     LlmUsageRepository,
@@ -146,6 +147,7 @@ class MessageView:
     citations: list[CitationView]
     tool_invocations: list[ToolInvocation] = field(default_factory=list)
     web_citations: list[WebCitation] = field(default_factory=list)
+    code_run_ids: dict[UUID, UUID] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -172,6 +174,7 @@ class SessionUsageView:
     last: LlmUsageRecord | None
     input_budget_tokens: int
     window_known: bool
+    tool_counts: list[tuple[str, int, int]] = field(default_factory=list)
 
 
 @dataclass(frozen=True, slots=True)
@@ -549,6 +552,7 @@ class ChatService:
             last=last,
             input_budget_tokens=budget,
             window_known=window_known,
+            tool_counts=await self._tool_invocations.counts_for_session(session_id),
         )
 
     @audited_resource("chat.session.update", "chat_session", "session_id", missing_result=True)
@@ -674,6 +678,18 @@ class ChatService:
         # The governed tool trace per assistant message (#377) — batched like
         # citations (no N+1); user messages simply have no rows.
         tools_by_message = await self._tool_invocations.list_for_messages([m.id for m in page])
+        code_run_ids = await CodeRunRepository(
+            self._session, self._tenant_id
+        ).visible_ids_for_invocations(
+            owner_id=self._owner_id,
+            session_id=session_id,
+            invocation_ids=[
+                tool.id
+                for tools in tools_by_message.values()
+                for tool in tools
+                if tool.tool_name == "run_python"
+            ],
+        )
         web_by_message = await WebCitationRepository(
             self._session, self._tenant_id
         ).list_for_messages([m.id for m in page])
@@ -683,6 +699,7 @@ class ChatService:
                 citations=citations_by_message.get(m.id, []),
                 tool_invocations=tools_by_message.get(m.id, []),
                 web_citations=web_by_message.get(m.id, []),
+                code_run_ids=code_run_ids,
             )
             for m in page
         ]

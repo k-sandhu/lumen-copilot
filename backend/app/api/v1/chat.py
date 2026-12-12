@@ -212,6 +212,7 @@ class MessageToolInvocationResponse(BaseModel):
 
     id: UUID
     tool_name: str
+    code_run_id: UUID | None = None
     ok: bool
     error: str | None = None
     result_summary: str | None = None
@@ -309,6 +310,14 @@ class SessionUsageLastResponse(BaseModel):
     context_prompt_tokens: int | None = None
 
 
+class ToolCountResponse(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    tool_name: str
+    invocations: int
+    failures: int
+
+
 class SessionUsageResponse(BaseModel):
     """``#/components/schemas/SessionUsage`` (spec 0007 #429)."""
 
@@ -319,6 +328,7 @@ class SessionUsageResponse(BaseModel):
     last: SessionUsageLastResponse | None = None
     input_budget_tokens: int
     window_known: bool
+    tool_counts: list[ToolCountResponse] = Field(default_factory=list)
 
 
 class SendMessageRequest(BaseModel):
@@ -416,10 +426,13 @@ def _citation_to_response(view: CitationView) -> CitationResponse:
     )
 
 
-def _tool_invocation_to_response(inv: ToolInvocation) -> MessageToolInvocationResponse:
+def _tool_invocation_to_response(
+    inv: ToolInvocation, code_run_id: UUID | None = None
+) -> MessageToolInvocationResponse:
     return MessageToolInvocationResponse(
         id=inv.id,
         tool_name=inv.tool_name,
+        code_run_id=code_run_id,
         ok=inv.ok,
         error=inv.error,
         result_summary=inv.result_summary,
@@ -458,7 +471,10 @@ def _message_to_response(view: MessageView) -> MessageResponse:
             )
             for c in view.web_citations
         ],
-        tool_invocations=[_tool_invocation_to_response(t) for t in view.tool_invocations],
+        tool_invocations=[
+            _tool_invocation_to_response(t, view.code_run_ids.get(t.id))
+            for t in view.tool_invocations
+        ],
         question=_question_to_response(m.question),
         finish_reason=m.finish_reason,
         limit=AnswerLimitResponse.model_validate(limit_disclosure(m.limit_kind))
@@ -735,6 +751,10 @@ async def get_session_usage(
         ),
         input_budget_tokens=view.input_budget_tokens,
         window_known=view.window_known,
+        tool_counts=[
+            ToolCountResponse(tool_name=name, invocations=count, failures=failed)
+            for name, count, failed in view.tool_counts
+        ],
     )
 
 

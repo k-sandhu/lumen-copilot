@@ -1115,6 +1115,9 @@ class DockerSandboxEngine:
             "duration_ms": duration_ms,
             "image_digest": self._image_digest(container),
             "output_files": output_files,
+            "output_collection_incomplete": truncated
+            if status in ("succeeded", "failed")
+            else None,
             # What was actually installed, transitive dependencies included (#509).
             # `code_runs.requested_packages` records only what the model ASKED for, so
             # a run that pulled in thirty distributions audited as one.
@@ -1625,11 +1628,32 @@ class DockerSandboxEngine:
             return [], True
         reader = _BudgetedReader(stream, byte_budget)
         files: list[dict[str, object]] = []
+        emitted: set[str] = set()
         truncated = False
         try:
             with tarfile.open(fileobj=reader, mode="r|*") as tar:  # type: ignore[arg-type]
                 for member in tar:
-                    if not member.isfile():
+                    path = PurePosixPath(member.name)
+                    if (
+                        path.is_absolute()
+                        or ".." in path.parts
+                        or "\\" in member.name
+                        or any(ord(char) < 32 or ord(char) == 127 for char in member.name)
+                    ):
+                        truncated = True
+                        continue
+                    if member.isdir():
+                        continue
+                    filename = path.name
+                    if (
+                        member.type not in (tarfile.REGTYPE, tarfile.AREGTYPE)
+                        or member.size < 0
+                        or not filename
+                        or len(filename.encode("utf-8", errors="surrogatepass")) > 255
+                        or any(0xD800 <= ord(char) <= 0xDFFF for char in filename)
+                        or filename.casefold() in emitted
+                    ):
+                        truncated = True
                         continue
                     # A member costs only ~1 KiB on the wire (512-byte header + one
                     # data block), so a BYTE budget alone admits tens of thousands of
@@ -1640,12 +1664,13 @@ class DockerSandboxEngine:
                         break
                     extracted = tar.extractfile(member)
                     if extracted is None:
+                        truncated = True
                         continue
                     data = extracted.read()
                     if len(data) != member.size:
                         truncated = True
                         break
-                    filename = PurePosixPath(member.name).name
+                    emitted.add(filename.casefold())
                     files.append(
                         {
                             "filename": filename,

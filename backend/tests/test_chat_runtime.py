@@ -915,7 +915,13 @@ class _FakeSeam:
         self.run_id = uuid.uuid4()
         self.submissions: list[str] = []
 
-    async def submit(self, *, code: str, packages: tuple[str, ...] = ()) -> object:
+    async def submit(
+        self,
+        *,
+        code: str,
+        packages: tuple[str, ...] = (),
+        tool_invocation_id: uuid.UUID | None = None,
+    ) -> object:
         from app.services.tools.types import SandboxRun
 
         self.submissions.append(code)
