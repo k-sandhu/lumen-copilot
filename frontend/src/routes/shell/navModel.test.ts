@@ -13,6 +13,7 @@ const DISCOVERED_NAV = [
   { to: '/assistants', label: 'Assistants' },
   { to: '/schedules', label: 'Schedules' },
   { to: '/runs', label: 'Run history' },
+  { to: '/tasks', label: 'Tasks' },
   { to: '/artifacts', label: 'Artifacts' },
   { to: '/mcp-servers', label: 'MCP servers' },
   { to: '/audit', label: 'Audit log' },
@@ -30,6 +31,7 @@ const DISCOVERED_ROUTES = [
   { path: '/assistants' },
   { path: '/schedules' },
   { path: '/runs' },
+  { path: '/tasks' },
   { path: '/artifacts' },
   { path: '/mcp-servers' },
   { path: '/audit' },
@@ -59,6 +61,7 @@ describe('buildRailGroups', () => {
       '/assistants',
       '/schedules',
       '/runs',
+      '/tasks',
       '/artifacts',
     ]);
     expect(admin?.links.map((l) => l.to)).toEqual(['/sources', '/mcp-servers', '/audit', '/admin']);
