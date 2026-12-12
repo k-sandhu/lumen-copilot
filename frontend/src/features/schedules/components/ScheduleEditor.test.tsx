@@ -5,15 +5,17 @@
  * (INV-8) mapping back onto the matching field.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { renderWithQuery } from '@/test/renderWithQuery';
 import { ApiError } from '@/api';
 import type { AssistantList, Schedule, ScheduleCreate } from '@/api';
 
 const listAssistants = vi.fn<() => Promise<AssistantList>>();
 const createSchedule = vi.fn<(body: ScheduleCreate) => Promise<Schedule>>();
+const getSchedule = vi.fn<(id: string) => Promise<Schedule>>();
+const deleteSchedule = vi.fn<(id: string) => Promise<void>>();
 
 vi.mock('@/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/api')>();
@@ -21,6 +23,8 @@ vi.mock('@/api', async (importOriginal) => {
     ...actual,
     listAssistants: () => listAssistants(),
     createSchedule: (body: ScheduleCreate) => createSchedule(body),
+    getSchedule: (id: string) => getSchedule(id),
+    deleteSchedule: (id: string) => deleteSchedule(id),
   };
 });
 
@@ -60,6 +64,26 @@ const CREATED: Schedule = {
   updated_at: 't',
 };
 
+const EXISTING: Schedule = {
+  ...CREATED,
+  id: 's1',
+  enabled: false,
+};
+
+function SchedulesLandingStub() {
+  const location = useLocation();
+  const notice =
+    typeof (location.state as { notice?: unknown } | null)?.notice === 'string'
+      ? (location.state as { notice: string }).notice
+      : null;
+  return (
+    <div>
+      <h1>Schedules list</h1>
+      {notice ? <p role="status">{notice}</p> : null}
+    </div>
+  );
+}
+
 function render() {
   return renderWithQuery(
     <MemoryRouter initialEntries={['/schedules/new']}>
@@ -68,9 +92,22 @@ function render() {
   );
 }
 
+function renderEdit(scheduleId = 's1') {
+  return renderWithQuery(
+    <MemoryRouter initialEntries={[`/schedules/${scheduleId}`]}>
+      <Routes>
+        <Route path="/schedules/:id" element={<ScheduleEditor scheduleId={scheduleId} />} />
+        <Route path="/schedules" element={<SchedulesLandingStub />} />
+      </Routes>
+    </MemoryRouter>,
+  );
+}
+
 beforeEach(() => {
   listAssistants.mockReset().mockResolvedValue(ASSISTANTS);
   createSchedule.mockReset().mockResolvedValue(CREATED);
+  getSchedule.mockReset().mockResolvedValue(EXISTING);
+  deleteSchedule.mockReset().mockResolvedValue(undefined);
 });
 
 describe('ScheduleEditor (create)', () => {
@@ -156,5 +193,173 @@ describe('ScheduleEditor (create)', () => {
     // form banner (both actionable) — so it appears more than once.
     const messages = await screen.findAllByText(/cron expression is not valid/i);
     expect(messages.length).toBeGreaterThanOrEqual(1);
+  });
+});
+
+describe('ScheduleEditor (edit & delete confirmation, #353)', () => {
+  it('opens an accessible confirmation dialog without deleting on first click and defaults focus to Cancel', async () => {
+    const user = userEvent.setup();
+    renderEdit();
+    await screen.findByRole('heading', { name: /edit schedule/i });
+    const assistantSelect = await screen.findByLabelText(/^assistant/i);
+    await within(assistantSelect).findByRole('option', { name: 'Weekly digest' });
+
+    const deleteTrigger = screen.getByRole('button', { name: /^delete$/i });
+    await user.click(deleteTrigger);
+
+    expect(deleteSchedule).not.toHaveBeenCalled();
+
+    const dialog = await screen.findByRole('alertdialog', {
+      name: /delete schedule for “weekly digest”/i,
+    });
+    expect(dialog).toHaveAttribute('aria-modal', 'true');
+    expect(dialog).toHaveAccessibleDescription(/every day at 08:00/i);
+    expect(dialog).toHaveAccessibleDescription(/future runs and inbox deliveries/i);
+
+    const cancel = within(dialog).getByRole('button', { name: /^cancel$/i });
+    const confirm = within(dialog).getByRole('button', { name: /^delete schedule$/i });
+    expect(confirm).toBeEnabled();
+    await waitFor(() => expect(cancel).toHaveFocus());
+  });
+
+  it('closes cleanly on Cancel and Escape without deleting, restores trigger focus, and preserves unsaved edits', async () => {
+    const user = userEvent.setup();
+    renderEdit();
+    await screen.findByRole('heading', { name: /edit schedule/i });
+
+    // Make an unsaved edit before accidentally clicking Delete.
+    const enabledToggle = screen.getByRole('checkbox', { name: /^enabled$/i });
+    expect(enabledToggle).not.toBeChecked();
+    await user.click(enabledToggle);
+    expect(enabledToggle).toBeChecked();
+
+    const deleteTrigger = screen.getByRole('button', { name: /^delete$/i });
+    await user.click(deleteTrigger);
+    const dialog = await screen.findByRole('alertdialog');
+    await user.click(within(dialog).getByRole('button', { name: /^cancel$/i }));
+
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    expect(deleteSchedule).not.toHaveBeenCalled();
+    expect(deleteTrigger).toHaveFocus();
+    expect(enabledToggle).toBeChecked();
+
+    // Open again and dismiss with Escape.
+    await user.click(deleteTrigger);
+    await screen.findByRole('alertdialog');
+    await user.keyboard('{Escape}');
+
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    expect(deleteSchedule).not.toHaveBeenCalled();
+    expect(deleteTrigger).toHaveFocus();
+    expect(enabledToggle).toBeChecked();
+  });
+
+  it('commits exactly once on rapid double-click, locks controls while pending, and navigates with status notice', async () => {
+    let releaseDelete: () => void = () => {};
+    deleteSchedule.mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          releaseDelete = resolve;
+        }),
+    );
+
+    const user = userEvent.setup();
+    renderEdit();
+    await screen.findByRole('heading', { name: /edit schedule/i });
+    const assistantSelect = await screen.findByLabelText(/^assistant/i);
+    await within(assistantSelect).findByRole('option', { name: 'Weekly digest' });
+    const initialGetCount = getSchedule.mock.calls.length;
+
+    await user.click(screen.getByRole('button', { name: /^delete$/i }));
+    const dialog = await screen.findByRole('alertdialog');
+    const confirm = within(dialog).getByRole('button', { name: /^delete schedule$/i });
+
+    // Two synchronous clicks must issue exactly one DELETE.
+    fireEvent.click(confirm);
+    fireEvent.click(confirm);
+
+    expect(await within(dialog).findByRole('button', { name: /deleting/i })).toBeDisabled();
+    expect(within(dialog).getByRole('button', { name: /^cancel$/i })).toBeDisabled();
+    expect(deleteSchedule).toHaveBeenCalledTimes(1);
+    expect(deleteSchedule).toHaveBeenCalledWith('s1');
+
+    // Escape cannot dismiss while the DELETE is in flight.
+    await user.keyboard('{Escape}');
+    expect(screen.getByRole('alertdialog')).toBeInTheDocument();
+
+    releaseDelete();
+    expect(await screen.findByRole('heading', { name: /schedules list/i })).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent(/deleted schedule for weekly digest/i);
+    // The deleted schedule detail must not be refetched after deletion.
+    expect(getSchedule).toHaveBeenCalledTimes(initialGetCount);
+  });
+
+  it.each([
+    {
+      label: '403 forbidden',
+      error: new ApiError('forbidden', 403),
+      pattern: /don’t have permission/i,
+    },
+    {
+      label: '404 not found',
+      error: new ApiError('not found', 404),
+      pattern: /no longer exists, or you don’t have access/i,
+    },
+    {
+      label: '409 conflict',
+      error: new ApiError('conflict', 409, {
+        type: 'about:blank',
+        title: 'Conflict',
+        status: 409,
+        detail: 'A run is currently executing.',
+      }),
+      pattern: /active run.*currently executing/i,
+    },
+  ])(
+    'keeps the dialog open with a normalized error on $label without navigating',
+    async ({ error, pattern }) => {
+      deleteSchedule.mockRejectedValueOnce(error);
+      const user = userEvent.setup();
+      renderEdit();
+      await screen.findByRole('heading', { name: /edit schedule/i });
+
+      await user.click(screen.getByRole('button', { name: /^delete$/i }));
+      const dialog = await screen.findByRole('alertdialog');
+      await user.click(within(dialog).getByRole('button', { name: /^delete schedule$/i }));
+
+      expect(await within(dialog).findByRole('alert')).toHaveTextContent(pattern);
+      expect(screen.queryByRole('heading', { name: /schedules list/i })).not.toBeInTheDocument();
+    },
+  );
+
+  it('keeps the dialog open on 5xx and lets the user retry to success', async () => {
+    deleteSchedule
+      .mockRejectedValueOnce(new ApiError('internal error', 500))
+      .mockResolvedValueOnce(undefined);
+
+    const user = userEvent.setup();
+    renderEdit();
+    await screen.findByRole('heading', { name: /edit schedule/i });
+
+    await user.click(screen.getByRole('button', { name: /^delete$/i }));
+    const dialog = await screen.findByRole('alertdialog');
+    await user.click(within(dialog).getByRole('button', { name: /^delete schedule$/i }));
+
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(/couldn’t delete/i);
+    expect(screen.queryByRole('heading', { name: /schedules list/i })).not.toBeInTheDocument();
+
+    // Retry from the open dialog.
+    await user.click(within(dialog).getByRole('button', { name: /^delete schedule$/i }));
+    expect(await screen.findByRole('heading', { name: /schedules list/i })).toBeInTheDocument();
+    expect(deleteSchedule).toHaveBeenCalledTimes(2);
+  });
+
+  it('never exposes a delete control when the caller cannot access the schedule (404, INV-1/INV-2)', async () => {
+    getSchedule.mockRejectedValueOnce(new ApiError('not found', 404));
+    renderEdit('s-other');
+
+    expect(await screen.findByText(/couldn’t load schedule/i)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /delete/i })).not.toBeInTheDocument();
+    expect(deleteSchedule).not.toHaveBeenCalled();
   });
 });

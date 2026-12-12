@@ -11,7 +11,7 @@
  * min-h-0 flex column so long lists scroll independently (frontend/AGENTS.md).
  */
 import { useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { ApiError } from '@/api';
 import type { Assistant, Schedule } from '@/api';
 import { ScrollArea } from '@/components/ScrollArea';
@@ -29,10 +29,15 @@ import { EmptyState, ErrorState, Pagination, SkeletonRows } from './StateViews';
 type EnabledFilter = 'all' | 'enabled' | 'paused';
 
 export function ScheduleList() {
+  const location = useLocation();
+  const routeNotice =
+    typeof (location.state as { notice?: unknown } | null)?.notice === 'string'
+      ? (location.state as { notice: string }).notice
+      : null;
   const [assistantId, setAssistantId] = useState('');
   const [enabledFilter, setEnabledFilter] = useState<EnabledFilter>('all');
   const [cursorStack, setCursorStack] = useState<(string | undefined)[]>([undefined]);
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(routeNotice);
 
   const cursor = cursorStack[cursorStack.length - 1];
   const query = useMemo(

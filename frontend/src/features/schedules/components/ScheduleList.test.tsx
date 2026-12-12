@@ -169,7 +169,9 @@ describe('ScheduleList', () => {
     await screen.findByRole('list', { name: /schedules/i });
 
     await user.click(screen.getByRole('button', { name: /run weekly digest now/i }));
-    expect(await screen.findByText(/assistant is unavailable or a run is already active/i)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/assistant is unavailable or a run is already active/i),
+    ).toBeInTheDocument();
   });
 
   it('enables Next when a cursor is returned', async () => {
@@ -178,5 +180,24 @@ describe('ScheduleList', () => {
     await screen.findByRole('list', { name: /schedules/i });
     expect(screen.getByRole('button', { name: /previous/i })).toBeDisabled();
     expect(screen.getByRole('button', { name: /next/i })).toBeEnabled();
+  });
+
+  it('announces a post-delete notice from route state and allows dismissing it (#353)', async () => {
+    listSchedules.mockResolvedValue(page([]));
+    const user = userEvent.setup();
+    renderWithQuery(
+      <MemoryRouter
+        initialEntries={[
+          { pathname: '/schedules', state: { notice: 'Deleted schedule for Weekly digest.' } },
+        ]}
+      >
+        <ScheduleList />
+      </MemoryRouter>,
+    );
+
+    const status = await screen.findByRole('status');
+    expect(status).toHaveTextContent(/deleted schedule for weekly digest/i);
+    await user.click(within(status).getByRole('button', { name: /dismiss/i }));
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
   });
 });

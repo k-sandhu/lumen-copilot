@@ -11,12 +11,14 @@
  * load (loading / error+retry / success), the assistant roster (loading / empty /
  * error), and the save mutation (busy / error banner) — no blank panes.
  */
+import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { WorkspacePanel } from '@/components/workspacePanels/WorkspacePanel';
 import { useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ApiError } from '@/api';
 import type { Schedule } from '@/api';
 import { Icon } from '@/ui';
+import { describeCadence } from '../model/cadence';
 import {
   useAssistantsList,
   useCreateSchedule,
@@ -100,10 +102,16 @@ function EditorForm({
   const [errors, setErrors] = useState<ScheduleFormErrors>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const assistantRef = useRef<HTMLSelectElement>(null);
+  const deleteInFlight = useRef(false);
 
   const isNew = scheduleId === null;
   const busy = create.isPending || update.isPending || remove.isPending;
+  const assistantName =
+    assistants.data?.items.find((a) => a.id === (current?.assistant_id ?? form.assistantId))
+      ?.name ?? null;
 
   const set = <K extends keyof ScheduleFormState>(key: K, value: ScheduleFormState[K]) => {
     setForm((f) => ({ ...f, [key]: value }));
@@ -147,13 +155,52 @@ function EditorForm({
     }
   };
 
-  const handleDelete = () => {
+  const handleRequestDelete = () => {
     if (isNew || !scheduleId) return;
+    setDeleteError(null);
+    setConfirmingDelete(true);
+  };
+
+  const handleCancelDelete = () => {
+    if (remove.isPending) return;
+    setConfirmingDelete(false);
+    setDeleteError(null);
+  };
+
+  const handleConfirmDelete = () => {
+    if (isNew || !scheduleId || deleteInFlight.current) return;
+    deleteInFlight.current = true;
+    setDeleteError(null);
     remove.mutate(scheduleId, {
-      onSuccess: () => navigate('/schedules'),
-      onError: applyProblem,
+      onSuccess: () => {
+        setConfirmingDelete(false);
+        navigate('/schedules', {
+          replace: true,
+          state: {
+            notice: assistantName ? `Deleted schedule for ${assistantName}.` : 'Schedule deleted.',
+          },
+        });
+      },
+      onError: (err) => {
+        setDeleteError(deleteScheduleErrorMessage(err));
+      },
+      onSettled: () => {
+        deleteInFlight.current = false;
+      },
     });
   };
+
+  const deleteTitle = assistantName
+    ? `Delete schedule for “${assistantName}”?`
+    : 'Delete this schedule?';
+  const cadenceSummary = current
+    ? `${describeCadence(current.cadence)} (${current.timezone})`
+    : null;
+  const deleteDescription = cadenceSummary
+    ? `This permanently deletes the ${cadenceSummary} schedule${
+        assistantName ? ` for “${assistantName}”` : ''
+      }. Future runs and inbox deliveries will stop, and this can’t be undone.`
+    : 'This permanently deletes this schedule. Future runs and inbox deliveries will stop, and this can’t be undone.';
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -384,11 +431,11 @@ function EditorForm({
             {!isNew ? (
               <button
                 type="button"
-                onClick={handleDelete}
+                onClick={handleRequestDelete}
                 disabled={busy}
                 className="lc-btn-secondary border-danger/50 text-danger hover:bg-danger/10"
               >
-                <Icon name="trash" className="shrink-0" />
+                <Icon name="trash" className="shrink-0" aria-hidden="true" />
                 {remove.isPending ? 'Deleting…' : 'Delete'}
               </button>
             ) : null}
@@ -404,8 +451,45 @@ function EditorForm({
           </div>
         </form>
       </div>
+
+      {!isNew ? (
+        <ConfirmDialog
+          open={confirmingDelete}
+          title={deleteTitle}
+          description={deleteDescription}
+          confirmLabel="Delete schedule"
+          tone="danger"
+          initialFocus="cancel"
+          busy={remove.isPending}
+          busyLabel="Deleting…"
+          error={deleteError}
+          onConfirm={handleConfirmDelete}
+          onCancel={handleCancelDelete}
+        />
+      ) : null}
     </div>
   );
+}
+
+function deleteScheduleErrorMessage(error: unknown): string {
+  const status = error instanceof ApiError ? error.status : 0;
+  if (status === 401) {
+    return 'Couldn’t delete: your session expired. Sign in again.';
+  }
+  if (status === 403) {
+    return 'Couldn’t delete: you don’t have permission to delete this schedule.';
+  }
+  if (status === 404) {
+    return 'Couldn’t delete: this schedule no longer exists, or you don’t have access to it.';
+  }
+  if (status === 409) {
+    const detail =
+      error instanceof ApiError && error.problem?.detail ? ` ${error.problem.detail}` : '';
+    return `Couldn’t delete: this schedule has an active run or conflicting state.${detail} Try again.`;
+  }
+  const detail =
+    error instanceof ApiError && error.problem?.detail ? ` ${error.problem.detail}` : '';
+  return `Couldn’t delete this schedule.${detail} Try again.`;
 }
 
 function AssistantSelect({
