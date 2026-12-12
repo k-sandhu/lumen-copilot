@@ -318,6 +318,8 @@ ALLOWED_DEPLOYMENT_CONFIG: frozenset[str] = frozenset(
         "environment",
         "ffmpeg_path",
         "ffprobe_path",
+        "gcal_oauth_client_id",
+        "gcal_oauth_client_secret",
         "gdrive_fetch_max_bytes",
         "gdrive_oauth_client_id",
         "gdrive_oauth_client_secret",
