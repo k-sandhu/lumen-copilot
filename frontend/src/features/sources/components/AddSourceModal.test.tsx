@@ -259,7 +259,7 @@ describe('AddSourceModal — managed gdrive flow (ADR-0019 §1/§5)', () => {
     await user.click(screen.getByRole('radio', { name: /^google drive/i }));
     // The three closed config modes are offered; My Drive is the default.
     expect(screen.getByRole('radio', { name: /^my drive/i })).toBeChecked();
-    expect(screen.getByRole('radio', { name: /^a folder/i })).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: /^a Drive folder/i })).toBeInTheDocument();
     expect(screen.getByRole('radio', { name: /^a shared drive/i })).toBeInTheDocument();
     // No id fields for My Drive (the closed variant takes none).
     expect(screen.queryByLabelText(/folder id/i)).not.toBeInTheDocument();
@@ -308,9 +308,9 @@ describe('AddSourceModal — managed gdrive flow (ADR-0019 §1/§5)', () => {
     renderWithQuery(<AddSourceModal open onClose={() => {}} isAdmin />);
 
     await user.click(screen.getByRole('radio', { name: /^google drive/i }));
-    await user.click(screen.getByRole('radio', { name: /^a folder/i }));
-    await user.type(screen.getByLabelText(/^folder id/i), '  f-123  ');
-    expect(screen.getByLabelText(/^folder id/i)).toHaveValue('  f-123  ');
+    await user.click(screen.getByRole('radio', { name: /^a Drive folder/i }));
+    await user.type(screen.getByLabelText(/^Drive folder id/i), '  f-123  ');
+    expect(screen.getByLabelText(/^Drive folder id/i)).toHaveValue('  f-123  ');
     await user.type(screen.getByLabelText(/shared drive id/i), 'd-9');
     await user.click(screen.getByRole('button', { name: /continue to google/i }));
 
@@ -330,7 +330,7 @@ describe('AddSourceModal — managed gdrive flow (ADR-0019 §1/§5)', () => {
     renderWithQuery(<AddSourceModal open onClose={() => {}} isAdmin />);
 
     await user.click(screen.getByRole('radio', { name: /^google drive/i }));
-    await user.click(screen.getByRole('radio', { name: /^a folder/i }));
+    await user.click(screen.getByRole('radio', { name: /^a Drive folder/i }));
     await user.click(screen.getByRole('button', { name: /continue to google/i }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent(/folder id/i);

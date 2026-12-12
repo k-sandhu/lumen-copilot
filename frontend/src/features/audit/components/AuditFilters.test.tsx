@@ -79,7 +79,10 @@ describe('AuditFilters form', () => {
   it('offers collection.deleted and sends the exact contract value', async () => {
     const { onChange } = setup();
     const user = userEvent.setup();
-    await user.selectOptions(screen.getByLabelText(/event type/i), 'collection.deleted');
+    const deleted = screen.getByRole('option', { name: 'Deleted space' });
+    expect(deleted).toHaveValue('collection.deleted');
+    expect(screen.getByRole('option', { name: 'Created space' })).toHaveValue('collection.created');
+    await user.selectOptions(screen.getByLabelText(/event type/i), deleted);
     expect(onChange).toHaveBeenLastCalledWith({
       ...EMPTY_DRAFT,
       event_type: 'collection.deleted',

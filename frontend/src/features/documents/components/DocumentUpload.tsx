@@ -75,7 +75,7 @@ export function DocumentUpload({ collectionId, focusUpload }: DocumentUploadProp
       >
         <p className="text-sm">
           {disabled
-            ? 'Select a collection to upload documents into.'
+            ? 'Select a space to upload documents.'
             : 'Drag documents, audio, or video here, or'}
         </p>
         {!disabled && (

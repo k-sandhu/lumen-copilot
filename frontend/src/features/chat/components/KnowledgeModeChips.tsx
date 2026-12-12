@@ -8,7 +8,7 @@
  *
  *   - "Company sources" → retrieve across all permitted docs (omit
  *     `collection_ids`) — the existing default behavior.
- *   - "Selected sources" → restrict retrieval to chosen collections
+ *   - "Selected spaces" → restrict retrieval to chosen spaces
  *     (`collection_ids`). Disabled until a collection scope is supplied, so we
  *     never imply a capability that isn't wired.
  *
@@ -32,9 +32,9 @@ const MODES: Record<KnowledgeMode, ModeConfig> = {
     hint: 'Answer from all sources you have permission to see',
   },
   selected: {
-    label: 'Selected sources',
+    label: 'Selected spaces',
     icon: 'list',
-    hint: 'Restrict the answer to specific collections',
+    hint: 'Restrict the answer to specific spaces',
   },
 };
 
@@ -67,7 +67,7 @@ export function KnowledgeModeChips({
             type="button"
             aria-pressed={active}
             disabled={isDisabled}
-            title={unavailable ? 'Pick a collection to scope sources' : cfg.hint}
+            title={unavailable ? 'Choose a space to narrow the answer' : cfg.hint}
             onClick={() => onChange(mode)}
             className="lc-mode-chip"
           >

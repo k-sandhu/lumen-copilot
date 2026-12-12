@@ -35,8 +35,7 @@ export function CollectionsSidebar({ selectedId, onSelect }: CollectionsSidebarP
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="shrink-0 border-b border-border px-4 py-3">
-        <h2 className="text-sm font-semibold">Collections</h2>
-        <p className="mt-0.5 text-xs text-foreground-muted">Folders that group your documents.</p>
+        <h2 className="text-sm font-semibold">Spaces</h2>
       </div>
 
       <div className="min-h-0 flex-1">
@@ -57,6 +56,12 @@ export function CollectionsSidebar({ selectedId, onSelect }: CollectionsSidebarP
 }
 
 type CollectionsQuery = ReturnType<typeof useCollections>;
+
+function spaceErrorMessage(error: unknown, fallback: string): string {
+  if (!(error instanceof ApiError)) return fallback;
+  if (error.status === 404) return 'Space not found.';
+  return error.displayMessage;
+}
 
 /** The unscoped "All documents" entry (#383) — the default landing scope. */
 function AllDocumentsRow({ selected, onSelect }: { selected: boolean; onSelect: () => void }) {
@@ -89,7 +94,7 @@ function CollectionsBody({
   if (query.isPending) {
     return (
       <div role="status" aria-live="polite" aria-busy="true" className="space-y-2 px-1">
-        <span className="sr-only">Loading collections…</span>
+        <span className="sr-only">Loading spaces…</span>
         {[0, 1, 2].map((i) => (
           <div key={i} className="h-9 animate-pulse rounded bg-surface-muted" aria-hidden="true" />
         ))}
@@ -98,11 +103,10 @@ function CollectionsBody({
   }
 
   if (query.isError) {
-    const message =
-      query.error instanceof ApiError ? query.error.displayMessage : 'Could not load collections.';
+    const message = spaceErrorMessage(query.error, 'Try again in a moment.');
     return (
       <div role="alert" className="space-y-2 px-1 py-2 text-sm">
-        <p className="font-medium text-danger">Couldn’t load collections</p>
+        <p className="font-medium text-danger">Couldn’t load spaces</p>
         <p className="text-foreground-muted">{message}</p>
         <button
           type="button"
@@ -120,13 +124,13 @@ function CollectionsBody({
   if (collections.length === 0) {
     return (
       <p className="px-2 py-6 text-center text-sm text-foreground-muted">
-        No collections yet. Create one below to start uploading documents.
+        No spaces yet. Create one below to start uploading documents.
       </p>
     );
   }
 
   return (
-    <ul aria-label="Collections" className="space-y-0.5">
+    <ul aria-label="Spaces" className="space-y-0.5">
       {collections.map((collection) => (
         <CollectionRow
           key={collection.id}
@@ -209,7 +213,7 @@ function CollectionRow({
         </form>
         {update.isError && (
           <p role="alert" className="px-2 pb-1 text-xs text-danger">
-            {update.error instanceof ApiError ? update.error.displayMessage : 'Rename failed.'}
+            {spaceErrorMessage(update.error, 'Could not rename the space.')}
           </p>
         )}
       </li>
@@ -260,13 +264,13 @@ function CollectionRow({
       </div>
       {remove.isError && (
         <p role="alert" className="px-2 pb-1 text-xs text-danger">
-          {remove.error instanceof ApiError ? remove.error.displayMessage : 'Delete failed.'}
+          {spaceErrorMessage(remove.error, 'Could not delete the space.')}
         </p>
       )}
       <ConfirmDialog
         open={confirmOpen}
-        title="Delete collection?"
-        description={`Delete “${collection.name}” and all its documents? This permanently removes the collection and everything in it. This can't be undone.`}
+        title="Delete space?"
+        description={`Permanently delete “${collection.name}” and all its documents?`}
         confirmLabel="Delete"
         busyLabel="Deleting…"
         busy={remove.isPending}
@@ -295,14 +299,14 @@ function CreateCollectionForm() {
       }}
     >
       <label htmlFor="new-collection" className="sr-only">
-        New collection name
+        New space name
       </label>
       <div className="flex items-center gap-1">
         <input
           id="new-collection"
           value={name}
           onChange={(e) => setName(e.target.value)}
-          placeholder="New collection…"
+          placeholder="New space…"
           maxLength={200}
           className="min-w-0 flex-1 rounded-md border border-border bg-surface px-2 py-1.5 text-sm"
         />
@@ -316,9 +320,7 @@ function CreateCollectionForm() {
       </div>
       {create.isError && (
         <p role="alert" className="text-xs text-danger">
-          {create.error instanceof ApiError
-            ? create.error.displayMessage
-            : 'Could not create the collection.'}
+          {spaceErrorMessage(create.error, 'Could not create the space.')}
         </p>
       )}
     </form>

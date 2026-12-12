@@ -9,6 +9,7 @@ Generic chatbots are unusable inside a regulated organization: they answer confi
 ## What it does
 
 - **Grounded chat with citations** — answers stream over WebSocket and cite the exact source passages retrieval returned; an uncited or permission-violating citation is structurally blocked (INV-3), so "confident but unsourced" never reaches the user.
+- **Spaces for documents** — choose **Spaces** in the navigation to create or select a space and upload files. **All documents** shows the files you can open across spaces. **Sources** shows the connected systems that supply documents.
 - **Permissioned hybrid retrieval** — one OpenSearch query fuses min-max-normalized BM25 with kNN vectors, and the caller's permission filter is applied *inside* the retrieval module (INV-1/INV-2) — the single chokepoint no feature can forget to call.
 - **Custom assistants with governance** — saved, immutably versioned assistant configs (instructions, tool allow-list, knowledge scope, model, autonomy level) run on the same chat runtime; a shared assistant's scope can only *narrow* what its runner could already retrieve, never widen it.
 - **Tool platform + MCP** — first-party tools (retrieval, web search, Python execution, file write) carry T0–T3 risk tiers where consequential (T2+) tools structurally require approval (INV-7); per-tenant MCP server registration plugs external tools through the same governance and a single SSRF egress guard shared with the connector framework.

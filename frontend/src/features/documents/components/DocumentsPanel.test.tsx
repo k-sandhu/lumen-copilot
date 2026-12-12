@@ -51,7 +51,7 @@ it('lands on the All documents scope, not an arbitrary first collection (#383)',
   expect(screen.getByRole('heading', { level: 2, name: 'All documents' })).toBeInTheDocument();
   // Uploads still need an explicit target collection.
   expect(screen.getByText('Upload target: none')).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: /Choose collection/ })).toHaveTextContent(
+  expect(screen.getByRole('button', { name: /Choose space/ })).toHaveTextContent(
     'All documents',
   );
   const allRow = screen.getByRole('button', { name: 'All documents' });
@@ -75,11 +75,13 @@ it('offers a labelled disclosure and preserves selection/upload target with focu
   renderWithQuery(<DocumentsPanel />);
   await screen.findByText(/Document list: all/);
   const user = userEvent.setup();
-  const trigger = screen.getByRole('button', { name: /Choose collection/ });
+  const trigger = screen.getByRole('button', { name: /Choose space/ });
   expect(trigger).toHaveAttribute('aria-expanded', 'false');
   expect(trigger).toHaveTextContent('All documents');
   const panel = document.getElementById(trigger.getAttribute('aria-controls')!);
   expect(panel).toHaveClass('hidden', 'md:flex');
+  expect(panel).toHaveAccessibleName('Document spaces');
+  expect(screen.queryByRole('button', { name: /new folder|create folder/i })).not.toBeInTheDocument();
   await user.click(trigger);
   expect(trigger).toHaveAttribute('aria-expanded', 'true');
   await user.click(screen.getByRole('button', { name: /^Other/ }));
@@ -105,13 +107,13 @@ it('keeps empty and failed collection navigation reachable through the disclosur
     .mockImplementation(async () => json([]));
   renderWithQuery(<DocumentsPanel />);
   const user = userEvent.setup();
-  await user.click(screen.getByRole('button', { name: /Choose collection/ }));
+  await user.click(screen.getByRole('button', { name: /Choose space/ }));
   const retry = await screen.findByRole('button', { name: 'Retry' });
   await user.click(retry);
   await waitFor(() =>
     expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument(),
   );
-  expect(screen.getByText(/no collections yet/i)).toBeInTheDocument();
-  expect(screen.getByText(/create a collection in Collections/i)).toBeInTheDocument();
+  expect(screen.getByText(/no spaces yet/i)).toBeInTheDocument();
+  expect(screen.getByText(/create a space in Spaces/i)).toBeInTheDocument();
   expect(screen.getByText('Upload target: none')).toBeInTheDocument();
 });

@@ -214,6 +214,9 @@ describe('AssistantEditor — new mode', () => {
     expect(await screen.findByRole('heading', { name: /new assistant/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /save draft/i })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /publish/i })).not.toBeInTheDocument();
+    const spaces = screen.getByRole('group', { name: 'Spaces' });
+    expect(await within(spaces).findByText(/no spaces yet/i)).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'Sources' })).toBeInTheDocument();
   });
 
   it('shows an inline name error when saving without a name (INV-8 client guard)', async () => {

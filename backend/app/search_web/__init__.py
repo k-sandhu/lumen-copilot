@@ -1,8 +1,8 @@
 """Web-search adapter — the only issuer of an internet-search query (ADR-0014 §2).
 
 Single responsibility (AGENTS.md §6 new boundary row, ADR-0014): own the
-web-search provider client (self-hosted **SearXNG** today; a hosted API
-swappable behind this same seam) and return the domain
+web-search provider client (self-hosted **SearXNG** by default, optional
+Brave and Tavily transports under ADR-0032) and return the domain
 :class:`~app.domain.web_search.WebSearchResult` — **no vendor/response type leaks
 upward** (ADR-0004 adapter rule 1). Deliberately separate from
 ``app/search/`` (the tenant's own indexed corpus) and ``app/connectors/web/``
@@ -11,7 +11,8 @@ not ingest.
 
 Two outbound legs (ADR-0014 §3):
 
-* the **query leg** (adapter -> SearXNG) — a trusted internal hop, time-bounded;
+* the **query leg** defaults to a time-bounded internal request to SearXNG.
+  Hosted clients require separate activation and public-query privacy controls.
 * the **result-page fetch leg** — the untrusted leg, funnelled through the one
   ``connectors/web/fetch.py`` SSRF chokepoint (https-only, blocked-range checks
   on every redirect hop, size/time caps, User-Agent). No second egress path.

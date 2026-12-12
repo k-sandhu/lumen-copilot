@@ -88,9 +88,13 @@ describe('AppShell', () => {
     renderShell();
     const rail = screen.getByRole('navigation', { name: /primary/i });
     expect(await within(rail).findByText('Audit log')).toBeInTheDocument();
-    for (const label of ['Assistant', 'Search', 'Documents', 'Audit log', 'Admin']) {
+    for (const label of ['Assistant', 'Search', 'Spaces', 'Audit log', 'Admin']) {
       expect(within(rail).getByText(label)).toBeInTheDocument();
     }
+    expect(within(rail).getByRole('link', { name: 'Spaces' })).toHaveAttribute(
+      'href',
+      '/documents',
+    );
   });
 
   it('hides Audit log from a member in the rail and the palette (#363)', async () => {

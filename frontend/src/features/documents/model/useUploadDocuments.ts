@@ -18,7 +18,7 @@ export function uploadErrorMessage(error: unknown): string {
       case 422:
         return cause.problem?.detail ?? 'The file couldn’t be accepted.';
       case 404:
-        return 'That collection or upload session is no longer available.';
+        return 'That space or upload session is no longer available.';
       case 409:
         return cause.problem?.detail ?? 'This upload can’t continue in its current state.';
       case 401:

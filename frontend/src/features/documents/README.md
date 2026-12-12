@@ -1,4 +1,4 @@
-# Documents — collections, upload & viewer (`features/documents`)
+# Spaces — document organization, upload and viewer (`features/documents`)
 
 The frontend documents slice (issues #49 and #571), built against the **frozen**
 document/media contract and honoring specs 0004 (security & domain invariants), 0008 (media), and 0016
@@ -8,6 +8,8 @@ conform to the contract, mock the responses in dev and tests.
 This slice STACKS on the #48 auth foundation — it reuses the `api/` client (bearer +
 silent refresh), the auth `RouteGuard`, the app chrome, and the shared UI primitives;
 it re-scaffolds none of them.
+
+Choose **Spaces** to find document groups, select a space to upload into, or open **All documents** to browse your permitted files. The entry opens `/documents`. See [spec 0035](../../../../docs/specs/0035-spaces-and-folders-terminology.md) for the naming decision.
 
 ## Where the pieces live
 
@@ -64,7 +66,7 @@ Feature (`features/documents`):
   resume/start-again, and typed
   per-file outcomes.
 - `components/DocumentList.tsx` — all-documents or per-collection **table** to the documents.html
-  wireframe (#119): columns Name + file-type badge, Collection, Visibility (kit
+  wireframe (#119): columns Name + file-type badge, Space, Visibility (kit
   `PermissionPill`), Owner, Updated (kit `FreshnessPill`), Status — every column
   backed by a real document field. Filters by status / filename `q`, opens the
   viewer on a (ready) row click or keyboard, deletes; a `failed` row shows its error
@@ -73,7 +75,7 @@ Feature (`features/documents`):
   keyboard (Enter/Space) propagation — activating Delete never also opens the viewer.
   With no `collectionId` it is the **All documents** scope (#383): one unscoped
   `GET /documents` page, owner/permission-filtered server-side exactly like a
-  collection-scoped page (INV-1/INV-2), with each row's Collection column resolved
+  collection-scoped page (INV-1/INV-2), with each row's Space column resolved
   from `collectionNames`. The panel's scope heading (`h2`) and the table caption read
   "All documents" or the collection name. Pagination is unchanged — the first page
   only, as for a collection (load-more is #274). Uploads still need a chosen
@@ -146,25 +148,25 @@ status, collection, unmount and ingestion polling; the browser regression
 `tests/e2e/document-filename-debounce.spec.ts` verifies the same typing and scope
 behavior with intercepted contract-shaped APIs.
 
-## Narrow-width collection navigation (#776)
+## Navigate Spaces on narrow screens (#776)
 
-Below the `md` breakpoint (768 CSS pixels), the existing Collections sidebar is a
-labelled disclosure above the full-width document workspace. Choose collection
+Below the `md` breakpoint (768 CSS pixels), the Spaces sidebar is a
+labelled disclosure above the full-width document workspace. Choose space
 shows the selected name and exposes `aria-expanded` / `aria-controls`. The panel
 is independently scrollable and bounded to 256px / half the feature height.
-Selecting a collection or pressing Escape closes it and restores focus to the
+Selecting a space or pressing Escape closes it and restores focus to the
 trigger. Upload and document filters keep the same collection selection and query
 behavior, including the 250ms filename debounce. At desktop widths the 288px
 sidebar remains visible beside the independently scrolling document workspace.
 
 Long filenames truncate inside a bounded name cell, retaining their full title
 and accessible row label; horizontal table scrolling keeps all metadata/actions
-reachable without widening the main pane. Empty guidance refers to Collections
+reachable without widening the main pane. Empty guidance refers to Spaces
 rather than assuming a sidebar on the left. No API or shell behavior changes.
 
 Browser regression `tests/e2e/mobile-documents.spec.ts` measures 354/390px mobile
 and 1440px desktop views, keyboard selection/focus, upload-picker access, debounce,
 status filtering and loading/error/empty/long-name states. Before the fix, the
 mobile main widths were 66px and 102px; afterward they are 354px and 390px, with
-no page overflow. Desktop retains a 904px main beside a 288px Collections pane
+no page overflow. Desktop retains a 904px main beside a 288px Spaces pane
 in the 1192px shell content region. Screenshots are written to `output/playwright`.
