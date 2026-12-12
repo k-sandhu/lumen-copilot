@@ -14,6 +14,8 @@ use thiserror::Error;
 use url::{Host, Url};
 use uuid::Uuid;
 
+use crate::local_mcp::LocalMcpServerConfig;
+
 /// Default global shortcut for Quick Ask / show-hide toggle.
 pub const DEFAULT_GLOBAL_SHORTCUT: &str = "CmdOrCtrl+Shift+Space";
 
@@ -218,6 +220,8 @@ pub struct ServerProfile {
     #[serde(default)]
     pub mounted_workspaces: Vec<MountedWorkspace>,
     #[serde(default)]
+    pub local_mcp_servers: Vec<LocalMcpServerConfig>,
+    #[serde(default)]
     pub local_approval_mode: LocalApprovalMode,
     #[serde(default)]
     pub local_sandbox_mode: LocalSandboxMode,
@@ -239,6 +243,7 @@ impl ServerProfile {
             allow_insecure_local_dev,
             device_id: Uuid::new_v4().to_string(),
             mounted_workspaces: Vec::new(),
+            local_mcp_servers: Vec::new(),
             local_approval_mode: LocalApprovalMode::default(),
             local_sandbox_mode: LocalSandboxMode::default(),
         })
@@ -253,6 +258,7 @@ impl ServerProfile {
             allow_insecure_local_dev: true,
             device_id: Uuid::new_v4().to_string(),
             mounted_workspaces: Vec::new(),
+            local_mcp_servers: Vec::new(),
             local_approval_mode: LocalApprovalMode::AutoApprove,
             local_sandbox_mode: LocalSandboxMode::WorkspaceScoped,
         }
@@ -323,6 +329,32 @@ impl DesktopConfig {
         } else {
             self.profiles.first_mut()
         }
+    }
+
+    /// Resolves the active profile's effective local approval mode clamped monotonically
+    /// against MDM policy floor (ADR-0045 §5.2). Defaults to `LocalApprovalMode::AutoApprove`.
+    pub fn effective_approval_mode(&self, mdm: &MdmPolicy) -> LocalApprovalMode {
+        self.effective_approval_mode_with_floors(mdm, None, None)
+    }
+
+    /// Resolves the active profile's effective local approval mode clamped monotonically
+    /// against optional session, tenant admin, and enterprise MDM floors (ADR-0045 §5.2).
+    pub fn effective_approval_mode_with_floors(
+        &self,
+        mdm: &MdmPolicy,
+        session_override: Option<LocalApprovalMode>,
+        tenant_admin_floor: Option<LocalApprovalMode>,
+    ) -> LocalApprovalMode {
+        let user_setting = self
+            .active_profile()
+            .map(|p| p.local_approval_mode)
+            .unwrap_or_default();
+        LocalApprovalMode::effective(
+            user_setting,
+            session_override,
+            tenant_admin_floor,
+            mdm.min_approval_mode,
+        )
     }
 
     pub fn upsert_profile(
@@ -408,6 +440,10 @@ pub struct MdmPolicy {
     #[serde(default)]
     pub allow_local_mcp: Option<bool>,
     #[serde(default)]
+    pub disable_local_mcp: Option<bool>,
+    #[serde(default)]
+    pub allowed_local_mcp_binaries: Vec<String>,
+    #[serde(default)]
     pub disable_auto_update: Option<bool>,
 }
 
@@ -433,6 +469,15 @@ impl MdmPolicy {
         Ok(policy)
     }
 
+    /// Fail-closed check for whether local stdio MCP servers are permitted under MDM policy.
+    /// Returns `false` if `allow_local_execution == Some(false)`, `allow_local_mcp == Some(false)`,
+    /// or `disable_local_mcp == Some(true)`.
+    pub fn is_local_mcp_allowed(&self) -> bool {
+        self.allow_local_execution.unwrap_or(true)
+            && self.allow_local_mcp.unwrap_or(true)
+            && !self.disable_local_mcp.unwrap_or(false)
+    }
+
     /// Computes effective posture using monotonic `max_strictness` clamping (ADR-0045 §5.2).
     pub fn resolve_effective_posture(
         &self,
@@ -444,7 +489,7 @@ impl MdmPolicy {
     ) -> EffectivePosture {
         EffectivePosture {
             local_execution_allowed: self.allow_local_execution.unwrap_or(true),
-            local_mcp_allowed: self.allow_local_mcp.unwrap_or(true),
+            local_mcp_allowed: self.is_local_mcp_allowed(),
             effective_approval_mode: LocalApprovalMode::effective(
                 profile.local_approval_mode,
                 session_approval,
@@ -786,5 +831,50 @@ mod tests {
             policy.min_approval_mode,
             Some(LocalApprovalMode::ConfirmAll)
         );
+    }
+
+    #[test]
+    fn mdm_disable_local_mcp_and_effective_approval_mode_helpers_fail_closed() {
+        let mut cfg = DesktopConfig::default();
+        let default_mdm = MdmPolicy::default();
+        assert!(default_mdm.is_local_mcp_allowed());
+        assert_eq!(
+            cfg.effective_approval_mode(&default_mdm),
+            LocalApprovalMode::AutoApprove
+        );
+
+        let mdm_disabled = MdmPolicy::from_json_str(
+            r#"{
+                "DisableLocalMcp": true,
+                "MinApprovalMode": "confirm_writes",
+                "AllowedLocalMcpBinaries": ["sqlite-mcp"]
+            }"#,
+        )
+        .expect("valid MDM json");
+        assert!(!mdm_disabled.is_local_mcp_allowed());
+        assert_eq!(
+            cfg.effective_approval_mode(&mdm_disabled),
+            LocalApprovalMode::ConfirmWrites
+        );
+
+        // User raising approval mode tightens even when MDM has no floor.
+        cfg.active_profile_mut().unwrap().local_approval_mode = LocalApprovalMode::ConfirmAll;
+        assert_eq!(
+            cfg.effective_approval_mode(&default_mdm),
+            LocalApprovalMode::ConfirmAll
+        );
+
+        // AllowLocalMcp=false and AllowLocalExecution=false both disable local MCP fail-closed.
+        let mdm_allow_false = MdmPolicy {
+            allow_local_mcp: Some(false),
+            ..Default::default()
+        };
+        assert!(!mdm_allow_false.is_local_mcp_allowed());
+
+        let mdm_exec_false = MdmPolicy {
+            allow_local_execution: Some(false),
+            ..Default::default()
+        };
+        assert!(!mdm_exec_false.is_local_mcp_allowed());
     }
 }
