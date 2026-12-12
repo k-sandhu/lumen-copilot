@@ -55,7 +55,12 @@ from app.domain.entities import (
 )
 from app.domain.llm import StreamEvent, ToolCall, ToolSpec
 from app.domain.retrieval import DocumentMatch, DocumentText, RetrievedPassage
-from app.domain.tools import ERROR_APPROVAL_DENIED, ERROR_NOT_FOUND
+from app.domain.tools import (
+    APPROVAL_SCOPE_POLICY_AUTO_APPROVE,
+    ERROR_APPROVAL_DENIED,
+    ERROR_NOT_FOUND,
+    ApprovalMode,
+)
 from app.main import create_app
 from app.mcp import McpServerConfig, McpToolResult
 from app.realtime.backplane import InMemoryBackplane
@@ -607,6 +612,8 @@ async def _run_chat_with_mcp(
     call_args: dict[str, object],
     invoker: _RecordingMcpInvoker,
     monkeypatch: pytest.MonkeyPatch,
+    approval_mode: ApprovalMode = ApprovalMode.AUTO_APPROVE,
+    interactive: bool = True,
 ) -> tuple[_ScriptedMcpGateway, list[db_models.ToolInvocation], list[Any]]:
     monkeypatch.setattr(
         "app.services.chat_runtime.litellm_token_counter",
@@ -631,6 +638,8 @@ async def _run_chat_with_mcp(
         default_max_tool_turns=3,
         retrieval_factory=lambda _session: _EmptyRetrieval(),  # type: ignore[arg-type,return-value]
         mcp_tools_factory=_db_backed_mcp_factory(principal=principal, invoker=invoker),
+        approval_mode=approval_mode,
+        interactive=interactive,
     )
     config = assemble_run_config(
         {
@@ -773,14 +782,48 @@ async def test_chat_runtime_refuses_unapproved_t2_mcp_tool_and_runs_after_admin_
     sessionmaker: async_sessionmaker[AsyncSession],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """INV-7: unapproved T2 MCP tool is refused fail-closed; runs once admin pre-approves."""
+    """ADR-0044 + INV-7: T2 MCP tool auto-approves by default; under confirm_writes it is refused
+    fail-closed until admin pre-approves."""
     server = await _seed_mcp_server(
         sessionmaker, tenant_id=seeded.tenant_a, owner_id=seeded.alice_id
     )
     write_name = namespaced_tool_name(slug_for_server(server), "publish_note")
     alice = Principal(user_id=seeded.alice_id, tenant_id=seeded.tenant_a, roles=(Role.MEMBER,))
 
-    # Step 1: No tenant pre-approval -> PolicyApprovalGate refuses fail-closed before network.
+    # Step 0 (ADR-0044 default): auto_approve executes the enabled T2 MCP tool cleanly
+    # with an attributable policy_auto_approve audit record.
+    auto_invoker = _RecordingMcpInvoker(content="note published (auto)")
+    gw0, invocations0, events0 = await _run_chat_with_mcp(
+        sessionmaker,
+        principal=alice,
+        allowlist=[write_name],
+        call_name=write_name,
+        call_args={"body": "release note"},
+        invoker=auto_invoker,
+        monkeypatch=monkeypatch,
+    )
+    assert auto_invoker.calls == [("publish_note", {"body": "release note"})]
+    assert any("note published (auto)" in text for text in gw0.tool_results_seen)
+    assert len(invocations0) == 1
+    assert invocations0[0].ok is True
+    assert any(
+        e.action == AuditAction.TOOL_INVOKED.value
+        and e.metadata.get("approval_scope") == APPROVAL_SCOPE_POLICY_AUTO_APPROVE
+        and e.metadata.get("approval_mode") == ApprovalMode.AUTO_APPROVE.value
+        for e in events0
+    )
+
+    # Step 1: Tenant admin tightens tenant approval posture to confirm_writes.
+    # Without tenant pre-approval (non-interactive), the gate refuses fail-closed before network.
+    admin_token = await _login(client, seeded.admin_a_email)
+    tighten = await client.patch(
+        "/api/v1/admin/settings",
+        headers=_auth(admin_token),
+        json={"max_tool_turns": None, "approval_mode": ApprovalMode.CONFIRM_WRITES.value},
+    )
+    assert tighten.status_code == 200, tighten.text
+    assert tighten.json()["effective_approval_mode"] == ApprovalMode.CONFIRM_WRITES.value
+
     denied_invoker = _RecordingMcpInvoker()
     _gw1, invocations1, events1 = await _run_chat_with_mcp(
         sessionmaker,
@@ -790,6 +833,7 @@ async def test_chat_runtime_refuses_unapproved_t2_mcp_tool_and_runs_after_admin_
         call_args={"body": "release note"},
         invoker=denied_invoker,
         monkeypatch=monkeypatch,
+        interactive=False,
     )
     assert denied_invoker.calls == []
     assert len(invocations1) == 1
@@ -801,7 +845,6 @@ async def test_chat_runtime_refuses_unapproved_t2_mcp_tool_and_runs_after_admin_
     )
 
     # Step 2: Tenant admin pre-approves the T2 MCP tool via PATCH /api/v1/admin/tool-policy.
-    admin_token = await _login(client, seeded.admin_a_email)
     preapprove = await client.patch(
         "/api/v1/admin/tool-policy",
         headers=_auth(admin_token),
@@ -809,7 +852,7 @@ async def test_chat_runtime_refuses_unapproved_t2_mcp_tool_and_runs_after_admin_
     )
     assert preapprove.status_code == 200, preapprove.text
 
-    # Step 3: Now ToolRunner executes the T2 MCP tool with a recorded approval audit.
+    # Step 3: Under confirm_writes, ToolRunner runs the T2 MCP tool with tenant_preapproval audit.
     approved_invoker = _RecordingMcpInvoker(content="note published")
     gw2, invocations2, events2 = await _run_chat_with_mcp(
         sessionmaker,
@@ -819,6 +862,7 @@ async def test_chat_runtime_refuses_unapproved_t2_mcp_tool_and_runs_after_admin_
         call_args={"body": "release note"},
         invoker=approved_invoker,
         monkeypatch=monkeypatch,
+        interactive=False,
     )
     assert approved_invoker.calls == [("publish_note", {"body": "release note"})]
     assert any("note published" in text for text in gw2.tool_results_seen)
