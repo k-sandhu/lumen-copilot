@@ -135,10 +135,18 @@ afterEach(() => {
 });
 
 describe('SearchScreen', () => {
-  it('shows the INITIAL prompt before any query is submitted', () => {
+  it('shows the INITIAL prompt with starter queries and zero brochure tiles or eyebrow', async () => {
+    mockSearch(json(fullResponse));
     renderWithQuery(<SearchScreen />);
     expect(screen.getByText(/search across your connected sources/i)).toBeInTheDocument();
     expect(screen.getByText(/permission-trimmed/i)).toBeInTheDocument();
+    expect(screen.queryByText(/permissioned search/i)).not.toBeInTheDocument();
+    expect(document.querySelector('.lc-empty-hero__grid')).toBeNull();
+    expect(document.querySelector('.lc-empty-hero__tile')).toBeNull();
+
+    const starter = screen.getByRole('button', { name: 'PTO and leave policy' });
+    await userEvent.setup().click(starter);
+    expect(await screen.findByRole('article', { name: /PTO Policy 2026/i })).toBeInTheDocument();
   });
 
   it('renders a LOADING skeleton, then the SUCCESS results', async () => {

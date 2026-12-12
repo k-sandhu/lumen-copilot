@@ -233,11 +233,7 @@ export function ArtifactPanel({ sessionId, initialArtifactId, headingId }: Artif
       {isStandalone ? (
         <header className="lc-page-header">
           <div className="lc-page-header__inner">
-            <div>
-              <div className="lc-page-header__eyebrow">
-                <Icon name="package" />
-                Generated Outputs
-              </div>
+            <div className="min-w-0">
               <h1 id={headingId} className="lc-page-header__title">
                 Artifacts
               </h1>
@@ -258,7 +254,7 @@ export function ArtifactPanel({ sessionId, initialArtifactId, headingId }: Artif
         </header>
       ) : (
         <header className="flex flex-wrap items-center justify-between gap-2">
-          <h2 id={headingId} className="text-sm font-semibold">
+          <h2 id={headingId} className="text-sm font-semibold text-foreground">
             Artifacts
           </h2>
           {/* Write-origin filter (chat_session / run / tool). */}
@@ -267,16 +263,16 @@ export function ArtifactPanel({ sessionId, initialArtifactId, headingId }: Artif
       )}
 
       {showStandaloneEmptyHero ? (
-        <ScrollArea className="min-h-0 flex-1" viewportClassName="p-6">
-          <div className="mx-auto w-full max-w-5xl">
-            <StandaloneEmptyHero
+        <ScrollArea className="min-h-0 flex-1" viewportClassName="p-4 sm:p-6">
+          <div className="mx-auto w-full max-w-3xl">
+            <StandaloneEmptyState
               filtered={origin !== 'all'}
               onResetOrigin={() => setOrigin('all')}
             />
           </div>
         </ScrollArea>
       ) : isStandalone ? (
-        <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4 md:flex-row md:overflow-hidden md:p-5">
+        <div className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto p-3.5 md:flex-row md:overflow-hidden md:p-5">
           {/* --- List pane (independently scrollable) --- */}
           <WorkspacePanel
             workspace="artifacts"
@@ -285,7 +281,7 @@ export function ArtifactPanel({ sessionId, initialArtifactId, headingId }: Artif
             clampParentHeight
             className="lc-artifact-list-panel lc-surface-card shrink-0 overflow-hidden"
           >
-            <ScrollArea className="min-h-0 flex-1" viewportClassName="p-2">
+            <ScrollArea className="min-h-0 flex-1" viewportClassName="p-1.5">
               <ArtifactListBody
                 query={query}
                 items={items}
@@ -359,7 +355,7 @@ export function ArtifactPanel({ sessionId, initialArtifactId, headingId }: Artif
   );
 }
 
-function StandaloneEmptyHero({
+function StandaloneEmptyState({
   filtered,
   onResetOrigin,
 }: {
@@ -368,19 +364,26 @@ function StandaloneEmptyHero({
 }) {
   const inRouter = useInRouterContext();
   return (
-    <div className="lc-empty-hero">
-      <div className="lc-empty-hero__icon" aria-hidden="true">
-        <Icon name="package" />
+    <div className="lc-empty-state">
+      <div className="lc-empty-state__icon" aria-hidden="true">
+        <Icon name={filtered ? 'filter' : 'package'} />
       </div>
       <div>
-        <h2 className="lc-empty-hero__title">No artifacts yet</h2>
-        <p className="lc-empty-hero__body">
-          Files an assistant produces — reports, exports, charts, and scheduled run outputs — will
-          appear here ready for inline preview and download.
+        <h2 className="lc-empty-state__title">
+          {filtered ? 'No matching artifacts' : 'No artifacts yet'}
+        </h2>
+        <p className="lc-empty-state__body">
+          {filtered
+            ? 'No artifacts were produced from this origin. Switch back to all origins to view your other files.'
+            : 'Reports, exports, charts, and run outputs created by your assistant appear here ready to preview and download.'}
         </p>
       </div>
-      <div className="lc-empty-hero__actions">
-        {inRouter ? (
+      <div className="lc-empty-state__actions">
+        {filtered ? (
+          <button type="button" onClick={onResetOrigin} className="lc-btn-primary">
+            Show all origins
+          </button>
+        ) : inRouter ? (
           <Link to="/chat" className="lc-btn-primary">
             <Icon name="sparkles" aria-hidden="true" />
             Open Assistant
@@ -392,35 +395,16 @@ function StandaloneEmptyHero({
           </a>
         )}
         {filtered ? (
-          <button type="button" onClick={onResetOrigin} className="lc-btn-secondary">
-            Show all origins
-          </button>
+          inRouter ? (
+            <Link to="/chat" className="lc-btn-secondary">
+              Open Assistant
+            </Link>
+          ) : (
+            <a href="/chat" className="lc-btn-secondary">
+              Open Assistant
+            </a>
+          )
         ) : null}
-      </div>
-      <div className="lc-empty-hero__grid">
-        <div className="lc-empty-hero__tile">
-          <div className="lc-empty-hero__tile-head">
-            <Icon name="sliders" />
-            Tool outputs
-          </div>
-          <p>Charts, CSV tables, and structured files generated during assistant tool runs.</p>
-        </div>
-        <div className="lc-empty-hero__tile">
-          <div className="lc-empty-hero__tile-head">
-            <Icon name="play" />
-            Scheduled runs
-          </div>
-          <p>Recurring digests, briefs, and audit-ready reports saved automatically by agents.</p>
-        </div>
-        <div className="lc-empty-hero__tile">
-          <div className="lc-empty-hero__tile-head">
-            <Icon name="message-square" />
-            Chat exports
-          </div>
-          <p>
-            Written summaries, markdown drafts, and data extracts created in your conversations.
-          </p>
-        </div>
       </div>
     </div>
   );
@@ -452,12 +436,8 @@ function LinkedArtifactState({
   }
   return (
     <div role="alert" className="space-y-2 p-4 text-sm">
-      <p>Couldn’t load this artifact.</p>
-      <button
-        type="button"
-        className="rounded-md border border-border px-2 py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-        onClick={() => void detail.refetch()}
-      >
+      <p className="font-medium text-danger">Couldn’t load this artifact.</p>
+      <button type="button" className="lc-btn-secondary" onClick={() => void detail.refetch()}>
         Retry
       </button>
     </div>
@@ -478,14 +458,17 @@ function ArtifactListBody({
 }) {
   if (query.isPending) {
     return (
-      <div role="status" aria-live="polite" aria-busy="true" className="space-y-1.5 p-1.5">
+      <div role="status" aria-live="polite" aria-busy="true" className="space-y-2 p-2">
         <span className="sr-only">Loading artifacts…</span>
         {[0, 1, 2].map((i) => (
           <div
             key={i}
-            className="h-12 animate-pulse rounded-md bg-surface-muted"
+            className="space-y-1.5 rounded-lg bg-[var(--surface-2)] p-2.5"
             aria-hidden="true"
-          />
+          >
+            <div className="lc-skeleton" style={{ width: `${72 - i * 10}%` }} />
+            <div className="lc-skeleton" style={{ width: '48%', height: '0.6875rem' }} />
+          </div>
         ))}
       </div>
     );
@@ -502,7 +485,7 @@ function ArtifactListBody({
     return (
       <div role="alert" className="space-y-2 p-3 text-sm">
         <p className="flex items-center gap-2 font-medium text-danger">
-          <Icon name="alert-triangle" className="shrink-0" />
+          <Icon name="alert-triangle" className="shrink-0" aria-hidden="true" />
           Couldn’t load artifacts
         </p>
         <p className="text-foreground-muted">{message}</p>
@@ -511,7 +494,7 @@ function ArtifactListBody({
             type="button"
             onClick={() => void query.refetch()}
             disabled={query.isFetching}
-            className="rounded-md border border-border bg-surface px-3 py-1.5 hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-60"
+            className="lc-btn-secondary"
           >
             {query.isFetching ? 'Retrying…' : 'Retry'}
           </button>
@@ -523,8 +506,8 @@ function ArtifactListBody({
   if (items.length === 0) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-1 p-6 text-center">
-        <Icon name="inbox" className="text-foreground-muted" />
-        <p className="text-sm font-medium">No artifacts yet</p>
+        <Icon name="inbox" className="text-foreground-muted" aria-hidden="true" />
+        <p className="text-sm font-medium text-foreground">No artifacts yet</p>
         <p className="text-xs text-foreground-muted">
           Files an assistant produces (written files, code-run output) will appear here.
         </p>
@@ -533,7 +516,7 @@ function ArtifactListBody({
   }
 
   return (
-    <ul className="space-y-1" aria-label="Artifacts">
+    <ul className="space-y-0.5" aria-label="Artifacts">
       {items.map((artifact) => {
         const active = artifact.id === selectedId;
         const when = relativeTime(artifact.created_at);
@@ -545,7 +528,7 @@ function ArtifactListBody({
               aria-current={active || undefined}
               onClick={() => onSelect(artifact.id)}
               className={cn(
-                'flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent',
+                'flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent',
                 active
                   ? 'border border-[var(--accent-line)] bg-[var(--accent-weak)]'
                   : 'border border-transparent hover:bg-surface-muted',
@@ -554,7 +537,7 @@ function ArtifactListBody({
               <span
                 aria-hidden="true"
                 className={cn(
-                  'grid h-8 w-10 shrink-0 place-items-center rounded-md text-[10px] font-bold tracking-tight',
+                  'grid h-7 w-9 shrink-0 place-items-center rounded text-[10px] font-bold tracking-tight',
                   kindBadgeTone(kind),
                 )}
               >
@@ -569,7 +552,7 @@ function ArtifactListBody({
                 >
                   {artifact.filename}
                 </span>
-                <span className="mt-0.5 block truncate text-xs text-foreground-muted">
+                <span className="mt-0.5 block truncate text-xs tabular-nums text-foreground-muted">
                   {kind} · {formatBytes(artifact.size_bytes)}
                   {when ? ` · ${when}` : ''}
                 </span>
@@ -598,14 +581,15 @@ function ArtifactDetail({
 }) {
   const canPreview = previewKind(artifact.mime_type) !== 'download';
   const kind = fileKind(artifact);
+  const when = relativeTime(artifact.created_at);
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col bg-surface">
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-border bg-[var(--surface-2)] px-4 py-3.5">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-border bg-[var(--surface-2)] px-4 py-3">
         <div className="flex min-w-0 items-center gap-3">
           <span
             aria-hidden="true"
             className={cn(
-              'grid h-9 w-11 shrink-0 place-items-center rounded-lg text-[11px] font-bold tracking-tight',
+              'grid h-8 w-10 shrink-0 place-items-center rounded-md text-[11px] font-bold tracking-tight',
               kindBadgeTone(kind),
             )}
           >
@@ -615,12 +599,18 @@ function ArtifactDetail({
             <p className="truncate text-sm font-semibold text-foreground" title={artifact.filename}>
               {artifact.filename}
             </p>
-            <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-foreground-muted">
+            <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs tabular-nums text-foreground-muted">
               <span>{kind}</span>
               <span aria-hidden="true">·</span>
-              <span className="tabular-nums">{formatBytes(artifact.size_bytes)}</span>
+              <span>{formatBytes(artifact.size_bytes)}</span>
+              {when ? (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span title={artifact.created_at}>{when}</span>
+                </>
+              ) : null}
               <span aria-hidden="true">·</span>
-              <span className="inline-flex items-center rounded-full border border-border bg-surface px-2 py-0.25 text-[11px] font-medium text-foreground-muted">
+              <span className="inline-flex items-center rounded-full border border-border bg-surface px-2 py-0.25 text-xs font-medium text-foreground-muted">
                 From {producedByLabel(artifact.produced_by)}
               </span>
             </p>
@@ -633,16 +623,16 @@ function ArtifactDetail({
             disabled={downloading}
             className="lc-btn-secondary"
           >
-            <Icon name="arrow-up-right" className="shrink-0" />
+            <Icon name="arrow-up-right" className="shrink-0" aria-hidden="true" />
             {downloading ? 'Downloading…' : 'Download'}
           </button>
           <button
             type="button"
             onClick={onDelete}
             aria-label={`Delete ${artifact.filename}`}
-            className="inline-flex min-h-[calc(36px*max(var(--fs),var(--space)))] items-center gap-1.5 rounded-[var(--r-md)] border border-border bg-surface px-3 text-xs font-medium text-danger transition-colors hover:border-danger/40 hover:bg-danger/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-danger"
+            className="inline-flex min-h-[max(2.125rem,calc(34px*var(--space)))] items-center gap-1.5 rounded-[var(--r-md)] border border-border bg-surface px-3 text-xs font-medium text-danger transition-colors hover:border-danger/40 hover:bg-danger/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-danger"
           >
-            <Icon name="trash" className="shrink-0" />
+            <Icon name="trash" className="shrink-0" aria-hidden="true" />
             Delete
           </button>
         </div>

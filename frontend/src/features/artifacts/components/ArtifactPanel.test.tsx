@@ -65,10 +65,14 @@ describe('ArtifactPanel', () => {
     expect(within(list).getByRole('button', { name: /report\.csv/i })).toBeInTheDocument();
   });
 
-  it('renders the labelled empty state when there are no artifacts', async () => {
+  it('renders the concise actionable empty state without eyebrow or brochure tiles', async () => {
     listArtifacts.mockResolvedValue({ items: [], next_cursor: null });
     renderWithQuery(<ArtifactPanel />);
     expect(await screen.findByText(/no artifacts yet/i)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /open assistant/i })).toBeInTheDocument();
+    expect(screen.queryByText(/generated outputs/i)).not.toBeInTheDocument();
+    expect(document.querySelector('.lc-empty-hero__grid')).toBeNull();
+    expect(document.querySelector('.lc-empty-hero__tile')).toBeNull();
   });
 
   it('renders an actionable error with retry (AC-3)', async () => {

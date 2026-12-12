@@ -27,11 +27,12 @@
  */
 import { useMemo, useRef, useState } from 'react';
 import { ApiError } from '@/api';
-import type { Collection, SavedSearch, SearchResult } from '@/api';
+import type { Collection, ResultSource, SavedSearch, SearchResult } from '@/api';
 import { useCurrentUser } from '@/features/auth';
 import { ScrollArea } from '@/components/ScrollArea';
 import { cn } from '@/lib/cn';
 import { Icon } from '@/ui';
+import { SOURCE_FILTERS, sourceLabel } from '../model/presentation';
 import {
   useCreateSavedSearch,
   useRecentSearches,
@@ -47,6 +48,13 @@ import { SearchFilters, type SearchFilterState } from './SearchFilters';
 import { WorkspacePanel } from '@/components/workspacePanels/WorkspacePanel';
 import { SavedSearchesPanel } from './SavedSearchesPanel';
 import { TrimNotice } from './TrimNotice';
+
+const STARTER_QUERIES = [
+  'PTO and leave policy',
+  'Onboarding checklist',
+  'Security access policy',
+  'Quarterly roadmap',
+] as const;
 
 /** The document a clicked result opened (#375), or null while none is open. */
 interface OpenPreview {
@@ -126,6 +134,14 @@ export function SearchScreen() {
     searchInputRef.current?.focus();
   };
 
+  const scopeToSource = (source: ResultSource) => {
+    setFilters((current) => ({
+      ...current,
+      source: current.source === source ? undefined : source,
+    }));
+    searchInputRef.current?.focus();
+  };
+
   const results = useMemo(() => data?.results ?? [], [data]);
 
   // Index the server-returned (already type-filtered) results by id so each of
@@ -160,10 +176,6 @@ export function SearchScreen() {
         <div className="mx-auto w-full max-w-6xl">
           <div className="lc-page-header__inner">
             <div>
-              <div className="lc-page-header__eyebrow">
-                <Icon name="shield-check" />
-                Permissioned Search
-              </div>
               <h1 className="lc-page-header__title">Search</h1>
               <p className="lc-page-header__sub">
                 Find answers, passages, and files across your connected sources and uploaded
@@ -172,7 +184,7 @@ export function SearchScreen() {
             </div>
           </div>
 
-          <div className="mt-4">
+          <div className="mt-3">
             <SearchTypeahead
               inputRef={searchInputRef}
               value={draft}
@@ -191,20 +203,35 @@ export function SearchScreen() {
               onApplySaved={applySaved}
               busy={hasQuery && (isLoading || query.isFetching)}
             />
-            {!hasQuery && activeSpaceName ? (
+            {!hasQuery && (activeSpaceName || filters.source) ? (
               <div className="mt-2.5 flex flex-wrap items-center gap-2 text-xs text-foreground-muted">
-                <span>Searching in space:</span>
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--accent-line)] bg-[var(--accent-weak)] px-2.5 py-0.5 font-medium text-[var(--accent-strong)]">
-                  <span>{activeSpaceName}</span>
-                  <button
-                    type="button"
-                    aria-label={`Remove ${activeSpaceName} space filter`}
-                    onClick={() => setFilters((cur) => ({ ...cur, collectionId: undefined }))}
-                    className="rounded-full p-0.5 hover:bg-surface/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-                  >
-                    <Icon name="x" className="h-3 w-3" />
-                  </button>
-                </span>
+                <span>Active scope:</span>
+                {activeSpaceName ? (
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--accent-line)] bg-[var(--accent-weak)] px-2.5 py-0.5 font-medium text-[var(--accent-strong)]">
+                    <span>{activeSpaceName}</span>
+                    <button
+                      type="button"
+                      aria-label={`Remove ${activeSpaceName} space filter`}
+                      onClick={() => setFilters((cur) => ({ ...cur, collectionId: undefined }))}
+                      className="rounded-full p-0.5 transition-colors hover:bg-surface/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                    >
+                      <Icon name="x" className="h-3 w-3" />
+                    </button>
+                  </span>
+                ) : null}
+                {filters.source ? (
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--accent-line)] bg-[var(--accent-weak)] px-2.5 py-0.5 font-medium text-[var(--accent-strong)]">
+                    <span>{sourceLabel(filters.source)}</span>
+                    <button
+                      type="button"
+                      aria-label={`Remove ${sourceLabel(filters.source)} source filter`}
+                      onClick={() => setFilters((cur) => ({ ...cur, source: undefined }))}
+                      className="rounded-full p-0.5 transition-colors hover:bg-surface/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                    >
+                      <Icon name="x" className="h-3 w-3" />
+                    </button>
+                  </span>
+                ) : null}
               </div>
             ) : null}
           </div>
@@ -217,15 +244,17 @@ export function SearchScreen() {
       {/* Independently scrollable results pane — vertical only (#364): a
           horizontal axis would let one wide child stretch the pane past a
           mobile viewport and clip the answer, chips and inspector. */}
-      <ScrollArea horizontal={false} viewportClassName="px-6 py-6">
+      <ScrollArea horizontal={false} viewportClassName="px-4 py-5 sm:px-6">
         <div className="mx-auto w-full max-w-6xl">
           {!hasQuery ? (
             <InitialState
               collections={collectionItems}
               activeCollectionId={filters.collectionId}
+              activeSource={filters.source}
               recentQueries={recentItems.map((r) => r.query)}
               collectionNames={collectionNames}
               onSelectSpace={scopeToSpace}
+              onSelectSource={scopeToSource}
               onRunQuery={(q) => {
                 setDraft(q);
                 setSubmitted(q.trim());
@@ -240,7 +269,7 @@ export function SearchScreen() {
             // Truly nothing matched (no active scope) — a rich recovery empty state.
             <EmptyState query={data?.query ?? submitted} onClearSearch={resetSearch} />
           ) : data ? (
-            <div className="flex flex-col gap-6 md:flex-row">
+            <div className="flex flex-col gap-5 md:flex-row">
               {/* LEFT: filter sidebar — backed by the real contract only. Kept
                   visible even on a filtered-empty result so the active scope is
                   always visible and clearable. */}
@@ -249,11 +278,11 @@ export function SearchScreen() {
                 workspace="search"
                 panel="filters"
                 label="Search filters"
-                initialWidth={248}
+                initialWidth={244}
                 maxWideWidth={0.38}
                 className="shrink-0"
               >
-                <div className="lc-surface-card p-4 md:sticky md:top-0">
+                <div className="lc-surface-card p-3.5 md:sticky md:top-0">
                   <SearchFilters
                     state={filters}
                     onChange={setFilters}
@@ -281,6 +310,7 @@ export function SearchScreen() {
                       <DirectAnswerBlock
                         answer={data.direct_answer}
                         resultsById={resultsById}
+                        currentUserId={currentUserId}
                         onOpenDocument={(documentId, title, initialTimeMs) =>
                           setPreview({
                             documentId,
@@ -300,7 +330,10 @@ export function SearchScreen() {
 
                     <TrimNotice hiddenCount={data.hidden_count} />
 
-                    <ul className="space-y-3" aria-label="Search results">
+                    <ul
+                      className="divide-y divide-border rounded-[var(--r-lg)] border border-border bg-surface"
+                      aria-label="Search results"
+                    >
                       {results.map((result) => {
                         // Only a result that resolves to a document is openable
                         // (#375); rows without one stay non-interactive.
@@ -310,7 +343,10 @@ export function SearchScreen() {
                           result.time_end_ms,
                         );
                         return (
-                          <li key={result.id}>
+                          <li
+                            key={result.id}
+                            className="first:[&>article]:rounded-t-[var(--r-lg)] last:[&>article]:rounded-b-[var(--r-lg)]"
+                          >
                             <SearchResultRow
                               result={result}
                               currentUserId={currentUserId}
@@ -362,10 +398,10 @@ function ResultsToolbar({
   filters: SearchFilterState;
 }) {
   return (
-    <div className="flex items-center justify-between gap-3">
-      <p className="text-sm text-foreground-muted">
-        <b className="text-foreground">{count}</b> {count === 1 ? 'result' : 'results'} ·
-        permission-trimmed
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <p className="text-sm tabular-nums text-foreground-muted">
+        <strong className="font-semibold text-foreground">{count}</strong>{' '}
+        {count === 1 ? 'result' : 'results'} · permission-trimmed
         {filtered ? ' · filtered' : ''}
       </p>
       {/* Keyed on the search it would save, so a confirmation never outlives it. */}
@@ -446,17 +482,19 @@ function SaveSearchControl({ query, filters }: { query: string; filters: SearchF
     <form onSubmit={submit} className="flex shrink-0 items-center gap-2">
       <input
         autoFocus
+        name="saved-search-name"
+        autoComplete="off"
         value={name}
         onChange={(e) => setName(e.target.value)}
         aria-label="Saved search name"
-        placeholder="Name this search"
+        placeholder="Name this search…"
         maxLength={200}
-        className="w-40 rounded-md border border-border bg-surface px-2 py-1 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-accent"
+        className="w-44 rounded-md border border-border bg-surface px-2.5 py-1 text-xs text-foreground placeholder:text-foreground-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
       />
       <button
         type="submit"
         disabled={create.isPending || name.trim().length === 0}
-        className="rounded-md bg-accent px-2.5 py-1 text-xs font-medium text-[var(--accent-contrast)] hover:bg-accent/90 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+        className="rounded-md bg-accent px-2.5 py-1 text-xs font-medium text-[var(--accent-contrast)] transition-[filter] hover:brightness-105 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
       >
         {create.isPending ? 'Saving…' : 'Save'}
       </button>
@@ -466,7 +504,7 @@ function SaveSearchControl({ query, filters }: { query: string; filters: SearchF
           setOpen(false);
           setName('');
         }}
-        className="rounded-md px-2 py-1 text-xs text-foreground-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+        className="rounded-md px-2 py-1 text-xs text-foreground-muted transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
       >
         Cancel
       </button>
@@ -482,44 +520,89 @@ function SaveSearchControl({ query, filters }: { query: string; filters: SearchF
 function InitialState({
   collections,
   activeCollectionId,
+  activeSource,
   recentQueries,
   collectionNames,
   onSelectSpace,
+  onSelectSource,
   onRunQuery,
   onRunSaved,
 }: {
   collections: Collection[];
   activeCollectionId?: string;
+  activeSource?: ResultSource;
   recentQueries: string[];
   collectionNames: Readonly<Record<string, string>>;
   onSelectSpace: (collectionId: string) => void;
+  onSelectSource: (source: ResultSource) => void;
   onRunQuery: (query: string) => void;
   onRunSaved: (saved: SavedSearch) => void;
 }) {
   return (
     <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-12">
-      {/* Main column: elevated welcome hero + Space quick-filters + Recent searches + capabilities */}
+      {/* Main column: starter queries + scope filters + recents (no brochure tiles). */}
       <div className="lg:col-span-7">
-        <div className="lc-empty-hero">
-          <div className="lc-empty-hero__icon" aria-hidden="true">
-            <Icon name="search" />
-          </div>
+        <div className="lc-surface-card space-y-5 p-5">
           <div>
-            <h2 className="lc-empty-hero__title">
+            <h2 className="text-sm font-semibold text-foreground">
               Search across your connected sources and uploaded documents.
             </h2>
-            <p className="lc-empty-hero__body">
+            <p className="mt-1 max-w-[65ch] text-xs leading-relaxed text-foreground-muted">
               Results are permission-trimmed with cited answers drawn strictly from passages you can
               access.
             </p>
           </div>
 
+          <div className="space-y-2">
+            <p className="text-xs font-medium text-foreground-muted">Try a query</p>
+            <div className="flex flex-wrap gap-2">
+              {STARTER_QUERIES.map((q) => (
+                <button
+                  key={q}
+                  type="button"
+                  onClick={() => onRunQuery(q)}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-border bg-[var(--surface-2)] px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:border-[var(--accent-line)] hover:bg-[var(--accent-weak)] hover:text-[var(--accent-strong)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                >
+                  <Icon
+                    name="search"
+                    className="h-3.5 w-3.5 shrink-0 text-foreground-muted"
+                    aria-hidden="true"
+                  />
+                  <span>{q}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="space-y-2 border-t border-border pt-4">
+            <p className="text-xs font-medium text-foreground-muted">Scope by source</p>
+            <div className="flex flex-wrap gap-2" role="group" aria-label="Filter by source">
+              {SOURCE_FILTERS.map((source) => {
+                const active = activeSource === source;
+                return (
+                  <button
+                    key={source}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => onSelectSource(source)}
+                    className={cn(
+                      'inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent',
+                      active
+                        ? 'border-[var(--accent-line)] bg-[var(--accent-weak)] text-[var(--accent-strong)]'
+                        : 'border-border bg-surface text-foreground hover:border-[var(--border-strong)] hover:bg-surface-muted',
+                    )}
+                  >
+                    <span>{sourceLabel(source)}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           {collections.length > 0 ? (
-            <div className="w-full space-y-2 pt-1">
-              <p className="text-[11px] font-semibold uppercase tracking-wide text-foreground-muted">
-                Browse by Space
-              </p>
-              <div className="flex flex-wrap justify-center gap-2">
+            <div className="space-y-2 border-t border-border pt-4">
+              <p className="text-xs font-medium text-foreground-muted">Scope by Space</p>
+              <div className="flex flex-wrap gap-2">
                 {collections.map((c) => {
                   const active = activeCollectionId === c.id;
                   return (
@@ -537,7 +620,7 @@ function InitialState({
                     >
                       <Icon name="database" className="h-3 w-3 shrink-0" aria-hidden="true" />
                       <span className="max-w-[14rem] truncate">{c.name}</span>
-                      <span className="rounded-full bg-[var(--surface-3)] px-1.5 py-0.25 text-[10px] tabular-nums text-foreground-muted">
+                      <span className="rounded-full bg-[var(--surface-3)] px-1.5 py-0.25 text-xs tabular-nums text-foreground-muted">
                         {c.document_count}
                       </span>
                     </button>
@@ -548,11 +631,9 @@ function InitialState({
           ) : null}
 
           {recentQueries.length > 0 ? (
-            <div className="w-full space-y-2 pt-1">
-              <p className="text-[11px] font-semibold uppercase tracking-wide text-foreground-muted">
-                Recent searches
-              </p>
-              <div className="flex flex-wrap justify-center gap-2">
+            <div className="space-y-2 border-t border-border pt-4">
+              <p className="text-xs font-medium text-foreground-muted">Recent searches</p>
+              <div className="flex flex-wrap gap-2">
                 {recentQueries.slice(0, 6).map((q) => (
                   <button
                     key={q}
@@ -560,40 +641,21 @@ function InitialState({
                     onClick={() => onRunQuery(q)}
                     className="inline-flex max-w-[16rem] items-center gap-1.5 rounded-full border border-border bg-[var(--surface-2)] px-3 py-1 text-xs text-foreground transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--surface-3)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                   >
-                    <Icon name="clock" className="h-3 w-3 shrink-0 text-foreground-muted" />
+                    <Icon
+                      name="clock"
+                      className="h-3 w-3 shrink-0 text-foreground-muted"
+                      aria-hidden="true"
+                    />
                     <span className="truncate">{q}</span>
                   </button>
                 ))}
               </div>
             </div>
           ) : null}
-
-          <div className="lc-empty-hero__grid">
-            <div className="lc-empty-hero__tile">
-              <div className="lc-empty-hero__tile-head">
-                <Icon name="file-text" />
-                Uploaded documents
-              </div>
-              <p>
-                Search PDFs, decks, spreadsheets, notes, and media transcripts with highlighted
-                passages and citations.
-              </p>
-            </div>
-            <div className="lc-empty-hero__tile">
-              <div className="lc-empty-hero__tile-head">
-                <Icon name="message-square" />
-                Chat messages
-              </div>
-              <p>
-                Revisit grounded answers, summaries, and follow-ups from your permitted assistant
-                conversations.
-              </p>
-            </div>
-          </div>
         </div>
       </div>
 
-      {/* Side column: elevated Saved searches card */}
+      {/* Side column: flat hairline Saved searches panel */}
       <div className="lg:col-span-5">
         <WorkspacePanel
           workspace="search"
@@ -610,12 +672,16 @@ function InitialState({
 
 function LoadingState() {
   return (
-    <div aria-busy="true" aria-label="Searching" className="space-y-3">
+    <div
+      aria-busy="true"
+      aria-label="Searching"
+      className="divide-y divide-border rounded-[var(--r-lg)] border border-border bg-surface"
+    >
       {[0, 1, 2].map((i) => (
-        <div key={i} className="lc-surface-card p-5">
-          <div className="lc-skeleton" style={{ width: '40%' }} />
-          <div className="lc-skeleton" style={{ width: '100%', marginTop: 10 }} />
-          <div className="lc-skeleton" style={{ width: '85%', marginTop: 8 }} />
+        <div key={i} className="px-4 py-4">
+          <div className="lc-skeleton" style={{ width: '38%' }} />
+          <div className="lc-skeleton" style={{ width: '96%', marginTop: 10 }} />
+          <div className="lc-skeleton" style={{ width: '78%', marginTop: 8 }} />
         </div>
       ))}
     </div>
@@ -633,7 +699,7 @@ function ErrorState({ message, onRetry }: { message: string; onRetry: () => void
     >
       <span
         aria-hidden="true"
-        className="grid h-11 w-11 place-items-center rounded-xl border border-danger/30 bg-[var(--danger-weak)] text-danger"
+        className="grid h-10 w-10 place-items-center rounded-lg border border-danger/30 bg-[var(--danger-weak)] text-danger"
       >
         <Icon name="alert-triangle" className="h-5 w-5" />
       </span>
@@ -647,19 +713,19 @@ function ErrorState({ message, onRetry }: { message: string; onRetry: () => void
 
 function EmptyState({ query, onClearSearch }: { query: string; onClearSearch: () => void }) {
   return (
-    <div className="lc-empty-hero">
-      <div className="lc-empty-hero__icon" aria-hidden="true">
+    <div className="lc-empty-state">
+      <div className="lc-empty-state__icon" aria-hidden="true">
         <Icon name="search" />
       </div>
       <div>
-        <h2 className="lc-empty-hero__title">
+        <h2 className="lc-empty-state__title">
           No results for <span className="text-[var(--accent-strong)]">“{query}”</span>.
         </h2>
-        <p className="lc-empty-hero__body">
+        <p className="lc-empty-state__body">
           Try broader wording, check spelling, or verify the file has finished indexing.
         </p>
       </div>
-      <div className="lc-empty-hero__actions">
+      <div className="lc-empty-state__actions">
         <button type="button" onClick={onClearSearch} className="lc-btn-secondary">
           Start a new search
         </button>
@@ -683,18 +749,18 @@ function FilteredEmptyState({
   onClearSearch: () => void;
 }) {
   return (
-    <div role="status" className="lc-empty-hero">
-      <div className="lc-empty-hero__icon" aria-hidden="true">
+    <div role="status" className="lc-empty-state">
+      <div className="lc-empty-state__icon" aria-hidden="true">
         <Icon name="filter" />
       </div>
       <div>
-        <h2 className="lc-empty-hero__title">No matching results</h2>
-        <p className="lc-empty-hero__body">
+        <h2 className="lc-empty-state__title">No matching results</h2>
+        <p className="lc-empty-state__body">
           No results for <span className="font-medium text-foreground">“{query}”</span> under the
           active filters.
         </p>
       </div>
-      <div className="lc-empty-hero__actions">
+      <div className="lc-empty-state__actions">
         <button type="button" onClick={onClearFilters} className="lc-btn-primary">
           Clear filters
         </button>

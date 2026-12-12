@@ -80,7 +80,7 @@ export function DocumentsPanel({ focusUpload = false }: { focusUpload?: boolean 
           aria-expanded={collectionsOpen}
           aria-controls={collectionPanelId}
           onClick={() => setCollectionsOpen((open) => !open)}
-          className="flex w-full min-w-0 items-center justify-between gap-2 rounded-lg border border-border bg-surface px-3 py-2 text-left text-sm shadow-[var(--shadow-sm)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          className="flex w-full min-w-0 items-center justify-between gap-2 rounded-lg border border-border bg-surface px-3 py-2 text-left text-sm transition-colors hover:bg-[var(--surface-2)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
         >
           <span className="min-w-0 truncate">
             <span className="font-medium">Choose space</span>
@@ -119,11 +119,7 @@ export function DocumentsPanel({ focusUpload = false }: { focusUpload?: boolean 
       <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto bg-[var(--bg)] md:overflow-hidden">
         <header className="lc-page-header lc-documents-header">
           <div className="lc-page-header__inner">
-            <div>
-              <div className="lc-page-header__eyebrow hidden sm:inline-flex">
-                <Icon name="database" />
-                Knowledge Base
-              </div>
+            <div className="min-w-0">
               <h1 className="lc-page-header__title">Documents</h1>
               <p className="lc-page-header__sub">
                 Upload files to make them searchable by people with access.
@@ -137,19 +133,19 @@ export function DocumentsPanel({ focusUpload = false }: { focusUpload?: boolean 
                 {statusSummary.ready > 0 ? (
                   <span className="lc-badge lc-badge--ok tabular-nums">
                     <span className="lc-dot lc-dot--ok" aria-hidden="true" />
-                    Ready · {statusSummary.ready}
+                    <span>{statusSummary.ready} ready</span>
                   </span>
                 ) : null}
                 {statusSummary.processing > 0 ? (
                   <span className="lc-badge lc-badge--info tabular-nums">
                     <span className="lc-dot lc-dot--sync" aria-hidden="true" />
-                    Processing · {statusSummary.processing}
+                    <span>{statusSummary.processing} processing</span>
                   </span>
                 ) : null}
                 {statusSummary.failed > 0 ? (
                   <span className="lc-badge lc-badge--danger tabular-nums">
                     <span className="lc-dot lc-dot--danger" aria-hidden="true" />
-                    Failed · {statusSummary.failed}
+                    <span>{statusSummary.failed} failed</span>
                   </span>
                 ) : null}
               </div>
@@ -157,7 +153,7 @@ export function DocumentsPanel({ focusUpload = false }: { focusUpload?: boolean 
           </div>
         </header>
 
-        <div className="shrink-0 px-3 pb-1.5 pt-2 md:px-5 md:pb-2 md:pt-4">
+        <div className="shrink-0 px-3 pb-1.5 pt-2.5 md:px-5 md:pb-2 md:pt-3.5">
           <WorkspacePanel workspace="spaces" panel="upload" label="Upload" reveal={focusUpload}>
             <ErrorBoundary label="Upload">
               <DocumentUpload
@@ -171,7 +167,7 @@ export function DocumentsPanel({ focusUpload = false }: { focusUpload?: boolean 
         </div>
 
         {!noCollections && (
-          <div className="flex shrink-0 items-center justify-between gap-2 px-3 pt-1 md:px-5 md:pt-2">
+          <div className="flex shrink-0 items-center justify-between gap-2 px-3 pt-1 md:px-5 md:pt-1.5">
             <h2 className="truncate text-sm font-semibold text-foreground">{scopeLabel}</h2>
             {selectedCollection ? (
               <span className="lc-badge tabular-nums">
@@ -204,13 +200,13 @@ export function DocumentsPanel({ focusUpload = false }: { focusUpload?: boolean 
             </WorkspacePanel>
           ) : (
             <ScrollArea viewportClassName="py-2">
-              <div className="lc-empty-hero">
-                <div className="lc-empty-hero__icon" aria-hidden="true">
+              <div className="lc-empty-state">
+                <div className="lc-empty-state__icon" aria-hidden="true">
                   <Icon name="database" />
                 </div>
                 <div>
-                  <h2 className="lc-empty-hero__title">Start your first Space</h2>
-                  <p className="lc-empty-hero__body">
+                  <h2 className="lc-empty-state__title">Start your first Space</h2>
+                  <p className="lc-empty-state__body">
                     Create a space in Spaces to start uploading and organizing documents.
                   </p>
                 </div>

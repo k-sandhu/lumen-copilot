@@ -127,7 +127,7 @@ function CollectionsBody({
           type="button"
           onClick={() => void query.refetch()}
           disabled={query.isFetching}
-          className="rounded-md border border-border bg-surface px-3 py-1.5 hover:bg-surface-muted disabled:opacity-60"
+          className="lc-btn-secondary"
         >
           {query.isFetching ? 'Retrying…' : 'Retry'}
         </button>
@@ -138,13 +138,7 @@ function CollectionsBody({
   const collections = query.data.items;
   if (collections.length === 0) {
     return (
-      <div className="flex flex-col items-center gap-2 rounded-xl border border-dashed border-border bg-[var(--surface-2)] px-3 py-6 text-center">
-        <span
-          aria-hidden="true"
-          className="grid h-8 w-8 place-items-center rounded-lg border border-border bg-surface text-foreground-muted"
-        >
-          <Icon name="inbox" />
-        </span>
+      <div className="rounded-lg bg-[var(--surface-2)] px-3 py-4 text-left">
         <p className="text-xs leading-relaxed text-foreground-muted">
           No spaces yet. Create one below to start uploading documents.
         </p>
@@ -210,10 +204,12 @@ function CollectionRow({
         >
           <input
             ref={renameInputRef}
+            name="rename-space"
+            autoComplete="off"
             value={name}
             onChange={(e) => setName(e.target.value)}
             aria-label={`Rename ${collection.name}`}
-            className="min-w-0 flex-1 rounded border border-border bg-surface px-2 py-1 text-sm"
+            className="min-w-0 flex-1 rounded-md border border-border bg-surface px-2 py-1 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
             maxLength={200}
           />
           <button
@@ -264,7 +260,7 @@ function CollectionRow({
           </span>
           <span
             className={cn(
-              'shrink-0 rounded-full px-1.5 py-0.5 text-[11px] tabular-nums',
+              'shrink-0 rounded-full px-1.5 py-0.5 text-xs tabular-nums',
               selected
                 ? 'bg-surface/80 font-medium text-[var(--accent-strong)]'
                 : 'bg-[var(--surface-3)] text-foreground-muted',
@@ -338,11 +334,13 @@ function CreateCollectionForm() {
       <div className="flex items-center gap-1.5">
         <input
           id="new-collection"
+          name="space-name"
+          autoComplete="off"
           value={name}
           onChange={(e) => setName(e.target.value)}
           placeholder="New space…"
           maxLength={200}
-          className="min-w-0 flex-1 rounded-lg border border-border bg-surface px-2.5 py-1.5 text-sm text-foreground placeholder:text-foreground-muted focus:border-accent/60 focus:outline-none focus:ring-2 focus:ring-accent/20"
+          className="min-w-0 flex-1 rounded-lg border border-border bg-surface px-2.5 py-1.5 text-sm text-foreground placeholder:text-foreground-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
         />
         <button
           type="submit"

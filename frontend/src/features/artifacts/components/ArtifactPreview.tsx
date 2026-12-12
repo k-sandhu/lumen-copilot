@@ -136,11 +136,7 @@ export function ArtifactPreview({ artifactId, filename, mimeType }: ArtifactPrev
       >
         <p className="text-sm font-medium text-danger">Couldn’t preview “{filename}”</p>
         <p className="text-sm text-foreground-muted">{state.message}</p>
-        <button
-          type="button"
-          onClick={() => setAttempt((n) => n + 1)}
-          className="rounded-md border border-border bg-surface px-3 py-1.5 text-sm hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-        >
+        <button type="button" onClick={() => setAttempt((n) => n + 1)} className="lc-btn-secondary">
           Retry
         </button>
       </div>
@@ -154,7 +150,7 @@ export function ArtifactPreview({ artifactId, filename, mimeType }: ArtifactPrev
         <img
           src={state.url}
           alt={`Preview of ${filename}`}
-          className="max-h-full max-w-full rounded-lg border border-border bg-surface object-contain shadow-[var(--shadow-sm)]"
+          className="max-h-full max-w-full rounded-lg border border-border bg-surface object-contain"
         />
       </div>
     );
@@ -164,13 +160,13 @@ export function ArtifactPreview({ artifactId, filename, mimeType }: ArtifactPrev
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col">
       {state.truncated && (
-        <p className="shrink-0 border-b border-border bg-[var(--surface-2)] px-4 py-1.5 text-[11px] text-foreground-muted">
+        <p className="shrink-0 border-b border-border bg-[var(--surface-2)] px-4 py-1.5 text-xs text-foreground-muted">
           Large file — preview truncated. Download the original for the full content.
         </p>
       )}
       {state.markdown ? (
         <div className="min-h-0 flex-1 overflow-auto p-5">
-          <MarkdownView className="text-sm leading-relaxed">{state.text}</MarkdownView>
+          <MarkdownView className="max-w-[72ch] text-sm leading-relaxed">{state.text}</MarkdownView>
         </div>
       ) : (
         <pre className="min-h-0 flex-1 overflow-auto whitespace-pre-wrap break-words bg-[var(--surface-inset)] p-4 font-mono text-xs leading-relaxed text-foreground">

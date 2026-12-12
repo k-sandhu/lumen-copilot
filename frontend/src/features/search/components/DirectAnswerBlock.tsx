@@ -29,6 +29,7 @@ import {
   freshnessLabel,
   hasInlineCitations,
   isStale,
+  resultOwnerLabel,
   segmentAnswer,
   toPassageRuns,
   toPermissionLevel,
@@ -38,6 +39,8 @@ interface DirectAnswerBlockProps {
   answer: DirectAnswer;
   /** The page's results, indexed by id, so each citation resolves to its source. */
   resultsById: Map<string, SearchResult>;
+  /** Signed-in user's id so source inspector owner labels show "You" instead of raw UUIDs. */
+  currentUserId?: string;
   onOpenDocument?: (documentId: string, title: string, initialTimeMs?: number) => void;
 }
 
@@ -48,7 +51,12 @@ interface ResolvedCitation {
   timeStartMs?: number;
 }
 
-export function DirectAnswerBlock({ answer, resultsById, onOpenDocument }: DirectAnswerBlockProps) {
+export function DirectAnswerBlock({
+  answer,
+  resultsById,
+  currentUserId,
+  onOpenDocument,
+}: DirectAnswerBlockProps) {
   const [openIndex, setOpenIndex] = useState<number | null>(null);
 
   // Only citations that resolve to a present result are renderable — a citation
@@ -105,29 +113,23 @@ export function DirectAnswerBlock({ answer, resultsById, onOpenDocument }: Direc
       aria-label="Direct answer"
       // break-words inherits: the answer body AND the source inspector's
       // passage wrap long tokens instead of widening the card (#364).
-      className="break-words rounded-xl border border-[var(--accent-line)] bg-surface p-5 shadow-[var(--shadow-sm)]"
-      style={{
-        backgroundImage:
-          'radial-gradient(ellipse 65% 80% at 100% 0%, color-mix(in srgb, var(--accent) 9%, transparent), transparent 72%)',
-      }}
+      className="break-words rounded-[var(--r-lg)] border border-[var(--accent-line)] bg-surface p-4 sm:p-5"
     >
       <div className="mb-3 flex items-center gap-2">
         <span
           aria-hidden="true"
           className="grid h-6 w-6 shrink-0 place-items-center rounded-md border border-[var(--accent-line)] bg-[var(--accent-weak)] text-[var(--accent-strong)]"
         >
-          <Icon name="sparkles" />
+          <Icon name="sparkles" className="h-3.5 w-3.5" />
         </span>
-        <h2 className="text-xs font-semibold uppercase tracking-wide text-[var(--accent-strong)]">
-          Direct answer
-        </h2>
+        <h2 className="text-sm font-semibold text-foreground">Direct answer</h2>
         {resolved.length > 0 ? (
           <span className="lc-badge lc-badge--info ml-auto">Cited</span>
         ) : null}
       </div>
 
       {/* The answer body — inline `[n]` markers become CitationChips in place. */}
-      <div className="text-sm leading-relaxed text-foreground">
+      <div className="max-w-[72ch] text-sm leading-relaxed text-foreground">
         {inline ? (
           <InlineAnswer
             text={answer.text}
@@ -161,7 +163,7 @@ export function DirectAnswerBlock({ answer, resultsById, onOpenDocument }: Direc
 
       {/* Answer meta — permission + freshness + evidence-strength badges. */}
       {resolved.length > 0 ? (
-        <div className="mt-4 flex flex-wrap items-center gap-3">
+        <div className="mt-3.5 flex flex-wrap items-center gap-2.5 tabular-nums">
           <PermissionPill
             level={anyRestricted ? 'restricted' : 'granted'}
             label={anyRestricted ? 'Permission-checked · some fields masked' : 'Permission-checked'}
@@ -175,7 +177,7 @@ export function DirectAnswerBlock({ answer, resultsById, onOpenDocument }: Direc
               title={freshest.last_indexed}
             />
           ) : null}
-          <span className="lc-badge lc-badge--warn">
+          <span className="lc-badge lc-badge--warn tabular-nums">
             Evidence: {resolved.length} {resolved.length === 1 ? 'source' : 'sources'}
           </span>
         </div>
@@ -193,7 +195,7 @@ export function DirectAnswerBlock({ answer, resultsById, onOpenDocument }: Direc
                 ? { runs: [{ text: open.citation.snippet, highlight: true }] }
                 : toPassageRuns(open.result.snippet, open.result.match_spans)
             }
-            owner={open.result.owner ?? undefined}
+            owner={resultOwnerLabel(open.result.owner, currentUserId)?.label}
             freshness={freshnessLabel(open.result.last_indexed)}
             stale={isStale(open.result.last_indexed)}
             permission={toPermissionLevel(open.result.permission)}

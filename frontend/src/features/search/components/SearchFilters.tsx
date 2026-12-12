@@ -54,7 +54,7 @@ export function SearchFilters({
   const types = typeFacets(results);
 
   return (
-    <nav aria-label="Search filters" className="space-y-6 text-sm">
+    <nav aria-label="Search filters" className="space-y-5 text-sm">
       {/* --- Collection scope (server param: collection_id) --- */}
       <FilterGroup title="Space">
         <FilterRow
@@ -144,9 +144,7 @@ export function SearchFilters({
 function FilterGroup({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <div>
-      <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-foreground-muted">
-        {title}
-      </div>
+      <div className="mb-1.5 text-xs font-semibold text-foreground">{title}</div>
       <div className="space-y-0.5">{children}</div>
     </div>
   );
@@ -172,7 +170,7 @@ function FilterRow({
       aria-checked={active}
       onClick={onClick}
       className={cn(
-        'flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent',
+        'flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent',
         active
           ? 'bg-[var(--accent-weak)] font-medium text-[var(--accent-strong)]'
           : 'text-foreground-muted hover:bg-surface-muted hover:text-foreground',
@@ -193,7 +191,7 @@ function FilterRow({
       {count !== undefined ? (
         <span
           className={cn(
-            'shrink-0 rounded-full px-1.5 py-0.5 text-[11px] tabular-nums',
+            'shrink-0 rounded-full px-1.5 py-0.5 text-xs tabular-nums',
             active
               ? 'bg-surface/80 text-[var(--accent-strong)]'
               : 'bg-[var(--surface-3)] text-foreground-muted',

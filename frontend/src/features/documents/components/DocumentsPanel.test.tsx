@@ -82,6 +82,7 @@ it('offers a labelled disclosure and preserves selection/upload target with focu
   expect(
     screen.queryByRole('button', { name: /new folder|create folder/i }),
   ).not.toBeInTheDocument();
+  expect(screen.queryByText(/knowledge base/i)).not.toBeInTheDocument();
   await user.click(trigger);
   expect(trigger).toHaveAttribute('aria-expanded', 'true');
   expect(panel).toHaveAttribute('data-open', 'true');

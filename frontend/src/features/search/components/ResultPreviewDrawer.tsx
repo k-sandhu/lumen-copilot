@@ -39,15 +39,14 @@ export function ResultPreviewDrawer({
       closeLabel="Close preview"
       onClose={onClose}
     >
-      {' '}
       <header className="flex shrink-0 items-center gap-3 border-b border-border px-4 py-3">
         <div className="min-w-0">
-          <h2 className="truncate text-sm font-semibold">{title}</h2>
-          <p className="text-[11px] text-foreground-muted">Opened from search results</p>
+          <h2 className="truncate text-sm font-semibold text-foreground">{title}</h2>
+          <p className="text-xs text-foreground-muted">Opened from search results</p>
         </div>
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto p-4">
-        <div className="h-full min-h-[24rem] overflow-hidden rounded-md border border-border bg-surface-muted/40">
+        <div className="h-full min-h-[24rem] overflow-hidden rounded-lg border border-border bg-[var(--surface-2)]">
           <DocumentPreviewBody
             documentId={documentId}
             filename={title}

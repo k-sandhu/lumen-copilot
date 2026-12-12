@@ -9,7 +9,7 @@ export function DocumentDiagnostics({ diagnostics: d }: { diagnostics: Extractio
         Latest extraction attempt. These measurements do not indicate that replacement chunks are
         searchable.
       </p>
-      <ul className="space-y-1">
+      <ul className="space-y-1 tabular-nums">
         <li>Extracted characters: {d.character_count}</li>
         <li>Replacement characters: {d.replacement_characters}</li>
         <li>Suspicious controls: {d.suspicious_controls}</li>

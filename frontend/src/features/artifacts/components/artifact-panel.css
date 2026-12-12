@@ -3,7 +3,7 @@
  * Mobile (< 768px): stacked flow inside a vertically scrollable container — the list
  * stays bounded so it never crushes the preview pane below it. */
 .lc-workspace-panel.lc-artifact-list-panel:not([data-panel-hidden='true']) {
-  --lc-panel-default-width: 340px;
+  --lc-panel-default-width: clamp(16rem, 28vw, 21.25rem);
   --lc-panel-default-height: 100%;
 }
 
