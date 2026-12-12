@@ -16,7 +16,9 @@ from __future__ import annotations
 
 import os
 import socket
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -147,6 +149,7 @@ class _State:
 
 
 _state = _State()
+_content_suppressed: ContextVar[bool] = ContextVar("telemetry_content_suppressed", default=False)
 
 
 def tracer() -> Tracer:
@@ -161,7 +164,17 @@ def instruments() -> Instruments:
 
 def capture_content() -> bool:
     """Whether spans may carry prompts, completions, tool I/O and passages (ADR-0027 §4)."""
-    return _state.capture_content
+    return _state.capture_content and not _content_suppressed.get()
+
+
+@contextmanager
+def without_content_capture() -> Iterator[None]:
+    """Keep structure and timing while suppressing content for this operation."""
+    token = _content_suppressed.set(True)
+    try:
+        yield
+    finally:
+        _content_suppressed.reset(token)
 
 
 def is_configured() -> bool:

@@ -98,7 +98,7 @@ from app.llm.context import (
     litellm_token_counter,
     memoizing_token_counter,
 )
-from app.observability import observe_turn
+from app.observability import observe_turn, without_content_capture
 from app.realtime import envelopes
 from app.realtime.backplane import Backplane
 from app.retrieval import RetrievalService
@@ -2869,23 +2869,25 @@ class ChatRuntime:
                     before_output = usage.completion_tokens
                     completed = False
                     try:
-                        result = await self._stream_one_turn(
-                            messages=messages,
-                            route=route_state.route,
-                            usage=usage,
-                            tools=tools,
-                            tool_choice=tool_choice,
-                            max_tokens=request_max_tokens,
-                            on_tool_started=(
-                                _report_tool_started if on_tool_started is not None else None
-                            ),
-                            # BE-4: the coalescer flush-timer seams — a stalled
-                            # provider still flushes a lone buffered chunk on its
-                            # deadline. In THIS coroutine, so ordering/monotonicity
-                            # hold and the timed flush never races the terminal.
-                            flush_deadline=_buffer_flush_deadline,
-                            flush=_drain_buffer,
-                        )
+                        # The gateway completes its span before candidate evidence
+                        # validation. Keep that span content-free, including on
+                        # continuation requests that carry unchecked answer text.
+                        with without_content_capture():
+                            result = await self._stream_one_turn(
+                                messages=messages,
+                                route=route_state.route,
+                                usage=usage,
+                                tools=tools,
+                                tool_choice=tool_choice,
+                                max_tokens=request_max_tokens,
+                                on_tool_started=(
+                                    _report_tool_started if on_tool_started is not None else None
+                                ),
+                                # The timer flushes trusted status during a provider
+                                # stall while preserving wire ordering.
+                                flush_deadline=_buffer_flush_deadline,
+                                flush=_drain_buffer,
+                            )
                         completed = True
                         return result
                     except LlmProviderError as exc:

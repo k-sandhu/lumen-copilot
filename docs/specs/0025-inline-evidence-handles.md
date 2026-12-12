@@ -58,6 +58,10 @@ appear as answer deltas, in storage, or on reload. Publish no citations or
 follow-up suggestions for a withheld answer. The final permission read emits a
 count-only evidence-rehydration event. The answer audit records withholding
 without rejected marker values, claims, or denied source identity.
+Candidate-generation traces carry no model input or output content, including
+the initial text passed to a length continuation. They still record usage and
+timing. A turn can record the validated final output under the existing
+telemetry policy.
 
 Stop keeps the cancelled outcome. A cancelled candidate that did not complete
 validation never appears as text. If validated text already reached the client
