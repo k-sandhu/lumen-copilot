@@ -1,0 +1,11 @@
+# Rust / Tauri build outputs
+src-tauri/target/
+src-tauri/gen/
+
+# Node / Tauri CLI dependencies
+node_modules/
+
+# OS / logs
+.DS_Store
+Thumbs.db
+*.log

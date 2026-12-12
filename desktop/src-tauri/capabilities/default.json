@@ -1,0 +1,15 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Strict main-window capability for Lumen Copilot desktop shell. Grants IPC access only to the local main window; untrusted child iframes (e.g. ADR-0041 Tier-2 widgets) and remote origins have zero Tauri IPC access.",
+  "local": true,
+  "windows": ["main"],
+  "permissions": [
+    "core:default",
+    "core:event:default",
+    "core:window:allow-show",
+    "core:window:allow-hide",
+    "core:window:allow-set-focus",
+    "core:window:allow-is-visible"
+  ]
+}
