@@ -3,7 +3,7 @@
  * state, not just success"): loading skeleton, empty ("Create your first
  * assistant"), error with retry (401 messaged distinctly), and the success grid.
  * Plus the critical "Start chat" flow (AC-2): clicking it POSTs /chat/sessions
- * with the assistant_id and navigates to the chat workspace (`/`). Rendered
+ * with the assistant_id and navigates to the exact chat URL. Rendered
  * against a mocked fetch so a contract match is an integration match (ADR-0006
  * Phase 1).
  */
@@ -67,7 +67,7 @@ function renderLibrary(ui: ReactElement = <AssistantLibrary />) {
     <MemoryRouter initialEntries={['/assistants']}>
       <Routes>
         <Route path="/assistants" element={ui} />
-        <Route path="/" element={<div>Chat workspace</div>} />
+        <Route path="/c/:sessionId" element={<div>Chat workspace</div>} />
       </Routes>
       <LocationProbe />
     </MemoryRouter>,
@@ -187,8 +187,7 @@ describe('AssistantLibrary — Start chat (AC-2)', () => {
       expect(JSON.parse(String(call?.[1]?.body))).toEqual({ assistant_id: 'a1' });
     });
 
-    // …and the workspace navigated to `/` with the new session bound.
-    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/'));
+    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent(/^\/c\/sess-1$/));
     expect(useChatStore.getState().activeSessionId).toBe('sess-1');
     expect(openSession).toHaveBeenCalledWith('sess-1');
     // #581: no scope is seeded from the assistant's mutable head into client

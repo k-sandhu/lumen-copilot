@@ -24,6 +24,7 @@ const DISCOVERED_NAV = [
 
 const DISCOVERED_ROUTES = [
   { path: '/' },
+  { path: '/chat' },
   { path: '/search' },
   { path: '/documents' },
   { path: '/assistants' },
@@ -52,6 +53,7 @@ describe('buildRailGroups', () => {
     const admin = groups.find((g) => g.label === 'Administration');
     expect(workspace?.links.map((l) => l.to)).toEqual([
       '/',
+      '/chat',
       '/search',
       '/documents',
       '/assistants',
@@ -78,8 +80,9 @@ describe('buildRailGroups', () => {
     expect(links.find((l) => l.to === '/audit')?.label).toBe('Audit log');
     expect(links.find((l) => l.to === '/runs')?.label).toBe('Run history');
     expect(links.find((l) => l.to === '/mcp-servers')?.label).toBe('MCP servers');
-    // fallback: '/' has no nav.ts, and '/sources' has no nav entry yet
-    expect(links.find((l) => l.to === '/')?.label).toBe('Assistant');
+    // Fallbacks for destinations with no supplied nav metadata in this fixture.
+    expect(links.find((l) => l.to === '/')?.label).toBe('Home');
+    expect(links.find((l) => l.to === '/chat')?.label).toBe('Assistant');
     expect(links.find((l) => l.to === '/sources')?.label).toBe('Sources');
   });
 

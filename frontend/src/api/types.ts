@@ -2344,8 +2344,20 @@ export interface CodeResult {
 
 // --- Preferences / saved searches / suggestions (spec 0005, epic #144) ------
 
+export type HomeLayout = 'ask_resume' | 'start_task' | 'team_workspace';
+
+export type HomeDocumentFeed = 'uploads' | 'additions';
+
+/** The minimal ready-file projection from `GET /home/documents` (spec 0034). */
+export interface HomeDocumentPage {
+  items: { id: string; filename: string; created_at: string }[];
+  next_cursor: string | null;
+}
+
 /** `GET`/`PATCH /preferences` response — the caller's account preferences. */
 export interface UserPreferences {
+  /** Effective saved Home layout. Older responses can omit it. */
+  home_layout?: HomeLayout;
   /** A `/models` id, or null to use the server default. */
   default_model_id: string | null;
   /**
@@ -2359,6 +2371,8 @@ export interface UserPreferences {
 
 /** `PATCH /preferences` body — partial (at least one field). */
 export interface UserPreferencesUpdate {
+  /** Select a Home layout or clear the override. Omission preserves it. */
+  home_layout?: HomeLayout | null;
   /** A `/models` id to set, or null to clear (fall back to the server default). */
   default_model_id?: string | null;
   /**

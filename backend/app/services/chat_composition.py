@@ -57,6 +57,7 @@ from app.services.chat_runtime import (
 from app.services.mcp_servers_service import build_mcp_servers_service
 from app.services.models_service import ChatModelService
 from app.services.provider_models import build_model_route_resolver
+from app.services.skills.catalog import configured_catalog
 from app.services.tools.types import ArtifactWriter, SandboxToolRunner, ToolDefinition
 from app.storage import ObjectStore
 from app.storage.keys import build_artifact_key
@@ -365,6 +366,7 @@ def build_chat_runtime(
             source_ip=source_ip,
         ),
         "context_config": ContextConfig(**context_kwargs),
+        "skill_catalog": configured_catalog(settings.builtin_skill_versions),
         "sandbox_factory": (
             build_sandbox_factory(
                 principal=principal,

@@ -65,6 +65,8 @@ dependencies = [
     "opentelemetry-sdk==1.45.1",
     "opentelemetry-exporter-otlp-proto-http==1.45.1",
     "openinference-semantic-conventions==0.1.41",
+    "azure-identity==1.27.1",
+    "google-auth==2.63.5",
 ]
 
 [project.optional-dependencies]
@@ -123,6 +125,7 @@ disallow_untyped_defs = true
 module = [
     "litellm.*",
     "aioboto3.*",
+    "aiobotocore.*",
     "celery.*",
     "kombu.*",
     "redbeat.*",

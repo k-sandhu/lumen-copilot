@@ -1,0 +1,427 @@
+[
+  {
+    "id": "evidence-brief",
+    "version": 1,
+    "title": "Evidence brief",
+    "family": "Research",
+    "triggers": [
+      "research",
+      "gather evidence on",
+      "investigate sources on"
+    ],
+    "input": [
+      "Topic or question",
+      "Optional time window or source scope"
+    ],
+    "output": [
+      "Findings and supporting passages",
+      "Conflicting evidence and open questions"
+    ],
+    "example": "Research the onboarding policy changes",
+    "required_tools": [
+      "search_passages"
+    ],
+    "evidence": [
+      "Cite each material finding. Separate agreement, disagreement and evidence gaps."
+    ],
+    "instructions": [
+      "Turn the question into two or three concrete search concepts.",
+      "Group the permitted findings by claim, then surface disagreements and unanswered questions."
+    ]
+  },
+  {
+    "id": "literature-scan",
+    "version": 1,
+    "title": "Literature scan",
+    "family": "Research",
+    "triggers": [
+      "write a literature scan",
+      "prepare a literature scan",
+      "scan the literature on"
+    ],
+    "input": [
+      "Research question",
+      "Optional publication window and inclusion criteria"
+    ],
+    "output": [
+      "Source inclusion and scope",
+      "Findings grouped by theme",
+      "Evidence limitations"
+    ],
+    "example": "Write a literature scan of the materials on office ventilation",
+    "required_tools": [
+      "search_passages"
+    ],
+    "evidence": [
+      "Use reported publication dates and findings only when visible. Do not invent publication metadata or search coverage."
+    ],
+    "instructions": [
+      "Extract distinctive terms and synonyms, then look for both supporting and contrasting sources.",
+      "Record the actual corpus and window searched. Group the available work into themes and separate sparse results from negative findings."
+    ]
+  },
+  {
+    "id": "option-comparison",
+    "version": 1,
+    "title": "Option comparison",
+    "family": "Comparison",
+    "triggers": [
+      "compare",
+      "compare options",
+      "compare alternatives"
+    ],
+    "input": [
+      "At least two options",
+      "Decision criteria or constraints"
+    ],
+    "output": [
+      "Comparable table of options and criteria",
+      "Trade-offs and missing information"
+    ],
+    "example": "Compare Option A and Option B against the launch requirements",
+    "required_tools": [
+      "search_passages",
+      "read_document"
+    ],
+    "evidence": [
+      "Attach citations to individual ratings or factual differences. Mark missing evidence as unknown."
+    ],
+    "instructions": [
+      "Use the same criteria and units for each option. Capture constraints before scoring.",
+      "Summarize the decision trade-offs. Give a conditional recommendation only when comparable evidence supports it."
+    ]
+  },
+  {
+    "id": "change-comparison",
+    "version": 1,
+    "title": "Change comparison",
+    "family": "Comparison",
+    "triggers": [
+      "compare versions",
+      "compare revisions",
+      "identify changes between"
+    ],
+    "input": [
+      "Two versions and their order",
+      "Sections of interest"
+    ],
+    "output": [
+      "Added, removed and changed items",
+      "Scope or section not verified"
+    ],
+    "example": "Compare versions of the travel policy",
+    "required_tools": [
+      "read_document"
+    ],
+    "evidence": [
+      "Cite both versions for a claimed change. A missing passage does not establish removal."
+    ],
+    "instructions": [
+      "Identify both versions by date, revision or supplied label. Align corresponding sections before comparing.",
+      "Describe substantive changes separately from wording changes and note any incomplete version coverage."
+    ]
+  },
+  {
+    "id": "field-extraction",
+    "version": 1,
+    "title": "Field extraction",
+    "family": "Extraction",
+    "triggers": [
+      "extract fields",
+      "extract dates and amounts",
+      "extract key fields"
+    ],
+    "input": [
+      "Source and requested fields",
+      "Optional value formats"
+    ],
+    "output": [
+      "One row per field with value and source",
+      "Unknown or ambiguous values"
+    ],
+    "example": "Extract fields from the supplier agreement",
+    "required_tools": [
+      "read_document"
+    ],
+    "evidence": [
+      "Use observed field values and cite their locations. Preserve exact dates, amounts and units."
+    ],
+    "instructions": [
+      "Read the relevant source passages and preserve the requested field order.",
+      "Distinguish missing, conflicting and ambiguous values. Normalize a value only when the requested format is unambiguous."
+    ]
+  },
+  {
+    "id": "actions-owners",
+    "version": 1,
+    "title": "Actions and owners",
+    "family": "Extraction",
+    "triggers": [
+      "extract action items",
+      "extract decisions and owners",
+      "list action items from"
+    ],
+    "input": [
+      "Notes, transcript or source",
+      "Optional team and date scope"
+    ],
+    "output": [
+      "Actions, owners and due dates",
+      "Open decisions and unresolved owners"
+    ],
+    "example": "Extract action items from the review notes",
+    "required_tools": [
+      "read_document"
+    ],
+    "evidence": [
+      "Cite the passage for each action and assignment. Keep suggestions distinct from confirmed commitments."
+    ],
+    "instructions": [
+      "Find the agreed actions and track exact wording for ownership and time commitments.",
+      "List confirmed actions first. Mark absent owners or dates as unassigned or unspecified; separate proposals from decisions."
+    ]
+  },
+  {
+    "id": "meeting-brief",
+    "version": 1,
+    "title": "Meeting brief",
+    "family": "Meeting prep",
+    "triggers": [
+      "prepare a meeting brief",
+      "prepare for a meeting",
+      "brief me for the meeting"
+    ],
+    "input": [
+      "Meeting purpose or topic",
+      "Optional participants and agenda supplied by the user"
+    ],
+    "output": [
+      "Purpose and recent context",
+      "Discussion points, questions and preparation items"
+    ],
+    "example": "Prepare a meeting brief for the project review",
+    "required_tools": [
+      "search_passages"
+    ],
+    "evidence": [
+      "Cite project facts and observed agenda. Do not infer attendees, calendar access or current availability."
+    ],
+    "instructions": [
+      "Gather relevant recent status and open issues from the permitted sources.",
+      "Draft a short agenda and put the decisions or blockers that need discussion first."
+    ]
+  },
+  {
+    "id": "decision-prep",
+    "version": 1,
+    "title": "Decision prep",
+    "family": "Meeting prep",
+    "triggers": [
+      "prepare a decision brief",
+      "prepare for a decision",
+      "create a decision brief"
+    ],
+    "input": [
+      "Decision to make",
+      "Optional alternatives, constraints and deadline"
+    ],
+    "output": [
+      "Decision statement and choices",
+      "Decision criteria, risks and questions to resolve"
+    ],
+    "example": "Prepare a decision brief for approving the pilot",
+    "required_tools": [
+      "search_passages",
+      "read_document"
+    ],
+    "evidence": [
+      "Cite constraints and commitments. Identify assumptions, disputed facts and unresolved approvals."
+    ],
+    "instructions": [
+      "Frame the specific decision and prioritize its stated constraints.",
+      "Summarize existing decisions and alternatives, then propose questions for the decision meeting without making or sending the decision."
+    ]
+  },
+  {
+    "id": "grounded-email",
+    "version": 1,
+    "title": "Grounded email",
+    "family": "Writing",
+    "triggers": [
+      "draft an email",
+      "write an email",
+      "draft a reply"
+    ],
+    "input": [
+      "Audience, purpose and desired tone",
+      "Relevant context shared by the user"
+    ],
+    "output": [
+      "Subject and draft",
+      "Facts that require verification before sending"
+    ],
+    "example": "Draft an email about the revised onboarding dates",
+    "required_tools": [
+      "search_passages"
+    ],
+    "evidence": [
+      "Use citations for factual statements in the proposed draft or accompanying source notes. Keep unsupported claims out of the draft."
+    ],
+    "instructions": [
+      "Translate the desired action into a concise subject, opening and request.",
+      "Keep the text in draft form. Use explicit placeholders for uncertain names or dates and do not claim that anything was sent."
+    ]
+  },
+  {
+    "id": "grounded-memo",
+    "version": 1,
+    "title": "Grounded memo",
+    "family": "Writing",
+    "triggers": [
+      "draft a memo",
+      "write a memo",
+      "prepare a memo"
+    ],
+    "input": [
+      "Audience and memo purpose",
+      "Optional decision, context and constraints"
+    ],
+    "output": [
+      "Summary, context, rationale and next steps",
+      "Evidence or unresolved questions"
+    ],
+    "example": "Draft a memo on the documentation policy",
+    "required_tools": [
+      "search_passages"
+    ],
+    "evidence": [
+      "Cite factual premises. Label recommendations and possible next steps as proposals."
+    ],
+    "instructions": [
+      "Lead with the decision or issue and separate rationale from implementation suggestions.",
+      "Organize the body for the intended reader. Call out missing approvals and leave consequential commitments in draft."
+    ]
+  },
+  {
+    "id": "status-report",
+    "version": 1,
+    "title": "Status report",
+    "family": "Reporting",
+    "triggers": [
+      "create a status report",
+      "write a status report",
+      "draft a status report"
+    ],
+    "input": [
+      "Project or workstream",
+      "Reporting period or as-of date"
+    ],
+    "output": [
+      "Progress, risks and next milestones",
+      "Open blockers and data gaps"
+    ],
+    "example": "Create a status report for the migration",
+    "required_tools": [
+      "search_passages"
+    ],
+    "evidence": [
+      "Cite reported status, dates and metrics. Distinguish current observations from earlier updates."
+    ],
+    "instructions": [
+      "Find the most recent permitted updates and record their as-of dates.",
+      "Group changes since the prior period, unresolved blockers and upcoming milestones. State when updates are stale or missing."
+    ]
+  },
+  {
+    "id": "incident-report",
+    "version": 1,
+    "title": "Incident report",
+    "family": "Reporting",
+    "triggers": [
+      "write an incident report",
+      "create an incident report",
+      "draft an incident report"
+    ],
+    "input": [
+      "Incident name or time window",
+      "Source material and known impact"
+    ],
+    "output": [
+      "Timeline, observed impact and response",
+      "Unconfirmed causes and follow-up"
+    ],
+    "example": "Write an incident report for the synthetic service outage",
+    "required_tools": [
+      "search_passages",
+      "read_document"
+    ],
+    "evidence": [
+      "Cite timestamps, impact and confirmed actions. Mark hypotheses as unconfirmed."
+    ],
+    "instructions": [
+      "Reconstruct the timeline from observed timestamps and preserve the time zone.",
+      "Separate detection, response and recovery. Summarize unresolved facts and explicitly observed follow-up actions."
+    ]
+  },
+  {
+    "id": "trend-analysis",
+    "version": 1,
+    "title": "Trend analysis",
+    "family": "Analysis",
+    "triggers": [
+      "analyze trends",
+      "analyse trends",
+      "assess trends"
+    ],
+    "input": [
+      "Metric or data series",
+      "Time window and comparison baseline"
+    ],
+    "output": [
+      "Observed trends with units and period",
+      "Missing data and limits to inference"
+    ],
+    "example": "Analyze trends in monthly service volume",
+    "required_tools": [
+      "read_document"
+    ],
+    "evidence": [
+      "Cite values, comparisons and window boundaries. Show the basis for calculations and avoid unsourced estimates."
+    ],
+    "instructions": [
+      "Check comparable units, missing intervals and baseline changes before drawing conclusions.",
+      "Summarize the direction and magnitude only when supported. Separate descriptive changes from possible explanations."
+    ]
+  },
+  {
+    "id": "root-cause",
+    "version": 1,
+    "title": "Root-cause analysis",
+    "family": "Analysis",
+    "triggers": [
+      "analyze the root cause",
+      "analyse the root cause",
+      "investigate the root cause"
+    ],
+    "input": [
+      "Observed problem and time window",
+      "Reports, symptoms and relevant conditions"
+    ],
+    "output": [
+      "Observed problem and plausible causes",
+      "Tests or evidence that distinguish these causes"
+    ],
+    "example": "Analyze the root cause of the reporting discrepancy",
+    "required_tools": [
+      "search_passages",
+      "read_document"
+    ],
+    "evidence": [
+      "Separate observed facts from causal hypotheses. Assign causation only when the cited evidence establishes it."
+    ],
+    "instructions": [
+      "Define the observed symptom and build a timeline from available evidence.",
+      "List plausible mechanisms, contrary evidence and the next checks needed to distinguish them."
+    ]
+  }
+]

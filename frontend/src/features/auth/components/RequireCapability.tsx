@@ -107,7 +107,7 @@ function Forbidden({
       </p>
       <p>
         <Link
-          to="/"
+          to="/chat"
           className="inline-flex rounded-md border border-border px-3 py-1.5 hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
         >
           Back to Assistant

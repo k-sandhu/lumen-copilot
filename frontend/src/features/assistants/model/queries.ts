@@ -15,8 +15,7 @@
  * The editor also reads the reference lists it composes an assistant from — the
  * model registry (GET /models), collections (GET /collections), sources (GET
  * /sources), and the tenant roster for owner/backup pickers (GET /admin/members,
- * admin-only → a non-admin caller gets 403 which we surface honestly). Those are
- * plain reads cached generously; they never mutate here.
+ * requested only for a verified admin). These reads never mutate.
  */
 import { useCallback, useEffect, useRef } from 'react';
 import {
@@ -43,6 +42,8 @@ import {
   testAssistant,
   updateAssistant,
 } from '@/api';
+import { hasCapability, useCurrentUser } from '@/features/auth';
+import { usePrincipalScopeKey } from '@/lib/usePrincipalScopeKey';
 import type {
   Assistant,
   AssistantCreate,
@@ -264,16 +265,34 @@ export function useSources(): UseQueryResult<SourceList> {
 }
 
 /**
- * The tenant roster for the owner + backup-owner pickers (GET /admin/members).
- * Admin-only per the contract: a non-admin caller receives 403 (INV-5), which the
- * pickers surface as an honest "roster unavailable" note rather than a blank list.
+ * The Assistant roster is visible only after a fresh role check. Its query is
+ * separate from the Admin page cache and drops out when the principal changes.
  */
-export function useMembers(): UseQueryResult<MemberList> {
-  return useQuery<MemberList>({
-    queryKey: ['admin', 'members'],
-    queryFn: ({ signal }) => listMembers({}, signal),
-    staleTime: 60_000,
+export function useMembers() {
+  const principalScope = usePrincipalScopeKey();
+  const principal = useCurrentUser(true);
+  const checking = principal.isPending || principal.isFetching;
+  const verified = principal.isSuccess && principal.isFetchedAfterMount && !checking;
+  const admin =
+    verified && hasCapability(principal.data?.roles, 'members.read') ? principal.data : null;
+  const roster = useQuery<MemberList>({
+    queryKey: [...assistantKeys.all, 'owner-roster', principalScope, admin?.tenant_id, admin?.id],
+    queryFn: ({ signal }) => listMembers({}, signal, { cache: 'no-store' }),
+    enabled: admin != null,
+    gcTime: 0,
   });
+
+  return {
+    data: admin && roster.isSuccess ? roster.data : undefined,
+    isPending: checking || (principal.isSuccess && !verified) || (!!admin && roster.isPending),
+    isForbidden: verified && !admin,
+    isError: principal.isError || (!!admin && roster.isError),
+    error: admin ? roster.error : principal.error,
+    refetch: () => {
+      if (admin) void roster.refetch();
+      else if (principal.isError) void principal.refetch();
+    },
+  };
 }
 
 /**

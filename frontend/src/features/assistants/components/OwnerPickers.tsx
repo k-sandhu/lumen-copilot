@@ -5,10 +5,8 @@
  * editor disables Publish until both are set, and the server rejects a publish
  * without a backup as 422 (INV-8).
  *
- * The roster is admin-only per the contract: a non-admin caller receives 403
- * (INV-5). We surface that honestly ("roster unavailable — ask an admin") rather
- * than blanking the picker, and keep any already-set owner/backup selectable so a
- * draft's existing choices aren't lost.
+ * The roster is admin-only. An unavailable roster leaves the draft's
+ * owner and backup values intact and directs the user to a tenant admin.
  *
  * A11y: native labelled <select>s; the backup select excludes the chosen owner so
  * the "distinct" rule can't be violated from the UI.
@@ -24,6 +22,7 @@ interface OwnerPickersProps {
   onBackupChange: (id: string | null) => void;
   members: Member[] | undefined;
   isPending: boolean;
+  isForbidden?: boolean;
   isError: boolean;
   error: unknown;
   onRetry: () => void;
@@ -37,6 +36,7 @@ export function OwnerPickers({
   onBackupChange,
   members,
   isPending,
+  isForbidden = false,
   isError,
   error,
   onRetry,
@@ -54,11 +54,14 @@ export function OwnerPickers({
     );
   }
 
-  if (isError) {
-    const forbidden = error instanceof ApiError && error.status === 403;
+  if (isError || isForbidden) {
+    const forbidden = isForbidden || (error instanceof ApiError && error.status === 403);
     const unauthorized = error instanceof ApiError && error.status === 401;
     return (
-      <div role="alert" className="rounded-md border border-danger/40 bg-danger/10 p-3 text-xs">
+      <div
+        role={isForbidden ? 'status' : 'alert'}
+        className="rounded-md border border-danger/40 bg-danger/10 p-3 text-xs"
+      >
         <p className="text-danger">
           {forbidden
             ? 'The member roster is admin-only — ask an admin to set the owner and backup owner.'

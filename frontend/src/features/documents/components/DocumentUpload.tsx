@@ -3,7 +3,7 @@
  * bounded File.slice() bodies flow browser → object storage. Tiles expose queue,
  * transfer, finalization, cancel, resume/start-again, and typed failure states.
  */
-import { useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { cn } from '@/lib/cn';
 import {
   isActiveUpload,
@@ -15,9 +15,14 @@ import { useUploadDocuments } from '../model/useUploadDocuments';
 
 interface DocumentUploadProps {
   collectionId: string | undefined;
+  focusUpload?: boolean;
 }
 
-export function DocumentUpload({ collectionId }: DocumentUploadProps) {
+export function DocumentUpload({ collectionId, focusUpload }: DocumentUploadProps) {
+  const region = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    if (focusUpload) region.current?.focus();
+  }, [focusUpload]);
   const inputRef = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
   const uploadActions = useUploadDocuments(collectionId);
@@ -39,7 +44,13 @@ export function DocumentUpload({ collectionId }: DocumentUploadProps) {
   }
 
   return (
-    <section aria-label="Upload documents" className="space-y-3">
+    <section
+      id="upload"
+      ref={region}
+      tabIndex={-1}
+      aria-label="Upload documents"
+      className="space-y-3 focus-visible:outline-accent"
+    >
       <div
         onDragOver={(e) => {
           if (disabled) return;

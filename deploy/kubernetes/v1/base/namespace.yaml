@@ -1,0 +1,27 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: lumen
+  labels:
+    app.kubernetes.io/part-of: lumen
+    lumen.dev/phase: foundation
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: lumen-app
+  labels:
+    app.kubernetes.io/part-of: lumen
+    lumen.dev/phase: foundation
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: lumen-secret-reader
+  labels:
+    app.kubernetes.io/part-of: lumen
+    lumen.dev/phase: foundation
+automountServiceAccountToken: false

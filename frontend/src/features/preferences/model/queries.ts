@@ -11,12 +11,14 @@ import type { UserPreferences, UserPreferencesUpdate } from '@/api';
 export const preferencesKey = ['preferences'] as const;
 
 /** The caller's preferences (default model). Only runs once authenticated. */
-export function usePreferences() {
+export function usePreferences(fresh = false) {
   return useQuery<UserPreferences>({
     queryKey: preferencesKey,
     queryFn: ({ signal }) => getPreferences(signal),
     enabled: hasAccessToken(),
     staleTime: 60_000,
+    refetchOnMount: fresh ? 'always' : true,
+    networkMode: fresh ? 'always' : undefined,
   });
 }
 

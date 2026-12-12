@@ -49,12 +49,18 @@ export function listChatSessions(
   params?: PageParams,
   signal?: AbortSignal,
 ): Promise<ChatSessionList> {
-  return request<ChatSessionList>(`/chat/sessions${pageQuery(params)}`, { signal });
+  return request<ChatSessionList>(`/chat/sessions${pageQuery(params)}`, {
+    cache: 'no-store',
+    signal,
+  });
 }
 
 /** Start a new chat session. */
-export function createChatSession(body: ChatSessionCreate): Promise<ChatSession> {
-  return request<ChatSession>('/chat/sessions', { method: 'POST', json: body });
+export function createChatSession(
+  body: ChatSessionCreate,
+  signal?: AbortSignal,
+): Promise<ChatSession> {
+  return request<ChatSession>('/chat/sessions', { method: 'POST', json: body, signal });
 }
 
 /** Get a chat session by id (404 if not yours / cross-tenant — INV-1/INV-2). */
