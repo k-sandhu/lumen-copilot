@@ -117,6 +117,7 @@ from app.services.provider_models import (
     ModelRouteResolver,
     is_provider_model_id,
 )
+from app.services.skills.catalog import SkillCatalog, SkillSelection, configured_catalog
 from app.services.tool_policy_service import effective_tool_decision
 from app.services.tools.compatibility import LEGACY, permitted_names
 from app.services.tools.context_audit import ContextAuditSink
@@ -687,6 +688,7 @@ class ChatRuntime:
         answer_max_tokens: int | None = _DEFAULT_ANSWER_MAX_TOKENS,
         budgets: AnswerBudgets | None = None,
         answer_deadline_at: Callable[[float], float] | None = None,
+        skill_catalog: SkillCatalog | None = None,
     ) -> None:
         self._sessionmaker = sessionmaker
         self._gateway = gateway
@@ -694,6 +696,7 @@ class ChatRuntime:
         self._principal = principal
         self._request_id = request_id
         self._source_ip = source_ip
+        self._skill_catalog = skill_catalog if skill_catalog is not None else configured_catalog()
         # Shared per-answer budgets (#574, spec 0028): when a budgets object is
         # supplied its set fields win over the legacy individual knobs, so live
         # chat, assistant Test, and headless runs share one source of bounds.
@@ -1503,7 +1506,6 @@ class ChatRuntime:
             if assistant_config is not None
             else GROUNDED_SYSTEM_PROMPT
         )
-        system_prompt = prepend_user_instructions(custom_instructions, base_prompt)
         # The run's EFFECTIVE autonomy (issue #218): for an assistant session, the
         # assistant's configured level min'd to the tenant admin cap; for ad-hoc chat
         # (no assistant) there is no assistant to gate, and the default set is all-T0,
@@ -1539,7 +1541,15 @@ class ChatRuntime:
         # may call (the runner still enforces the allow-list as the hard gate). An
         # allow-listed ``mcp:*`` tool whose server is disabled / unregistered simply
         # is not in ``mcp_tools`` and so is silently not offered (deny-by-default).
-        advertised = tool_specs(allowed) + _mcp_tool_specs(mcp_tools, allowed)
+        native_tools = tool_specs(allowed)
+        skill = self._skill_catalog.choose(
+            question,
+            frozenset(tool.name for tool in native_tools) - approval_required_tools,
+        )
+        if skill is not None:
+            base_prompt = f"{skill.prompt}\n\n{base_prompt}"
+        system_prompt = prepend_user_instructions(custom_instructions, base_prompt)
+        advertised = native_tools + _mcp_tool_specs(mcp_tools, allowed)
         # The loop bound: this tenant's ``max_tool_turns`` override if set, else
         # the configured system default (issue #148).
         # One tenant fetch for both per-tenant knobs: the tool-turn budget
@@ -1587,10 +1597,10 @@ class ChatRuntime:
         # prompt all use the raw question. Deliberately count-only: resolving
         # names here would need a permission-checked lookup surface this feature
         # doesn't otherwise require (the user already sees the names as pills).
-        question_for_model = question
+        question_for_model = skill.task if skill is not None else question
         if document_ids:
             question_for_model = (
-                f"{question}\n\n[The user attached {len(document_ids)} specific "
+                f"{question_for_model}\n\n[The user attached {len(document_ids)} specific "
                 "document(s) to this message; document searches for this answer "
                 "are scoped to them. Search them before answering.]"
             )
@@ -1683,7 +1693,13 @@ class ChatRuntime:
             evidence_document_ids=tuple(evidence_sources),
         )
         messages: list[ChatMessage] = assembled.messages
-        await self._emit_step(state, key="prepare", label="Preparing", step_state="completed")
+        await self._emit_step(
+            state,
+            key="prepare",
+            label="Preparing",
+            step_state="completed",
+            detail=skill.detail if skill is not None else None,
+        )
 
         # Citations keyed by chunk_id so the same passage cited across turns is
         # recorded once (INV-3 set), preserving first-seen order.
@@ -2202,6 +2218,7 @@ class ChatRuntime:
                 cited_document_ids=[],
                 assistant_config=assistant_config,
                 effective_collection_ids=effective_collection_ids,
+                builtin_skill=skill,
             )
             answer_usage = _answer_usage_totals(route_state, usage)
             self._outcome_usage = answer_usage
@@ -2463,6 +2480,7 @@ class ChatRuntime:
             cited_document_ids=list(dict.fromkeys(str(c.document_id) for c in stored_citations)),
             assistant_config=assistant_config,
             effective_collection_ids=effective_collection_ids,
+            builtin_skill=skill,
         )
         await self._emit_step(state, key="finalize", label="Finalizing", step_state="completed")
 
@@ -3810,6 +3828,7 @@ class ChatRuntime:
         cited_document_ids: Sequence[str],
         assistant_config: AssistantRunConfig | None = None,
         effective_collection_ids: list[UUID] | None = None,
+        builtin_skill: SkillSelection | None = None,
     ) -> None:
         await audit.emit(
             action=AuditAction.ANSWER_GENERATED,
@@ -3832,6 +3851,16 @@ class ChatRuntime:
                 # count a grounded answer as cited (#249). Empty ⇒ no candidates
                 # ⇒ honestly "not grounded".
                 "document_ids": list(cited_document_ids),
+                **(
+                    {
+                        "builtin_skill_id": builtin_skill.skill.id,
+                        "builtin_skill_version": builtin_skill.skill.version,
+                        "builtin_skill_selection": builtin_skill.mode,
+                        "builtin_skill_reason": builtin_skill.reason,
+                    }
+                    if builtin_skill is not None
+                    else {}
+                ),
                 # Assistant provenance (#581, INV-6): which pinned assistant
                 # version produced this answer and the effective knowledge
                 # scope it ran under (modes + scope ids — never document
