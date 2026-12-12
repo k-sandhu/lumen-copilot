@@ -285,6 +285,7 @@ def validate_requested_packages(
     allowed: tuple[str, ...],
     denied: tuple[str, ...],
     preinstalled: tuple[str, ...] = (),
+    allow_install: bool = True,
 ) -> tuple[str, ...]:
     """Admit PEP-508 requirements and return the ones that still need INSTALLING.
 
@@ -330,6 +331,10 @@ def validate_requested_packages(
         if _satisfied_by_image(requirement, shipped_version):
             # Already in the image: nothing to fetch, nothing to install, no egress.
             continue
+        if not allow_install:
+            raise PackagePolicyError(
+                "The hardened sandbox uses only packages in the preinstalled image."
+            )
         if "*" not in allowed_names and name not in allowed_names:
             raise PackagePolicyError(_install_refusal(name, value, shipped_version))
         if name not in allowed_names:
@@ -672,6 +677,7 @@ class SandboxSessionService:
             wall_clock_seconds=wall_clock_seconds,
             scratch_bytes=scratch_bytes,
             env=self._session_env(),
+            profile=self._settings.sandbox_profile,
         )
 
     @staticmethod
@@ -815,6 +821,7 @@ class SandboxService:
                     allowed=policy.allowed_packages,
                     denied=policy.denied_packages,
                     preinstalled=self._settings.sandbox_preinstalled_packages,
+                    allow_install=self._settings.sandbox_profile != "hardened",
                 )
                 if packages and deny_list.incomplete:
                     # The runner checks the RESOLVED tree against the deny list
@@ -1047,6 +1054,8 @@ class SandboxService:
             AuditOutcome.ALLOWED,
             {
                 "image_digest": sandbox.image_digest,
+                "sandbox_profile": self._settings.sandbox_profile,
+                "sandbox_runtime": self._settings.sandbox_runtime,
                 "sandbox_session_id": str(sandbox.id),
                 "sandbox_generation": sandbox.generation,
                 "packages": list(packages),
