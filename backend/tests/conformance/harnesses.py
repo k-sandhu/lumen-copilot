@@ -28,6 +28,7 @@ means neither suite's fixtures constrain the other.
 
 from __future__ import annotations
 
+import base64
 import json
 import uuid
 from collections.abc import AsyncIterator, Callable
@@ -2232,6 +2233,289 @@ _LINEAR = _LinearHarness(
 )
 
 
+# --- gmail -------------------------------------------------------------------
+
+
+def _gmail_b64url(text: str) -> str:
+    return base64.urlsafe_b64encode(text.encode("utf-8")).decode("ascii").rstrip("=")
+
+
+class _FakeGmailConformance:
+    """Minimal scriptable Gmail REST v1 double for SDK conformance."""
+
+    def __init__(self) -> None:
+        self.fail_all = False
+        self.email = "alice@acme.test"
+        self.history_id = "100"
+        self.threads: dict[str, dict[str, Any]] = {
+            "thread-conformance": {
+                "id": "thread-conformance",
+                "historyId": "100",
+                "messages": [
+                    {
+                        "id": "msg-1",
+                        "threadId": "thread-conformance",
+                        "labelIds": ["INBOX"],
+                        "internalDate": "1784368800000",
+                        "payload": {
+                            "mimeType": "text/plain",
+                            "headers": [
+                                {"name": "Subject", "value": "Conformance Thread"},
+                                {"name": "From", "value": "bob@acme.test"},
+                                {"name": "To", "value": "alice@acme.test"},
+                                {"name": "Date", "value": "Sat, 18 Jul 2026 10:00:00 +0000"},
+                            ],
+                            "body": {"data": _gmail_b64url("hello from gmail conformance")},
+                        },
+                    }
+                ],
+            }
+        }
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        if self.fail_all:
+            return httpx.Response(500, json={"error": "gmail unavailable"})
+        path = request.url.path
+        params = request.url.params
+        if path.endswith("/users/me/profile"):
+            return self._json({"emailAddress": self.email, "historyId": self.history_id})
+        if path.endswith("/users/me/threads"):
+            return self._json(
+                {
+                    "threads": [
+                        {"id": tid, "historyId": t.get("historyId", self.history_id)}
+                        for tid, t in self.threads.items()
+                    ]
+                }
+            )
+        if "/users/me/threads/" in path:
+            tid = path.rsplit("/users/me/threads/", 1)[1]
+            thread = self.threads.get(tid)
+            if thread is None:
+                return httpx.Response(404, json={"error": "not found"})
+            return self._json(thread)
+        if path.endswith("/users/me/history"):
+            start_hid = params.get("startHistoryId", "")
+            if start_hid == "1":
+                return httpx.Response(404, json={"error": "historyId expired"})
+            if start_hid == "2":
+                return httpx.Response(500, json={"error": "transient gmail fault"})
+            if start_hid == "100":
+                return self._json(
+                    {
+                        "history": [
+                            {
+                                "id": "101",
+                                "messagesAdded": [
+                                    {"message": {"id": "msg-1", "threadId": "thread-conformance"}}
+                                ],
+                            },
+                            {
+                                "id": "102",
+                                "messagesDeleted": [
+                                    {"message": {"id": "msg-gone", "threadId": "thread-deleted"}}
+                                ],
+                            },
+                        ],
+                        "historyId": "105",
+                    }
+                )
+            if start_hid == "200":
+                return self._json(
+                    {
+                        "history": [
+                            {
+                                "id": "201",
+                                "labelsRemoved": [
+                                    {
+                                        "message": {
+                                            "id": "msg-1",
+                                            "threadId": "thread-conformance",
+                                        },
+                                        "labelIds": ["INBOX"],
+                                    }
+                                ],
+                            }
+                        ],
+                        "historyId": "205",
+                    }
+                )
+            if start_hid == "300":
+                # Opaque history record with no actionable event lists -> INCOMPLETE
+                return self._json({"history": [{"id": "301"}], "historyId": "305"})
+            next_hid = str(int(start_hid) + 1) if start_hid.isdigit() else "999"
+            return self._json({"history": [], "historyId": next_hid})
+        return httpx.Response(404, json={"error": "unrouted"})  # pragma: no cover
+
+    @staticmethod
+    def _json(payload: dict[str, Any]) -> httpx.Response:
+        return httpx.Response(
+            200, content=json.dumps(payload), headers={"content-type": "application/json"}
+        )
+
+
+_GMAIL_ALICE = uuid.uuid4()
+_GMAIL_BOB = uuid.uuid4()
+_GMAIL_CTX = AclMappingContext(
+    email_to_user_id={
+        "alice@acme.test": _GMAIL_ALICE,
+        "bob@acme.test": _GMAIL_BOB,
+    },
+    evaluated_at=datetime(2026, 7, 18, tzinfo=UTC),
+)
+
+
+class _GmailHarness(ConnectorHarness):
+    """Managed Gmail connector harness over the real guarded client."""
+
+    @asynccontextmanager
+    async def run(self, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[ConnectorRun]:
+        async with self._client(monkeypatch, _FakeGmailConformance()) as http:
+            yield ConnectorRun(http=http, acl_context=_GMAIL_CTX)
+
+    @asynccontextmanager
+    async def faulting_run(self, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[ConnectorRun]:
+        fake = _FakeGmailConformance()
+        fake.fail_all = True
+        async with self._client(monkeypatch, fake) as http:
+            yield ConnectorRun(http=http, acl_context=_GMAIL_CTX)
+
+    @asynccontextmanager
+    async def _client(
+        self, monkeypatch: pytest.MonkeyPatch, fake: _FakeGmailConformance
+    ) -> AsyncIterator[httpx.AsyncClient]:
+        from app.connectors.oauth import build_authenticated_client
+        from app.connectors.registry import get_connector
+
+        monkeypatch.setattr(net_egress, "resolve_safe_ip", lambda host: "142.250.4.95")
+        monkeypatch.setattr(net_egress, "pin_url_to_ip", lambda url, ip: url)
+        spec = get_connector("gmail").oauth_spec()  # type: ignore[attr-defined]
+        client = build_authenticated_client(
+            spec,
+            access_token="gmail-conformance-token",
+            timeout=5.0,
+            inner_transport=httpx.MockTransport(fake.handler),
+        )
+        try:
+            yield client
+        finally:
+            await client.aclose()
+
+
+_GMAIL = _GmailHarness(
+    name="gmail",
+    valid_config={"label_ids": ["INBOX"], "include_attachments": True},
+    invalid_configs=(
+        {"unknown_key": "nope"},
+        {"label_ids": "INBOX"},
+        {"label_ids": ["INBOX OR 1=1"]},
+        {"label_ids": ["INBOX"], "exclude_label_ids": ["INBOX"]},
+        {"include_attachments": "yes"},
+        {"max_threads": 0},
+        {"max_threads": True},
+        {"query": "bad\nquery"},
+    ),
+    sync_fault_code="gmail_api_error",
+    changes_fault_code="gmail_api_error",
+    start_cursor='{"v":1,"history_id":"100","mailbox":"alice@acme.test"}',
+    expired_cursor='{"v":1,"history_id":"1","mailbox":"alice@acme.test"}',
+    fault_cursor='{"v":1,"history_id":"2","mailbox":"alice@acme.test"}',
+    cascade_cursor='{"v":1,"history_id":"200","mailbox":"alice@acme.test"}',
+    cascade_scope_id="label:INBOX",
+    incomplete_cursor='{"v":1,"history_id":"300","mailbox":"alice@acme.test"}',
+    acl_context=_GMAIL_CTX,
+    acl_cases=(
+        AclCase(
+            label="attested mailbox owner maps exclusively to owner principal",
+            raw={
+                "grants": [
+                    {
+                        "type": "owner",
+                        "role": "owner",
+                        "email": "alice@acme.test",
+                        "origin": "direct",
+                    },
+                    {
+                        "type": "owner",
+                        "role": "owner",
+                        "email": "unattested@acme.test",
+                        "origin": "direct",
+                    },
+                ],
+                "direct_only": True,
+            },
+            source_allow=frozenset({f"user:{_GMAIL_ALICE}", "user:<unattested>"}),
+            expected=frozenset({f"user:{_GMAIL_ALICE}"}),
+        ),
+        AclCase(
+            label="mailbox delegate fails closed in v1",
+            raw={
+                "grants": [
+                    {
+                        "type": "delegate",
+                        "role": "reader",
+                        "email": "bob@acme.test",
+                        "origin": "direct",
+                    }
+                ],
+                "direct_only": True,
+            },
+            source_allow=frozenset({f"user:{_GMAIL_BOB}"}),
+            expected=frozenset(),
+        ),
+        AclCase(
+            label="domain-only grant denies in v1",
+            raw={
+                "grants": [
+                    {
+                        "type": "domain",
+                        "role": "reader",
+                        "domain": "acme.test",
+                        "origin": "direct",
+                    }
+                ],
+                "direct_only": True,
+            },
+            source_allow=frozenset({"tenant"}),
+            expected=frozenset(),
+        ),
+        AclCase(
+            label="unexpanded group grant denies in v1",
+            raw={
+                "grants": [
+                    {
+                        "type": "group",
+                        "role": "reader",
+                        "email": "eng@acme.test",
+                        "origin": "direct",
+                    }
+                ],
+                "direct_only": True,
+            },
+            source_allow=frozenset({f"user:{_GMAIL_ALICE}"}),
+            expected=frozenset(),
+        ),
+        AclCase(
+            label="expiring grant denies (no acl_expires_at in v1)",
+            raw={
+                "grants": [
+                    {
+                        "type": "owner",
+                        "role": "owner",
+                        "email": "alice@acme.test",
+                        "origin": "direct",
+                        "expirationTime": "2099-01-01T00:00:00Z",
+                    }
+                ],
+                "direct_only": True,
+            },
+            source_allow=frozenset({f"user:{_GMAIL_ALICE}"}),
+            expected=frozenset(),
+        ),
+    ),
+)
+
+
 _HARNESSES: dict[str, ConnectorHarness] = {
     _WEB.name: _WEB,
     _GDRIVE.name: _GDRIVE,
@@ -2241,6 +2525,7 @@ _HARNESSES: dict[str, ConnectorHarness] = {
     _GITHUB.name: _GITHUB,
     _SLACK.name: _SLACK,
     _LINEAR.name: _LINEAR,
+    _GMAIL.name: _GMAIL,
 }
 
 
