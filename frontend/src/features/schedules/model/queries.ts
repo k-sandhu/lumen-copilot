@@ -115,12 +115,20 @@ export function useUpdateSchedule(id: string) {
   });
 }
 
-/** Delete a schedule (204). Refreshes the list. */
+/**
+ * Delete a schedule (204). Cancels/marks the deleted detail stale without
+ * refetching (avoiding a spurious 404 before navigating away) and refreshes the
+ * schedule lists.
+ */
 export function useDeleteSchedule() {
   const qc = useQueryClient();
   return useMutation<void, unknown, string>({
     mutationFn: (id) => deleteSchedule(id),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: scheduleKeys.all }),
+    onSuccess: async (_void, id) => {
+      await qc.cancelQueries({ queryKey: scheduleKeys.detail(id) });
+      void qc.invalidateQueries({ queryKey: scheduleKeys.detail(id), refetchType: 'none' });
+      void qc.invalidateQueries({ queryKey: [...scheduleKeys.all, 'list'] });
+    },
   });
 }
 
@@ -265,9 +273,7 @@ export const deliveryKeys = {
  * A short stale time + refetch-on-focus keeps a completed run's delivery appearing
  * without a manual reload.
  */
-export function useRunDeliveries(
-  query: RunDeliveryPageQuery,
-): UseQueryResult<RunDeliveryList> {
+export function useRunDeliveries(query: RunDeliveryPageQuery): UseQueryResult<RunDeliveryList> {
   return useQuery<RunDeliveryList>({
     queryKey: deliveryKeys.list(query),
     queryFn: ({ signal }) => listRunDeliveries({ ...query, limit: PAGE_LIMIT }, signal),

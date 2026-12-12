@@ -7,7 +7,7 @@
  * A11y: role="alertdialog" aria-modal, labelled + described; focus moves to the
  * confirm button on open and is restored on close; Escape and backdrop dismiss.
  */
-import { useId, useRef } from 'react';
+import { useCallback, useId, useRef } from 'react';
 import { useFocusTrap } from '@/lib/useFocusTrap';
 
 interface ConfirmDialogProps {
@@ -16,6 +16,8 @@ interface ConfirmDialogProps {
   description: string;
   confirmLabel: string;
   tone?: 'primary' | 'danger';
+  /** Which button receives initial focus on open (defaults to `'confirm'`). */
+  initialFocus?: 'confirm' | 'cancel';
   confirmationDisabled?: boolean;
   /** Disable buttons + show a pending label while the action runs. */
   busy?: boolean;
@@ -38,6 +40,7 @@ export function ConfirmDialog({
   description,
   confirmLabel,
   tone = 'danger',
+  initialFocus = 'confirm',
   confirmationDisabled = false,
   busy = false,
   busyLabel = 'Removing…',
@@ -48,11 +51,24 @@ export function ConfirmDialog({
   const titleId = useId();
   const descId = useId();
   const dialogRef = useRef<HTMLDivElement>(null);
+  const cancelRef = useRef<HTMLButtonElement>(null);
   const confirmRef = useRef<HTMLButtonElement>(null);
+  const busyRef = useRef(busy);
+  busyRef.current = busy;
+  const onCancelRef = useRef(onCancel);
+  onCancelRef.current = onCancel;
 
-  // Focus the confirm button on open, trap Tab inside the dialog, restore focus
-  // on close. Escape is gated on `busy` so it can't cancel mid-action.
-  useFocusTrap(open, dialogRef, () => !busy && onCancel(), { initialFocus: confirmRef });
+  // Keep the Escape callback referentially stable so re-renders (e.g. `busy` or
+  // `error` changing while open) do not tear down the trap or yank focus back to
+  // the opener before the dialog closes. Escape is gated on `busy` so it can't
+  // cancel mid-action.
+  const handleEscape = useCallback(() => {
+    if (!busyRef.current) onCancelRef.current();
+  }, []);
+
+  useFocusTrap(open, dialogRef, handleEscape, {
+    initialFocus: initialFocus === 'cancel' ? cancelRef : confirmRef,
+  });
 
   if (!open) return null;
 
@@ -93,6 +109,7 @@ export function ConfirmDialog({
         </div>
         <div className="flex items-center justify-end gap-2 border-t border-border px-5 py-3">
           <button
+            ref={cancelRef}
             type="button"
             onClick={onCancel}
             disabled={busy}
