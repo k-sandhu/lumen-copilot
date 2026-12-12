@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { WorkspacePanel } from './WorkspacePanel';
@@ -159,6 +159,7 @@ describe('workspace panel', () => {
     const user = userEvent.setup();
     const opener = screen.getByRole('button', { name: 'Open details' });
     await user.click(opener);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Close' })).toHaveFocus());
     const input = screen.getByRole('textbox', { name: 'Draft' });
     await user.type(input, 'Keep this note');
     await user.click(screen.getByRole('button', { name: 'Hide Details' }));
@@ -170,6 +171,36 @@ describe('workspace panel', () => {
     expect(input).toHaveValue('Keep this note');
   });
 
+  it('preserves focus moved into the drawer before its requested frame', () => {
+    let focusFrame: FrameRequestCallback | undefined;
+    const animation = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
+      focusFrame = callback;
+      return 1;
+    });
+    try {
+      render(
+        <WorkspaceDrawer
+          workspace="test"
+          panel="detail"
+          label="Details"
+          dialogName="File details"
+          onClose={() => {}}
+        >
+          <label>
+            Draft
+            <input />
+          </label>
+        </WorkspaceDrawer>,
+      );
+      const draft = screen.getByRole('textbox', { name: 'Draft' });
+      draft.focus();
+      expect(focusFrame).toBeDefined();
+      act(() => focusFrame?.(0));
+      expect(draft).toHaveFocus();
+    } finally {
+      animation.mockRestore();
+    }
+  });
   it('uses a cancelled touch drag only as a transient adjustment', () => {
     vi.stubGlobal(
       'PointerEvent',

@@ -71,6 +71,8 @@ export function useFocusTrap(
 
     // Move focus inside on the next frame so children are mounted/measurable.
     const frame = window.requestAnimationFrame(() => {
+      const active = document.activeElement;
+      if (active !== lastFocused && active && container.contains(active)) return;
       const target = initialFocus?.current ?? focusableWithin(container)[0] ?? container;
       target.focus();
     });
