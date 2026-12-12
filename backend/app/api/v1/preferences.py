@@ -16,12 +16,13 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field, model_validator
 
-from app.api.deps import CurrentTenant, CurrentUser, DbSession, SettingsDep
+from app.api.deps import CurrentTenant, CurrentUser, DbSession, SettingsDep, extract_request_id
 from app.db.repositories import _UNSET
 from app.domain.entities import HomeLayout
+from app.domain.tools import ApprovalMode
 from app.services.preferences_service import (
     MAX_CUSTOM_INSTRUCTIONS_CHARS,
     PreferencesService,
@@ -43,6 +44,8 @@ class UserPreferencesResponse(BaseModel):
     custom_instructions: str | None = None
     updated_at: datetime | None = None
     home_layout: HomeLayout = HomeLayout.ASK_RESUME
+    approval_mode: ApprovalMode | None = None
+    effective_approval_mode: ApprovalMode = ApprovalMode.AUTO_APPROVE
 
 
 class UserPreferencesUpdate(BaseModel):
@@ -60,6 +63,7 @@ class UserPreferencesUpdate(BaseModel):
     default_model_id: str | None = None
     custom_instructions: str | None = Field(default=None, max_length=MAX_CUSTOM_INSTRUCTIONS_CHARS)
     home_layout: HomeLayout | None = None
+    approval_mode: ApprovalMode | None = None
 
     @model_validator(mode="after")
     def _require_at_least_one_field(self) -> UserPreferencesUpdate:
@@ -86,6 +90,7 @@ async def get_preferences(
 @router.patch("", response_model=UserPreferencesResponse)
 async def update_preferences(
     body: UserPreferencesUpdate,
+    request: Request,
     session: DbSession,
     principal: CurrentUser,
     tenant_id: CurrentTenant,
@@ -106,6 +111,9 @@ async def update_preferences(
         default_model_id=(body.default_model_id if "default_model_id" in sent else _UNSET),
         custom_instructions=(body.custom_instructions if "custom_instructions" in sent else _UNSET),
         home_layout=body.home_layout if "home_layout" in sent else _UNSET,
+        approval_mode=body.approval_mode if "approval_mode" in sent else _UNSET,
+        request_id=extract_request_id(request) or "unknown",
+        source_ip=request.client.host if request.client else "unknown",
     )
     await session.commit()
     return _to_response(view)
@@ -117,4 +125,6 @@ def _to_response(view: PreferencesView) -> UserPreferencesResponse:
         custom_instructions=view.custom_instructions,
         updated_at=view.updated_at,
         home_layout=view.home_layout,
+        approval_mode=view.approval_mode,
+        effective_approval_mode=view.effective_approval_mode,
     )

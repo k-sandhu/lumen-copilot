@@ -127,6 +127,30 @@ class RunTranscriptSink:
     def subscribe(self, stream_id: str) -> AsyncGenerator[dict[str, Any], None]:  # pragma: no cover
         raise NotImplementedError("RunTranscriptSink is producer-only; watch via the chat WS.")
 
+    async def publish_reply(
+        self,
+        correlation_id: str,
+        payload: dict[str, Any],
+        *,
+        ttl_seconds: int = 360,
+    ) -> None:
+        del correlation_id, payload, ttl_seconds
+
+    async def get_reply(self, correlation_id: str) -> dict[str, Any] | None:
+        del correlation_id
+        return None
+
+    async def await_reply(
+        self,
+        correlation_id: str,
+        *,
+        timeout_seconds: float,
+        stream_id: str | None = None,
+        armed: asyncio.Event | None = None,
+    ) -> dict[str, Any] | None:
+        del correlation_id, timeout_seconds, stream_id, armed
+        return None
+
     # --- captured-stream projections ---------------------------------------
 
     @property
@@ -329,6 +353,30 @@ class DebugTraceSink:
 
     def subscribe(self, stream_id: str) -> AsyncGenerator[dict[str, Any], None]:  # pragma: no cover
         raise NotImplementedError("DebugTraceSink is producer-only; a test run is synchronous.")
+
+    async def publish_reply(
+        self,
+        correlation_id: str,
+        payload: dict[str, Any],
+        *,
+        ttl_seconds: int = 360,
+    ) -> None:
+        del correlation_id, payload, ttl_seconds
+
+    async def get_reply(self, correlation_id: str) -> dict[str, Any] | None:
+        del correlation_id
+        return None
+
+    async def await_reply(
+        self,
+        correlation_id: str,
+        *,
+        timeout_seconds: float,
+        stream_id: str | None = None,
+        armed: asyncio.Event | None = None,
+    ) -> dict[str, Any] | None:
+        del correlation_id, timeout_seconds, stream_id, armed
+        return None
 
     @property
     def envelopes(self) -> list[dict[str, Any]]:

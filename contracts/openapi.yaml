@@ -1723,6 +1723,51 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "503": { $ref: "#/components/responses/ServiceUnavailable" }
 
+  /chat/streams/{streamId}/approvals/{approvalId}:
+    parameters:
+      - name: streamId
+        in: path
+        required: true
+        schema: { type: string, minLength: 1 }
+        description: The `stream_id` returned by `sendMessage` (202).
+      - name: approvalId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+        description: The `approvalId` emitted in `event:approval_request`.
+    post:
+      operationId: decideChatStreamApproval
+      summary: Approve or deny a pending in-turn interactive tool approval (ADR-0044).
+      description: >
+        Owner- and tenant-checked, single-use decision for a pending tool approval
+        within an active chat stream. Unknown, foreign-owner, or cross-tenant
+        `streamId`/`approvalId` pairs all return **404** (existence non-disclosure,
+        INV-1/INV-2) with a durable `permission.denied` audit record. A mismatched
+        `args_hash` or non-pending/expired approval returns **409** (INV-7/INV-8).
+      tags: [chat]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ChatApprovalDecisionRequest" }
+      responses:
+        "200":
+          description: Decision recorded and producer notified.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ChatApprovalDecisionResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: >
+            Approval already decided/expired/cancelled (`approval_already_decided`,
+            `approval_expired`) or `args_hash` does not match the pending call
+            (`approval_args_mismatch`).
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
   # --- Model picker ----------------------------------------------------------
   /models:
     get:
@@ -6075,6 +6120,12 @@ components:
             (ADR-0045 §4.3, issue #1118). Omitted for web browser chat ⇒ zero
             client-executed tools offered.
           $ref: "#/components/schemas/ClientCapabilities"
+        approval_mode:
+          anyOf: [{ $ref: "#/components/schemas/ApprovalMode" }, { type: "null" }]
+          description: >
+            Optional per-turn narrowing approval posture (ADR-0044). May only
+            tighten relative to deployment/tenant/user effective mode; attempting
+            to loosen returns 422 (`approval_mode_less_restrictive_than_floor`).
 
     WorkspaceRootCapability:
       type: object
@@ -6118,6 +6169,41 @@ components:
           type: string
           enum: [workspace_scoped, os_sandboxed, container]
           default: workspace_scoped
+
+    ApprovalMode:
+      type: string
+      enum: [auto_approve, confirm_writes, confirm_all]
+      description: >
+        Configurable approval posture (ADR-0044). Strictly ordered by restrictiveness:
+        `auto_approve` (default) < `confirm_writes` < `confirm_all`. Narrower scopes
+        may only tighten, never loosen.
+
+    ChatApprovalDecisionRequest:
+      type: object
+      additionalProperties: false
+      required: [decision, args_hash]
+      properties:
+        decision:
+          type: string
+          enum: [approve, deny]
+        args_hash:
+          type: string
+          pattern: "^[0-9a-f]{64}$"
+          description: Canonical SHA-256 hex digest copied from `event:approval_request.data.argsHash`.
+        reason:
+          type: [string, "null"]
+          maxLength: 500
+          description: Optional human note recorded in the approval row and audit trail.
+
+    ChatApprovalDecisionResponse:
+      type: object
+      additionalProperties: false
+      required: [approval_id, stream_id, status, decided_at]
+      properties:
+        approval_id: { type: string, format: uuid }
+        stream_id: { type: string }
+        status: { type: string, enum: [approved, denied] }
+        decided_at: { type: string, format: date-time }
 
     SendMessageResponse:
       type: object
@@ -6336,6 +6422,7 @@ components:
         - action.requested
         - answer.generated
         - answer.cancelled
+        - approval_mode.updated
         - artifact.created
         - artifact.deleted
         - artifact.downloaded
@@ -6455,6 +6542,9 @@ components:
         - source.synced
         - tenant.branding_updated
         - tenant.settings_updated
+        - tool.approval_denied
+        - tool.approval_requested
+        - tool.approved
         - tool.invoked
         - tool.result
         - tool_policy.updated
@@ -6735,7 +6825,14 @@ components:
             transient provider faults, the runtime fails over down this list.
             Empty = no fallback configured (an exhausted answer errors, the
             pre-#413 behavior).
-      # fallback_models is additive-optional in responses (older servers omit it).
+        approval_mode:
+          anyOf: [{ $ref: "#/components/schemas/ApprovalMode" }, { type: "null" }]
+          description: Tenant-level approval posture override; null inherits deployment floor (ADR-0044).
+        deployment_approval_mode:
+          $ref: "#/components/schemas/ApprovalMode"
+        effective_approval_mode:
+          $ref: "#/components/schemas/ApprovalMode"
+      # fallback_models and approval_mode fields are additive-optional in responses (older servers omit them).
 
     TenantSettingsUpdate:
       type: object
@@ -6765,6 +6862,12 @@ components:
             Ordered turn-failover model ids (#413). Omitted/null = unchanged;
             [] = clear; at most 3 entries; an unknown/unavailable id is a 422
             and nothing is written.
+        approval_mode:
+          anyOf: [{ $ref: "#/components/schemas/ApprovalMode" }, { type: "null" }]
+          description: >
+            Optional tenant-level approval posture override (ADR-0044). Null clears
+            to inherit deployment floor; attempting to loosen below deployment floor
+            returns 422 (`approval_mode_less_restrictive_than_floor`).
 
     # --- Per-tenant application logo (admin branding) -----------------------
     TenantBranding:
@@ -7785,6 +7888,11 @@ components:
             returns `{ default_model_id: null, updated_at: null }` for a fresh user
             and performs no write — the row is created on the first `PATCH` (so a
             read never mutates state; "read before write", spec 0005 §2/§4).
+        approval_mode:
+          anyOf: [{ $ref: "#/components/schemas/ApprovalMode" }, { type: "null" }]
+          description: Caller's narrowing approval posture override; null inherits tenant effective mode (ADR-0044).
+        effective_approval_mode:
+          $ref: "#/components/schemas/ApprovalMode"
 
     UserPreferencesUpdate:
       type: object
@@ -7807,6 +7915,12 @@ components:
             A per-user preamble to set (prepended to the chat system prompt), or null
             to clear it. Absent = leave unchanged; a value = set; null = clear. Capped
             at 2000 characters (over-limit → 422).
+        approval_mode:
+          anyOf: [{ $ref: "#/components/schemas/ApprovalMode" }, { type: "null" }]
+          description: >
+            Optional per-user narrowing approval posture (ADR-0044). Null inherits
+            tenant effective mode; attempting to loosen returns 422
+            (`approval_mode_less_restrictive_than_floor`).
 
     # --- Saved searches (spec 0005) -----------------------------------------
     SavedSearch:

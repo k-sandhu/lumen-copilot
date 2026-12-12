@@ -115,6 +115,8 @@ _ALL_TABLES = _MVP_TABLES | {
     "scim_tokens",
     # 0068, #1117 — single-use OAuth2 PKCE (S256) native desktop auth codes.
     "native_auth_codes",
+    # 0069, #501 (ADR-0044) — unified interactive HITL action approvals.
+    "action_approvals",
 }
 
 
@@ -214,7 +216,9 @@ def test_migration_chain_is_linear_single_head() -> None:
     one-element list is the offline form of the ``alembic heads`` == 1 acceptance.
     """
     script = ScriptDirectory.from_config(_alembic_config())
-    assert list(script.get_heads()) == ["0068_native_desktop_auth"]
+    assert list(script.get_heads()) == ["0069_action_approvals"]
+    approvals = script.get_revision("0069_action_approvals")
+    assert approvals is not None and approvals.down_revision == "0068_native_desktop_auth"
     native_auth = script.get_revision("0068_native_desktop_auth")
     assert native_auth is not None and native_auth.down_revision == "0067_scim_provisioning"
     scim = script.get_revision("0067_scim_provisioning")

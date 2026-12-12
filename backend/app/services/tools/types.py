@@ -439,40 +439,32 @@ class ApprovalRequest:
     #: drift so that the trail's `args_hash` and the approval's disagreed about which
     #: call was authorised — the one question the pair exists to answer.
     arguments_hash: str = ""
+    #: Runner-allocated invocation identity (ADR-0044 §3.2, #501).
+    tool_invocation_id: UUID | None = None
+    #: Where the tool executes (``"server"`` or ``"client"`` for Desktop #1118).
+    execution_target: str = "server"
+    #: True when the assistant's effective autonomy (``act_with_approval``) routed a T1 tool here.
+    autonomy_requires_approval: bool = False
 
 
 @dataclass(frozen=True, slots=True)
 class ApprovalRecord:
-    """What authorised a T2+ invocation — the "recorded" half of INV-7 (#518).
+    """What authorised a governed invocation — the "recorded" half of INV-7 (#518, #501).
 
-    INV-7 requires that no consequential action executes without a *recorded*
-    approval. Spec 0004 §2.5 was amended to admit a **tenant-scoped, admin-recorded
-    pre-approval** as that record, rather than requiring per-invocation human review
-    (which is #501, unbuilt). That amendment weakens the invariant, and it is only
-    honest if the approval it admits is actually recorded — so this carries the three
-    facts the amended text demands:
+    Three mutually distinct, non-conflatable scopes (ADR-0044 §7.1):
 
-    * ``approved_by`` — the admin who set the policy row. ``None`` when that user has
-      since been deprovisioned: the grant outlives them (``updated_by`` is ``SET
-      NULL``), and claiming an identity we no longer have would be worse than saying
-      so.
-    * ``policy_id`` — the ``tenant_tool_policy`` row carrying the grant, so an
-      auditor can go from an invocation to the exact override that permitted it.
-    * ``arguments_hash`` — SHA-256 over the canonical JSON of the call arguments.
-      This does NOT mean the admin saw these arguments; a tenant-wide grant covers a
-      TOOL, not a payload. It is here so the trail records *what ran under* the
-      grant, which is the question an incident asks.
-
-    What this deliberately does not provide, stated so nobody reads more into it:
-    per-invocation human review. A prompt-injected `run_python` call in a tenant that
-    has pre-approved the tool still executes. That is the residual risk the amended
-    INV-7 accepts, and #501 is the path that removes it.
+    * ``policy_auto_approve`` — admitted under default ``approval_mode="auto_approve"``
+      for enabled T1/T2/local tools (never T3).
+    * ``tenant_preapproval`` — admin-recorded per-tool pre-approval (#518).
+    * ``user_interactive`` — per-invocation human approval via ``action_approvals`` (#501).
     """
 
     scope: str
     policy_id: UUID | None = None
     approved_by: UUID | None = None
     arguments_hash: str | None = None
+    approval_id: UUID | None = None
+    approval_mode: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

@@ -94,6 +94,9 @@ _CLIENT_TOOL_PENDING_PREFIX = "chat:client-tool-pending:"
 _CLIENT_TOOL_RESULT_PREFIX = "chat:client-tool-result:"
 _CLIENT_TOOL_OUTPUT_BYTES_PREFIX = "chat:client-tool-output-bytes:"
 _CLIENT_TOOL_SEQ_PREFIX = "chat:client-tool-seq:"
+# Key/channel namespace for correlated interactive approval replies (ADR-0044, #501).
+_REPLY_PREFIX = "chat:approval-decision:"
+_APPROVAL_DECISION_PREFIX = _REPLY_PREFIX
 # How long the owner binding lives. Comfortably outstrips the gap between the 202
 # (when the binding is written) and the WS connect that follows it, while bounding
 # how long a (single-use) stream id stays authoritative. Matches the access-token
@@ -157,6 +160,10 @@ def _client_tool_output_bytes_key(stream_id: str, call_id: str) -> str:
 
 def _client_tool_seq_key(stream_id: str) -> str:
     return f"{_CLIENT_TOOL_SEQ_PREFIX}{stream_id}"
+
+
+def _reply_key(correlation_id: str) -> str:
+    return f"{_REPLY_PREFIX}{correlation_id}"
 
 
 def _loads(raw: Any) -> dict[str, Any]:
@@ -263,6 +270,36 @@ class Backplane(Protocol):
 
     async def get_terminal(self, stream_id: str) -> dict[str, Any] | None:
         """Read the settled outcome from bounded replay on any replica."""
+        ...
+
+    async def publish_reply(
+        self,
+        correlation_id: str,
+        payload: dict[str, Any],
+        *,
+        ttl_seconds: int = 360,
+    ) -> None:
+        """Atomically persist and publish a correlated reply (ADR-0044, #501)."""
+        ...
+
+    async def get_reply(self, correlation_id: str) -> dict[str, Any] | None:
+        """Read a persisted correlated reply if already delivered, else ``None``."""
+        ...
+
+    async def await_reply(
+        self,
+        correlation_id: str,
+        *,
+        timeout_seconds: float,
+        stream_id: str | None = None,
+        armed: asyncio.Event | None = None,
+    ) -> dict[str, Any] | None:
+        """Wait for a correlated reply up to ``timeout_seconds`` (ADR-0044, #501).
+
+        When ``stream_id`` is provided, also listens on ``_CANCEL_PREFIX`` and
+        raises :class:`asyncio.CancelledError` immediately if the stream is
+        cancelled before a reply arrives. Returns ``None`` on timeout.
+        """
         ...
 
 
@@ -623,6 +660,85 @@ class RedisBackplane:
             await client.expire(key, self._stream_ttl_seconds)
         return candidate
 
+    async def publish_reply(
+        self,
+        correlation_id: str,
+        payload: dict[str, Any],
+        *,
+        ttl_seconds: int = 360,
+    ) -> None:
+        """Atomically SETEX + PUBLISH a correlated reply on ``chat:approval-decision:*``."""
+        key = _reply_key(correlation_id)
+        raw = json.dumps(payload)
+        ex = max(int(ttl_seconds), 120)
+        async with self._client().pipeline(transaction=True) as pipe:
+            pipe.set(key, raw, ex=ex)
+            pipe.publish(key, raw)
+            await pipe.execute()
+
+    async def get_reply(self, correlation_id: str) -> dict[str, Any] | None:
+        """Read a durable correlated reply if present, else ``None``."""
+        raw = await self._client().get(_reply_key(correlation_id))
+        if raw is None:
+            return None
+        return _loads(raw)
+
+    async def await_reply(
+        self,
+        correlation_id: str,
+        *,
+        timeout_seconds: float,
+        stream_id: str | None = None,
+        armed: asyncio.Event | None = None,
+    ) -> dict[str, Any] | None:
+        """Race-free correlated reply waiter respecting ``_CANCEL_PREFIX`` cancellation."""
+        client = self._client_factory()
+        pubsub = client.pubsub()
+        reply_channel = _reply_key(correlation_id)
+        cancel_channel = _cancel_key(stream_id) if stream_id is not None else None
+        channels = (
+            (reply_channel, cancel_channel) if cancel_channel is not None else (reply_channel,)
+        )
+        try:
+            await pubsub.subscribe(*channels)
+            for _ in channels:
+                await self._await_subscribe_confirmed(pubsub)
+            if stream_id is not None and await self.is_cancelled(stream_id):
+                raise asyncio.CancelledError
+            existing = await self.get_reply(correlation_id)
+            if existing is not None:
+                return existing
+            if armed is not None:
+                armed.set()
+            if timeout_seconds <= 0:
+                return None
+            deadline = asyncio.get_running_loop().time() + timeout_seconds
+            while True:
+                remaining = deadline - asyncio.get_running_loop().time()
+                if remaining <= 0:
+                    return None
+                message = await pubsub.get_message(timeout=remaining)
+                if message is None:
+                    return None
+                if message.get("type") != "message":
+                    continue
+                msg_channel = message.get("channel")
+                if isinstance(msg_channel, bytes):
+                    msg_channel = msg_channel.decode("utf-8")
+                if cancel_channel is not None and msg_channel == cancel_channel:
+                    raise asyncio.CancelledError
+                if msg_channel == reply_channel:
+                    raw = message.get("data")
+                    if raw is not None:
+                        return _loads(raw)
+        finally:
+            await self._close_subscriber(client, pubsub, channels, active_error=sys.exception())
+
+    # ADR-0044 §4.3 approval-named aliases
+    publish_approval_decision = publish_reply
+    get_approval_decision = get_reply
+    wait_approval_decision = await_reply
+
     async def subscribe(self, stream_id: str) -> AsyncGenerator[dict[str, Any], None]:
         """Subscribe to ``stream_id`` and yield envelopes until a terminal one.
 
@@ -719,7 +835,12 @@ class RedisBackplane:
             await self._close_subscriber(client, pubsub, channel, active_error=sys.exception())
 
     async def _close_subscriber(
-        self, client: Any, pubsub: Any, channel: str, *, active_error: BaseException | None
+        self,
+        client: Any,
+        pubsub: Any,
+        channel: str | tuple[str, ...],
+        *,
+        active_error: BaseException | None,
     ) -> None:
         """Close only this subscriber's handles under the existing shutdown grace.
 
@@ -728,9 +849,10 @@ class RedisBackplane:
         failure/timeout cannot skip either close; the three shares sum to the
         configured app shutdown grace. Keep an original error/cancellation intact.
         """
+        channels = (channel,) if isinstance(channel, str) else channel
         failures: list[BaseException] = []
         for operation, hook, args in (
-            ("unsubscribe", pubsub.unsubscribe, (channel,)),
+            ("unsubscribe", pubsub.unsubscribe, channels),
             ("pubsub_close", pubsub.aclose, ()),
             ("client_close", client.aclose, ()),
         ):
@@ -830,6 +952,8 @@ class InMemoryBackplane:
         self._client_tool_result_events: dict[tuple[str, str], asyncio.Event] = {}
         self._client_tool_output_bytes: dict[tuple[str, str], int] = {}
         self._stream_seq_floor: dict[str, int] = {}
+        self._replies: dict[str, dict[str, Any]] = {}
+        self._reply_events: dict[str, asyncio.Event] = {}
         # Mirrors the Redis path (#489): how long ``subscribe`` holds open after a
         # ``done(pendingSuggestions=true)`` for the one trailing suggestions event.
         self._post_terminal_grace_seconds = post_terminal_grace_seconds
@@ -939,6 +1063,82 @@ class InMemoryBackplane:
         next_val = (await self.get_last_seq(stream_id)) + 1
         self._stream_seq_floor[stream_id] = next_val
         return next_val
+
+    async def publish_reply(
+        self,
+        correlation_id: str,
+        payload: dict[str, Any],
+        *,
+        ttl_seconds: int = 360,
+    ) -> None:
+        del ttl_seconds
+        self._replies[correlation_id] = dict(payload)
+        self._reply_events.setdefault(correlation_id, asyncio.Event()).set()
+
+    async def get_reply(self, correlation_id: str) -> dict[str, Any] | None:
+        payload = self._replies.get(correlation_id)
+        return dict(payload) if payload is not None else None
+
+    async def await_reply(
+        self,
+        correlation_id: str,
+        *,
+        timeout_seconds: float,
+        stream_id: str | None = None,
+        armed: asyncio.Event | None = None,
+    ) -> dict[str, Any] | None:
+        if stream_id is not None and stream_id in self._cancelled:
+            raise asyncio.CancelledError
+        existing = self._replies.get(correlation_id)
+        if existing is not None:
+            return dict(existing)
+        reply_event = self._reply_events.setdefault(correlation_id, asyncio.Event())
+        cancel_event = (
+            self._cancel_events.setdefault(stream_id, asyncio.Event())
+            if stream_id is not None
+            else None
+        )
+        if armed is not None:
+            armed.set()
+        if timeout_seconds <= 0:
+            return None
+        if cancel_event is None:
+            try:
+                await asyncio.wait_for(reply_event.wait(), timeout=timeout_seconds)
+            except TimeoutError:
+                return None
+            payload = self._replies.get(correlation_id)
+            return dict(payload) if payload is not None else None
+
+        reply_task = asyncio.create_task(reply_event.wait())
+        cancel_task = asyncio.create_task(cancel_event.wait())
+        try:
+            done, pending = await asyncio.wait(
+                {reply_task, cancel_task},
+                timeout=timeout_seconds,
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            for task in pending:
+                task.cancel()
+            if pending:
+                await asyncio.gather(*pending, return_exceptions=True)
+            if cancel_task in done and not cancel_task.cancelled():
+                raise asyncio.CancelledError
+            if reply_task in done and not reply_task.cancelled():
+                payload = self._replies.get(correlation_id)
+                return dict(payload) if payload is not None else None
+            return None
+        except BaseException:
+            for task in (reply_task, cancel_task):
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(reply_task, cancel_task, return_exceptions=True)
+            raise
+
+    # ADR-0044 §4.3 approval-named aliases
+    publish_approval_decision = publish_reply
+    get_approval_decision = get_reply
+    wait_approval_decision = await_reply
 
     async def subscribe(self, stream_id: str) -> AsyncGenerator[dict[str, Any], None]:
         queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue()

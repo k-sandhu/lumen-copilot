@@ -74,10 +74,22 @@ from app.core.errors import (
     ValidationError,
 )
 from app.db import models
-from app.db.repositories import AuditEventRepository, TenantRepository, UserRepository
+from app.db.repositories import (
+    _UNSET,
+    AuditEventRepository,
+    TenantRepository,
+    UserRepository,
+    _Unset,
+)
 from app.domain.audit import AuditAction, AuditActor
 from app.domain.entities import AuditOutcome, Role, User
 from app.domain.models import ModelTier
+from app.domain.tools import (
+    ApprovalMode,
+    coerce_approval_mode,
+    narrow_approval_mode,
+    validate_approval_mode_narrowing,
+)
 from app.services.audit import AuditSink, PermissionDeniedContext, audited_resource
 from app.services.models_service import ChatModelService
 from app.storage import ObjectStore
@@ -204,6 +216,9 @@ class TenantSettingsView:
     max_tool_turns: int
     max_tool_turns_is_default: bool
     fallback_models: tuple[str, ...] = ()
+    approval_mode: ApprovalMode | None = None
+    deployment_approval_mode: ApprovalMode = ApprovalMode.AUTO_APPROVE
+    effective_approval_mode: ApprovalMode = ApprovalMode.AUTO_APPROVE
 
 
 # --- Cursor codec (opaque; carries the boundary row id) ---------------------
@@ -457,7 +472,8 @@ class AdminService:
         tenant = await TenantRepository(self._session).get(self._tenant_id)
         override = tenant.max_tool_turns if tenant is not None else None
         fallbacks = tenant.fallback_models if tenant is not None else None
-        return self._settings_view(override, fallbacks)
+        tenant_approval = coerce_approval_mode(tenant.approval_mode) if tenant is not None else None
+        return self._settings_view(override, fallbacks, approval_mode=tenant_approval)
 
     async def update_tenant_settings(
         self,
@@ -467,6 +483,7 @@ class AdminService:
         request_id: str,
         source_ip: str,
         fallback_models: list[str] | None = None,
+        approval_mode: ApprovalMode | None | _Unset = _UNSET,
     ) -> TenantSettingsView:
         """Set (or clear) the tenant's chat tool-turn budget override (issue #148).
 
@@ -486,14 +503,44 @@ class AdminService:
         422 naming the offender; nothing is written on rejection.
         """
         repo = TenantRepository(self._session)
+        existing_tenant = await repo.get(self._tenant_id)
+        previous_approval_mode = (
+            coerce_approval_mode(existing_tenant.approval_mode)
+            if existing_tenant is not None
+            else None
+        )
+        stored_approval_mode: ApprovalMode | None = previous_approval_mode
+        approval_mode_changed = False
+        if not isinstance(approval_mode, _Unset):
+            try:
+                validate_approval_mode_narrowing(approval_mode, floor=self._settings.approval_mode)
+            except ValueError as exc:
+                raise ValidationError(
+                    str(exc), code="approval_mode_less_restrictive_than_floor"
+                ) from None
+            stored_approval_mode = approval_mode
+            approval_mode_changed = True
+
         stored_fallbacks: list[str] | None
         if fallback_models is None:
-            tenant = await repo.get(self._tenant_id)
-            stored_fallbacks = tenant.fallback_models if tenant is not None else None
+            stored_fallbacks = (
+                existing_tenant.fallback_models if existing_tenant is not None else None
+            )
         else:
             stored_fallbacks = await self._validated_fallbacks(fallback_models)
             if (
                 await repo.set_fallback_models(self._tenant_id, fallback_models=stored_fallbacks)
+                is None
+            ):
+                raise NotFoundError("Tenant not found.")
+        if approval_mode_changed:
+            if (
+                await repo.set_approval_mode(
+                    self._tenant_id,
+                    approval_mode=(
+                        stored_approval_mode.value if stored_approval_mode is not None else None
+                    ),
+                )
                 is None
             ):
                 raise NotFoundError("Tenant not found.")
@@ -521,9 +568,45 @@ class AdminService:
                     if fallback_models is not None
                     else {}
                 ),
+                **(
+                    {
+                        "approval_mode": (
+                            stored_approval_mode.value if stored_approval_mode is not None else None
+                        )
+                    }
+                    if approval_mode_changed
+                    else {}
+                ),
             },
         )
-        return self._settings_view(updated.max_tool_turns, stored_fallbacks)
+        if approval_mode_changed:
+            effective_approval = narrow_approval_mode(
+                self._settings.approval_mode, stored_approval_mode
+            )
+            await audit.emit(
+                action=AuditAction.APPROVAL_MODE_UPDATED,
+                actor=AuditActor.user(actor_id),
+                resource_type="tenant",
+                resource_id=str(self._tenant_id),
+                outcome=AuditOutcome.ALLOWED,
+                request_id=request_id,
+                source_ip=source_ip,
+                metadata={
+                    "scope": "tenant",
+                    "previous_mode": (
+                        previous_approval_mode.value if previous_approval_mode is not None else None
+                    ),
+                    "new_mode": (
+                        stored_approval_mode.value if stored_approval_mode is not None else None
+                    ),
+                    "effective_mode": effective_approval.value,
+                },
+            )
+        return self._settings_view(
+            updated.max_tool_turns,
+            stored_fallbacks,
+            approval_mode=stored_approval_mode,
+        )
 
     # How many fallback models a tenant may chain (INV-8: a bounded, validated
     # configuration — a long chain would multiply worst-case answer latency).
@@ -658,18 +741,30 @@ class AdminService:
         )
 
     def _settings_view(
-        self, override: int | None, fallback_models: list[str] | None = None
+        self,
+        override: int | None,
+        fallback_models: list[str] | None = None,
+        *,
+        approval_mode: ApprovalMode | None = None,
     ) -> TenantSettingsView:
-        """Project stored overrides into the effective settings view (issue #148, #413)."""
+        """Project stored overrides into the effective settings view (issue #148, #413, #501)."""
         fallbacks = tuple(fallback_models or ())
+        deployment_mode = self._settings.approval_mode
+        effective_mode = narrow_approval_mode(deployment_mode, approval_mode)
         if override is None:
             return TenantSettingsView(
                 max_tool_turns=self._settings.chat_max_tool_turns,
                 max_tool_turns_is_default=True,
                 fallback_models=fallbacks,
+                approval_mode=approval_mode,
+                deployment_approval_mode=deployment_mode,
+                effective_approval_mode=effective_mode,
             )
         return TenantSettingsView(
             max_tool_turns=override,
             max_tool_turns_is_default=False,
             fallback_models=fallbacks,
+            approval_mode=approval_mode,
+            deployment_approval_mode=deployment_mode,
+            effective_approval_mode=effective_mode,
         )

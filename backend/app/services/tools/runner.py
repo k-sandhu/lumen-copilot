@@ -64,7 +64,9 @@ from app.domain.tools import (
     APPROVAL_REASON_RECORD_INVALID,
     APPROVAL_SCOPE_CLIENT_AUTO_APPROVE,
     APPROVAL_SCOPE_CLIENT_USER_CONFIRMED,
+    APPROVAL_SCOPE_POLICY_AUTO_APPROVE,
     APPROVAL_SCOPE_TENANT_PREAPPROVAL,
+    APPROVAL_SCOPE_USER_INTERACTIVE,
     ERROR_APPROVAL_DENIED,
     ERROR_AUTONOMY_DENIED,
     ERROR_BAD_ARGS,
@@ -72,6 +74,7 @@ from app.domain.tools import (
     ERROR_NOT_PERMITTED,
     ERROR_TOOL_ERROR,
     ERROR_TOOL_TIMEOUT,
+    ApprovalMode,
     RiskTier,
     ToolHandlerResult,
     ToolResult,
@@ -587,30 +590,21 @@ class ToolRunner:
                         principal=context.principal,
                         arguments=call.arguments,
                         arguments_hash=args_hash,
+                        tool_invocation_id=context.tool_invocation_id,
+                        autonomy_requires_approval=requires_gate,
                     )
                 )
             )
             granted = approval.approval
-            valid_t2_grant = False
-            if definition.risk_tier is RiskTier.T2 and granted is not None:
-                if (
-                    granted.scope == APPROVAL_SCOPE_TENANT_PREAPPROVAL
-                    and isinstance(granted.policy_id, UUID)
-                    and granted.arguments_hash == args_hash
-                ):
-                    valid_t2_grant = True
-                elif (
-                    definition.execution_target == "client"
-                    and granted.scope
-                    in (APPROVAL_SCOPE_CLIENT_AUTO_APPROVE, APPROVAL_SCOPE_CLIENT_USER_CONFIRMED)
-                    and isinstance(granted.approved_by, UUID)
-                    and granted.arguments_hash == args_hash
-                ):
-                    valid_t2_grant = True
-            if approval.approved and definition.risk_tier.is_write_tier and not valid_t2_grant:
-                # The amendment admits only recorded T2 tenant pre-approvals.
-                # Null admin attribution is deliberate after deprovisioning; a
-                # missing policy or a hash for another call is never a grant.
+            if approval.approved and not _is_valid_approval_record(
+                granted,
+                risk_tier=definition.risk_tier,
+                args_hash=args_hash,
+                execution_target=definition.execution_target,
+            ):
+                # INV-7 / ADR-0044 §5.1 step 5 / ADR-0045 §5.3: every T2+ invocation MUST
+                # carry a verified, call-bound approval record under one of the admitted
+                # scopes, and ANY approval record with a mismatched args_hash fails closed.
                 approval = ApprovalDecision.deny(
                     APPROVAL_REASON_RECORD_INVALID,
                     "The approval record does not authorise this tool call. "
@@ -650,6 +644,7 @@ class ToolRunner:
                             if approval.reason
                             else "approval denied"
                         ),
+                        denied_reason=approval.reason,
                         duration_ms=_elapsed_ms(started),
                     ),
                     outcome=AuditOutcome.DENIED,
@@ -1012,13 +1007,49 @@ class ToolRunner:
         return result
 
 
+def _is_valid_approval_record(
+    granted: ApprovalRecord | None,
+    *,
+    risk_tier: RiskTier,
+    args_hash: str,
+    execution_target: str = "server",
+) -> bool:
+    """Verify ``ApprovalRecord`` integrity & scope proofs (ADR-0044 §5.1 step 5, INV-7)."""
+    if granted is None:
+        return not risk_tier.is_write_tier
+    if granted.arguments_hash != args_hash:
+        return False
+    if granted.scope == APPROVAL_SCOPE_POLICY_AUTO_APPROVE:
+        return (
+            granted.approval_mode == ApprovalMode.AUTO_APPROVE.value
+            and risk_tier is not RiskTier.T3
+        )
+    if granted.scope == APPROVAL_SCOPE_TENANT_PREAPPROVAL:
+        return risk_tier is RiskTier.T2 and isinstance(granted.policy_id, UUID)
+    if granted.scope == APPROVAL_SCOPE_USER_INTERACTIVE:
+        return isinstance(granted.approval_id, UUID) and isinstance(granted.approved_by, UUID)
+    if (
+        execution_target == "client"
+        and risk_tier is RiskTier.T2
+        and granted.scope
+        in (APPROVAL_SCOPE_CLIENT_AUTO_APPROVE, APPROVAL_SCOPE_CLIENT_USER_CONFIRMED)
+    ):
+        return isinstance(granted.approved_by, UUID)
+    return False
+
+
 def _approval_metadata(approval: ApprovalRecord) -> dict[str, object]:
     """Explicit null attribution remains evidence after admin deprovisioning."""
-    return {
+    meta: dict[str, object] = {
         "approval_scope": approval.scope,
         "approved_by": str(approval.approved_by) if approval.approved_by else None,
         "approval_policy_id": str(approval.policy_id) if approval.policy_id else None,
     }
+    if approval.approval_id is not None:
+        meta["approval_id"] = str(approval.approval_id)
+    if approval.approval_mode is not None:
+        meta["approval_mode"] = approval.approval_mode
+    return meta
 
 
 def _complete(call: ToolCall, body: ToolHandlerResult, duration_ms: int) -> ToolResult:

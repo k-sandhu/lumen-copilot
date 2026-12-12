@@ -38,9 +38,9 @@ from app.api.deps import (
     get_llm_gateway,
 )
 from app.core.config import Settings
-from app.core.errors import DependencyError, NotFoundError
+from app.core.errors import DependencyError, NotFoundError, ValidationError
 from app.core.logging import get_logger
-from app.db.repositories import CitationView
+from app.db.repositories import CitationView, TenantRepository, UserPreferenceRepository
 from app.db.session import get_sessionmaker
 from app.domain.answer_limits import AnswerLimitKind, limit_disclosure
 from app.domain.chat import AskUserQuestion
@@ -54,9 +54,15 @@ from app.domain.client_tools import (
 )
 from app.domain.entities import KnowledgeMode, Message, MessageRole, SandboxSession, ToolInvocation
 from app.domain.llm import ChatMessage, Role
+from app.domain.tools import (
+    ApprovalMode,
+    narrow_approval_mode,
+    validate_approval_mode_narrowing,
+)
 from app.realtime.backplane import Backplane
 from app.sandbox.runner import HttpSandboxRunner
 from app.sandbox.service import SandboxDisabledError, SandboxSessionService
+from app.services.approval_service import StreamApprovalService
 from app.services.chat_composition import ChatCompositionOptions, build_chat_runtime
 from app.services.chat_runtime import ChatRuntime
 from app.services.chat_service import (
@@ -422,6 +428,29 @@ class SendMessageRequest(BaseModel):
     # Interactive desktop client capabilities (ADR-0045 §4.3, #1118).
     # Omitted for web browser chat ⇒ zero client-executed tools offered.
     client_capabilities: ClientCapabilitiesRequest | None = None
+    # Optional per-turn narrowing approval posture (ADR-0044, #501).
+    approval_mode: ApprovalMode | None = None
+
+
+class ChatApprovalDecisionRequest(BaseModel):
+    """``#/components/schemas/ChatApprovalDecisionRequest`` (ADR-0044, #501)."""
+
+    model_config = {"extra": "forbid"}
+
+    decision: Literal["approve", "deny"]
+    args_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
+    reason: str | None = Field(default=None, max_length=500)
+
+
+class ChatApprovalDecisionResponse(BaseModel):
+    """``#/components/schemas/ChatApprovalDecisionResponse`` (ADR-0044, #501)."""
+
+    model_config = {"extra": "forbid"}
+
+    approval_id: UUID
+    stream_id: str
+    status: Literal["approved", "denied"]
+    decided_at: datetime
 
 
 class SendMessageResponse(BaseModel):
@@ -1093,6 +1122,21 @@ async def send_message(
     ``stream_id`` — off the request cycle, so a slow/hung answer neither delays
     the 202 nor blocks graceful shutdown.
     """
+    if body.approval_mode is not None:
+        tenant_row = await TenantRepository(session).get(tenant_id)
+        prefs_row = await UserPreferenceRepository(session, tenant_id).get(principal.user_id)
+        floor = narrow_approval_mode(
+            settings.approval_mode,
+            tenant_row.approval_mode if tenant_row is not None else None,
+            prefs_row.approval_mode if prefs_row is not None else None,
+        )
+        try:
+            validate_approval_mode_narrowing(body.approval_mode, floor=floor)
+        except ValueError as exc:
+            raise ValidationError(
+                str(exc), code="approval_mode_less_restrictive_than_floor"
+            ) from None
+
     service = _build_service(
         session=session,
         principal=principal,
@@ -1119,6 +1163,7 @@ async def send_message(
         client_capabilities=(
             body.client_capabilities.to_domain() if body.client_capabilities is not None else None
         ),
+        approval_mode=body.approval_mode,
         settings=settings,
     )
     return SendMessageResponse(
@@ -1161,6 +1206,49 @@ async def cancel_chat_stream(
     )
 
 
+@router.post(
+    "/streams/{stream_id}/approvals/{approval_id}",
+    response_model=ChatApprovalDecisionResponse,
+)
+async def decide_chat_stream_approval(
+    stream_id: str,
+    approval_id: UUID,
+    body: ChatApprovalDecisionRequest,
+    request: Request,
+    session: DbSession,
+    principal: CurrentUser,
+    tenant_id: CurrentTenant,
+    backplane: BackplaneDep,
+    make_audit_sink: AuditSinkFactory,
+) -> ChatApprovalDecisionResponse:
+    """Approve or deny a pending in-turn interactive tool approval (ADR-0044, #501)."""
+    service = StreamApprovalService(
+        session,
+        tenant_id=tenant_id,
+        backplane=backplane,
+        audit=make_audit_sink(tenant_id),
+        denials=authenticated_denial_context(
+            make_audit_sink, tenant_id=tenant_id, principal=principal, request=request
+        ),
+        request_id=extract_request_id(request) or "unknown",
+        source_ip=request.client.host if request.client else "unknown",
+    )
+    outcome = await service.decide(
+        stream_id=stream_id,
+        approval_id=approval_id,
+        principal=principal,
+        decision=body.decision,
+        args_hash=body.args_hash,
+        reason=body.reason,
+    )
+    return ChatApprovalDecisionResponse(
+        approval_id=outcome.approval_id,
+        stream_id=outcome.stream_id,
+        status=outcome.status,
+        decided_at=outcome.decided_at,
+    )
+
+
 def _schedule_answer(
     *,
     backplane: Backplane,
@@ -1171,6 +1259,7 @@ def _schedule_answer(
     collection_ids: list[UUID] | None,
     document_ids: list[UUID] | None = None,
     client_capabilities: ClientCapabilities | None = None,
+    approval_mode: ApprovalMode | None = None,
     settings: Settings,
 ) -> None:
     """Launch the answer runtime as a tracked task detached from the response.
@@ -1229,6 +1318,7 @@ def _schedule_answer(
             mentioned_documents=result.mentioned_documents,
             compaction_cursor=result.compaction_cursor,
             client_capabilities=client_capabilities,
+            approval_mode=approval_mode,
         )
         # Rolling-summary refresh (#416, ADR-0016 §3.2): enqueued AFTER a
         # successful answer, off the event loop (the #401 lesson — a Celery

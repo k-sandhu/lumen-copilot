@@ -33,6 +33,7 @@ from app.core.database_catalog_settings import DatabaseCatalogPolicy
 from app.core.direct_postgres_settings import DirectPostgresTarget, QueryCeiling
 from app.core.managed_model_settings import ManagedModelSetting, ManagedProvider
 from app.domain.models import ModelTier
+from app.domain.tools import ApprovalMode
 
 # Embedding storage is a schema contract, not a deploy-time guess (#346).  Keep
 # these literals beside Settings so the provider adapter, ORM readiness check,
@@ -1161,6 +1162,19 @@ class Settings(PasswordHashingSettings):
     )
     chat_cancel_timeout_seconds: float = Field(
         default=30.0, gt=0, le=120, alias="CHAT_CANCEL_TIMEOUT_SECONDS"
+    )
+    # Configurable approval posture (ADR-0044, #501): defaults to minimum
+    # friction (`auto_approve`) while allowing deployment/tenant/user/turn
+    # tightening to `confirm_writes` or `confirm_all` at any time.
+    approval_mode: ApprovalMode = Field(
+        default=ApprovalMode.AUTO_APPROVE,
+        alias="APPROVAL_MODE",
+    )
+    approval_interactive_ttl_seconds: int = Field(
+        default=300,
+        ge=30,
+        le=900,
+        alias="APPROVAL_INTERACTIVE_TTL_SECONDS",
     )
     chat_max_model_calls_per_answer: int = Field(
         default=23, ge=1, le=200, alias="CHAT_MAX_MODEL_CALLS_PER_ANSWER"

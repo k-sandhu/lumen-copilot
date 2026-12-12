@@ -77,6 +77,7 @@ from app.db.repositories import (
     TenantRepository,
     TenantToolPolicyRepository,
     ToolInvocationRepository,
+    UserPreferenceRepository,
 )
 from app.db.tenant_context import bind_tenant
 from app.domain.answer_limits import AnswerLimitKind, limit_disclosure
@@ -93,7 +94,7 @@ from app.domain.entities import AuditOutcome, AutonomyLevel, MessageRole
 from app.domain.llm import ChatMessage, Role, StreamEvent, TokenUsage, ToolCall, ToolSpec
 from app.domain.retrieval import RetrievedPassage
 from app.domain.summary import redact_summary_names
-from app.domain.tools import ToolResult
+from app.domain.tools import ApprovalMode, ToolResult, narrow_approval_mode
 from app.llm import LLMGateway, LlmProviderError
 from app.llm.calls import begin_call
 from app.llm.context import (
@@ -134,7 +135,7 @@ from app.services.tools.client_bridge import (
 )
 from app.services.tools.compatibility import LEGACY, permitted_names
 from app.services.tools.context_audit import ContextAuditSink
-from app.services.tools.gate import PolicyApprovalGate
+from app.services.tools.gate import InteractiveApprovalGate
 from app.services.tools.handles import EvidenceHandles, select_cited_handles
 from app.services.tools.impls import corpus as _corpus_impl
 from app.services.tools.impls import retrieval as _retrieval_impl
@@ -693,6 +694,8 @@ class ChatRuntime:
         budgets: AnswerBudgets | None = None,
         answer_deadline_at: Callable[[float], float] | None = None,
         skill_catalog: SkillCatalog | None = None,
+        approval_mode: ApprovalMode = ApprovalMode.AUTO_APPROVE,
+        approval_interactive_ttl_seconds: int = 300,
     ) -> None:
         self._sessionmaker = sessionmaker
         self._gateway = gateway
@@ -738,6 +741,8 @@ class ChatRuntime:
         # System default tool-turn budget (``Settings.chat_max_tool_turns``); a
         # tenant's ``max_tool_turns`` override beats it when set (issue #148).
         self._default_max_tool_turns = default_max_tool_turns
+        self._approval_mode = approval_mode
+        self._approval_interactive_ttl_seconds = approval_interactive_ttl_seconds
         # The per-turn concurrent tool-call cap (#412, ADR-0016 §5) — bounds the
         # read-only batch's parallelism AND its per-answer session draw.
         self._tool_concurrency = tool_concurrency
@@ -1030,6 +1035,7 @@ class ChatRuntime:
         compaction_cursor: tuple[datetime, UUID] | None = None,
         client_capabilities: ClientCapabilities | None = None,
         lane: SingleLaneKind | None = None,
+        approval_mode: ApprovalMode | None = None,
     ) -> bool:
         """Produce the grounded answer for ``stream_id`` end-to-end.
 
@@ -1235,6 +1241,7 @@ class ChatRuntime:
                                     compaction_cursor=compaction_cursor,
                                     client_capabilities=client_capabilities,
                                     lane=lane,
+                                    approval_mode=approval_mode,
                                 )
                         except AppError as exc:
                             if (
@@ -1420,6 +1427,7 @@ class ChatRuntime:
         compaction_cursor: tuple[datetime, UUID] | None = None,
         client_capabilities: ClientCapabilities | None = None,
         lane: SingleLaneKind | None = None,
+        approval_mode: ApprovalMode | None = None,
     ) -> _RunResult:
         """The tool-calling loop: search → ground → stream → persist."""
         tenant_id = self._principal.tenant_id
@@ -1562,8 +1570,32 @@ class ChatRuntime:
         effective_autonomy = await self._resolve_effective_autonomy(
             session, tenant_id, assistant_config
         )
-        base_gate = PolicyApprovalGate(session, tenant_id=tenant_id)
-        effective_gate = (
+        tenant_row = await TenantRepository(session).get(tenant_id)
+        prefs_row = await UserPreferenceRepository(session, tenant_id).get(self._principal.user_id)
+        effective_approval_mode = narrow_approval_mode(
+            self._approval_mode,
+            tenant_row.approval_mode if tenant_row is not None else None,
+            prefs_row.approval_mode if prefs_row is not None else None,
+            approval_mode,
+        )
+        base_gate = InteractiveApprovalGate(
+            tenant_id=tenant_id,
+            owner_id=self._principal.user_id,
+            sessionmaker=self._sessionmaker,
+            policy_session=session,
+            backplane=self._backplane,
+            stream_id=state.stream_id,
+            session_id=session_id,
+            message_id=assistant_message_id,
+            next_seq=lambda: self._next_seq(state),
+            request_id=self._request_id,
+            source_ip=self._source_ip,
+            approval_mode=effective_approval_mode,
+            interactive=self._interactive and not simulate_writes,
+            ttl_seconds=self._approval_interactive_ttl_seconds,
+            deadline_at=self._answer_deadline,
+        )
+        effective_gate: InteractiveApprovalGate | ClientAwareApprovalGate = (
             ClientAwareApprovalGate(
                 inner=base_gate,
                 session=session,
@@ -1581,13 +1613,6 @@ class ChatRuntime:
             request_id=self._request_id,
             source_ip=self._source_ip,
             session_id=session_id,
-            # The policy-driven approval gate (issue #223) — replaces the inert
-            # DenyAllApprovalGate on the live path. A requires_approval tool (⇒ T2+)
-            # executes ONLY if the tenant's admin policy has enabled AND pre-approved
-            # it (enabled=true, requires_approval=false); otherwise denied. Fail-closed
-            # if the policy can't be read. This is what lets an admin turn on
-            # run_python for their tenant. Tenant-scoped: keyed off the running
-            # principal's tenant, never request input (INV-1).
             gate=effective_gate,
             extra_tools=all_extra_tools,
             autonomy=effective_autonomy,
@@ -1615,11 +1640,8 @@ class ChatRuntime:
         advertised = native_tools + _mcp_tool_specs(mcp_tools, allowed) + extra_client_specs
         # The loop bound: this tenant's ``max_tool_turns`` override if set, else
         # the configured system default (issue #148).
-        # One tenant fetch for both per-tenant knobs: the tool-turn budget
-        # (issue #148) and the #413 fallback-model chain. The fallbacks are
-        # defensively filtered (the admin write validates, but the column is
-        # data): strings only, non-empty, minus the primary itself.
-        tenant_row = await TenantRepository(session).get(tenant_id)
+        # Reuse the tenant row fetched above for both per-tenant knobs: the
+        # tool-turn budget (issue #148) and the #413 fallback-model chain.
         override = tenant_row.max_tool_turns if tenant_row is not None else None
         max_tool_turns = self._budgets.effective_max_tool_turns(tenant_override=override)
         stored = tenant_row.fallback_models or [] if tenant_row else []

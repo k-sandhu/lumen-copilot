@@ -48,7 +48,7 @@ from app.db.repositories import (
 )
 from app.domain.entities import ArtifactProducedBy, AutonomyLevel, Role, TenantToolPolicy
 from app.domain.llm import StreamEvent, ToolCall
-from app.domain.tools import RiskTier
+from app.domain.tools import ApprovalMode, RiskTier
 from app.realtime.backplane import InMemoryBackplane
 from app.services.artifacts_service import ArtifactsService
 from app.services.assistant_runtime import AssistantRunConfig
@@ -295,8 +295,11 @@ async def _run_composed(
     gateway: _ScriptedGateway,
     config: AssistantRunConfig,
     simulate_writes: bool = False,
+    approval_mode: ApprovalMode | None = None,
 ) -> InMemoryBackplane:
     settings = get_settings()
+    if approval_mode is not None:
+        settings = settings.model_copy(update={"approval_mode": approval_mode})
     backplane = InMemoryBackplane()
     runtime = build_chat_runtime(
         mode=mode,  # type: ignore[arg-type]
@@ -699,20 +702,33 @@ async def test_t1_explicit_approval_policy_applies_under_act_auto(world: _World)
         )
         await session.commit()
     await _run_composed(
-        world, mode="interactive", gateway=_write_then_answer_gateway(), config=_write_file_config()
+        world,
+        mode="headless",
+        gateway=_write_then_answer_gateway(),
+        config=_write_file_config(),
+        approval_mode=ApprovalMode.CONFIRM_WRITES,
     )
     assert await _count(world, models.Artifact) == 0
     assert world.store.objects == {}
 
 
-@pytest.mark.parametrize("mode", ["interactive", "headless"])
 @pytest.mark.parametrize("change_turn", [0, 1])
 @pytest.mark.parametrize(
-    ("change", "reason"),
+    ("mode", "change", "reason", "approval_mode"),
     [
-        ("disable", "tool_policy_disabled"),
-        ("require_approval", "approval_required_unavailable"),
-        ("unreadable", "tool_policy_unreadable"),
+        ("interactive", "disable", "tool_policy_disabled", None),
+        ("headless", "disable", "tool_policy_disabled", None),
+        ("interactive", "unreadable", "tool_policy_unreadable", None),
+        ("headless", "unreadable", "tool_policy_unreadable", None),
+        # Under ADR-0044 (#501), interactive requires_approval pauses for HITL;
+        # headless fails closed immediately with approval_headless_unavailable
+        # when confirm_writes is active.
+        (
+            "headless",
+            "require_approval",
+            "approval_headless_unavailable",
+            ApprovalMode.CONFIRM_WRITES,
+        ),
     ],
 )
 async def test_t1_dispatch_rechecks_policy_after_tool_offer(
@@ -722,6 +738,7 @@ async def test_t1_dispatch_rechecks_policy_after_tool_offer(
     change_turn: int,
     change: str,
     reason: str,
+    approval_mode: ApprovalMode | None,
 ) -> None:
     """R1-001: offering a tool cannot authorise a later revoked write."""
     changed = False
@@ -766,7 +783,13 @@ async def test_t1_dispatch_rechecks_policy_after_tool_offer(
                 yield item
 
     gateway = RevokingGateway([script._turns[0]] * (change_turn + 1) + script._turns[1:])
-    backplane = await _run_composed(world, mode=mode, gateway=gateway, config=_write_file_config())
+    backplane = await _run_composed(
+        world,
+        mode=mode,
+        gateway=gateway,
+        config=_write_file_config(),
+        approval_mode=approval_mode,
+    )
     # A prior successful write survives; the revoked dispatch creates nothing.
     assert await _count(world, models.Artifact) == change_turn
     assert len(world.store.objects) == change_turn

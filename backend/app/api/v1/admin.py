@@ -50,6 +50,7 @@ from app.api.deps import (
     require_roles,
 )
 from app.core.errors import NotFoundError, ValidationError
+from app.db.repositories import _UNSET
 from app.domain.entities import (
     Assistant,
     AssistantStatus,
@@ -59,6 +60,7 @@ from app.domain.entities import (
     Role,
     User,
 )
+from app.domain.tools import ApprovalMode
 from app.services.admin_service import (
     AdminService,
     MemberPage,
@@ -173,6 +175,9 @@ class TenantSettingsResponse(BaseModel):
     max_tool_turns_is_default: bool
     # Ordered turn-failover model list (ADR-0016 §4, #413); empty = none.
     fallback_models: list[str] = []
+    approval_mode: ApprovalMode | None = None
+    deployment_approval_mode: ApprovalMode = ApprovalMode.AUTO_APPROVE
+    effective_approval_mode: ApprovalMode = ApprovalMode.AUTO_APPROVE
 
 
 class TenantSettingsUpdateRequest(BaseModel):
@@ -192,6 +197,7 @@ class TenantSettingsUpdateRequest(BaseModel):
 
     max_tool_turns: int | None = Field(ge=1, le=50)
     fallback_models: list[str] | None = Field(default=None, max_length=3)
+    approval_mode: ApprovalMode | None = None
 
 
 class ToolPolicyEntryResponse(BaseModel):
@@ -416,6 +422,9 @@ def _to_tenant_settings(view: TenantSettingsView) -> TenantSettingsResponse:
         max_tool_turns=view.max_tool_turns,
         max_tool_turns_is_default=view.max_tool_turns_is_default,
         fallback_models=list(view.fallback_models),
+        approval_mode=view.approval_mode,
+        deployment_approval_mode=view.deployment_approval_mode,
+        effective_approval_mode=view.effective_approval_mode,
     )
 
 
@@ -615,9 +624,11 @@ async def update_tenant_settings(
     (INV-6). An out-of-range value is a **422** at the wire model (INV-8).
     """
     service = AdminService(session, tenant_id=tenant_id, settings=settings)
+    sent = body.model_fields_set
     view = await service.update_tenant_settings(
         max_tool_turns=body.max_tool_turns,
         fallback_models=body.fallback_models,
+        approval_mode=body.approval_mode if "approval_mode" in sent else _UNSET,
         actor_id=principal.user_id,
         request_id=extract_request_id(request) or "unknown",
         source_ip=request.client.host if request.client else "unknown",

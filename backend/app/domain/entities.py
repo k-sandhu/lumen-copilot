@@ -681,6 +681,8 @@ class Tenant:
     # fails over down this list. ``None``/empty ⇒ no fallback (pre-#413 behavior).
     # Admin-configured; each id validated like a send-path model id at write time.
     fallback_models: list[str] | None = None
+    # Per-tenant approval posture override (ADR-0044, #501); ``None`` inherits deployment floor.
+    approval_mode: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1289,6 +1291,8 @@ class UserPreferences:
     created_at: datetime
     updated_at: datetime
     home_layout: HomeLayout | None = None
+    # Per-user narrowing approval posture override (ADR-0044, #501); ``None`` inherits tenant floor.
+    approval_mode: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1957,3 +1961,38 @@ class UserIdentity:
     last_login_at: datetime | None
     created_at: datetime
     updated_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class ActionApproval:
+    """One unified interactive HITL approval record (ADR-0044 §3.2, #501).
+
+    Shared across in-turn Web chat (#501), Desktop local execution (#1118),
+    and the future Actions & Approvals Inbox (#297). Tenant- and owner-scoped
+    (INV-1/INV-2), cryptographically bound to ``args_hash`` (INV-7), and
+    single-use via atomic ``consumed_at`` stamping.
+    """
+
+    id: UUID
+    tenant_id: UUID
+    owner_id: UUID
+    stream_id: str | None
+    session_id: UUID | None
+    message_id: UUID | None
+    run_id: UUID | None
+    call_id: str
+    tool_invocation_id: UUID
+    tool_name: str
+    risk_tier: str
+    execution_target: str
+    delivery_mode: str
+    approval_mode: str
+    args_hash: str
+    summary: str
+    status: str
+    decided_by: UUID | None
+    decided_at: datetime | None
+    decision_reason: str | None
+    consumed_at: datetime | None
+    expires_at: datetime
+    created_at: datetime

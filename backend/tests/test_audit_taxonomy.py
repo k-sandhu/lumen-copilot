@@ -92,6 +92,7 @@ def test_taxonomy_is_exactly_spec_0004_set() -> None:
         "retrieval.query",
         "answer.generated",
         "answer.cancelled",
+        "approval_mode.updated",
         # An independent copy of a completed prefix (spec 0052).
         "chat.session.forked",
         "permission.denied",
@@ -135,6 +136,10 @@ def test_taxonomy_is_exactly_spec_0004_set() -> None:
         "local_tool.denied",
         "local_tool.result",
         "local_tool.cancelled",
+        # Unified HITL interactive tool approval lifecycle (ADR-0044, #501).
+        "tool.approval_requested",
+        "tool.approved",
+        "tool.approval_denied",
         # Admin per-tenant tool governance (issue #223) — additive; setting a
         # tenant's per-tool enabled/requires_approval override (a T1 governance
         # write) is audited (INV-6). This is the switch the approval gate consults.
