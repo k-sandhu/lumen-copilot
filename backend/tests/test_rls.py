@@ -30,21 +30,29 @@ the test would pass spuriously without FORCE, so it is the real assertion.
 
 from __future__ import annotations
 
+import ast
 import os
+import re
 import socket
 import uuid
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime
+from pathlib import Path
 from urllib.parse import urlparse, urlunparse
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import text
+from sqlalchemy import Boolean, Column, MetaData, Table, Uuid, bindparam, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
 
 from app.db.tenant_context import BYPASS_SENTINEL, bind_bypass, bind_tenant
 from tests._db_helpers import copy_sqlite_schema
-from tests._live_helpers import worker_database_name
+from tests._live_helpers import (
+    SYNTHETIC_TEST_DATABASE_URL,
+    postgres_live_skip_reason,
+    worker_database_name,
+)
 from tests._retrieval_helpers import UUIDDocumentResolver
 
 import app.db.models  # noqa: F401  isort: skip — register tables on Base.metadata
@@ -86,23 +94,285 @@ async def test_bind_tenant_is_noop_on_sqlite(sqlite_session: AsyncSession) -> No
 
 
 # ---------------------------------------------------------------------------
-# Live Postgres: the RLS behavioural proof. Skipped when PG is unreachable.
+# Offline schema-contract & live-guard regression tests (#551).
 # ---------------------------------------------------------------------------
 
-_PG_URL = os.environ.get(
-    "DATABASE_URL", "postgresql+asyncpg://lumen:lumen_local_dev@localhost:47182/lumen"
+_RAW_INSERT_PATTERN = re.compile(
+    r"INSERT\s+INTO\s+(?P<table>[a-z_][a-z0-9_]*)\s*\((?P<cols>[^)]+)\)\s*VALUES",
+    re.IGNORECASE | re.DOTALL,
+)
+
+RLS_DOCUMENT_INSERT_COLUMNS: tuple[str, ...] = (
+    "id",
+    "tenant_id",
+    "owner_id",
+    "collection_id",
+    "filename",
+    "mime_type",
+    "size_bytes",
+    "storage_key",
+    "status",
+    "acl_enforced",
+    "kind",
+)
+
+RLS_DOCUMENT_INSERT_SQL: str = (
+    f"INSERT INTO documents ({', '.join(RLS_DOCUMENT_INSERT_COLUMNS)}) VALUES ("
+    ":id, :tenant_id, :owner_id, :collection_id, :filename, :mime_type, "
+    ":size_bytes, :storage_key, :status, :acl_enforced, :kind)"
+)
+
+_RLS_DOCUMENT_INSERT_STMT = text(RLS_DOCUMENT_INSERT_SQL).bindparams(
+    bindparam("id", type_=Uuid(as_uuid=True)),
+    bindparam("tenant_id", type_=Uuid(as_uuid=True)),
+    bindparam("owner_id", type_=Uuid(as_uuid=True)),
+    bindparam("collection_id", type_=Uuid(as_uuid=True)),
 )
 
 
-def _pg_reachable(url: str) -> bool:
-    parsed = urlparse(url.replace("postgresql+asyncpg", "postgresql"))
-    host = parsed.hostname or "localhost"
-    port = parsed.port or 5432
-    try:
-        with socket.create_connection((host, port), timeout=1.0):
-            return True
-    except OSError:
-        return False
+def _document_table() -> Table:
+    """Return the SQLAlchemy ``Table`` backing :class:`app.db.models.Document`."""
+    table = app.db.models.Document.__table__
+    assert isinstance(table, Table)
+    return table
+
+
+def required_raw_insert_columns(table: Table) -> frozenset[str]:
+    """Return every NOT NULL column lacking a DB ``server_default`` (#551)."""
+    return frozenset(
+        col.name for col in table.columns if not col.nullable and col.server_default is None
+    )
+
+
+def extract_raw_insert_column_sets(sql: str, table_name: str) -> list[frozenset[str]]:
+    """Extract column sets from every ``INSERT INTO <table_name> (...) VALUES`` statement."""
+    results: list[frozenset[str]] = []
+    for match in _RAW_INSERT_PATTERN.finditer(sql):
+        if match.group("table").lower() != table_name.lower():
+            continue
+        cols = frozenset(
+            col.strip().strip('"').lower() for col in match.group("cols").split(",") if col.strip()
+        )
+        results.append(cols)
+    return results
+
+
+def assert_raw_insert_covers_required_columns(
+    sql: str, table: Table, *, label: str = "raw insert"
+) -> None:
+    """Assert every ``INSERT INTO <table>`` in ``sql`` supplies all required model columns."""
+    required = required_raw_insert_columns(table)
+    valid = frozenset(col.name for col in table.columns)
+    column_sets = extract_raw_insert_column_sets(sql, table.name)
+    assert column_sets, f"{label}: no INSERT INTO {table.name} (...) VALUES statement found"
+    for idx, cols in enumerate(column_sets, start=1):
+        missing = sorted(required - cols)
+        unknown = sorted(cols - valid)
+        assert not missing, (
+            f"{label} (#{idx}): INSERT INTO {table.name} omits required NOT NULL column(s) "
+            f"without server_default: {missing}"
+        )
+        assert (
+            not unknown
+        ), f"{label} (#{idx}): INSERT INTO {table.name} references unknown column(s): {unknown}"
+
+
+def _extract_python_file_raw_inserts(path: Path, table_name: str) -> list[str]:
+    """Return every SQL string literal containing ``INSERT INTO <table_name> (...) VALUES``."""
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    found: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            if extract_raw_insert_column_sets(node.value, table_name):
+                found.append(node.value)
+    return found
+
+
+async def seed_rls_document(
+    sess: AsyncSession,
+    *,
+    doc_id: uuid.UUID,
+    tenant_id: uuid.UUID,
+    owner_id: uuid.UUID,
+    collection_id: uuid.UUID,
+    filename: str = "taxes.pdf",
+    mime_type: str = "application/pdf",
+    size_bytes: int = 10,
+    storage_key: str | None = None,
+    status: str = "ready",
+    acl_enforced: bool = False,
+    kind: str = "document",
+    acl_principals: list[str] | None = None,
+    acl_synced_at: datetime | None = None,
+) -> None:
+    """Seed a ``documents`` row with every required NOT NULL model column (#551)."""
+    await sess.execute(
+        _RLS_DOCUMENT_INSERT_STMT,
+        {
+            "id": doc_id,
+            "tenant_id": tenant_id,
+            "owner_id": owner_id,
+            "collection_id": collection_id,
+            "filename": filename,
+            "mime_type": mime_type,
+            "size_bytes": size_bytes,
+            "storage_key": storage_key or f"{tenant_id}/{doc_id}",
+            "status": status,
+            "acl_enforced": acl_enforced,
+            "kind": kind,
+        },
+    )
+    if acl_principals is not None or acl_synced_at is not None:
+        await sess.execute(
+            update(app.db.models.Document)
+            .where(app.db.models.Document.id == doc_id)
+            .values(acl_principals=acl_principals, acl_synced_at=acl_synced_at)
+        )
+
+
+async def test_rls_document_insert_sql_matches_document_model_and_executes(
+    sqlite_session: AsyncSession,
+) -> None:
+    """Schema-drift regression (#551): ``RLS_DOCUMENT_INSERT_SQL`` satisfies ``Document``."""
+    from app.db.repositories import CollectionRepository, TenantRepository, UserRepository
+    from app.domain.entities import Role as EntityRole
+
+    doc_table = _document_table()
+    required = required_raw_insert_columns(doc_table)
+    assert "acl_enforced" in required
+    assert "kind" in required
+    assert_raw_insert_covers_required_columns(
+        RLS_DOCUMENT_INSERT_SQL, doc_table, label="RLS_DOCUMENT_INSERT_SQL"
+    )
+
+    tenant = await TenantRepository(sqlite_session).create(name="Schema Contract Tenant")
+    user = await UserRepository(sqlite_session, tenant.id).create(
+        email=f"u-{uuid.uuid4()}@t.test",
+        password_hash="h",
+        roles=[EntityRole.MEMBER],
+    )
+    coll = await CollectionRepository(sqlite_session, tenant.id).create(owner_id=user.id, name="C")
+    doc_upload, doc_acl = uuid.uuid4(), uuid.uuid4()
+    await seed_rls_document(
+        sqlite_session,
+        doc_id=doc_upload,
+        tenant_id=tenant.id,
+        owner_id=user.id,
+        collection_id=coll.id,
+        acl_enforced=False,
+    )
+    await seed_rls_document(
+        sqlite_session,
+        doc_id=doc_acl,
+        tenant_id=tenant.id,
+        owner_id=user.id,
+        collection_id=coll.id,
+        filename="mirrored.pdf",
+        acl_enforced=True,
+        acl_principals=[f"user:{user.id}"],
+        acl_synced_at=datetime.now(UTC),
+    )
+    await sqlite_session.flush()
+
+    rows = [
+        tuple(row)
+        for row in (
+            await sqlite_session.execute(
+                select(
+                    app.db.models.Document.id,
+                    app.db.models.Document.acl_enforced,
+                    app.db.models.Document.acl_principals,
+                    app.db.models.Document.kind,
+                )
+                .where(app.db.models.Document.tenant_id == tenant.id)
+                .order_by(app.db.models.Document.filename)
+            )
+        ).all()
+    ]
+    assert rows == [
+        (doc_acl, True, [f"user:{user.id}"], "document"),
+        (doc_upload, False, None, "document"),
+    ]
+
+
+def test_all_live_raw_document_inserts_cover_required_model_columns() -> None:
+    """Every current-head raw ``INSERT INTO documents`` in live tests supplies required columns."""
+    doc_table = _document_table()
+    assert_raw_insert_covers_required_columns(
+        RLS_DOCUMENT_INSERT_SQL, doc_table, label="RLS_DOCUMENT_INSERT_SQL"
+    )
+    tests_dir = Path(__file__).resolve().parent
+    live_test_files = (
+        tests_dir / "test_rls.py",
+        tests_dir / "test_media_review_live.py",
+        tests_dir / "test_db_migration.py",
+    )
+    checked = 1  # RLS_DOCUMENT_INSERT_SQL checked above
+    for path in live_test_files:
+        for idx, sql in enumerate(_extract_python_file_raw_inserts(path, "documents"), start=1):
+            assert_raw_insert_covers_required_columns(sql, doc_table, label=f"{path.name}[{idx}]")
+            checked += 1
+    assert checked >= 5
+
+
+def test_document_insert_contract_fails_on_missing_or_drifted_required_column() -> None:
+    """Negative schema-drift proof (#551): missing ``acl_enforced`` or new NOT NULL column fails."""
+    doc_table = _document_table()
+    cols_without_acl = [c for c in RLS_DOCUMENT_INSERT_COLUMNS if c != "acl_enforced"]
+    legacy_sql = (
+        f"INSERT INTO documents ({', '.join(cols_without_acl)}) "
+        f"VALUES ({', '.join(':' + c for c in cols_without_acl)})"
+    )
+    with pytest.raises(AssertionError, match="acl_enforced"):
+        assert_raw_insert_covers_required_columns(legacy_sql, doc_table, label="legacy")
+
+    drifted_meta = MetaData()
+    drifted_table = Table(
+        "documents",
+        drifted_meta,
+        *[col._copy() for col in doc_table.columns],
+        Column("future_required_flag", Boolean, nullable=False),
+    )
+    with pytest.raises(AssertionError, match="future_required_flag"):
+        assert_raw_insert_covers_required_columns(
+            RLS_DOCUMENT_INSERT_SQL, drifted_table, label="drifted"
+        )
+
+
+def test_postgres_live_skip_guard_handles_synthetic_and_reachable_targets() -> None:
+    """Synthetic conftest DSN skips without connecting; reachable explicit DSN runs (#551)."""
+    synthetic_reason = postgres_live_skip_reason(SYNTHETIC_TEST_DATABASE_URL)
+    assert synthetic_reason is not None
+    assert "not explicitly configured" in synthetic_reason
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+        open_port = listener.getsockname()[1]
+
+        # Explicit reachable DB must NOT skip — any auth/setup error must fail loudly.
+        assert (
+            postgres_live_skip_reason(
+                f"postgresql+asyncpg://lumen:wrong@127.0.0.1:{open_port}/lumen"
+            )
+            is None
+        )
+
+    # Now the port is closed: explicit unreachable DB skips with an explicit reason.
+    closed_reason = postgres_live_skip_reason(
+        f"postgresql+asyncpg://lumen:lumen_local_dev@127.0.0.1:{open_port}/lumen",
+        tcp_timeout=0.2,
+    )
+    assert closed_reason is not None
+    assert "not reachable" in closed_reason
+
+
+# ---------------------------------------------------------------------------
+# Live Postgres: the RLS behavioural proof. Skipped when PG is unreachable.
+# ---------------------------------------------------------------------------
+
+_PG_URL = os.environ.get("DATABASE_URL", SYNTHETIC_TEST_DATABASE_URL)
+_PG_SKIP_REASON = postgres_live_skip_reason(_PG_URL)
 
 
 def _swap_db(url: str, dbname: str) -> str:
@@ -110,8 +380,8 @@ def _swap_db(url: str, dbname: str) -> str:
 
 
 _live = pytest.mark.skipif(
-    not _pg_reachable(_PG_URL),
-    reason=f"Postgres not reachable for {_PG_URL}; live RLS test skipped (offline-safe).",
+    _PG_SKIP_REASON is not None,
+    reason=_PG_SKIP_REASON or "",
 )
 
 _BACKEND_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -491,6 +761,7 @@ async def test_chat_runtime_call_scopes_keep_rls_isolation_on_postgres() -> None
             "collections",
             "documents",
             "chunks",
+            "grants",
             "tool_invocations",
             "tenant_tool_policy",
             "source_handles",
@@ -509,7 +780,10 @@ async def test_chat_runtime_call_scopes_keep_rls_isolation_on_postgres() -> None
         user_a, user_b = uuid.uuid4(), uuid.uuid4()
         coll_a, coll_b = uuid.uuid4(), uuid.uuid4()
         doc_a, chunk_a = uuid.uuid4(), uuid.uuid4()
+        doc_a_acl_denied, doc_a_acl_allowed = uuid.uuid4(), uuid.uuid4()
+        doc_b, doc_b_acl = uuid.uuid4(), uuid.uuid4()
         chat_session_a = uuid.uuid4()
+        fresh_acl_sync = datetime.now(UTC)
         owner_factory = async_sessionmaker(bind=engine, expire_on_commit=False)
         app_factory = async_sessionmaker(bind=app_engine, expire_on_commit=False)
 
@@ -534,20 +808,57 @@ async def test_chat_runtime_call_scopes_keep_rls_isolation_on_postgres() -> None
                     ),
                     {"id": cid, "tid": tid, "oid": uid},
                 )
-            await sess.execute(
-                text(
-                    "INSERT INTO documents (id, tenant_id, owner_id, collection_id, filename, "
-                    "mime_type, size_bytes, storage_key, status, acl_enforced) VALUES "
-                    "(:id, :tid, :oid, :cid, 'taxes.pdf', 'application/pdf', "
-                    "10, :key, 'ready', false)"
-                ),
-                {
-                    "id": doc_a,
-                    "tid": tenant_a,
-                    "oid": user_a,
-                    "cid": coll_a,
-                    "key": f"{tenant_a}/t",
-                },
+            await seed_rls_document(
+                sess,
+                doc_id=doc_a,
+                tenant_id=tenant_a,
+                owner_id=user_a,
+                collection_id=coll_a,
+                filename="taxes.pdf",
+                storage_key=f"{tenant_a}/t",
+                acl_enforced=False,
+            )
+            await seed_rls_document(
+                sess,
+                doc_id=doc_a_acl_denied,
+                tenant_id=tenant_a,
+                owner_id=user_a,
+                collection_id=coll_a,
+                filename="acl-denied.pdf",
+                acl_enforced=True,
+                acl_principals=[],
+                acl_synced_at=fresh_acl_sync,
+            )
+            await seed_rls_document(
+                sess,
+                doc_id=doc_a_acl_allowed,
+                tenant_id=tenant_a,
+                owner_id=user_a,
+                collection_id=coll_a,
+                filename="acl-allowed.pdf",
+                acl_enforced=True,
+                acl_principals=[f"user:{user_a}"],
+                acl_synced_at=fresh_acl_sync,
+            )
+            await seed_rls_document(
+                sess,
+                doc_id=doc_b,
+                tenant_id=tenant_b,
+                owner_id=user_b,
+                collection_id=coll_b,
+                filename="tenant-b-secret.pdf",
+                acl_enforced=False,
+            )
+            await seed_rls_document(
+                sess,
+                doc_id=doc_b_acl,
+                tenant_id=tenant_b,
+                owner_id=user_b,
+                collection_id=coll_b,
+                filename="tenant-b-acl.pdf",
+                acl_enforced=True,
+                acl_principals=[f"user:{user_a}", "tenant"],
+                acl_synced_at=fresh_acl_sync,
             )
             await sess.execute(
                 text(
@@ -564,6 +875,16 @@ async def test_chat_runtime_call_scopes_keep_rls_isolation_on_postgres() -> None
                 {"id": chat_session_a, "tid": tenant_a, "oid": user_a},
             )
             await sess.commit()
+
+        from app.retrieval.permissions import AllowSet
+        from app.retrieval.queries import _document_permitted
+
+        allow_set_a = AllowSet(
+            tenant_id=tenant_a,
+            owner_ids=frozenset({user_a}),
+            grant_principal_id=user_a,
+            acl_principals=frozenset({f"user:{user_a}", "tenant"}),
+        )
 
         # --- the probe retrieval: REAL SQL on whatever session it is given ----
         started = 0
@@ -596,6 +917,39 @@ async def test_chat_runtime_call_scopes_keep_rls_isolation_on_postgres() -> None
                 # bound tenant's rows are visible, predicate-free.
                 assert {r[1] for r in rows} == {tenant_a}, "cross-tenant row leaked in scope"
                 assert {r[0] for r in rows} == {coll_a}
+
+                # INV-1 on documents: predicate-free SELECT sees ONLY tenant A's rows,
+                # and direct fetches of tenant B's documents return no row (404-equivalent).
+                doc_rows = (
+                    await self._session.execute(text("SELECT id, tenant_id FROM documents"))
+                ).all()
+                assert {r[1] for r in doc_rows} == {tenant_a}, "cross-tenant doc leaked in scope"
+                assert {r[0] for r in doc_rows} == {doc_a, doc_a_acl_denied, doc_a_acl_allowed}
+                for foreign_doc_id in (doc_b, doc_b_acl):
+                    direct = (
+                        await self._session.execute(
+                            text("SELECT id FROM documents WHERE id = :id"),
+                            {"id": foreign_doc_id},
+                        )
+                    ).scalar_one_or_none()
+                    assert direct is None, "cross-tenant direct fetch must return no row"
+
+                # INV-2 across acl_enforced=false and acl_enforced=true under live RLS:
+                # upload doc_a + fresh principal-matched doc_a_acl_allowed are visible;
+                # ungranted doc_a_acl_denied (even though owned by user_a) and tenant B
+                # documents (even with user_a in acl_principals) are excluded.
+                permitted_ids = set(
+                    (
+                        await self._session.execute(
+                            select(app.db.models.Document.id).where(
+                                _document_permitted(allow_set_a)
+                            )
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+                assert permitted_ids == {doc_a, doc_a_acl_allowed}
                 return [
                     RetrievedPassage(
                         chunk_id=chunk_a,
