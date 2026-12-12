@@ -6137,7 +6137,434 @@ components:
             re-renders the options from here after reload; they stay active only
             while this is the conversation's last message. The reply is an
             ordinary SendMessageRequest.
+        ui_blocks:
+          type: array
+          maxItems: 4
+          description: >
+            Evidence-bound presentation blocks committed with this assistant
+            message (ADR-0041, #1061). Omitted or empty when none were produced.
+            On reload, blocks whose underlying provenance has been revoked or
+            expired return `status: "redacted"` shells without leaking labels,
+            values, or identifiers.
+          items: { $ref: "#/components/schemas/UiBlock" }
+        code_run_ids:
+          type: array
+          description: >
+            Durable sandbox code run identifiers linked to this assistant turn
+            (ADR-0040 / #1061). Omitted or empty when no sandbox runs occurred.
+          items: { type: string, format: uuid }
         created_at: { type: string, format: date-time }
+
+    UiBlockProvenance:
+      type: string
+      enum: [verbatim, derived]
+      description: >
+        Evidence integrity tier per ADR-0040/ADR-0041: verbatim marks attested
+        source cells/projections; derived marks computed or synthesized values.
+
+    UiBlockRedactedReason:
+      type: string
+      enum: [permission_revoked, source_expired, source_unavailable]
+      description: >
+        Fixed server reason for a redacted block shell (zero leaked labels,
+        values, or source identifiers).
+
+    UiBlockRiskTier:
+      type: string
+      enum: [T0, T1, T2, T3]
+      description: >
+        Action affordance risk tier. T2 and T3 actions MUST set
+        requires_confirmation=true and supply a confirmation_prompt (INV-7).
+
+    UiBlockDatasetRef:
+      type: object
+      additionalProperties: false
+      description: Exact immutable dataset revision reference (ADR-0040).
+      required: [dataset_id, revision_id]
+      properties:
+        dataset_id: { type: string, format: uuid }
+        revision_id: { type: string, format: uuid }
+
+    UiBlockArtifactRef:
+      type: object
+      additionalProperties: false
+      description: Exact immutable presentation artifact revision reference (ADR-0041).
+      required: [artifact_id, revision_id]
+      properties:
+        artifact_id: { type: string, format: uuid }
+        revision_id: { type: string, format: uuid }
+
+    UiBlockCitationRef:
+      type: object
+      additionalProperties: false
+      description: Verifiable evidence binding attached to a presentation block or metric card (INV-3).
+      required: [handle, kind, ref_id]
+      properties:
+        handle:
+          type: string
+          pattern: '^[SQRAWL][1-9][0-9]*$'
+          description: Server-issued conversation evidence handle (S#, Q#, R#, A#, W#, L#).
+        kind:
+          type: string
+          enum: [document_passage, dataset_cell, query_execution, code_run, artifact]
+        ref_id: { type: string, format: uuid }
+        dataset_ref: { $ref: "#/components/schemas/UiBlockDatasetRef" }
+        row_index: { type: integer, minimum: 0, maximum: 9007199254740991 }
+        field_id: { type: string, format: uuid }
+        document_id: { type: string, format: uuid }
+        chunk_id: { type: string, format: uuid }
+
+    UiBlockActionTargetRef:
+      type: object
+      additionalProperties: false
+      description: Opaque server-verified identifiers for an action affordance. No raw SQL, code, or external URLs.
+      properties:
+        dataset_id: { type: string, format: uuid }
+        revision_id: { type: string, format: uuid }
+        artifact_id: { type: string, format: uuid }
+        query_run_id: { type: string, format: uuid }
+        code_run_id: { type: string, format: uuid }
+        field_ids:
+          type: array
+          minItems: 1
+          maxItems: 12
+          uniqueItems: true
+          items: { type: string, format: uuid }
+
+    UiBlockAction:
+      type: object
+      additionalProperties: false
+      description: Governed action affordance with explicit risk tier and human confirmation metadata.
+      required: [id, kind, label, risk_tier, requires_confirmation]
+      properties:
+        id: { type: string, minLength: 1, maxLength: 64, pattern: '^[A-Za-z0-9_.:-]+$' }
+        kind:
+          type: string
+          enum: [drill_down, refresh_query, open_in_sandbox]
+        label: { type: string, minLength: 1, maxLength: 80 }
+        risk_tier: { $ref: "#/components/schemas/UiBlockRiskTier" }
+        requires_confirmation: { type: boolean }
+        confirmation_prompt: { type: string, minLength: 1, maxLength: 300 }
+        target_ref: { $ref: "#/components/schemas/UiBlockActionTargetRef" }
+
+    UiBlockCellValue:
+      oneOf:
+        - { type: string, maxLength: 1000 }
+        - { type: number }
+        - { type: boolean }
+        - { type: "null" }
+
+    UiBlockTableColumn:
+      type: object
+      additionalProperties: false
+      required: [key, label, data_type]
+      properties:
+        field_id: { type: string, format: uuid }
+        key: { type: string, minLength: 1, maxLength: 64, pattern: '^[A-Za-z0-9_.-]+$' }
+        label: { type: string, minLength: 1, maxLength: 120 }
+        data_type:
+          type: string
+          enum: [string, number, integer, decimal, boolean, date, datetime, currency, percent]
+        unit: { type: string, minLength: 1, maxLength: 32 }
+        nullable: { type: boolean }
+        sortable: { type: boolean }
+
+    UiBlockTableRow:
+      type: object
+      additionalProperties: false
+      required: [cells]
+      properties:
+        row_index: { type: integer, minimum: 0, maximum: 9007199254740991 }
+        cells:
+          type: object
+          maxProperties: 12
+          additionalProperties: { $ref: "#/components/schemas/UiBlockCellValue" }
+
+    UiBlockTablePagination:
+      type: object
+      additionalProperties: false
+      required: [page, page_size, total_rows, has_more]
+      properties:
+        page: { type: integer, minimum: 1 }
+        page_size: { type: integer, minimum: 1, maximum: 50 }
+        total_rows: { type: integer, minimum: 0 }
+        has_more: { type: boolean }
+        next_cursor: { type: [string, "null"], maxLength: 512 }
+
+    UiBlockTableSort:
+      type: object
+      additionalProperties: false
+      required: [column_key, direction]
+      properties:
+        column_key: { type: string, minLength: 1, maxLength: 64, pattern: '^[A-Za-z0-9_.-]+$' }
+        direction:
+          type: string
+          enum: [asc, desc]
+
+    UiBlockChartAxis:
+      type: object
+      additionalProperties: false
+      required: [field, label, type]
+      properties:
+        field: { type: string, minLength: 1, maxLength: 64, pattern: '^[A-Za-z0-9_.-]+$' }
+        label: { type: string, minLength: 1, maxLength: 120 }
+        type:
+          type: string
+          enum: [nominal, ordinal, quantitative, temporal]
+        unit: { type: string, minLength: 1, maxLength: 32 }
+        zero_baseline: { type: boolean }
+
+    UiBlockChartSeries:
+      type: object
+      additionalProperties: false
+      required: [id, label, field]
+      properties:
+        id: { type: string, minLength: 1, maxLength: 64, pattern: '^[A-Za-z0-9_.-]+$' }
+        label: { type: string, minLength: 1, maxLength: 120 }
+        field: { type: string, minLength: 1, maxLength: 64, pattern: '^[A-Za-z0-9_.-]+$' }
+        unit: { type: string, minLength: 1, maxLength: 32 }
+        color_token:
+          type: string
+          enum: [series_1, series_2, series_3, series_4, accent, muted, positive, negative, warning]
+
+    UiBlockChartAccessibleTable:
+      type: object
+      additionalProperties: false
+      description: Mandatory accessible HTML table fallback payload exposing every plotted cell, label, and unit (ADR-0041 §2).
+      required: [caption, summary, columns, rows]
+      properties:
+        caption: { type: string, minLength: 1, maxLength: 160 }
+        summary: { type: string, minLength: 1, maxLength: 400 }
+        columns:
+          type: array
+          minItems: 1
+          maxItems: 12
+          items: { $ref: "#/components/schemas/UiBlockTableColumn" }
+        rows:
+          type: array
+          minItems: 0
+          maxItems: 100
+          items: { $ref: "#/components/schemas/UiBlockTableRow" }
+
+    UiBlockKpiDelta:
+      type: object
+      additionalProperties: false
+      required: [value, direction]
+      properties:
+        value: { type: string, minLength: 1, maxLength: 40 }
+        direction:
+          type: string
+          enum: [up, down, flat]
+        sentiment:
+          type: string
+          enum: [positive, negative, neutral]
+        comparison_label: { type: string, minLength: 1, maxLength: 80 }
+
+    UiBlockKpiCard:
+      type: object
+      additionalProperties: false
+      required: [id, label, formatted_value]
+      properties:
+        id: { type: string, minLength: 1, maxLength: 64, pattern: '^[A-Za-z0-9_.-]+$' }
+        label: { type: string, minLength: 1, maxLength: 120 }
+        formatted_value: { type: string, minLength: 1, maxLength: 80 }
+        raw_value:
+          oneOf:
+            - { type: string, maxLength: 80 }
+            - { type: number }
+            - { type: "null" }
+        delta: { $ref: "#/components/schemas/UiBlockKpiDelta" }
+        unit: { type: string, minLength: 1, maxLength: 32 }
+        provenance: { $ref: "#/components/schemas/UiBlockProvenance" }
+        citation_refs:
+          type: array
+          minItems: 1
+          maxItems: 64
+          items: { $ref: "#/components/schemas/UiBlockCitationRef" }
+
+    TableUiBlock:
+      type: object
+      additionalProperties: false
+      required:
+        - schema_version
+        - block_id
+        - kind
+        - status
+        - title
+        - provenance
+        - citation_refs
+        - dataset_ref
+        - columns
+        - rows
+        - pagination
+      properties:
+        schema_version: { type: integer, const: 1 }
+        block_id: { type: string, format: uuid }
+        kind: { type: string, const: table }
+        status: { type: string, const: active }
+        title: { type: string, minLength: 1, maxLength: 160 }
+        subtitle: { type: string, minLength: 1, maxLength: 300 }
+        provenance: { $ref: "#/components/schemas/UiBlockProvenance" }
+        citation_refs:
+          type: array
+          minItems: 1
+          maxItems: 64
+          items: { $ref: "#/components/schemas/UiBlockCitationRef" }
+        evidence_handles:
+          type: array
+          maxItems: 64
+          uniqueItems: true
+          items: { type: string, pattern: '^[SQRAWL][1-9][0-9]*$' }
+        dataset_ref: { $ref: "#/components/schemas/UiBlockDatasetRef" }
+        artifact_ref: { $ref: "#/components/schemas/UiBlockArtifactRef" }
+        columns:
+          type: array
+          minItems: 1
+          maxItems: 12
+          items: { $ref: "#/components/schemas/UiBlockTableColumn" }
+        rows:
+          type: array
+          minItems: 0
+          maxItems: 50
+          items: { $ref: "#/components/schemas/UiBlockTableRow" }
+        pagination: { $ref: "#/components/schemas/UiBlockTablePagination" }
+        sort: { $ref: "#/components/schemas/UiBlockTableSort" }
+        actions:
+          type: array
+          maxItems: 6
+          items: { $ref: "#/components/schemas/UiBlockAction" }
+
+    ChartUiBlock:
+      type: object
+      additionalProperties: false
+      required:
+        - schema_version
+        - block_id
+        - kind
+        - status
+        - title
+        - provenance
+        - citation_refs
+        - chart_type
+        - x_axis
+        - y_axis
+        - series
+        - data
+        - accessible_table
+      properties:
+        schema_version: { type: integer, const: 1 }
+        block_id: { type: string, format: uuid }
+        kind: { type: string, const: chart }
+        status: { type: string, const: active }
+        title: { type: string, minLength: 1, maxLength: 160 }
+        subtitle: { type: string, minLength: 1, maxLength: 300 }
+        provenance: { $ref: "#/components/schemas/UiBlockProvenance" }
+        citation_refs:
+          type: array
+          minItems: 1
+          maxItems: 64
+          items: { $ref: "#/components/schemas/UiBlockCitationRef" }
+        evidence_handles:
+          type: array
+          maxItems: 64
+          uniqueItems: true
+          items: { type: string, pattern: '^[SQRAWL][1-9][0-9]*$' }
+        dataset_ref: { $ref: "#/components/schemas/UiBlockDatasetRef" }
+        artifact_ref: { $ref: "#/components/schemas/UiBlockArtifactRef" }
+        chart_type:
+          type: string
+          enum: [bar, line, area, pie, scatter]
+        x_axis: { $ref: "#/components/schemas/UiBlockChartAxis" }
+        y_axis: { $ref: "#/components/schemas/UiBlockChartAxis" }
+        series:
+          type: array
+          minItems: 1
+          maxItems: 4
+          items: { $ref: "#/components/schemas/UiBlockChartSeries" }
+        data:
+          type: array
+          minItems: 0
+          maxItems: 100
+          items:
+            type: object
+            maxProperties: 6
+            additionalProperties: { $ref: "#/components/schemas/UiBlockCellValue" }
+        accessible_table: { $ref: "#/components/schemas/UiBlockChartAccessibleTable" }
+        actions:
+          type: array
+          maxItems: 6
+          items: { $ref: "#/components/schemas/UiBlockAction" }
+
+    KpiGridUiBlock:
+      type: object
+      additionalProperties: false
+      required:
+        - schema_version
+        - block_id
+        - kind
+        - status
+        - title
+        - provenance
+        - citation_refs
+        - cards
+      properties:
+        schema_version: { type: integer, const: 1 }
+        block_id: { type: string, format: uuid }
+        kind: { type: string, const: kpi_grid }
+        status: { type: string, const: active }
+        title: { type: string, minLength: 1, maxLength: 160 }
+        subtitle: { type: string, minLength: 1, maxLength: 300 }
+        provenance: { $ref: "#/components/schemas/UiBlockProvenance" }
+        citation_refs:
+          type: array
+          minItems: 1
+          maxItems: 64
+          items: { $ref: "#/components/schemas/UiBlockCitationRef" }
+        evidence_handles:
+          type: array
+          maxItems: 64
+          uniqueItems: true
+          items: { type: string, pattern: '^[SQRAWL][1-9][0-9]*$' }
+        dataset_ref: { $ref: "#/components/schemas/UiBlockDatasetRef" }
+        artifact_ref: { $ref: "#/components/schemas/UiBlockArtifactRef" }
+        row_index: { type: integer, minimum: 0, maximum: 9007199254740991 }
+        cards:
+          type: array
+          minItems: 1
+          maxItems: 6
+          items: { $ref: "#/components/schemas/UiBlockKpiCard" }
+        actions:
+          type: array
+          maxItems: 6
+          items: { $ref: "#/components/schemas/UiBlockAction" }
+
+    RedactedUiBlock:
+      type: object
+      additionalProperties: false
+      description: >
+        Redacted placeholder shell returned on history reload when underlying
+        provenance has been revoked, expired, or is unavailable. Contains zero
+        labels, values, or source identifiers.
+      required: [schema_version, block_id, kind, status, redacted_reason]
+      properties:
+        schema_version: { type: integer, const: 1 }
+        block_id: { type: string, format: uuid }
+        kind:
+          type: string
+          enum: [table, chart, kpi_grid]
+        status: { type: string, const: redacted }
+        redacted_reason: { $ref: "#/components/schemas/UiBlockRedactedReason" }
+
+    UiBlock:
+      description: >
+        Versioned, evidence-bound presentation block committed on an assistant
+        message (ADR-0041, #1061). Mirrors WS `event:ui_block` (ChatUiBlock) in
+        snake_case without messageId.
+      oneOf:
+        - { $ref: "#/components/schemas/TableUiBlock" }
+        - { $ref: "#/components/schemas/ChartUiBlock" }
+        - { $ref: "#/components/schemas/KpiGridUiBlock" }
+        - { $ref: "#/components/schemas/RedactedUiBlock" }
 
     AskUserQuestion:
       type: object

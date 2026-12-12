@@ -11,6 +11,7 @@
  */
 
 import type { components } from './generated/schema';
+import type { UiBlock } from './uiBlocks';
 
 // --- REST: GET /health (HealthStatus) ---
 export interface HealthStatus {
@@ -529,6 +530,10 @@ export interface Message {
   tool_invocations?: MessageToolInvocation[];
   /** The clarifying question this turn ended with, if any (spec 0006 #429). */
   question?: AskUserQuestion;
+  /** Evidence-bound presentation blocks committed with this turn (ADR-0041, #1061). */
+  ui_blocks?: UiBlock[];
+  /** Durable sandbox code run ids linked to this turn (ADR-0040, #1061). */
+  code_run_ids?: string[];
   /** How the turn ended (#574): 'cancelled' for a stopped partial answer. */
   finish_reason?: string | null;
   /** Research limit disclosure, retained after history reload. */

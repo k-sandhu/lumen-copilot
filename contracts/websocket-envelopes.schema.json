@@ -51,31 +51,54 @@
       "required": ["type", "streamId", "seq", "data"]
     },
     "Event": {
-      "allOf": [{ "$ref": "#/$defs/BaseEnvelope" }],
+      "allOf": [
+        { "$ref": "#/$defs/BaseEnvelope" },
+        {
+          "if": {
+            "required": ["name"],
+            "properties": { "name": { "const": "answer_retract" } }
+          },
+          "then": {
+            "$comment": "answer_retract carries NO data (#488/BE-6): a whole-turn retraction is fully specified by its name, so an exact shape (base envelope fields + name, nothing else) is enforced — a `data` payload or any unexpected top-level property is rejected rather than silently accepted. Scoped to answer_retract; every other event name is unaffected and may carry `data`.",
+            "properties": {
+              "type": true,
+              "streamId": true,
+              "seq": true,
+              "ts": true,
+              "name": true
+            },
+            "additionalProperties": false
+          }
+        },
+        {
+          "if": {
+            "required": ["name"],
+            "properties": { "name": { "const": "ui_block" } }
+          },
+          "then": {
+            "$comment": "ui_block (#1061, ADR-0041) is an atomic committed evidence-bound presentation block emitted before done (no ui_patch, never emitted after terminal or on cancelled). Its data payload MUST strictly conform to ChatUiBlock.",
+            "required": ["data"],
+            "properties": {
+              "type": true,
+              "streamId": true,
+              "seq": true,
+              "ts": true,
+              "name": true,
+              "data": { "$ref": "#/$defs/ChatUiBlock" }
+            },
+            "additionalProperties": false
+          }
+        }
+      ],
       "properties": {
         "type": { "const": "event" },
         "name": {
           "type": "string",
-          "description": "Structured side-band event name. Chat vocabulary: citation, web_citation (public web excerpts with W handles), tool_call, approval_request (interactive HITL tool approval prompt, ADR-0044 #501/#1118), approval_resolved (terminal settlement of a pending approval prompt, ADR-0044), tool_result, code_output, code_result (the last two carry reusable sandbox output/outcome, ADR-0020 #457), step (live run-phase progress, spec 0006 #429), ask_user (the model's clarifying question, spec 0006 #429), suggestions (follow-up questions after the answer, spec 0006 #429), narration (server-authored transient tool progress), answer_retract (carries no data). answer_retract clears all answer deltas and citations from the current uncommitted turn. It can clear validated text if persistence fails or a Stop rolls back the answer. Clients MUST ignore unknown names (forward compatibility)."
+          "description": "Structured side-band event name. Chat vocabulary: citation, web_citation (public web excerpts with W handles), local_citation (ephemeral owner-only workstation excerpts with L handles), ui_block (atomic committed evidence-bound presentation block — table | chart | kpi_grid | redacted shell, ADR-0041 #1061; no ui_patch, deduplicated by (messageId, blockId), never emitted after terminal or on cancelled), tool_call, approval_request (interactive HITL tool approval prompt, ADR-0044 #501/#1118), approval_resolved (terminal settlement of a pending approval prompt, ADR-0044), tool_result, code_output, code_result (the last two carry reusable sandbox output/outcome, ADR-0020 #457), step (live run-phase progress, spec 0006 #429), ask_user (the model's clarifying question, spec 0006 #429), suggestions (follow-up questions after the answer, spec 0006 #429), narration (server-authored transient tool progress), answer_retract (carries no data). answer_retract clears all answer deltas and citations from the current uncommitted turn. It can clear validated text if persistence fails or a Stop rolls back the answer. Clients MUST ignore unknown names (forward compatibility)."
         },
         "data": {}
       },
-      "required": ["type", "streamId", "seq", "name"],
-      "if": {
-        "required": ["name"],
-        "properties": { "name": { "const": "answer_retract" } }
-      },
-      "then": {
-        "$comment": "answer_retract carries NO data (#488/BE-6): a whole-turn retraction is fully specified by its name, so an exact shape (base envelope fields + name, nothing else) is enforced — a `data` payload or any unexpected top-level property is rejected rather than silently accepted. Scoped to answer_retract; every other event name is unaffected and may carry `data`.",
-        "properties": {
-          "type": true,
-          "streamId": true,
-          "seq": true,
-          "ts": true,
-          "name": true
-        },
-        "additionalProperties": false
-      }
+      "required": ["type", "streamId", "seq", "name"]
     },
     "Done": {
       "allOf": [{ "$ref": "#/$defs/BaseEnvelope" }],
@@ -555,12 +578,466 @@
           "items": { "type": "string", "format": "uuid" }
         }
       }
+    },
+    "UiBlockProvenance": {
+      "type": "string",
+      "enum": ["verbatim", "derived"],
+      "description": "Evidence integrity tier per ADR-0040/ADR-0041: verbatim marks attested source values/projections; derived marks computed or synthesized values."
+    },
+    "UiBlockRedactedReason": {
+      "type": "string",
+      "enum": ["permission_revoked", "source_expired", "source_unavailable"],
+      "description": "Fixed server reason for a redacted block shell (zero leaked labels, values, or source identifiers)."
+    },
+    "UiBlockRiskTier": {
+      "type": "string",
+      "enum": ["T0", "T1", "T2", "T3"],
+      "description": "Action affordance risk tier. T2 and T3 actions MUST require explicit human confirmation (INV-7)."
+    },
+    "UiBlockDatasetRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Exact immutable dataset revision reference (ADR-0040). Never resolves to a mutable latest revision.",
+      "required": ["datasetId", "revisionId"],
+      "properties": {
+        "datasetId": { "type": "string", "format": "uuid" },
+        "revisionId": { "type": "string", "format": "uuid" }
+      }
+    },
+    "UiBlockArtifactRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Exact immutable presentation artifact revision reference (ADR-0041).",
+      "required": ["artifactId", "revisionId"],
+      "properties": {
+        "artifactId": { "type": "string", "format": "uuid" },
+        "revisionId": { "type": "string", "format": "uuid" }
+      }
+    },
+    "UiBlockCitationRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Verifiable evidence binding attached to a presentation block or metric card (INV-3).",
+      "required": ["handle", "kind", "refId"],
+      "properties": {
+        "handle": {
+          "type": "string",
+          "pattern": "^[SQRAWL][1-9][0-9]*$",
+          "description": "Server-issued conversation evidence handle (S#, Q#, R#, A#, W#, L#)."
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["document_passage", "dataset_cell", "query_execution", "code_run", "artifact"]
+        },
+        "refId": { "type": "string", "format": "uuid" },
+        "datasetRef": { "$ref": "#/$defs/UiBlockDatasetRef" },
+        "rowIndex": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+        "fieldId": { "type": "string", "format": "uuid" },
+        "documentId": { "type": "string", "format": "uuid" },
+        "chunkId": { "type": "string", "format": "uuid" }
+      }
+    },
+    "UiBlockActionTargetRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Opaque server-verified identifiers for an action affordance. No raw SQL, code, or external URLs.",
+      "properties": {
+        "datasetId": { "type": "string", "format": "uuid" },
+        "revisionId": { "type": "string", "format": "uuid" },
+        "artifactId": { "type": "string", "format": "uuid" },
+        "queryRunId": { "type": "string", "format": "uuid" },
+        "codeRunId": { "type": "string", "format": "uuid" },
+        "fieldIds": {
+          "type": "array",
+          "items": { "type": "string", "format": "uuid" },
+          "minItems": 1,
+          "maxItems": 12,
+          "uniqueItems": true
+        }
+      }
+    },
+    "UiBlockAction": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Governed action affordance on a presentation block with explicit risk tier and human confirmation metadata.",
+      "required": ["id", "kind", "label", "riskTier", "requiresConfirmation"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[A-Za-z0-9_.:-]+$" },
+        "kind": { "type": "string", "enum": ["drill_down", "refresh_query", "open_in_sandbox"] },
+        "label": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "riskTier": { "$ref": "#/$defs/UiBlockRiskTier" },
+        "requiresConfirmation": { "type": "boolean" },
+        "confirmationPrompt": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "targetRef": { "$ref": "#/$defs/UiBlockActionTargetRef" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "riskTier": { "enum": ["T2", "T3"] } }, "required": ["riskTier"] },
+          "then": {
+            "properties": { "requiresConfirmation": { "const": true } },
+            "required": ["requiresConfirmation", "confirmationPrompt"]
+          }
+        },
+        {
+          "if": { "properties": { "requiresConfirmation": { "const": true } }, "required": ["requiresConfirmation"] },
+          "then": { "required": ["confirmationPrompt"] }
+        }
+      ]
+    },
+    "UiBlockCellValue": {
+      "oneOf": [
+        { "type": "string", "maxLength": 1000 },
+        { "type": "number" },
+        { "type": "boolean" },
+        { "type": "null" }
+      ]
+    },
+    "UiBlockTableColumn": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "label", "dataType"],
+      "properties": {
+        "fieldId": { "type": "string", "format": "uuid" },
+        "key": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[A-Za-z0-9_.-]+$" },
+        "label": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "dataType": {
+          "type": "string",
+          "enum": ["string", "number", "integer", "decimal", "boolean", "date", "datetime", "currency", "percent"]
+        },
+        "unit": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "nullable": { "type": "boolean" },
+        "sortable": { "type": "boolean" }
+      }
+    },
+    "UiBlockTableRow": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["cells"],
+      "properties": {
+        "rowIndex": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+        "cells": {
+          "type": "object",
+          "maxProperties": 12,
+          "additionalProperties": { "$ref": "#/$defs/UiBlockCellValue" }
+        }
+      }
+    },
+    "UiBlockTablePagination": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["page", "pageSize", "totalRows", "hasMore"],
+      "properties": {
+        "page": { "type": "integer", "minimum": 1 },
+        "pageSize": { "type": "integer", "minimum": 1, "maximum": 50 },
+        "totalRows": { "type": "integer", "minimum": 0 },
+        "hasMore": { "type": "boolean" },
+        "nextCursor": { "type": ["string", "null"], "maxLength": 512 }
+      }
+    },
+    "UiBlockTableSort": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["columnKey", "direction"],
+      "properties": {
+        "columnKey": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[A-Za-z0-9_.-]+$" },
+        "direction": { "type": "string", "enum": ["asc", "desc"] }
+      }
+    },
+    "UiBlockChartAxis": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["field", "label", "type"],
+      "properties": {
+        "field": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[A-Za-z0-9_.-]+$" },
+        "label": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "type": { "type": "string", "enum": ["nominal", "ordinal", "quantitative", "temporal"] },
+        "unit": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "zeroBaseline": { "type": "boolean" }
+      }
+    },
+    "UiBlockChartSeries": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "label", "field"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[A-Za-z0-9_.-]+$" },
+        "label": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "field": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[A-Za-z0-9_.-]+$" },
+        "unit": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "colorToken": {
+          "type": "string",
+          "enum": ["series_1", "series_2", "series_3", "series_4", "accent", "muted", "positive", "negative", "warning"]
+        }
+      }
+    },
+    "UiBlockChartAccessibleTable": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Mandatory accessible HTML table fallback payload exposing every plotted cell, label, and unit (ADR-0041 §2).",
+      "required": ["caption", "summary", "columns", "rows"],
+      "properties": {
+        "caption": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "summary": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "columns": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 12,
+          "items": { "$ref": "#/$defs/UiBlockTableColumn" }
+        },
+        "rows": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 100,
+          "items": { "$ref": "#/$defs/UiBlockTableRow" }
+        }
+      }
+    },
+    "UiBlockKpiDelta": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["value", "direction"],
+      "properties": {
+        "value": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "direction": { "type": "string", "enum": ["up", "down", "flat"] },
+        "sentiment": { "type": "string", "enum": ["positive", "negative", "neutral"] },
+        "comparisonLabel": { "type": "string", "minLength": 1, "maxLength": 80 }
+      }
+    },
+    "UiBlockKpiCard": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "label", "formattedValue"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[A-Za-z0-9_.-]+$" },
+        "label": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "formattedValue": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "rawValue": {
+          "oneOf": [
+            { "type": "string", "maxLength": 80 },
+            { "type": "number" },
+            { "type": "null" }
+          ]
+        },
+        "delta": { "$ref": "#/$defs/UiBlockKpiDelta" },
+        "unit": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "provenance": { "$ref": "#/$defs/UiBlockProvenance" },
+        "citationRefs": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 64,
+          "items": { "$ref": "#/$defs/UiBlockCitationRef" }
+        }
+      }
+    },
+    "ChatTableUiBlock": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "messageId",
+        "blockId",
+        "kind",
+        "status",
+        "title",
+        "provenance",
+        "citationRefs",
+        "datasetRef",
+        "columns",
+        "rows",
+        "pagination"
+      ],
+      "properties": {
+        "schemaVersion": { "type": "integer", "const": 1 },
+        "messageId": { "type": "string", "format": "uuid" },
+        "blockId": { "type": "string", "format": "uuid" },
+        "kind": { "const": "table" },
+        "status": { "const": "active" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "subtitle": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "provenance": { "$ref": "#/$defs/UiBlockProvenance" },
+        "citationRefs": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 64,
+          "items": { "$ref": "#/$defs/UiBlockCitationRef" }
+        },
+        "evidenceHandles": {
+          "type": "array",
+          "maxItems": 64,
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[SQRAWL][1-9][0-9]*$" }
+        },
+        "datasetRef": { "$ref": "#/$defs/UiBlockDatasetRef" },
+        "artifactRef": { "$ref": "#/$defs/UiBlockArtifactRef" },
+        "columns": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 12,
+          "items": { "$ref": "#/$defs/UiBlockTableColumn" }
+        },
+        "rows": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 50,
+          "items": { "$ref": "#/$defs/UiBlockTableRow" }
+        },
+        "pagination": { "$ref": "#/$defs/UiBlockTablePagination" },
+        "sort": { "$ref": "#/$defs/UiBlockTableSort" },
+        "actions": {
+          "type": "array",
+          "maxItems": 6,
+          "items": { "$ref": "#/$defs/UiBlockAction" }
+        }
+      }
+    },
+    "ChatChartUiBlock": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "messageId",
+        "blockId",
+        "kind",
+        "status",
+        "title",
+        "provenance",
+        "citationRefs",
+        "chartType",
+        "xAxis",
+        "yAxis",
+        "series",
+        "data",
+        "accessibleTable"
+      ],
+      "properties": {
+        "schemaVersion": { "type": "integer", "const": 1 },
+        "messageId": { "type": "string", "format": "uuid" },
+        "blockId": { "type": "string", "format": "uuid" },
+        "kind": { "const": "chart" },
+        "status": { "const": "active" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "subtitle": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "provenance": { "$ref": "#/$defs/UiBlockProvenance" },
+        "citationRefs": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 64,
+          "items": { "$ref": "#/$defs/UiBlockCitationRef" }
+        },
+        "evidenceHandles": {
+          "type": "array",
+          "maxItems": 64,
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[SQRAWL][1-9][0-9]*$" }
+        },
+        "datasetRef": { "$ref": "#/$defs/UiBlockDatasetRef" },
+        "artifactRef": { "$ref": "#/$defs/UiBlockArtifactRef" },
+        "chartType": { "type": "string", "enum": ["bar", "line", "area", "pie", "scatter"] },
+        "xAxis": { "$ref": "#/$defs/UiBlockChartAxis" },
+        "yAxis": { "$ref": "#/$defs/UiBlockChartAxis" },
+        "series": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 4,
+          "items": { "$ref": "#/$defs/UiBlockChartSeries" }
+        },
+        "data": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 100,
+          "items": {
+            "type": "object",
+            "maxProperties": 6,
+            "additionalProperties": { "$ref": "#/$defs/UiBlockCellValue" }
+          }
+        },
+        "accessibleTable": { "$ref": "#/$defs/UiBlockChartAccessibleTable" },
+        "actions": {
+          "type": "array",
+          "maxItems": 6,
+          "items": { "$ref": "#/$defs/UiBlockAction" }
+        }
+      }
+    },
+    "ChatKpiGridUiBlock": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "messageId",
+        "blockId",
+        "kind",
+        "status",
+        "title",
+        "provenance",
+        "citationRefs",
+        "cards"
+      ],
+      "properties": {
+        "schemaVersion": { "type": "integer", "const": 1 },
+        "messageId": { "type": "string", "format": "uuid" },
+        "blockId": { "type": "string", "format": "uuid" },
+        "kind": { "const": "kpi_grid" },
+        "status": { "const": "active" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "subtitle": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "provenance": { "$ref": "#/$defs/UiBlockProvenance" },
+        "citationRefs": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 64,
+          "items": { "$ref": "#/$defs/UiBlockCitationRef" }
+        },
+        "evidenceHandles": {
+          "type": "array",
+          "maxItems": 64,
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[SQRAWL][1-9][0-9]*$" }
+        },
+        "datasetRef": { "$ref": "#/$defs/UiBlockDatasetRef" },
+        "artifactRef": { "$ref": "#/$defs/UiBlockArtifactRef" },
+        "rowIndex": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+        "cards": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 6,
+          "items": { "$ref": "#/$defs/UiBlockKpiCard" }
+        },
+        "actions": {
+          "type": "array",
+          "maxItems": 6,
+          "items": { "$ref": "#/$defs/UiBlockAction" }
+        }
+      }
+    },
+    "ChatRedactedUiBlock": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Redacted placeholder shell emitted or projected when underlying provenance is revoked, expired, or unavailable. Contains zero labels, values, or source identifiers.",
+      "required": ["schemaVersion", "messageId", "blockId", "kind", "status", "redactedReason"],
+      "properties": {
+        "schemaVersion": { "type": "integer", "const": 1 },
+        "messageId": { "type": "string", "format": "uuid" },
+        "blockId": { "type": "string", "format": "uuid" },
+        "kind": { "type": "string", "enum": ["table", "chart", "kpi_grid"] },
+        "status": { "const": "redacted" },
+        "redactedReason": { "$ref": "#/$defs/UiBlockRedactedReason" }
+      }
+    },
+    "ChatUiBlock": {
+      "description": "`event.data` for name=ui_block (ADR-0041, #1061) — one atomic, committed evidence-bound presentation block (table | chart | kpi_grid | redacted shell). Emitted before terminal done (max 4 blocks per message; deduplicated on replay by (messageId, blockId); zero ui_patch; never emitted after terminal or on cancelled).",
+      "oneOf": [
+        { "$ref": "#/$defs/ChatTableUiBlock" },
+        { "$ref": "#/$defs/ChatChartUiBlock" },
+        { "$ref": "#/$defs/ChatKpiGridUiBlock" },
+        { "$ref": "#/$defs/ChatRedactedUiBlock" }
+      ]
     }
   },
 
   "x-chatStream": {
-    "description": "Concrete payloads carried by a chat answer stream (issue #37). The transport envelope (root oneOf) is unchanged; these define what rides in `data` per `type`/`name`. When the agent runs code via run_python (ADR-0020 #457), sandbox output rides this same stream as event:code_output / event:code_result — additive, non-terminal for the chat stream itself.",
-    "lifecycle": "start(ChatStartData) -> ( delta(ChatTokenDelta) | event:answer_retract | event:step(ChatStep) | event:narration(ChatNarration) | event:tool_call(ChatToolCall) | event:approval_request(ChatApprovalRequest) | event:approval_resolved(ChatApprovalResolved) | event:tool_result(ChatToolResult) | event:citation(ChatCitation) | event:web_citation(ChatWebCitation) | event:code_output(CodeOutput) | event:code_result(CodeResult) | event:ask_user(ChatAskUser) )* -> done(ChatDoneData) | error(Problem) | cancelled(ChatCancelledData) -> [ event:suggestions(ChatSuggestions) ]?. Exactly one terminal. Constraints (spec 0006 #429 / #489): at most one ask_user per stream (then finishReason=ask_user, no suggestions); suggestions are OFF the critical path — the terminal done is published FIRST with data.pendingSuggestions=true, then at most one event:suggestions may follow POST-terminal within a bounded server grace window (derived from the suggestions timeout plus a small margin). The post-terminal event does not un-settle the terminal; nothing else may follow done, and a done without pendingSuggestions closes the stream immediately. Answer deltas follow complete evidence validation (#1042). Before validation, clients receive server-authored progress and structured tool events. answer_retract clears current uncommitted answer deltas and citations when persistence fails or Stop rolls back the answer. It never appears after a terminal. Citations and web_citation events are emitted only after final handle resolution; done.citationCount counts both types.",
+    "description": "Concrete payloads carried by a chat answer stream (issue #37). The transport envelope (root oneOf) is unchanged; these define what rides in `data` per `type`/`name`. When the agent runs code via run_python (ADR-0020 #457), sandbox output rides this same stream as event:code_output / event:code_result — additive, non-terminal for the chat stream itself. When the agent presents evidence-bound tables, charts, or KPI grids (ADR-0041 #1061), each committed block rides this stream as one atomic event:ui_block before done.",
+    "lifecycle": "start(ChatStartData) -> ( delta(ChatTokenDelta) | event:answer_retract | event:step(ChatStep) | event:narration(ChatNarration) | event:tool_call(ChatToolCall) | event:approval_request(ChatApprovalRequest) | event:approval_resolved(ChatApprovalResolved) | event:tool_result(ChatToolResult) | event:citation(ChatCitation) | event:web_citation(ChatWebCitation) | event:local_citation(ChatLocalCitation) | event:ui_block(ChatUiBlock) | event:code_output(CodeOutput) | event:code_result(CodeResult) | event:ask_user(ChatAskUser) )* -> done(ChatDoneData) | error(Problem) | cancelled(ChatCancelledData) -> [ event:suggestions(ChatSuggestions) ]?. Exactly one terminal. Constraints (spec 0006 #429 / #489 / ADR-0041 #1061): at most one ask_user per stream (then finishReason=ask_user, no suggestions); suggestions are OFF the critical path — the terminal done is published FIRST with data.pendingSuggestions=true, then at most one event:suggestions may follow POST-terminal within a bounded server grace window (derived from the suggestions timeout plus a small margin). The post-terminal event does not un-settle the terminal; nothing else may follow done, and a done without pendingSuggestions closes the stream immediately. Answer deltas follow complete evidence validation (#1042). Before validation, clients receive server-authored progress and structured tool events. answer_retract clears current uncommitted answer deltas and citations when persistence fails or Stop rolls back the answer. It never appears after a terminal. Citations and web_citation events are emitted only after final handle resolution; done.citationCount counts both types. ui_block events are atomic committed snapshots (no ui_patch), deduplicated on replay by (messageId, blockId), bounded to at most 4 blocks per message, emitted only after final evidence and permission checks before done, and strictly suppressed on cancelled streams.",
     "codeRunSubStream": "A run_python tool_call opens a code-run sub-sequence on the SAME chat stream, correlated by runId (and the originating tool_call's callId): zero or more event:code_output(CodeOutput) chunks in seq order, terminated by exactly one event:code_result(CodeResult) per runId. code_result is a run-level terminal, NOT the chat stream's terminal — the chat stream still ends with its own done|error. The full run record (code, stdout/stderr, resource_usage, sandbox generation) is inspectable at GET /code-runs/{runId}, tenant/owner-scoped (cross-tenant runId -> 404).",
     "subscribe": "After POST /chat/sessions/{id}/messages returns { stream_id }, connect to GET /ws/chat/{stream_id}?access_token=<access JWT>. A browser WebSocket cannot set the Authorization header, so the access token rides the `access_token` query param. The stream is bound to its owner at send time; a missing/invalid token or a foreign/cross-tenant subscriber is denied identically (handshake rejected, no envelope emitted).",
     "mapping": {
@@ -569,6 +1046,7 @@
       "event.data[name=citation]": "#/$defs/ChatCitation",
       "event.data[name=web_citation]": "#/$defs/ChatWebCitation",
       "event.data[name=local_citation]": "#/$defs/ChatLocalCitation",
+      "event.data[name=ui_block]": "#/$defs/ChatUiBlock",
       "event.data[name=client_tool_request]": "#/$defs/ClientToolRequest",
       "event.data[name=client_tool_cancel]": "#/$defs/ClientToolCancel",
       "event.data[name=tool_call]": "#/$defs/ChatToolCall",
