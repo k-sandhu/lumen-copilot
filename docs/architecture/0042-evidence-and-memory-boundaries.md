@@ -157,11 +157,16 @@ typed operations on verified values for derived numbers. Drop unsupported
 claims, including fluent paraphrases that cannot be verified. Never accept
 the worker's own verdict as proof. Pass only verified records and trusted
 passages to synthesis. Only the lead mints canonical handles. Recheck at
-publication and on read. Retain the union of permitted dependencies
-actually used, including compacted context, separately from displayed
-citations. Use `messages.source_document_ids` for document roots and
-protected typed provenance for other roots. Never store a forbidden source
-ID in the answer. Follow ADR-0040 for sensitive replay suppression.
+publication and on read. Retain the immutable union of every permitted
+source actually touched by the lead or any worker, including compacted
+context, discarded claims and omitted citations. Persist that protected
+lineage on the execution and propagate it to the message. Use
+`messages.source_document_ids` for document roots and protected typed
+provenance for other roots. Check the full lineage at reload and recall.
+Track dependencies used for retained claims separately from both the
+touched set and the displayed citations. A forbidden lookup contributes
+no source ID to any of these sets. Follow ADR-0040 for sensitive replay
+suppression.
 
 ### Admission and routing (6, 8–10, 14)
 
@@ -222,7 +227,7 @@ Implementation gates include the following negative cases.
 | --- | --- |
 | #1005 | Mixed-index collisions, old aliases, stale consent jobs, temporary mode, personal facts absent from synthesis, mutated promotion and revoked authors |
 | #999 | Deleted or edited sources after two compactions, concurrent regeneration, partial visibility, multilingual long threads, bounded latency and inspector parity |
-| #1062 and #1074 | Simultaneous retries at budget limits, parent rollback, duplicate delivery, mismatched evidence, worker cancellation and revoked roots |
+| #1062 and #1074 | Simultaneous retries at budget limits, parent rollback, duplicate delivery, mismatched evidence, worker cancellation and revoked roots even for discarded worker claims |
 | Chat and gateway | Unknown small-window model, changed MCP policy after discovery, first-tool fragment split across chunks, retry after visible output, refusal before protected streaming |
 
 Measure time to first visible feedback, verified answer latency, input and
