@@ -670,6 +670,33 @@ def test_collected_output_within_the_budget_is_returned_whole() -> None:
     assert container.archive_chunks_yielded == container.archive_chunks_total
 
 
+def test_output_archive_reports_unsafe_members_without_emitting_them() -> None:
+    archive_bytes = io.BytesIO()
+    with tarfile.open(fileobj=archive_bytes, mode="w") as archive:
+        valid = tarfile.TarInfo("output/valid.txt")
+        valid.size = 2
+        archive.addfile(valid, io.BytesIO(b"ok"))
+        for name, kind in (
+            ("output/symlink.txt", tarfile.SYMTYPE),
+            ("output/hardlink.txt", tarfile.LNKTYPE),
+        ):
+            linked = tarfile.TarInfo(name)
+            linked.type = kind
+            linked.linkname = "output/valid.txt"
+            archive.addfile(linked)
+        for name in ("output/../invalid.txt", "output/sub/valid.txt"):
+            skipped = tarfile.TarInfo(name)
+            skipped.size = 1
+            archive.addfile(skipped, io.BytesIO(b"x"))
+    container = SimpleNamespace(get_archive=lambda _path: (iter((archive_bytes.getvalue(),)), {}))
+    files, incomplete = DockerSandboxEngine._collect_outputs_unlocked(
+        container, "output", 32 * 1024
+    )
+    assert incomplete
+    assert [file["filename"] for file in files] == ["valid.txt"]
+    assert base64.b64decode(str(files[0]["data_b64"])) == b"ok"
+
+
 def test_output_collection_stops_at_the_byte_budget_and_says_so() -> None:
     """One chat turn must not be able to OOM the only Docker-socket holder.
 
