@@ -78,3 +78,26 @@ The request body carries all scope.
 Verify generated types, access revocation, manipulated input, absent policy,
 precision, bounded output, cancellation, source failure, keyboard and mobile
 use. Use isolated fixtures and disposable databases for live verification.
+
+## Private database turns in chat (#1086)
+
+Choose an authorized logical connection and view from the catalog for one
+turn. Only this explicit mode binds the read-only T0 tools. The local planner
+uses the same approved question forms and policy as the editor. Preview and
+edit the exact SQL and typed parameters before Run. No model may supply the
+scope or consent. Use the private POST operations under /database/chat in
+OpenAPI. Stop aborts the request and uses /database/cancel with the fresh
+operation ID. Ignore late responses and clear on account or scope change.
+
+Return at most ten rows from one bounded read, without a continuation. Bind
+each displayed value to a server-issued dataset_cell locator in row-major
+order. The immutable page is authenticated and encrypted for the requesting
+tenant and account. It lasts at most five minutes in the active turn. Recheck
+current grants, mapping, control revision, policy and field scope before
+release and on every citation open. Reject altered, expired, foreign or
+revoked evidence with an opaque 404 and withhold the entire dependent answer.
+Never substitute a new read. Keep questions, SQL, parameters, snapshots and
+cells out of tool traces, model context, replay, memory and general chat.
+Reload, share and export omit the private turn entirely. Durable datasets and
+cross-turn reuse remain gated on #1058 and #1059. Live deployment still
+requires the ADR-0037 controls.

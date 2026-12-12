@@ -1080,6 +1080,96 @@ paths:
         "401": { $ref: "#/components/responses/DatabaseProblem" }
         "503": { $ref: "#/components/responses/DatabaseProblem" }
 
+  /database/chat/plan:
+    post:
+      operationId: planGovernedSql
+      summary: Draft an editable SELECT for the explicitly selected chat view.
+      tags: [sources]
+      description: |
+        Reauthorize the current tenant and account on each request. Disconnect
+        to cancel the in-flight operation. No cached results or automatic retry.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DatabaseQuestion" }
+      responses:
+        "200":
+          description: Draft an editable SELECT for the explicitly selected chat view.
+          headers:
+            Cache-Control:
+              required: true
+              schema: { type: string, const: "private, no-store" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DatabaseDraft" }
+        "401": { $ref: "#/components/responses/DatabaseProblem" }
+        "403": { $ref: "#/components/responses/DatabaseProblem" }
+        "404": { $ref: "#/components/responses/DatabaseProblem" }
+        "409": { $ref: "#/components/responses/DatabaseProblem" }
+        "422": { $ref: "#/components/responses/DatabaseProblem" }
+        "503": { $ref: "#/components/responses/DatabaseProblem" }
+
+  /database/chat/run:
+    post:
+      operationId: executeGovernedSql
+      summary: Run the reviewed SELECT once and issue private single-page cell evidence.
+      tags: [sources]
+      description: |
+        Reauthorize the current tenant and account on each request. Disconnect
+        to cancel the in-flight operation. No cached results or automatic retry.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ChatSqlRun" }
+      responses:
+        "200":
+          description: Run the reviewed SELECT once and issue private single-page cell evidence.
+          headers:
+            Cache-Control:
+              required: true
+              schema: { type: string, const: "private, no-store" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ChatSqlResult" }
+        "401": { $ref: "#/components/responses/DatabaseProblem" }
+        "403": { $ref: "#/components/responses/DatabaseProblem" }
+        "404": { $ref: "#/components/responses/DatabaseProblem" }
+        "409": { $ref: "#/components/responses/DatabaseProblem" }
+        "422": { $ref: "#/components/responses/DatabaseProblem" }
+        "503": { $ref: "#/components/responses/DatabaseProblem" }
+
+  /database/chat/cell:
+    post:
+      operationId: openGovernedCell
+      summary: Verify the exact snapshot, principal and current policy before opening one cell.
+      tags: [sources]
+      description: |
+        Reauthorize the current tenant and account on each request. Disconnect
+        to cancel the in-flight operation. No cached results or automatic retry.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ChatSqlOpen" }
+      responses:
+        "200":
+          description: Verify the exact snapshot, principal and current policy before opening one cell.
+          headers:
+            Cache-Control:
+              required: true
+              schema: { type: string, const: "private, no-store" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ChatSqlCell" }
+        "401": { $ref: "#/components/responses/DatabaseProblem" }
+        "403": { $ref: "#/components/responses/DatabaseProblem" }
+        "404": { $ref: "#/components/responses/DatabaseProblem" }
+        "409": { $ref: "#/components/responses/DatabaseProblem" }
+        "422": { $ref: "#/components/responses/DatabaseProblem" }
+        "503": { $ref: "#/components/responses/DatabaseProblem" }
+
   /database/plan:
     post:
       operationId: planDatabaseQuery
@@ -6075,6 +6165,47 @@ components:
         view: { $ref: "#/components/schemas/DatabaseAlias" }
         statement: { type: string, minLength: 1, maxLength: 2048 }
         parameters: { $ref: "#/components/schemas/DatabaseParameters" }
+    ChatSqlRun:
+      type: object
+      additionalProperties: false
+      required: [connection, view, statement, parameters, operation_id]
+      properties:
+        connection: { $ref: "#/components/schemas/DatabaseAlias" }
+        view: { $ref: "#/components/schemas/DatabaseAlias" }
+        statement: { type: string, minLength: 1, maxLength: 2048 }
+        parameters: { $ref: "#/components/schemas/DatabaseParameters" }
+        operation_id: { type: string, format: uuid }
+    ChatSqlResult:
+      type: object
+      additionalProperties: false
+      required: [page, citations, snapshot]
+      properties:
+        page: { $ref: "#/components/schemas/DatabasePage" }
+        citations:
+          description: Exactly one dataset_cell per output cell in row-major order. Handles are local to this protected turn.
+          type: array
+          maxItems: 160
+          items: { $ref: "#/components/schemas/UiBlockCitationRef" }
+        snapshot:
+          description: Opaque, authenticated single-read snapshot. Keep only in memory for this turn. Never put in URLs, telemetry, history or replay.
+          type: string
+          minLength: 1
+          maxLength: 1048576
+    ChatSqlOpen:
+      type: object
+      additionalProperties: false
+      required: [snapshot, citation]
+      properties:
+        snapshot: { type: string, minLength: 1, maxLength: 1048576 }
+        citation: { $ref: "#/components/schemas/UiBlockCitationRef" }
+    ChatSqlCell:
+      type: object
+      additionalProperties: false
+      required: [citation, column, value]
+      properties:
+        citation: { $ref: "#/components/schemas/UiBlockCitationRef" }
+        column: { type: string }
+        value: { $ref: "#/components/schemas/DatabaseCell" }
     DatabaseCancel:
       type: object
       additionalProperties: false
