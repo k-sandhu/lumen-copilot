@@ -546,3 +546,24 @@ async def test_unexpected_fetch_failure_retires_siblings_before_closing_the_clie
     # the client closed with no fetch still in flight.
     assert set(started) == {r.url for r in _THREE_RESULTS}
     assert set(retired) == {"https://b.example/", "https://c.example/"}
+
+
+async def test_privacy_rejects_direct_service_candidate_before_limiting_or_provider_io() -> None:
+    class NeverCheckRate:
+        async def try_acquire_async(self, _tenant_id):
+            pytest.fail("private input reached the provider admission limiter")
+
+    provider = _FakeClient(())
+    service = WebSearchService(
+        tenant_id=uuid.uuid4(),
+        client=provider,
+        rate_limiter=NeverCheckRate(),
+        default_k=5,
+        max_k=10,
+        fetch_top_n=0,
+        user_agent="LumenTest/1",
+    )
+    with pytest.raises(WebSearchUnavailable) as err:
+        await service.search("consejo público número 000-00-0000")
+    assert err.value.reason == "privacy"
+    assert provider.calls == 0

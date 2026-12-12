@@ -198,15 +198,18 @@ async def test_identical_web_searches_coalesce_sequentially_but_keep_per_call_tr
         if event.action in {AuditAction.TOOL_INVOKED.value, AuditAction.TOOL_RESULT.value}:
             metadata = dict(event.event_metadata)
             provenance.setdefault(str(metadata["call_id"]), []).append(metadata)
-    assert set(provenance) == {"web-call-a", "web-call-b"}
+    assert len(provenance) == 2
+    original_id, second_id = sorted(provenance, key=lambda key: provenance[key][0]["ordinal"])
+    assert original_id != first.call_id and second_id != second.call_id
+    assert uuid.UUID(original_id) and uuid.UUID(second_id)
     assert all(len(records) == 2 for records in provenance.values())
     assert all(
-        record["execution_call_id"] == "web-call-a"
+        record["execution_call_id"] == original_id
         for records in provenance.values()
         for record in records
     )
-    assert all(record["deduplicated"] is False for record in provenance["web-call-a"])
-    assert all(record["deduplicated"] is True for record in provenance["web-call-b"])
+    assert all(record["deduplicated"] is False for record in provenance[original_id])
+    assert all(record["deduplicated"] is True for record in provenance[second_id])
 
 
 async def test_identical_concurrent_web_searches_share_one_execution_and_keep_two_results(
@@ -245,8 +248,12 @@ async def test_same_query_with_different_k_is_a_distinct_web_search(
     _patch_web_search(monkeypatch, _definition(_web_handler(executions)))
     runner = _runner(world)
 
-    await runner.run(call=_call("k-3", {"query": "same query", "k": 3}), context=world.context)
-    await runner.run(call=_call("k-5", {"query": "same query", "k": 5}), context=world.context)
+    await runner.run(
+        call=_call("k-3", {"query": "Python documentation", "k": 3}), context=world.context
+    )
+    await runner.run(
+        call=_call("k-5", {"query": "Python documentation", "k": 5}), context=world.context
+    )
 
     assert executions == [2]
     invocation_count, audit_count, _ = await _counts(world)
@@ -459,10 +466,11 @@ async def test_upstream_engine_failure_is_not_cached_as_empty_success(
     assert (invocation_count, audit_count) == (3, 6)
     events = list((await world.session.execute(select(models.AuditEvent))).scalars())
     result_events = [e for e in events if e.action == AuditAction.TOOL_RESULT.value]
-    assert [e.event_metadata["execution_call_id"] for e in result_events] == [
-        "upstream-failure",
-        "retry",
-        "retry",
+    correlation_ids = [event.event_metadata["call_id"] for event in result_events]
+    assert [event.event_metadata["execution_call_id"] for event in result_events] == [
+        correlation_ids[0],
+        correlation_ids[1],
+        correlation_ids[1],
     ]
 
 
@@ -538,3 +546,117 @@ async def test_cancelled_web_search_consumer_does_not_cancel_shared_waiter(
     assert audit_count == 4
     assert actions.count(AuditAction.TOOL_INVOKED.value) == 2
     assert actions.count(AuditAction.TOOL_RESULT.value) == 2
+
+
+async def test_private_queries_are_denied_before_coalescing_with_safe_audit(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    executions = [0]
+    _patch_web_search(monkeypatch, _definition(_web_handler(executions)))
+    runner = _runner(world)
+    private = [
+        "password = fixture-private-key official documentation",
+        "Oficial informe SSN 000-00-0000",
+        'Public news "Oriole hidden launch plan"',
+    ]
+    outcomes = await asyncio.gather(
+        *(
+            runner.run(call=_call(f"{query}-synthetic-id", {"query": query}), context=world.context)
+            for query in private
+        )
+    )
+    assert executions == [0]
+    assert [outcome.error for outcome in outcomes] == [
+        "web_search_privacy_refine",
+        "web_search_privacy_refine",
+        "web_search_privacy_exhausted",
+    ]
+    public = await runner.run(
+        call=_call("legitimate-query", {"query": "public financial regulations"}),
+        context=world.context,
+    )
+    assert public.error == "web_search_privacy_exhausted"
+    assert not runner._web_executions
+    rows = await _audit_rows(world)
+    assert len(rows) == 8
+    serialized = str([row.event_metadata for row in rows])
+    for query, outcome in zip(private, outcomes, strict=True):
+        assert query not in serialized
+        assert query not in outcome.content
+        assert query not in outcome.summary
+    assert all(row.outcome == "denied" for row in rows)
+    assert len({row.event_metadata["args_hash"] for row in rows}) == 1
+    assert all(row.event_metadata.get("denied_reason") for row in rows)
+
+
+async def test_private_document_name_blocks_reuse_even_after_a_public_candidate_was_cached(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    executions = [0]
+    _patch_web_search(monkeypatch, _definition(_web_handler(executions)))
+    runner = _runner(world)
+    args = {"query": "Oriole public documentation"}
+    assert (await runner.run(call=_call("first", args), context=world.context)).ok
+    runner.remember_private_material("Oriole.md", name=True)
+    repeat = await runner.run(call=_call("blocked", args), context=world.context)
+    assert repeat.error == "web_search_privacy_refine"
+    assert repeat.denied_reason == "web_privacy_private_context"
+    assert "Oriole" not in repeat.content
+    assert executions == [1]
+    blocked = (await _audit_rows(world))[-1]
+    assert "execution_call_id" not in blocked.event_metadata
+
+
+async def test_refined_query_preserves_public_evidence_and_citation(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    query = "public transit accessibility regulations"
+    citation = "https://example.org/accessible-transit"
+    seen = []
+
+    async def fixture_http(request: httpx.Request) -> httpx.Response:
+        seen.append(request.url.params["q"])
+        return httpx.Response(
+            200,
+            json={
+                "results": [
+                    {"url": citation, "title": "Access rules", "content": "Ramps are required."}
+                ],
+            },
+        )
+
+    class AllowLimiter:
+        async def try_acquire_async(self, _tenant_id) -> bool:
+            return True
+
+    monkeypatch.setattr(
+        web_search_impl,
+        "get_settings",
+        lambda: Settings(WEB_SEARCH_ENABLED=True),
+    )
+    async with httpx.AsyncClient(transport=httpx.MockTransport(fixture_http)) as client:
+        service = WebSearchService(
+            tenant_id=world.tenant_id,
+            client=SearxngClient(
+                "https://search.fixture", timeout_seconds=1, user_agent="fixture", client=client
+            ),
+            rate_limiter=AllowLimiter(),
+            default_k=3,
+            max_k=3,
+            fetch_top_n=0,
+            user_agent="fixture",
+        )
+        monkeypatch.setattr(web_search_impl, "build_web_search_service", lambda *a, **kw: service)
+        runner = _runner(world)
+        denied = await runner.run(
+            call=_call(
+                "initial", {"query": "client matter docket 000-00-0000 transit regulations"}
+            ),
+            context=world.context,
+        )
+        assert denied.error == "web_search_privacy_refine"
+        approved = await runner.run(call=_call("refined", {"query": query}), context=world.context)
+    assert seen == [query]
+    assert approved.ok and "Ramps are required." in approved.content
+    assert approved.payload["results"][0]["url"] == citation
+    assert approved.payload["sourceType"] == "web"

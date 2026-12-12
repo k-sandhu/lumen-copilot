@@ -1140,3 +1140,35 @@ def test_only_the_observability_module_imports_opentelemetry() -> None:
             if any(n.split(".")[0] in {"opentelemetry", "openinference"} for n in names):
                 offenders.append(str(path.relative_to(app_root)))
     assert offenders == []
+
+
+def test_web_arguments_and_provider_correlation_are_absent_with_content_capture_enabled(
+    telemetry: _Telemetry,
+) -> None:
+    from app.observability.llm import LlmCall
+
+    secret = "fixture private query text"
+    unsafe = ToolCall(
+        id="fixture sensitive correlation", name="web_search", arguments={"query": secret}
+    )
+    messages = [
+        ChatMessage(role=Role.ASSISTANT, content=secret, tool_calls=(unsafe,)),
+        ChatMessage(
+            role=Role.TOOL, name="web_search", content="Query withheld", tool_call_id=unsafe.id
+        ),
+    ]
+    span = LlmCall(method="web-privacy-fixture", model="fixture", messages=messages)
+    span.succeed(content=f"Searching for {secret}.", tool_calls=(unsafe,))
+    exported = _all_attribute_text(telemetry.spans)
+    assert secret not in exported
+    assert unsafe.id not in exported
+    assert "web_search" in exported
+
+    offered = LlmCall(
+        method="web-offered-fixture",
+        model="fixture",
+        messages=[ChatMessage(role=Role.USER, content=secret)],
+        tools=[ToolSpec(name="web_search", description="public search", parameters={})],
+    )
+    offered.succeed(content=secret)
+    assert secret not in _all_attribute_text(telemetry.spans)

@@ -47,7 +47,7 @@ async def test_task_migration_permissions_and_concurrent_edits(
             env.setenv("DATABASE_URL", target)
             get_settings.cache_clear()
             cfg = _alembic_config(target)
-            await asyncio.to_thread(command.upgrade, cfg, "0059_shared_tasks")
+            await asyncio.to_thread(command.upgrade, cfg, "0060_shared_tasks")
             factory = async_sessionmaker(db, expire_on_commit=False)
             async with factory.begin() as session:
                 await session.execute(
@@ -148,7 +148,7 @@ async def test_task_migration_permissions_and_concurrent_edits(
                     )
                     for table in ("work_tasks", "task_lists", "task_list_members"):
                         assert await conn.scalar(text(f"SELECT count(*) FROM {table}")) == 0
-            await asyncio.to_thread(command.downgrade, cfg, "0058_home_layout")
+            await asyncio.to_thread(command.downgrade, cfg, "0059_rls_sentinel")
             async with db.begin() as conn:
                 assert await conn.scalar(text("SELECT to_regclass('work_tasks')")) is None
     finally:

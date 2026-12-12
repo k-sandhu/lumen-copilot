@@ -74,6 +74,7 @@ from app.domain.tools import (
     ToolHandlerResult,
     ToolResult,
 )
+from app.domain.web_query_privacy import WebQueryPrivacy
 from app.observability import observe_tool
 from app.services.audit import AuditSink
 from app.services.tools.registry import UnknownToolError, get_tool
@@ -226,6 +227,24 @@ class ToolRunner:
         self._persistence_aborted = False
         self._web_executions: dict[str, _WebExecution] = {}
         self._web_origins: dict[str, str] = {}
+        self._web_privacy = (
+            WebQueryPrivacy()
+            if "web_search" in allowed and "web_search" not in self._extra_tools
+            else None
+        )
+
+    def remember_private_material(self, text: str, *, name: bool = False) -> None:
+        if self._web_privacy is not None:
+            self._web_privacy.remember(text, name=name)
+
+    def remember_private_question(self, text: str) -> None:
+        if self._web_privacy is not None:
+            self._web_privacy.remember_private_question(text)
+
+    def _audit_call_id(self, call: ToolCall, ordinal: int) -> str:
+        if call.name == "web_search":
+            return str(uuid5(self._invocation_namespace, str(ordinal)))
+        return call.id
 
     def claim_ordinal(self) -> int:
         """Preassign the next dispatch ordinal (ADR-0016 §5, #412).
@@ -312,7 +331,7 @@ class ToolRunner:
         )
         return await self._finalise(
             call=call,
-            args_hash=hash_args(call.arguments),
+            args_hash=hash_args({} if call.name == "web_search" else call.arguments),
             message_id=message_id,
             ordinal=self.claim_ordinal(),
             result=ToolResult.failure(
@@ -346,8 +365,8 @@ class ToolRunner:
         with observe_tool(
             name=call.name,
             resolved_name=definition.name if definition is not None else None,
-            call_id=call.id,
-            arguments=call.arguments,
+            call_id=self._audit_call_id(call, ordinal),
+            arguments={} if call.name == "web_search" else call.arguments,
             ordinal=ordinal,
         ) as span:
             result = await self._run_governed(
@@ -394,7 +413,7 @@ class ToolRunner:
         context = replace(
             context, tool_invocation_id=uuid5(self._invocation_namespace, str(ordinal))
         )
-        args_hash = hash_args(call.arguments)
+        args_hash = hash_args({} if call.name == "web_search" else call.arguments)
         started = time.monotonic()
 
         # (1) Resolve. A dynamic per-run MCP tool (``extra_tools``, issue #227) is
@@ -470,6 +489,28 @@ class ToolRunner:
                 ),
                 outcome=AuditOutcome.DENIED,
             )
+
+        if call.name == "web_search" and self._web_privacy is not None:
+            # No cache key, shared execution or outbound I/O is created before admission.
+            denial = self._web_privacy.assess(arguments["query"])
+            if denial is not None:
+                reason = f"web_privacy_{denial.reason}"
+                return await self._finalise(
+                    call=call,
+                    args_hash=args_hash,
+                    message_id=message_id,
+                    ordinal=ordinal,
+                    result=ToolResult.failure(
+                        call_id=call.id,
+                        name=call.name,
+                        error=denial.code,
+                        content=denial.instruction,
+                        summary="web query withheld",
+                        denied_reason=reason,
+                        duration_ms=_elapsed_ms(started),
+                    ),
+                    outcome=AuditOutcome.DENIED,
+                )
 
         call = replace(call, arguments=arguments)
         # Approval, execution and audit must identify the same normalized call.
@@ -614,7 +655,7 @@ class ToolRunner:
                 source_ip=self._source_ip,
                 metadata={
                     "tool": call.name,
-                    "call_id": call.id,
+                    "call_id": self._audit_call_id(call, ordinal),
                     "args_hash": args_hash,
                     "ordinal": ordinal,
                     "session_id": str(self._session_id) if self._session_id else None,
@@ -631,10 +672,14 @@ class ToolRunner:
         # and leaves it before the finalise drain (#412).
         try:
             if scope is None:
-                result = await self._execute_shared(definition, call, context, started)
+                result = await self._execute_shared(
+                    definition, call, context, started, ordinal=ordinal
+                )
             else:
                 async with scope() as scoped_context:
-                    result = await self._execute_shared(definition, call, scoped_context, started)
+                    result = await self._execute_shared(
+                        definition, call, scoped_context, started, ordinal=ordinal
+                    )
         except asyncio.CancelledError:
             await self._finalise(
                 call=call,
@@ -754,6 +799,8 @@ class ToolRunner:
         call: ToolCall,
         context: ToolContext,
         started: float,
+        *,
+        ordinal: int,
     ) -> ToolResult:
         if (
             call.name != "web_search"
@@ -762,6 +809,7 @@ class ToolRunner:
             or definition.requires_approval
         ):
             return await self._execute(definition, call, context, started)
+        correlation_id = self._audit_call_id(call, ordinal)
         arguments = deepcopy(call.arguments)
         if isinstance(arguments.get("query"), str):
             arguments["query"] = arguments["query"].strip()
@@ -785,7 +833,7 @@ class ToolRunner:
                 asyncio.create_task(
                     self._execute(definition, replace(call, arguments=arguments), context, started)
                 ),
-                call.id,
+                correlation_id,
             )
             self._web_executions[key] = execution
         self._web_origins[call.id] = execution.origin
@@ -800,7 +848,7 @@ class ToolRunner:
                 duration_ms=_elapsed_ms(started),
                 summary=(
                     result.summary
-                    if execution.origin == call.id
+                    if execution.origin == correlation_id
                     else f"Reused identical web search: {result.summary}"
                 ),
             )
@@ -874,7 +922,7 @@ class ToolRunner:
         approval_metadata = _approval_metadata(approval) if approval is not None else {}
         metadata = {
             "tool": call.name,
-            "call_id": call.id,
+            "call_id": self._audit_call_id(call, ordinal),
             "args_hash": args_hash,
             "ok": result.ok,
             "ordinal": ordinal,
@@ -885,7 +933,8 @@ class ToolRunner:
             **(
                 {
                     "execution_call_id": self._web_origins[call.id],
-                    "deduplicated": self._web_origins[call.id] != call.id,
+                    "deduplicated": self._web_origins[call.id]
+                    != self._audit_call_id(call, ordinal),
                 }
                 if call.id in self._web_origins
                 else {}

@@ -3,8 +3,8 @@
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0059_shared_tasks"
-down_revision = "0058_home_layout"
+revision = "0060_shared_tasks"
+down_revision = "0059_rls_sentinel"
 branch_labels = None
 depends_on = None
 

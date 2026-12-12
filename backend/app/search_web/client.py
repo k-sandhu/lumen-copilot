@@ -41,7 +41,15 @@ class WebSearchUnavailable(WebSearchError):
         super().__init__(message)
         self.reason = (
             reason
-            if reason in {"unavailable", "parse_error", "timeout", "blocked"}
+            if reason
+            in {
+                "unavailable",
+                "parse_error",
+                "timeout",
+                "blocked",
+                "privacy",
+                "privacy_unavailable",
+            }
             else "unavailable"
         )
 
