@@ -62,8 +62,9 @@ export const RAIL_ITEMS: readonly RailItemSpec[] = [
   },
   { to: '/schedules', group: 'Workspace', icon: 'calendar', fallbackLabel: 'Schedules', order: 4 },
   { to: '/runs', group: 'Workspace', icon: 'play', fallbackLabel: 'Run history', order: 5 },
-  { to: '/artifacts', group: 'Workspace', icon: 'inbox', fallbackLabel: 'Artifacts', order: 6 },
-  { to: '/databases', group: 'Workspace', icon: 'database', fallbackLabel: 'Databases', order: 7 },
+  { to: '/tasks', group: 'Workspace', icon: 'check', fallbackLabel: 'Tasks', order: 6 },
+  { to: '/artifacts', group: 'Workspace', icon: 'inbox', fallbackLabel: 'Artifacts', order: 7 },
+  { to: '/databases', group: 'Workspace', icon: 'database', fallbackLabel: 'Databases', order: 8 },
   // Administration
   { to: '/sources', group: 'Administration', icon: 'plug', fallbackLabel: 'Sources', order: 0 },
   {

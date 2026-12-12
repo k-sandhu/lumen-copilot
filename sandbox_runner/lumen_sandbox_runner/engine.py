@@ -23,11 +23,22 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 from uuid import UUID
 
+from docker.errors import NotFound
 from packaging.requirements import InvalidRequirement, Requirement
 from packaging.utils import canonicalize_name
 
 from lumen_sandbox_runner.commands import PACKAGE_REPLACE, PROCESS_CLEANUP, PROCESS_SNAPSHOT
 from lumen_sandbox_runner.execution import ExecutionDeadline, check_deadline, current_deadline
+from lumen_sandbox_runner.hardened import (
+    HARDENED_IDLE_COMMAND,
+    HARDENED_LABEL,
+    HARDENED_UID,
+    HARDENED_USER,
+    HARDENED_WORKSPACE_CHECK,
+    HardenedProfile,
+    HardenedProfileError,
+    curated_environment,
+)
 from lumen_sandbox_runner.models import ContainerPolicy, EnsureSessionRequest, ExecuteRequest
 
 _MANAGED_LABEL = "com.lumen.sandbox.managed"
@@ -41,9 +52,21 @@ _IDLE_COMMAND = ["sleep", "infinity"]
 _KNOWN_RUNTIMES = ("runc", "runsc")
 
 _WORKSPACE = "/workspace"
+_HARDENED_WORKDIR = f"{_WORKSPACE}/work"
+_HARDENED_STAGED_BYTES_CAP = 16 * 1024 * 1024
+_HARDENED_STAGED_FILES_CAP = 64
+_HARDENED_ENV = {
+    "HOME": f"{_HARDENED_WORKDIR}/.home",
+    "TMPDIR": f"{_HARDENED_WORKDIR}/.tmp",
+    "MPLCONFIGDIR": f"{_HARDENED_WORKDIR}/.tmp/matplotlib",
+    "MPLBACKEND": "Agg",
+    "LANG": "C.UTF-8",
+    "PYTHONDONTWRITEBYTECODE": "1",
+    "PYTHONUNBUFFERED": "1",
+}
 
 
-def _workspace_volume(scratch_bytes: int) -> dict[str, Any]:
+def _workspace_volume(scratch_bytes: int, *, hardened: bool = False) -> dict[str, Any]:
     """The bounded session workspace: an anonymous volume backed by a sized tmpfs.
 
     Never a ``tmpfs`` mount (#838). Docker's archive API — ``put_archive`` for code
@@ -64,7 +87,8 @@ def _workspace_volume(scratch_bytes: int) -> dict[str, Any]:
                 "Options": {
                     "type": "tmpfs",
                     "device": "tmpfs",
-                    "o": f"size={scratch_bytes},nosuid,nodev",
+                    "o": f"size={scratch_bytes},nosuid,nodev"
+                    + (",noexec,mode=0755" if hardened else ""),
                 },
             },
         },
@@ -282,20 +306,110 @@ class DockerSandboxEngine:
         package_downloader: Callable[[tuple[str, ...], Path], None] | None = None,
         runtime: str | None = None,
     ) -> None:
-        self._client = client if client is not None else self._docker_client()
+        self._profile = os.getenv("SANDBOX_PROFILE", "compatibility").strip()
+        self._runtime = self._configured_runtime(runtime)
+        if self._profile not in {"compatibility", "hardened"}:
+            raise RunnerError("invalid sandbox runner profile", status_code=503)
+        self._hardened: HardenedProfile | None = None
+        if self._profile == "hardened":
+            if self._runtime != "runsc":
+                raise RunnerError("hardened sandbox requires runsc", status_code=503)
+            try:
+                self._hardened = HardenedProfile.configured()
+                self._client = client if client is not None else self._hardened.docker_client()
+            except HardenedProfileError as exc:
+                raise RunnerError(str(exc), status_code=503) from exc
+        else:
+            self._client = client if client is not None else self._docker_client()
         self._locks = SessionLocks()
         self._download = package_downloader or self._download_binary_packages
         self._results: dict[tuple[UUID, int, UUID], dict[str, object]] = {}
         #: Retained bytes per cached key, so eviction can bound memory
         #: rather than only entry count.
         self._result_bytes: dict[tuple[UUID, int, UUID], int] = {}
-        self._runtime = self._configured_runtime(runtime)
 
     @staticmethod
     def _docker_client() -> Any:
         from lumen_sandbox_runner.transport import DeadlineDockerClient
 
         return DeadlineDockerClient.from_env()
+
+    def ready(self) -> dict[str, str]:
+        if self._hardened is not None:
+            self._hardened_image_id()
+        else:
+            try:
+                if not self._client.ping():
+                    raise ValueError("daemon not responding")
+            except Exception as exc:
+                raise RunnerError("sandbox daemon unavailable", status_code=503) from exc
+        return {"status": "ready", "profile": self._profile}
+
+    def _hardened_image_id(self) -> str:
+        assert self._hardened is not None
+        try:
+            self._hardened.require_daemon(self._client)
+            return self._hardened.require_image(self._client)
+        except HardenedProfileError as exc:
+            raise RunnerError(str(exc), status_code=503) from exc
+
+    def recover_hardened_sessions(self) -> int:
+        if self._hardened is None:
+            return 0
+        # A single runner owns this dedicated daemon. Discard its previous
+        # workspaces before accepting any execution after a restart.
+        try:
+            self._hardened.require_host(self._client)
+            containers = self._client.containers.list(
+                all=True,
+                filters={
+                    "label": [
+                        f"{_MANAGED_LABEL}=true",
+                        f"{HARDENED_LABEL}={self._hardened.daemon_id}",
+                    ]
+                },
+            )
+            for container in containers:
+                self._remove(container)
+            return len(containers)
+        except HardenedProfileError as exc:
+            raise RunnerError(str(exc), status_code=503) from exc
+        except RunnerError:
+            raise
+        except Exception as exc:
+            raise RunnerError("hardened sandbox recovery unavailable", status_code=503) from exc
+
+    def _require_profile(self, requested: str) -> None:
+        if requested != self._profile:
+            raise RunnerError("sandbox runner profile does not match the request", status_code=409)
+
+    def _require_hardened_bounds(self, policy: ContainerPolicy | None) -> ContainerPolicy:
+        if policy is None or any(
+            value is None
+            for value in (
+                policy.cpus,
+                policy.memory_bytes,
+                policy.pids_limit,
+                policy.scratch_bytes,
+                policy.wall_clock_seconds,
+                policy.output_bytes_cap,
+            )
+        ):
+            raise RunnerError("hardened sandbox requires all runtime bounds", status_code=422)
+        self._require_agreed_runtime(policy.runtime)
+        return policy
+
+    def _check_hardened_execution(self, container: Any, request: ExecuteRequest) -> None:
+        if self._hardened is None:
+            return
+        if request.packages:
+            raise RunnerError("hardened sandbox does not install packages", status_code=422)
+        policy = self._require_hardened_bounds(request.container)
+        image_id = self._hardened_image_id()
+        container.reload()
+        if not self._matches_hardened(container, policy, image_id):
+            self._remove(container)
+            raise RunnerError("hardened sandbox container controls unavailable", status_code=503)
 
     @staticmethod
     def _clip(text: str) -> str:
@@ -385,10 +499,14 @@ class DockerSandboxEngine:
     ) -> dict[str, object]:
         key = (session_id, request.generation, request.execution_id)
         with self._locks.get(session_id):
+            self._require_profile(request.profile)
             cached = self._results.get(key)
-            if cached is not None:
+            if cached is not None and self._hardened is None:
                 return cached
             container = self._ensure_unlocked(session_id, session_request)
+            self._check_hardened_execution(container, request)
+            if cached is not None:
+                return cached
             result = self._execute_unlocked(container, request)
             if result.get("status") != "killed":
                 self._remember(key, result)
@@ -398,8 +516,9 @@ class DockerSandboxEngine:
         """Execute only in an already-ensured matching generation."""
         key = (session_id, request.generation, request.execution_id)
         with self._locks.get(session_id):
+            self._require_profile(request.profile)
             cached = self._results.get(key)
-            if cached is not None:
+            if cached is not None and self._hardened is None:
                 return cached
             matches = [
                 value
@@ -411,6 +530,9 @@ class DockerSandboxEngine:
                     "sandbox session must be ensured before execution", status_code=409
                 )
             container = matches[0]
+            self._check_hardened_execution(container, request)
+            if cached is not None:
+                return cached
             result = self._execute_unlocked(container, request)
             if result.get("status") != "killed":
                 self._remember(key, result)
@@ -419,6 +541,11 @@ class DockerSandboxEngine:
     def close(self, session_id: UUID, generation: int | None = None) -> None:
         # Do not wait on the execution lock: close/cancel is the recovery path for
         # an unbounded process. Removing the container terminates its active exec.
+        if self._hardened is not None:
+            try:
+                self._hardened.require_host(self._client)
+            except HardenedProfileError as exc:
+                raise RunnerError(str(exc), status_code=503) from exc
         for container in self._containers(session_id):
             current = int(container.labels[_GENERATION_LABEL])
             if generation is None or current == generation:
@@ -426,12 +553,22 @@ class DockerSandboxEngine:
         for key in tuple(self._results):
             if key[0] == session_id and (generation is None or key[1] == generation):
                 self._results.pop(key, None)
+                self._result_bytes.pop(key, None)
 
     def cancel(self, session_id: UUID, generation: int, execution_id: UUID) -> None:
         del execution_id  # container teardown is intentionally generation-wide
         self.close(session_id, generation)
 
     def _ensure_unlocked(self, session_id: UUID, request: EnsureSessionRequest) -> Any:
+        self._require_profile(request.profile)
+        hardened_image = None
+        if self._hardened is not None:
+            self._require_hardened_bounds(request.container)
+            if request.image != self._hardened.image:
+                raise RunnerError(
+                    "hardened sandbox image does not match the deployment", status_code=409
+                )
+            hardened_image = self._hardened_image_id()
         for container in self._containers(session_id):
             current = int(container.labels[_GENERATION_LABEL])
             if current == request.generation:
@@ -456,7 +593,11 @@ class DockerSandboxEngine:
                 # rather than silently execute under the stale limits.
                 if (container.labels or {}).get(_BOUNDS_LABEL) != self._bounds_fingerprint(
                     request.container
-                ) or not self._matches_bounds(container, request.container):
+                ) or not (
+                    self._matches_hardened(container, request.container, hardened_image)
+                    if hardened_image is not None
+                    else self._matches_bounds(container, request.container)
+                ):
                     self._remove(container)
                     break
                 if container.status != "running":
@@ -466,7 +607,7 @@ class DockerSandboxEngine:
 
         # Preconditions of LAUNCH, checked before anything is created.
         self._require_agreed_runtime(request.container.runtime)
-        launch_ref = self._require_local_image(request.image)
+        launch_ref = hardened_image or self._require_local_image(request.image)
         labels = {
             _MANAGED_LABEL: "true",
             _SESSION_LABEL: str(session_id),
@@ -475,48 +616,139 @@ class DockerSandboxEngine:
             _BOUNDS_LABEL: self._bounds_fingerprint(request.container),
             _WALL_CLOCK_LABEL: str(request.container.wall_clock_seconds or ""),
         }
-        container = self._client.containers.run(
+        if self._hardened is not None:
+            labels[HARDENED_LABEL] = self._hardened.daemon_id
+        environment = {
+            **request.env,
+            "PYTHONPATH": "/workspace/.packages",
+            **(
+                {
+                    "HOME": "/workspace/.home",
+                    "TMPDIR": "/workspace/.tmp",
+                    "MPLCONFIGDIR": "/workspace/.tmp/matplotlib",
+                    "PYTHONDONTWRITEBYTECODE": "1",
+                }
+                if request.container.scratch_bytes is not None
+                else {}
+            ),
+        }
+        # Docker SDK's run() pulls on ImageNotFound. The hardened path uses
+        # create/start, so even a race with image removal cannot trigger a pull.
+        containers = self._client.containers
+        launch = containers.create if self._hardened is not None else containers.run
+        container = launch(
             launch_ref,
-            command=_IDLE_COMMAND,
-            detach=True,
+            command=HARDENED_IDLE_COMMAND if self._hardened is not None else _IDLE_COMMAND,
+            **({"detach": True} if self._hardened is None else {}),
             name=f"lumen-sandbox-{session_id}-{request.generation}",
             labels=labels,
-            environment={
-                **request.env,
-                "PYTHONPATH": "/workspace/.packages",
-                **(
-                    {
-                        "HOME": "/workspace/.home",
-                        "TMPDIR": "/workspace/.tmp",
-                        "MPLCONFIGDIR": "/workspace/.tmp/matplotlib",
-                        "PYTHONDONTWRITEBYTECODE": "1",
-                    }
-                    if request.container.scratch_bytes is not None
-                    else {}
-                ),
-            },
+            environment=_HARDENED_ENV if self._hardened is not None else environment,
             network_mode="none",
             read_only=request.container.scratch_bytes is not None
             or request.container.read_only_rootfs,
-            user="0:0",
+            user=HARDENED_USER if self._hardened is not None else "0:0",
             cap_drop=["ALL"],
             security_opt=["no-new-privileges:true"],
             runtime=self._runtime,
             volumes=None,
             working_dir="/workspace",
-            # A tiny PID 1 reaps orphaned descendants between executions in the
-            # long-lived container; it does not impose a process/time limit.
-            init=True,
-            **self._resource_bounds(request.container),
+            # Docker's --init mounts a host binary. In hardened mode PID 1
+            # reaps descendants using the pinned image's Python instead.
+            init=self._hardened is None,
+            **({"privileged": False, "ipc_mode": "none"} if self._hardened is not None else {}),
+            **self._resource_bounds(request.container, hardened=self._hardened is not None),
         )
         container.reload()
-        if not self._matches_bounds(container, request.container):
+        controls_match = (
+            self._matches_hardened(container, request.container, hardened_image)
+            if hardened_image is not None
+            else self._matches_bounds(container, request.container)
+        )
+        if not controls_match:
             self._remove(container)
+            if self._hardened is not None:
+                raise RunnerError(
+                    "hardened sandbox container controls unavailable", status_code=503
+                )
             raise RunnerError("sandbox container bounds could not be verified")
+        if hardened_image is not None:
+            container.start()
+            container.reload()
+            if container.status != "running" or not self._matches_hardened(
+                container, request.container, hardened_image
+            ):
+                self._remove(container)
+                raise RunnerError(
+                    "hardened sandbox container could not start safely", status_code=503
+                )
         return container
 
+    def _matches_hardened(self, container: Any, policy: ContainerPolicy, image_id: str) -> bool:
+        assert self._hardened is not None
+        try:
+            attrs = container.attrs
+            host = attrs["HostConfig"]
+            config = attrs["Config"]
+            mounts = attrs["Mounts"]
+            expected_host = {
+                "Runtime": "runsc",
+                "NetworkMode": "none",
+                "Privileged": False,
+                "CapDrop": ["ALL"],
+                "SecurityOpt": ["no-new-privileges:true"],
+                "IpcMode": "none",
+                "Init": False,
+            }
+            return (
+                attrs.get("Image") == image_id
+                and (container.labels or {}).get(HARDENED_LABEL) == self._hardened.daemon_id
+                and config.get("User") == HARDENED_USER
+                and config.get("Cmd") == HARDENED_IDLE_COMMAND
+                and not config.get("Entrypoint")
+                and curated_environment(config["Env"])
+                and set(_HARDENED_ENV.items()).issubset(
+                    tuple(entry.split("=", 1)) for entry in config["Env"]
+                )
+                and all(host.get(key) == value for key, value in expected_host.items())
+                and host.get("PidMode") in {"", "private"}
+                and all(
+                    host.get(key) in {None, "", "private"}
+                    for key in (
+                        "UsernsMode",
+                        "UTSMode",
+                        "CgroupnsMode",
+                    )
+                )
+                and not any(
+                    host.get(key)
+                    for key in (
+                        "Binds",
+                        "CapAdd",
+                        "Devices",
+                        "DeviceRequests",
+                        "VolumesFrom",
+                        "PortBindings",
+                        "PublishAllPorts",
+                        "Tmpfs",
+                    )
+                )
+                and len(mounts) == 1
+                and mounts[0].get("Type") == "volume"
+                and mounts[0].get("Driver") == "local"
+                and mounts[0].get("Destination") == _WORKSPACE
+                and mounts[0].get("RW") is True
+                and len(host["Mounts"]) == 1
+                and (container.labels or {}).get(_WALL_CLOCK_LABEL)
+                == str(policy.wall_clock_seconds)
+                and self._output_cap_of(container)
+                == self._effective_output_cap(policy.output_bytes_cap)
+                and self._matches_bounds(container, policy, hardened=True)
+            )
+        except (AttributeError, KeyError, TypeError, ValueError):
+            return False
+
     @staticmethod
-    def _matches_bounds(container: Any, policy: ContainerPolicy) -> bool:
+    def _matches_bounds(container: Any, policy: ContainerPolicy, *, hardened: bool = False) -> bool:
         host = getattr(container, "attrs", {}).get("HostConfig", {})
         expected = {
             "Memory": policy.memory_bytes,
@@ -531,7 +763,7 @@ class DockerSandboxEngine:
         ):
             return False
         if policy.scratch_bytes is not None:
-            expected_mount = _workspace_volume(policy.scratch_bytes)
+            expected_mount = _workspace_volume(policy.scratch_bytes, hardened=hardened)
             workspace = [m for m in host.get("Mounts") or [] if m.get("Target") == _WORKSPACE]
             if not host.get("ReadonlyRootfs") or len(workspace) != 1:
                 return False
@@ -539,6 +771,7 @@ class DockerSandboxEngine:
             if (
                 mount.get("Type") != "volume"
                 or mount.get("Source")
+                or mount.get("ReadOnly")
                 or mount.get("VolumeOptions") != expected_mount["VolumeOptions"]
             ):
                 return False
@@ -563,7 +796,7 @@ class DockerSandboxEngine:
         )
 
     @staticmethod
-    def _resource_bounds(policy: ContainerPolicy) -> dict[str, object]:
+    def _resource_bounds(policy: ContainerPolicy, *, hardened: bool = False) -> dict[str, object]:
         """Engine flags for the bounds a caller asked for — none, unless asked.
 
         ADR-0020's shipped posture is an unbounded execution container, so an absent
@@ -587,7 +820,7 @@ class DockerSandboxEngine:
             # the host filesystem; tmpfs pages also count toward the
             # memory limit, so effective scratch is min(scratch, memory).
             # Mounted as a tmpfs-backed volume, never a tmpfs mount (#838).
-            bounds["mounts"] = [_workspace_volume(policy.scratch_bytes)]
+            bounds["mounts"] = [_workspace_volume(policy.scratch_bytes, hardened=hardened)]
         return bounds
 
     def _execute_unlocked(self, container: Any, request: ExecuteRequest) -> dict[str, object]:
@@ -675,7 +908,7 @@ class DockerSandboxEngine:
             )
         reason = str(result.get("termination_reason", ""))
         if reason.startswith("sandbox_limit_"):
-            if self._container_running(container):
+            if self._hardened is not None or self._container_running(container):
                 self._remove(container)
             if result["status"] == "succeeded":
                 result["status"] = "failed"
@@ -730,10 +963,24 @@ class DockerSandboxEngine:
     ) -> dict[str, object]:
         run_root = f"/workspace/.lumen/runs/{request.execution_id}"
         output_dir = f"{run_root}/output"
-        self._exec_checked(
-            container,
-            ["mkdir", "-p", output_dir, "/workspace/inputs", "/workspace/.home", "/workspace/.tmp"],
-        )
+        if self._hardened is not None:
+            self._exec_checked(container, ["python3", "-I", "-S", "-c", HARDENED_WORKSPACE_CHECK])
+            self._stage_hardened_run(container, request)
+            self._exec_checked(
+                container, ["mkdir", "-p", _HARDENED_ENV["HOME"], _HARDENED_ENV["TMPDIR"]]
+            )
+        else:
+            self._exec_checked(
+                container,
+                [
+                    "mkdir",
+                    "-p",
+                    output_dir,
+                    "/workspace/inputs",
+                    "/workspace/.home",
+                    "/workspace/.tmp",
+                ],
+            )
 
         resolved_packages: list[dict[str, str]] = []
         if request.packages:
@@ -781,25 +1028,28 @@ class DockerSandboxEngine:
             )
 
         # Tenant bytes are staged only after package acquisition/installation.
-        for value in request.inputs:
-            check_deadline()
-            target = self._safe_input_path(value.dest_path)
-            self._put_bytes(container, target, base64.b64decode(value.data_b64, validate=True))
-            self._exec_checked(container, ["chmod", "0444", target])
-
         code_path = f"{run_root}/main.py"
-        self._put_bytes(container, code_path, request.code.encode("utf-8"))
+        if self._hardened is None:
+            for value in request.inputs:
+                check_deadline()
+                target = self._safe_input_path(value.dest_path)
+                self._put_bytes(container, target, base64.b64decode(value.data_b64, validate=True))
+                self._exec_checked(container, ["chmod", "0444", target])
+            self._put_bytes(container, code_path, request.code.encode("utf-8"))
         # The engine's own path wins: it is what `_collect_outputs` reads from, so a
         # caller-supplied value could otherwise tell the model to write somewhere
         # collection never looks (silent zero-artifact success).
-        env = {**request.env, "LUMEN_OUTPUT_DIR": output_dir}
+        env = {"LUMEN_OUTPUT_DIR": output_dir}
         started = time.monotonic()
         termination_reason = "completed"
         before_oom = self._cgroup_event(container, "memory.events", "oom_kill")
         before_pids = self._cgroup_event(container, "pids.events", "max")
         try:
             exit_code, stdout, stderr = self._exec_streaming(
-                container, ["python", code_path], workdir="/workspace", environment=env
+                container,
+                ["python", code_path],
+                workdir=_HARDENED_WORKDIR if self._hardened is not None else _WORKSPACE,
+                environment=env,
             )
             container.reload()
             state = getattr(container, "attrs", {}).get("State", {})
@@ -934,6 +1184,8 @@ class DockerSandboxEngine:
         try:
             # ``v=True`` deletes the anonymous workspace volume with its container.
             container.remove(force=True, v=True)
+        except NotFound:
+            return
         except Exception as exc:
             raise RunnerError("could not destroy sandbox container") from exc
 
@@ -945,17 +1197,19 @@ class DockerSandboxEngine:
         except Exception:
             return False
 
-    @staticmethod
-    def _session_result(container: Any, session_id: UUID, generation: int) -> dict[str, object]:
+    def _session_result(
+        self, container: Any, session_id: UUID, generation: int
+    ) -> dict[str, object]:
         return {
             "sandbox_session_id": str(session_id),
             "generation": generation,
             "status": "active",
-            "image_digest": DockerSandboxEngine._image_digest(container),
+            "image_digest": self._image_digest(container),
         }
 
-    @staticmethod
-    def _image_digest(container: Any) -> str:
+    def _image_digest(self, container: Any) -> str:
+        if self._hardened is not None:
+            return self._hardened.image
         try:
             return str(container.image.attrs.get("RepoDigests", [container.image.id])[0])
         except Exception:
@@ -1118,6 +1372,60 @@ class DockerSandboxEngine:
         if not parts or ".." in parts:
             raise RunnerError("invalid staged-input path", status_code=422)
         return str(PurePosixPath("/workspace/inputs", *parts))
+
+    @staticmethod
+    def _stage_hardened_run(container: Any, request: ExecuteRequest) -> None:
+        """Write root-owned staged files without a root process in the workload."""
+        assert request.container is not None and request.container.scratch_bytes is not None
+        code = request.code.encode("utf-8")
+        cap = min(request.container.scratch_bytes, _HARDENED_STAGED_BYTES_CAP)
+        # Bound decoding and the archive before allocating either.
+        encoded_size = sum(len(item.data_b64) for item in request.inputs)
+        if (
+            len(request.inputs) > _HARDENED_STAGED_FILES_CAP
+            or len(code) + encoded_size * 3 // 4 > cap
+        ):
+            raise RunnerError("hardened sandbox input budget exceeded", status_code=422)
+        run_root = f".lumen/runs/{request.execution_id}"
+        directories = {
+            ".lumen": 0,
+            ".lumen/runs": 0,
+            run_root: 0,
+            "inputs": 0,
+            "work": HARDENED_UID,
+            f"{run_root}/output": HARDENED_UID,
+        }
+        files = {f"{run_root}/main.py": code}
+        for value in request.inputs:
+            target = PurePosixPath(DockerSandboxEngine._safe_input_path(value.dest_path))
+            relative = target.relative_to(_WORKSPACE)
+            name = str(relative)
+            if name in files:
+                raise RunnerError("duplicate sandbox input path", status_code=422)
+            try:
+                files[name] = base64.b64decode(value.data_b64, validate=True)
+            except ValueError as exc:
+                raise RunnerError("invalid sandbox input encoding", status_code=422) from exc
+            directories.update({str(parent): 0 for parent in relative.parents if parent.parts})
+        if files.keys() & directories.keys():
+            raise RunnerError("conflicting sandbox input paths", status_code=422)
+        archive = io.BytesIO()
+        with tarfile.open(fileobj=archive, mode="w") as tar:
+            for name, owner in sorted(directories.items()):
+                member = tarfile.TarInfo(name)
+                member.type = tarfile.DIRTYPE
+                member.uid = member.gid = owner
+                member.mode = 0o700 if owner else 0o755
+                tar.addfile(member)
+            for name, data in files.items():
+                check_deadline()
+                member = tarfile.TarInfo(name)
+                member.mode = 0o444
+                member.size = len(data)
+                tar.addfile(member, io.BytesIO(data))
+        check_deadline()
+        if not container.put_archive(_WORKSPACE, archive.getvalue()):
+            raise RunnerError("could not stage hardened sandbox bytes")
 
     @staticmethod
     def _put_bytes(container: Any, target: str, data: bytes) -> None:

@@ -193,6 +193,59 @@ the `image_digest` it was created with until it is **reset** (`POST
 /chat/sessions/{id}/sandbox/reset`) or closed. After switching `SANDBOX_IMAGE`,
 reset any chat that already has a sandbox.
 
+## Hardened deployment profile
+
+[ADR-0036](../architecture/0036-hardened-sandbox-profile.md) defines the optional
+hardened profile. The default is `SANDBOX_PROFILE=compatibility`, including
+the existing local Compose runner. Both modes remain subject to the deployment
+switch and tenant and tool policy.
+
+Use a dedicated Linux Docker Engine with the `runsc` runtime and CPU, memory,
+swap and process controls available. Preload the reviewed `sandbox_exec` image
+by digest. Enroll the daemon ID and server TLS identity, and configure its
+`lumen.sandbox.execution.host=true` daemon label. The runner validates those
+controls before it can use the daemon. Keep the daemon isolated from other
+applications and use a firewall that limits its API to the runner.
+
+The hardened runner accepts `SANDBOX_DOCKER_HOST=tcp://<host>:<port>`,
+`SANDBOX_EXECUTION_DAEMON_ID`, and the paths to its dedicated client CA,
+certificate and key in `SANDBOX_DOCKER_CA`, `SANDBOX_DOCKER_CERT` and
+`SANDBOX_DOCKER_KEY`. The TLS client verifies the daemon certificate and
+hostname. Use Docker Engine API 1.43 or newer. Keep the client key readable
+only by the runner identity and its operators. Keep the runner token on the
+API, worker and runner. No execution container receives either credential.
+
+[The standalone Compose template](../../deploy/sandbox/compose.hardened.yaml)
+uses existing private caller and engine networks and mounts only the three
+TLS files. Its non-root runner UID 10001 must be able to read those files.
+Use a reviewed, digest-pinned runner image and keep a single runner replica.
+Stop the old runner before starting its replacement. The replacement removes
+the earlier runner's marked hardened containers and anonymous workspaces
+before serving requests. Never point two active runners at the same daemon.
+
+Set `SANDBOX_PROFILE=hardened`, `SANDBOX_RUNTIME=runsc`, the pinned
+`SANDBOX_IMAGE`, and matching nonempty runner token in the API and worker.
+Set `SANDBOX_RUNNER_URL` to the private hardened runner address. Keep
+`SANDBOX_SESSION_LIMITS_ENABLED=true`. The authenticated `GET /ready`
+must return `{"status":"ready","profile":"hardened"}`. The public `/health`
+endpoint reports liveness only. Readiness failures and profile mismatches
+refuse new execution. Resolve the reported control before enabling the sandbox.
+
+Hardened workloads run as uid/gid 1000 with their working directory at
+`/workspace/work`. Write artifacts to `LUMEN_OUTPUT_DIR`. Staged inputs and
+code are read-only copies, and each run accepts at most 64 input files and
+16 MiB of staged data or the configured scratch cap, whichever is smaller.
+The profile accepts only packages already in the pinned image. Rebuild and
+review the image to change the package set. Root filesystem writes, network
+access, and runtime installs remain unavailable.
+
+The hosted daemon and its network isolation must be verified at deployment.
+The repository's offline checks use synthetic requests and an in-memory
+daemon. They do not establish gVisor performance or physical host separation.
+If both the runner and producer die, a replacement can remove orphaned
+workspaces. Live admission expires through the existing lease TTL. The
+profile does not reconcile abandoned application history rows.
+
 ## 4. What packages a run can use
 
 **Pre-installed — always available, no install, no network.** The execution image

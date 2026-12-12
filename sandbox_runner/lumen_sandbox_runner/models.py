@@ -7,6 +7,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field, StringConstraints, field_validator
 
+SandboxProfile = Literal["compatibility", "hardened"]
+
 PackageRequirement = Annotated[
     str,
     StringConstraints(strip_whitespace=True, min_length=1, max_length=300),
@@ -59,6 +61,7 @@ class EnsureSessionRequest(BaseModel):
     model_config = {"extra": "forbid"}
 
     generation: int = Field(ge=1)
+    profile: SandboxProfile = "compatibility"
     image: str = Field(min_length=1, max_length=500)
     env: dict[str, str] = Field(default_factory=dict)
     container: ContainerPolicy = Field(default_factory=ContainerPolicy)
@@ -85,6 +88,8 @@ class ExecuteRequest(BaseModel):
     model_config = {"extra": "forbid"}
 
     generation: int = Field(ge=1)
+    profile: SandboxProfile = "compatibility"
+    container: ContainerPolicy | None = None
     execution_id: UUID
     code: str = Field(min_length=1)
     #: Per-execution wall clock (#589); at the deadline the engine destroys

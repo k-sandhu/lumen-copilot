@@ -11,6 +11,7 @@ import pytest_asyncio
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
 
+from app.core.config import Settings
 from app.core.errors import ConflictError, NotFoundError
 from app.db.repositories import (
     AuditEventRepository,
@@ -166,13 +167,15 @@ def _service(
     runner: _FakeRunner,
     store: _FakeStore,
     accounting: InMemorySandboxAccounting | None = None,
+    *,
+    settings: Settings | None = None,
 ) -> SandboxService:
     return SandboxService(
         tenant_id=tenant,
         owner_id=owner,
         runner=runner,
         object_store=store,  # type: ignore[arg-type]
-        settings=sandbox_settings(),
+        settings=settings or sandbox_settings(),
         # Admission accounting is fail-closed Redis in production (#589);
         # tests run the in-memory implementation of the same protocol.
         accounting=accounting or InMemorySandboxAccounting(),
@@ -281,6 +284,33 @@ async def test_preinstalled_package_runs_on_an_empty_allow_list_without_an_insta
         is CodeRunStatus.SUCCEEDED
     )
     assert runner.executions[0][1].packages == ()
+
+
+async def test_hardened_packages_and_audit_remain_governed(session: AsyncSession) -> None:
+    tenant, owner, chat = await _principal_chat(session)
+    await _enable(session, tenant, allowed=("*",), denied=("NumPy<1",))
+    settings = sandbox_settings(
+        SANDBOX_PROFILE="hardened",
+        SANDBOX_RUNTIME="runsc",
+        SANDBOX_IMAGE="sandbox-exec@sha256:" + "a" * 64,
+    )
+    runner = _FakeRunner()
+    service = _service(tenant, owner, runner, _FakeStore(), settings=settings)
+    for request in ("numpy", "fixture-package"):
+        run = await _run(session, tenant, owner, chat, packages=(request,))
+        assert await service.execute(session, run.id) is CodeRunStatus.DENIED
+    assert not runner.executions
+
+    run = await _run(session, tenant, owner, chat, packages=("pandas",))
+    assert await service.execute(session, run.id) is CodeRunStatus.SUCCEEDED
+    spec, execution = runner.executions[0]
+    assert spec.profile == "hardened"
+    assert execution.packages == ()
+    events = await AuditEventRepository(session, tenant).list_recent(limit=20)
+    started = next(event for event in events if event.action == "code_run.started")
+    assert started.metadata["sandbox_profile"] == "hardened"
+    assert started.metadata["sandbox_runtime"] == "runsc"
+    assert started.metadata["image_digest"]
 
 
 async def test_package_outside_the_image_and_allow_list_is_denied(

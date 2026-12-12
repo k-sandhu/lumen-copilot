@@ -294,6 +294,26 @@ DIRECT_RESOURCE_DENIAL_GUARDS = (
         "ConnectorOAuthService",
     ),
     DenialGuardRoute("GET", "/api/v1/artifacts/{artifact_id}", "ArtifactsService", "artifact.read"),
+    DenialGuardRoute("GET", "/api/v1/task-lists/{list_id}", "WorkTaskService", "task_list.read"),
+    DenialGuardRoute(
+        "POST", "/api/v1/task-lists/{list_id}/members", "WorkTaskService", "task_list.invite"
+    ),
+    DenialGuardRoute(
+        "DELETE",
+        "/api/v1/task-lists/{list_id}/members/{member_id}",
+        "WorkTaskService",
+        "task_list.revoke",
+    ),
+    DenialGuardRoute("GET", "/api/v1/task-lists/{list_id}/tasks", "WorkTaskService", "task.index"),
+    DenialGuardRoute(
+        "POST", "/api/v1/task-lists/{list_id}/tasks", "WorkTaskService", "task.create"
+    ),
+    DenialGuardRoute(
+        "GET", "/api/v1/task-lists/{list_id}/tasks/{task_id}", "WorkTaskService", "task.read"
+    ),
+    DenialGuardRoute(
+        "PATCH", "/api/v1/task-lists/{list_id}/tasks/{task_id}", "WorkTaskService", "task.update"
+    ),
     DenialGuardRoute(
         "GET", "/api/v1/artifacts/{artifact_id}/content", "ArtifactsService", "artifact.download"
     ),

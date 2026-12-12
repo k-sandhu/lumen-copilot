@@ -1,0 +1,61 @@
+# Standalone runner on existing private networks. No execution host is provisioned.
+services:
+  sandbox-runner:
+    image: ${SANDBOX_RUNNER_IMAGE:?set the reviewed sandbox-runner image digest}
+    restart: unless-stopped
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: ["/tmp:size=32m,nosuid,nodev,noexec"]
+    environment:
+      SANDBOX_PROFILE: hardened
+      SANDBOX_RUNTIME: runsc
+      SANDBOX_IMAGE: ${SANDBOX_IMAGE:?set the preloaded execution image digest}
+      SANDBOX_RUNNER_TOKEN: ${SANDBOX_RUNNER_TOKEN:?set the dedicated runner token}
+      SANDBOX_DOCKER_HOST: ${SANDBOX_DOCKER_HOST:?set the dedicated daemon endpoint}
+      SANDBOX_EXECUTION_DAEMON_ID: ${SANDBOX_EXECUTION_DAEMON_ID:?set the enrolled daemon ID}
+      SANDBOX_DOCKER_CA: /run/secrets/sandbox-docker-ca
+      SANDBOX_DOCKER_CERT: /run/secrets/sandbox-docker-cert
+      SANDBOX_DOCKER_KEY: /run/secrets/sandbox-docker-key
+    secrets:
+      - sandbox-docker-ca
+      - sandbox-docker-cert
+      - sandbox-docker-key
+    expose: ["8000"]
+    networks: [caller, execution]
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - >-
+          import os, urllib.request;
+          request = urllib.request.Request('http://127.0.0.1:8000/ready',
+          headers={'X-Lumen-Runner-Token': os.environ['SANDBOX_RUNNER_TOKEN']});
+          urllib.request.urlopen(request, timeout=6).read()
+      interval: 20s
+      timeout: 8s
+      retries: 3
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 1g
+          pids: 128
+
+networks:
+  caller:
+    external: true
+    name: ${SANDBOX_CALLER_NETWORK:?set the existing private app-to-runner network}
+  execution:
+    external: true
+    name: ${SANDBOX_ENGINE_NETWORK:?set the existing restricted daemon network}
+
+secrets:
+  sandbox-docker-ca:
+    file: ${SANDBOX_DOCKER_CA_FILE:?set the runner-side CA file}
+  sandbox-docker-cert:
+    file: ${SANDBOX_DOCKER_CERT_FILE:?set the runner-side client certificate file}
+  sandbox-docker-key:
+    file: ${SANDBOX_DOCKER_KEY_FILE:?set the runner-side client key file}

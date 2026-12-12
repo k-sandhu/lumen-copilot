@@ -871,6 +871,15 @@ export const AUDIT_EVENT_TYPES = [
   'source.connected',
   'source.deleted',
   'source.synced',
+  'task.create',
+  'task.index',
+  'task.read',
+  'task.update',
+  'task_list.create',
+  'task_list.index',
+  'task_list.invite',
+  'task_list.read',
+  'task_list.revoke',
   'tenant.branding_updated',
   'tenant.settings_updated',
   'tool.invoked',
@@ -2737,4 +2746,57 @@ export interface LlmProviderUpdate {
   base_url?: string;
   enabled?: boolean;
   api_key?: string | null;
+}
+
+// Mirrors the Tasks schemas in contracts/openapi.yaml.
+export interface TaskListCreate {
+  name: string;
+  kind: 'personal' | 'team';
+}
+
+export interface TaskListSummary extends TaskListCreate {
+  id: string;
+  owner_id: string;
+  version: number;
+  created_at: string;
+}
+
+export interface TaskMember {
+  id: string;
+  email: string;
+}
+
+export interface TaskListDetail extends TaskListSummary {
+  members: TaskMember[];
+}
+
+export interface WorkTaskCreate {
+  title: string;
+  notes?: string;
+  assignee_id?: string;
+  due_date?: string | null;
+}
+
+export interface WorkTaskUpdate extends Partial<WorkTaskCreate> {
+  version: number;
+  done?: boolean;
+}
+
+export interface WorkTask extends Required<WorkTaskCreate> {
+  id: string;
+  list_id: string;
+  version: number;
+  completed_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface TaskPage<T> {
+  items: T[];
+  next_cursor: string | null;
+}
+
+export interface TaskFilters {
+  mine: boolean;
+  status: 'all' | 'open' | 'done';
 }

@@ -47,3 +47,8 @@ async def test_package_requirement_length_is_rejected_before_engine_access() -> 
         )
 
     assert response.status_code == 422
+
+
+async def test_readiness_is_authenticated_before_touching_the_daemon() -> None:
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        assert (await client.get("/ready")).status_code == 401

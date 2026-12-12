@@ -13,6 +13,7 @@ const DISCOVERED_NAV = [
   { to: '/assistants', label: 'Assistants' },
   { to: '/schedules', label: 'Schedules' },
   { to: '/runs', label: 'Run history' },
+  { to: '/tasks', label: 'Tasks' },
   { to: '/artifacts', label: 'Artifacts' },
   { to: '/databases', label: 'Databases' },
   { to: '/mcp-servers', label: 'MCP servers' },
@@ -31,6 +32,7 @@ const DISCOVERED_ROUTES = [
   { path: '/assistants' },
   { path: '/schedules' },
   { path: '/runs' },
+  { path: '/tasks' },
   { path: '/artifacts' },
   { path: '/databases' },
   { path: '/mcp-servers' },
@@ -61,6 +63,7 @@ describe('buildRailGroups', () => {
       '/assistants',
       '/schedules',
       '/runs',
+      '/tasks',
       '/artifacts',
       '/databases',
     ]);

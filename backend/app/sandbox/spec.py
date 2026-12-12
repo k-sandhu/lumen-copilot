@@ -15,6 +15,7 @@ all capabilities dropped and contained UID 0. ADR-0029 (Proposed) adds default-o
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Literal
 from uuid import UUID, uuid4
 
 from app.domain.entities import CodeRunStatus, ResourceUsage
@@ -143,6 +144,7 @@ class SandboxSessionSpec:
     wall_clock_seconds: int | None = None
     scratch_bytes: int | None = None
     env: tuple[tuple[str, str], ...] = ()
+    profile: Literal["compatibility", "hardened"] = "compatibility"
 
     def __post_init__(self) -> None:
         if self.generation < 1:
