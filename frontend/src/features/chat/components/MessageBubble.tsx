@@ -36,7 +36,7 @@ import { ToolActivity } from './ToolActivity';
 import { AnswerFooter } from './AnswerFooter';
 import { AskUserOptions } from './AskUserOptions';
 import { StepTimeline } from './StepTimeline';
-import { UiBlockList } from './uiBlocks';
+import { UiBlockList } from './uiBlocks/UiBlockRenderer';
 import { CodeRunPanel } from '@/features/codeRuns';
 import { artifactHref } from '@/features/artifacts';
 import { formatMediaTimestamp } from '@/lib/mediaTime';
