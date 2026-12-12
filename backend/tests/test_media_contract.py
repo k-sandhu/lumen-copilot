@@ -57,6 +57,11 @@ def test_upload_control_plane_never_accepts_file_bytes() -> None:
     assert "get_content" not in DocumentService.__dict__
 
 
+def test_abort_response_has_one_description_and_no_body() -> None:
+    abort = _openapi()["paths"]["/api/v2/document-uploads/{uploadId}"]["delete"]
+    assert abort["responses"]["204"] == {"description": "Aborted, or already aborted."}
+
+
 def test_multipart_session_contract_is_resumable_bounded_and_typed() -> None:
     spec = _openapi()
     paths = spec["paths"]
