@@ -433,9 +433,14 @@
           "minimum": 0,
           "description": "Wall-clock execution time in milliseconds; null when the run never started (denied)."
         },
+        "outputCaptureStatus": {
+          "type": "string",
+          "enum": ["complete", "partial", "failed", "not_attempted"],
+          "description": "Durable output capture state independent of Python status. Absent for legacy unknown completeness."
+        },
         "artifactIds": {
           "type": "array",
-          "description": "Ids of artifacts the run emitted (files collected + persisted via CC-B #208, tenant-scoped). Empty when the run produced none.",
+          "description": "Ids of artifacts the run emitted (files collected + persisted via CC-B #208, tenant-scoped). Empty confirms no output only when outputCaptureStatus is complete.",
           "items": { "type": "string", "format": "uuid" }
         }
       }
