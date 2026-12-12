@@ -244,6 +244,8 @@ class RunResult:
     stderr: str
     duration_ms: int
     output_files: tuple[OutputFile, ...] = ()
+    # None is a legacy runner result or no reported archive scan.
+    output_collection_incomplete: bool | None = None
     image_digest: str | None = None
     #: What was actually installed — transitive dependencies included — with the
     #: sha256 of each artefact (#509). `requested_packages` records only the top-level

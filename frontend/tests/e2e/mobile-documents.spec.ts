@@ -9,7 +9,7 @@ for (const width of [354, 390, 1440]) {
     let releaseLoading: (() => void) | undefined;
     let releaseInitial: (() => void) | undefined;
     const filename = `${'Long-policy-filename-'.repeat(10)}.pdf`;
-    await page.route('**/api/v1/**', async (route) => {
+    await page.route('**/api/**', async (route) => {
       const url = new URL(route.request().url());
       const path = url.pathname;
       const json = (body: unknown) =>
@@ -79,6 +79,9 @@ for (const width of [354, 390, 1440]) {
     const output = resolve('../output/playwright');
     await mkdir(output, { recursive: true });
     await page.goto('/documents');
+    await expect(
+      page.getByText('Upload files to make them searchable by people with access.'),
+    ).toBeVisible();
     await expect(page.getByText('Loading documents…')).toBeAttached();
     await page.screenshot({ path: resolve(output, `776-initial-loading-${width}.png`) });
     releaseInitial?.();
@@ -120,28 +123,19 @@ for (const width of [354, 390, 1440]) {
       await policies.focus();
       await policies.press('Enter');
     }
-    await expect.poll(() => requests.at(-1)?.searchParams.get('collection_id')).toBe(
-      width < 768 ? 'col-2' : 'col-1',
-    );
+    await expect
+      .poll(() => requests.at(-1)?.searchParams.get('collection_id'))
+      .toBe(width < 768 ? 'col-2' : 'col-1');
     expect(measurement.page).toBeLessThanOrEqual(width);
     if (width < 768) {
       const name = page.getByText(filename, { exact: true });
       await expect(name).toHaveAttribute('title', filename);
-      expect(await name.evaluate((node) => node.getBoundingClientRect().width)).toBeLessThanOrEqual(
-        192,
-      );
-      const viewport = page
-        .getByRole('table')
-        .locator('xpath=ancestor::*[@data-radix-scroll-area-viewport][1]');
-      await viewport.evaluate((node) => {
-        node.scrollLeft = node.scrollWidth;
-      });
+      const files = page.locator('.lc-document-list');
+      expect(await files.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+      await expect(files.getByText('Ready', { exact: true })).toBeInViewport();
       await expect(
         page.getByRole('button', { name: `Delete ${filename}`, exact: true }),
       ).toBeInViewport();
-      await viewport.evaluate((node) => {
-        node.scrollLeft = 0;
-      });
     }
 
     const upload = page.getByRole('button', { name: 'Choose files', exact: true });

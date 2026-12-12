@@ -120,9 +120,16 @@ export function useMessages(sessionId: string | null) {
 /** Create a new chat session (AC-4 new). Invalidates the sidebar list. */
 export function useCreateSession() {
   const qc = useQueryClient();
-  return useMutation<ChatSession, unknown, ChatSessionCreate>({
-    mutationFn: (body) => createChatSession(body),
-    onSuccess: (session) => {
+  return useMutation<ChatSession, unknown, { body: ChatSessionCreate; signal: AbortSignal }>({
+    networkMode: 'always',
+    mutationFn: async ({ body, signal }) => {
+      signal.throwIfAborted();
+      const session = await createChatSession(body, signal);
+      signal.throwIfAborted();
+      return session;
+    },
+    onSuccess: (session, { signal }) => {
+      if (signal.aborted) return;
       // Seed the single-session query (incl. effective scope, #581) so the
       // newly opened chat shows its real scope without a loading flash.
       qc.setQueryData(chatKeys.session(session.id), session);

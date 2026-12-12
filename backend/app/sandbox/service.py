@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import re
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from functools import partial
 from uuid import UUID, uuid4
@@ -20,6 +20,7 @@ from app.core.errors import ConflictError, DependencyError, NotFoundError, Valid
 from app.core.logging import get_logger
 from app.db import session as db_session
 from app.db.repositories import (
+    ArtifactRepository,
     AuditEventRepository,
     ChatSessionRepository,
     CodeRunRepository,
@@ -44,6 +45,7 @@ from app.domain.entities import (
     AuditOutcome,
     CodeRun,
     CodeRunStatus,
+    SandboxOutputCaptureStatus,
     SandboxSession,
     SandboxSessionStatus,
 )
@@ -61,7 +63,7 @@ from app.sandbox.deny_list import (
 )
 from app.sandbox.runner import SandboxRunner
 from app.sandbox.spec import EffectiveLimits, RunResult, RunSpec, SandboxSessionSpec, StagedInput
-from app.services.artifacts_service import ArtifactLinks, ArtifactsService
+from app.services.artifacts_service import ArtifactLinks, ArtifactsService, ArtifactWriteJournal
 from app.services.audit import (
     AuditSink,
     PermissionDeniedContext,
@@ -73,6 +75,7 @@ from app.services.tools.types import ToolCancellationPending
 from app.storage import ObjectStore
 
 log = get_logger(__name__)
+_MAX_OUTPUT_FILES = 64
 
 
 class PackagePolicyError(ValidationError):
@@ -725,11 +728,13 @@ class SandboxService:
         retry_sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         lease_sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         cancellation_cleanup: Callable[[UUID, AdmissionOwnership], Awaitable[None]] | None = None,
+        artifact_writes: ArtifactWriteJournal | None = None,
     ) -> None:
         self._tenant_id = tenant_id
         self._owner_id = owner_id
         self._runner = runner
         self._store = object_store
+        self._artifact_writes = artifact_writes or ArtifactWriteJournal(tenant_id, object_store)
         self._settings = settings
         self._request_id = request_id
         self._source_ip = source_ip
@@ -1253,7 +1258,12 @@ class SandboxService:
             lease.detach_in_flight(execute_task)
 
         await bind_tenant(session, self._tenant_id)
-        artifact_ids = await self._capture_outputs(session, result, run.id, run.session_id)
+        # Take the same terminal-row lock used by the status update before any
+        # external artifact write. If cancellation won, a late manifest has no owner.
+        current = await runs.lock_for_completion(run.id)
+        if current is None or current.is_terminal:
+            return ExecutionOutcome(current.status if current is not None else CodeRunStatus.FAILED)
+        artifact_ids, capture_status = await self._capture_outputs(session, result, run, limits)
         terminal = await runs.mark_terminal(
             run.id,
             status=result.status,
@@ -1265,6 +1275,7 @@ class SandboxService:
             resource_usage=result.resource_usage,
             image_digest=result.image_digest or sandbox.image_digest,
             artifact_ids=artifact_ids,
+            output_capture_status=capture_status,
             resolved_packages=result.resolved_packages or None,
             termination_reason=result.termination_reason
             or ("completed" if result.status is CodeRunStatus.SUCCEEDED else result.status.value),
@@ -1280,12 +1291,17 @@ class SandboxService:
             audit,
             AuditAction.CODE_RUN_FINISHED,
             run.id,
-            AuditOutcome.ERROR if limit_reason else AuditOutcome.ALLOWED,
+            AuditOutcome.ERROR
+            if limit_reason
+            or capture_status
+            in (SandboxOutputCaptureStatus.FAILED, SandboxOutputCaptureStatus.PARTIAL)
+            else AuditOutcome.ALLOWED,
             {
                 "status": effective_status.value,
                 "exit_code": result.exit_code,
                 "duration_ms": result.duration_ms,
                 "artifact_count": len(artifact_ids),
+                "output_capture_status": capture_status.value if capture_status else None,
                 "termination_reason": terminal.termination_reason
                 if terminal
                 else result.termination_reason,
@@ -1295,15 +1311,36 @@ class SandboxService:
         )
         return ExecutionOutcome(effective_status, limit_reason)
 
+    async def recover_result(self, session: AsyncSession, run_id: UUID) -> CodeRun | None:
+        """Resolve a failed execution transaction before reporting its result."""
+        await session.rollback()
+        await bind_tenant(session, self._tenant_id)
+        runs = CodeRunRepository(session, self._tenant_id)
+        run = await runs.lock_for_completion(run_id)
+        if run is not None and not run.is_terminal:
+            started_at = run.started_at or run.created_at
+            if started_at.tzinfo is None:
+                started_at = started_at.replace(tzinfo=UTC)
+            await self._finalize_failure(
+                runs,
+                AuditSink(AuditEventRepository(session, self._tenant_id)),
+                run_id,
+                started_at,
+                output_capture_status=SandboxOutputCaptureStatus.FAILED,
+            )
+            run = await runs.get(run_id)
+        await session.commit()
+        return run
+
     async def _capture_outputs(
         self,
         session: AsyncSession,
         result: RunResult,
-        code_run_id: UUID,
-        chat_session_id: UUID | None,
-    ) -> list[UUID]:
-        if not result.output_files:
-            return []
+        run: CodeRun,
+        limits: EffectiveLimits,
+    ) -> tuple[list[UUID], SandboxOutputCaptureStatus | None]:
+        if result.status not in (CodeRunStatus.SUCCEEDED, CodeRunStatus.FAILED):
+            return [], SandboxOutputCaptureStatus.NOT_ATTEMPTED
         artifacts = ArtifactsService(
             session,
             tenant_id=self._tenant_id,
@@ -1318,28 +1355,67 @@ class SandboxService:
             retention_days=self._settings.artifact_retention_days,
         )
         ids: list[UUID] = []
-        for output in result.output_files:
-            try:
-                artifact = await artifacts.create_artifact(
-                    data=output.data,
-                    filename=output.filename,
-                    content_type=output.content_type,
-                    produced_by=ArtifactProducedBy.TOOL,
-                    links=ArtifactLinks(
-                        session_id=chat_session_id,
-                        run_id=code_run_id,
-                    ),
+        remaining = limits.output_bytes_cap or self._settings.sandbox_output_bytes_cap
+        seen: set[str] = set()
+        incomplete = (
+            result.output_collection_incomplete is True
+            or len(result.output_files) > _MAX_OUTPUT_FILES
+        )
+        for output in result.output_files[:_MAX_OUTPUT_FILES]:
+            filename = output.filename
+            if (
+                not filename
+                or filename in (".", "..")
+                or "/" in filename
+                or "\\" in filename
+                or any(
+                    ord(char) < 32 or ord(char) == 127 or 0xD800 <= ord(char) <= 0xDFFF
+                    for char in filename
                 )
-            except Exception as exc:  # noqa: BLE001 - one rejected file does not hide result
+                or len(filename.encode("utf-8")) > 255
+                or filename.casefold() in seen
+                or len(output.data) > remaining
+            ):
+                incomplete = True
+                continue
+            seen.add(filename.casefold())
+            remaining -= len(output.data)
+            try:
+                async with session.begin_nested():
+                    artifact = await artifacts.create_artifact(
+                        data=output.data,
+                        filename=filename,
+                        content_type=output.content_type,
+                        produced_by=ArtifactProducedBy.TOOL,
+                        links=ArtifactLinks(
+                            session_id=run.session_id,
+                            run_id=run.run_id,
+                            message_id=run.message_id,
+                            code_run_id=run.id,
+                            tool_invocation_id=run.tool_invocation_id,
+                        ),
+                        object_id=self._artifact_writes.reserve(output.data, filename),
+                    )
+            except Exception as exc:  # noqa: BLE001 — keep verified siblings and report omission
                 log.warning(
                     "sandbox.artifact_rejected",
-                    code_run_id=str(code_run_id),
-                    filename=output.filename,
+                    code_run_id=str(run.id),
                     error_type=type(exc).__name__,
                 )
-                continue
-            ids.append(artifact.id)
-        return ids
+                incomplete = True
+            else:
+                ids.append(artifact.id)
+        if incomplete:
+            return (
+                ids,
+                SandboxOutputCaptureStatus.PARTIAL if ids else SandboxOutputCaptureStatus.FAILED,
+            )
+        return (
+            ids,
+            SandboxOutputCaptureStatus.COMPLETE
+            if result.output_collection_incomplete is False
+            else None,
+        )
 
     async def _finalize_denial(
         self,
@@ -1397,6 +1473,7 @@ class SandboxService:
         *,
         reason: str = SANDBOX_REASON_RUN_ERROR,
         limits: EffectiveLimits | None = None,
+        output_capture_status: SandboxOutputCaptureStatus | None = None,
     ) -> ExecutionOutcome:
         """Terminate a run that could not complete, saying WHAT could not (#502).
 
@@ -1413,6 +1490,9 @@ class SandboxService:
             finished_at=finished_at,
             stderr=sandbox_reason_public_message(reason),
             duration_ms=int((finished_at - started_at).total_seconds() * 1000),
+            output_capture_status=(
+                output_capture_status or SandboxOutputCaptureStatus.NOT_ATTEMPTED
+            ),
             effective_limits=limits.to_dict() if limits is not None else None,
             termination_reason=reason,
         )
@@ -1465,6 +1545,7 @@ class SandboxReadService:
         denials.assert_user(tenant_id, owner_id)
         self._denials = denials
         self._code_runs = CodeRunRepository(session, tenant_id)
+        self._artifacts = ArtifactRepository(session, tenant_id)
         self._owner_id = owner_id
 
     @audited_resource("code_run.read", "code_run", "code_run_id")
@@ -1478,6 +1559,8 @@ class SandboxReadService:
                 reason="not_visible",
             )
             raise NotFoundError("Code run not found.")
+        if run.output_capture_status is None and run.artifact_ids:
+            return replace(run, artifact_ids=await self._artifacts.verified_code_output_ids(run))
         return run
 
 

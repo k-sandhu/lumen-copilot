@@ -109,9 +109,7 @@ export function AuditPanel() {
   };
 
   const detail = selected ? toProvenanceDetail(selected) : undefined;
-  // Skeleton tiles only on the first load; keepPreviousData keeps them filled
-  // across paging/filtering so the row never flashes empty.
-  const kpisLoading = query.isPending;
+  const showSummary = !query.isError && pageEvents.length > 0;
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -119,9 +117,11 @@ export function AuditPanel() {
         <p className="text-sm text-foreground-muted">
           Every retrieval, answer, and access decision — provable after the fact.
         </p>
-        <WorkspacePanel workspace="audit" panel="summary" label="Audit summary">
-          <AuditKpis metrics={metrics} loading={kpisLoading} />
-        </WorkspacePanel>
+        {showSummary && (
+          <WorkspacePanel workspace="audit" panel="summary" label="Audit summary">
+            <AuditKpis metrics={metrics} loading={false} />
+          </WorkspacePanel>
+        )}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <AuditSegmented value={segment} onChange={setSegment} counts={counts} />
           <ExportButton events={visibleEvents} />

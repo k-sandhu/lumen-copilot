@@ -369,6 +369,15 @@ class CodeRunStatus(str, enum.Enum):
     DENIED = "denied"
 
 
+class SandboxOutputCaptureStatus(str, enum.Enum):
+    """Whether collection retained all output files, independently of process exit."""
+
+    COMPLETE = "complete"
+    PARTIAL = "partial"
+    FAILED = "failed"
+    NOT_ATTEMPTED = "not_attempted"
+
+
 class SandboxSessionStatus(str, enum.Enum):
     """Lifecycle of a reusable chat-scoped Python sandbox (ADR-0020)."""
 
@@ -1285,6 +1294,7 @@ class Artifact:
     run_id: UUID | None = None
     tool_invocation_id: UUID | None = None
     retention_expires_at: datetime | None = None
+    code_run_id: UUID | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1699,6 +1709,9 @@ class CodeRun:
     #: Why the run ended (#589): ``completed``, a denial reason code, or a
     #: ``sandbox_limit_*`` code when a bound terminated it.
     termination_reason: str | None = None
+    message_id: UUID | None = None
+    tool_invocation_id: UUID | None = None
+    output_capture_status: SandboxOutputCaptureStatus | None = None
 
     @property
     def is_terminal(self) -> bool:

@@ -1018,6 +1018,8 @@ def _complete(call: ToolCall, body: ToolHandlerResult, duration_ms: int) -> Tool
             # A refusal the handler is only RELAYING (a sandbox gate that refused
             # below it) carries its typed reason up to the audit (issue #502).
             denied_reason=body.denied_reason,
+            # Sandbox failures can have durable partial output with an inspectable run.
+            payload=body.payload if call.name == "run_python" else None,
         )
     return ToolResult(
         call_id=call.id,

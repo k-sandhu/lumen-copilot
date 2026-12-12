@@ -18,14 +18,19 @@
  * is local.
  */
 import { WorkspacePanel } from '@/components/workspacePanels/WorkspacePanel';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { ApiError, fetchArtifactContent } from '@/api';
 import type { Artifact, ArtifactProducedBy } from '@/api';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { ScrollArea } from '@/components/ScrollArea';
 import { Icon } from '@/ui';
 import { usePrincipalAbortScope } from '@/lib/usePrincipalAbortScope';
-import { useArtifacts, useDeleteArtifact, type ArtifactFilters } from '../model/queries';
+import {
+  useArtifactDetail,
+  useArtifacts,
+  useDeleteArtifact,
+  type ArtifactFilters,
+} from '../model/queries';
 import {
   fileKind,
   formatBytes,
@@ -42,6 +47,8 @@ const ORIGIN_FILTERS: { value: ArtifactProducedBy | 'all'; label: string }[] = [
   { value: 'chat_session', label: 'Chat' },
 ];
 
+const ARTIFACT_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
 export interface ArtifactPanelProps {
   /** Scope to one chat session's artifacts (the in-chat panel). Omit for all. */
   sessionId?: string;
@@ -53,7 +60,13 @@ export interface ArtifactPanelProps {
 
 export function ArtifactPanel({ sessionId, initialArtifactId, headingId }: ArtifactPanelProps) {
   const [origin, setOrigin] = useState<ArtifactProducedBy | 'all'>('all');
-  const [selectedId, setSelectedId] = useState<string | null>(initialArtifactId ?? null);
+  const [selection, setSelection] = useState<{ id: string | null; priorLink?: string }>({
+    id: null,
+  });
+  const linked = initialArtifactId !== undefined && selection.priorLink !== initialArtifactId;
+  const linkedId =
+    linked && ARTIFACT_ID.test(initialArtifactId) ? initialArtifactId.toLowerCase() : null;
+  const detail = useArtifactDetail(linkedId);
   const [pendingDelete, setPendingDelete] = useState<Artifact | null>(null);
   const [downloadError, setDownloadError] = useState<string | null>(null);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
@@ -67,19 +80,25 @@ export function ArtifactPanel({ sessionId, initialArtifactId, headingId }: Artif
   const deleteMutation = useDeleteArtifact();
 
   const items = useMemo(() => query.data?.items ?? [], [query.data]);
-  // Keep a valid selection: fall back to the first item once the list loads, and
-  // drop a selection that no longer exists (e.g. after delete / filter change).
-  useEffect(() => {
-    if (items.length === 0) {
-      if (selectedId !== null) setSelectedId(null);
-      return;
-    }
-    if (selectedId === null || !items.some((a) => a.id === selectedId)) {
-      setSelectedId(items[0]?.id ?? null);
-    }
-  }, [items, selectedId]);
-
-  const selected = items.find((a) => a.id === selectedId) ?? null;
+  const select = useCallback(
+    (id: string | null) => {
+      setSelection({
+        id,
+        ...(initialArtifactId === undefined ? {} : { priorLink: initialArtifactId }),
+      });
+    },
+    [initialArtifactId],
+  );
+  const listSelection = items.find((artifact) => artifact.id === selection.id) ?? items[0] ?? null;
+  const detailInScope = !sessionId || detail.data?.session_id === sessionId;
+  const selected = linked
+    ? detail.isSuccess && !detail.isFetching && detailInScope
+      ? detail.data
+      : null
+    : !query.isError
+      ? listSelection
+      : null;
+  const selectedId = linked ? linkedId : (selected?.id ?? null);
 
   const download = useCallback(
     async (artifact: Artifact) => {
@@ -126,10 +145,10 @@ export function ArtifactPanel({ sessionId, initialArtifactId, headingId }: Artif
     deleteMutation.mutate(id, {
       onSuccess: () => {
         setPendingDelete(null);
-        if (selectedId === id) setSelectedId(null);
+        if (selectedId === id) select(null);
       },
     });
-  }, [pendingDelete, deleteMutation, selectedId]);
+  }, [pendingDelete, deleteMutation, selectedId, select]);
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-3">
@@ -171,7 +190,7 @@ export function ArtifactPanel({ sessionId, initialArtifactId, headingId }: Artif
               query={query}
               items={items}
               selectedId={selectedId}
-              onSelect={setSelectedId}
+              onSelect={select}
             />
           </ScrollArea>
         </WorkspacePanel>
@@ -192,6 +211,8 @@ export function ArtifactPanel({ sessionId, initialArtifactId, headingId }: Artif
               onDownload={() => void download(selected)}
               onDelete={() => setPendingDelete(selected)}
             />
+          ) : linked ? (
+            <LinkedArtifactState id={linkedId} detail={detail} inScope={detailInScope} />
           ) : (
             <div className="flex h-full items-center justify-center p-6 text-center">
               <p className="text-sm text-foreground-muted">
@@ -216,6 +237,44 @@ export function ArtifactPanel({ sessionId, initialArtifactId, headingId }: Artif
         onConfirm={confirmDelete}
         onCancel={() => setPendingDelete(null)}
       />
+    </div>
+  );
+}
+
+function LinkedArtifactState({
+  id,
+  detail,
+  inScope,
+}: {
+  id: string | null;
+  detail: ReturnType<typeof useArtifactDetail>;
+  inScope: boolean;
+}) {
+  if (id && (detail.isPending || detail.isFetching)) {
+    return (
+      <p role="status" className="p-4 text-sm text-foreground-muted">
+        Loading artifact…
+      </p>
+    );
+  }
+  const status = detail.error instanceof ApiError ? detail.error.status : 0;
+  if (!id || (detail.isSuccess && !inScope) || [401, 403, 404, 422].includes(status)) {
+    return (
+      <p role="status" className="p-4 text-sm text-foreground-muted">
+        This artifact is unavailable.
+      </p>
+    );
+  }
+  return (
+    <div role="alert" className="space-y-2 p-4 text-sm">
+      <p>Couldn’t load this artifact.</p>
+      <button
+        type="button"
+        className="rounded-md border border-border px-2 py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+        onClick={() => void detail.refetch()}
+      >
+        Retry
+      </button>
     </div>
   );
 }

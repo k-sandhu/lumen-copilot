@@ -38,7 +38,7 @@ from app.api.deps import (
     SettingsDep,
     authenticated_denial_context,
 )
-from app.domain.entities import CodeRun, CodeRunStatus, ResourceUsage
+from app.domain.entities import CodeRun, CodeRunStatus, ResourceUsage, SandboxOutputCaptureStatus
 from app.sandbox.runner import HttpSandboxRunner
 from app.sandbox.service import SandboxReadService, SandboxSessionService
 
@@ -84,6 +84,10 @@ class CodeRunResponse(BaseModel):
     finished_at: datetime | None = None
     effective_limits: dict[str, object] | None = None
     termination_reason: str | None = None
+    message_id: UUID | None = None
+    tool_invocation_id: UUID | None = None
+    run_id: UUID | None = None
+    output_capture_status: SandboxOutputCaptureStatus | None = None
 
 
 def _usage_to_response(usage: ResourceUsage | None) -> ResourceUsageResponse | None:
@@ -119,6 +123,10 @@ def _to_response(run: CodeRun) -> CodeRunResponse:
         finished_at=run.finished_at,
         effective_limits=run.effective_limits,
         termination_reason=run.termination_reason,
+        message_id=run.message_id,
+        tool_invocation_id=run.tool_invocation_id,
+        run_id=run.run_id,
+        output_capture_status=run.output_capture_status,
     )
 
 

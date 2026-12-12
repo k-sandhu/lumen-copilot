@@ -1,0 +1,114 @@
+.lc-assistant-workspace,
+.lc-assistant-task-content {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+}
+
+.lc-assistant-workspace__tools {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  padding: 0.25rem 0.7rem;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.lc-assistant-workspace__action {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-height: 2.25rem;
+  padding-inline: 0.65rem;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  color: var(--text);
+  font-weight: 560;
+  font-size: 0.85rem;
+}
+
+.lc-assistant-workspace__action:hover,
+.lc-assistant-workspace__action[aria-expanded='true'] {
+  background: var(--accent-weak);
+}
+
+.lc-assistant-workspace__action:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.lc-assistant-workspace__body,
+.lc-assistant-conversation {
+  display: flex;
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.lc-assistant-workspace [hidden] {
+  display: none;
+}
+
+.lc-assistant-task-panel {
+  --lc-panel-default-width: min(27rem, 45%);
+  border-inline-start: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.lc-assistant-task-content > * {
+  min-width: 0;
+}
+
+.lc-assistant-conversation[data-task-open='true'] .lc-chat__mobilebar {
+  display: flex;
+}
+
+.lc-assistant-conversation[data-task-open='true'] .lc-chat__subrail,
+.lc-assistant-conversation[data-task-open='true'] .lc-chat__inspector {
+  position: absolute;
+  inset: 0 auto 0 0;
+  z-index: 4;
+  background: var(--surface);
+  box-shadow: var(--shadow-lg);
+}
+
+.lc-assistant-conversation[data-task-open='true'] .lc-chat__subrail[data-open='false'] {
+  visibility: hidden;
+}
+
+.lc-assistant-conversation[data-task-open='true'] .lc-chat__inspector {
+  inset: 0 0 0 auto;
+}
+
+.lc-assistant-conversation[data-task-open='true'] :is(.lc-chat__subrail-scrim, .lc-chat__scrim) {
+  display: block;
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  background: var(--backdrop);
+}
+
+.lc-assistant-task-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 76;
+  background: var(--backdrop);
+}
+
+@media (max-width: 880px) {
+  .lc-assistant-task-panel[data-mobile-modal='true'] {
+    position: fixed;
+    inset-block-end: 0;
+    inset-inline-end: 0;
+    z-index: 77;
+    --lc-panel-default-width: 100%;
+    --lc-panel-default-height: calc(100dvh - 4.5rem);
+  }
+
+  .lc-assistant-workspace__action {
+    min-height: 2.75rem;
+  }
+}

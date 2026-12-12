@@ -222,6 +222,8 @@ describe('ChatView (critical flow)', () => {
       // throughout; the test advances by socket events, without a stale timer.
       queryClient.setQueryDefaults(['artifacts', 'list', 'sess-2'], { gcTime: Infinity });
       queryClient.setQueryData(['artifacts', 'list', 'sess-2', null], artifacts);
+      queryClient.setQueryDefaults(['artifacts', 'list', null, 'tool'], { gcTime: Infinity });
+      queryClient.setQueryData(['artifacts', 'list', null, 'tool'], artifacts);
       const initialReads = getArtifacts.mock.calls.length;
 
       await user.type(screen.getByLabelText('Message'), 'Create result.txt');
@@ -283,11 +285,58 @@ describe('ChatView (critical flow)', () => {
       expect(screen.queryByText(/no artifacts yet/i)).not.toBeInTheDocument();
       expect(useChatStore.getState().panel).toBe('artifacts');
       expect(getArtifacts).toHaveBeenCalledTimes(initialReads + 1);
+      expect(queryClient.getQueryState(['artifacts', 'list', null, 'tool'])?.isInvalidated).toBe(
+        true,
+      );
       expect(queryClient.getQueryState(['artifacts', 'list', 'sess-2', null])?.isInvalidated).toBe(
         false,
       );
     },
   );
+
+  it('refreshes session and global artifacts when a partial code result names a committed file', async () => {
+    installFetch(() => EMPTY_MESSAGES);
+    const user = userEvent.setup();
+    const { queryClient } = renderView();
+    const artifactList = { items: [], next_cursor: null };
+    const global = ['artifacts', 'list', null, null];
+    const session = ['artifacts', 'list', 'sess-1', 'tool'];
+    const otherSession = ['artifacts', 'list', 'sess-2', null];
+    const detail = ['code-runs', 'detail', 'code-1'];
+    for (const key of [global, session, otherSession, detail]) {
+      queryClient.setQueryDefaults(key, { gcTime: Infinity });
+      queryClient.setQueryData(key, artifactList);
+    }
+    await user.click(await screen.findByRole('button', { name: 'My chat' }));
+    await user.type(screen.getByLabelText('Message'), 'Create two charts');
+    await user.click(screen.getByRole('button', { name: /send/i }));
+    await waitFor(() => expect(liveSocket).not.toBeNull());
+
+    const result: WsEnvelope = {
+      type: 'event',
+      streamId: 'stream-1',
+      seq: 1,
+      name: 'code_result',
+      data: {
+        runId: 'code-1',
+        status: 'failed',
+        artifactIds: ['65f26a77-9544-4af3-801f-00e579da0a90'],
+        outputCaptureStatus: 'partial',
+      },
+    };
+    act(() => liveSocket!.emit({ ...result, streamId: 'stale-stream' }));
+    expect(queryClient.getQueryState(global)?.isInvalidated).toBe(false);
+
+    act(() => liveSocket!.emit(result));
+    for (const key of [global, session, detail]) {
+      expect(queryClient.getQueryState(key)?.isInvalidated).toBe(true);
+      queryClient.setQueryData(key, artifactList);
+    }
+    expect(queryClient.getQueryState(otherSession)?.isInvalidated).toBe(false);
+
+    act(() => liveSocket!.emit(result));
+    expect(queryClient.getQueryState(global)?.isInvalidated).toBe(false);
+  });
 
   it('sends → streams delta/tool/citation → done reloads with a clickable citation (AC-1/2)', async () => {
     let messagesState: unknown = EMPTY_MESSAGES;

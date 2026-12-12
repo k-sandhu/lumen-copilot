@@ -7,13 +7,15 @@
  * disabled rather than as a dead link.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { TooltipProvider } from '@/components/Tooltip';
 import { setAccessToken, clearAccessToken } from '@/api';
 import { AppShell } from './AppShell';
+import { PrincipalLifecycle } from '@/features/auth';
+import { AssistantWorkspaceLayout } from '../AssistantWorkspaceLayout';
 
 const ME = {
   id: '11111111-1111-1111-1111-111111111111',
@@ -33,27 +35,60 @@ function meResponse(): Response {
   });
 }
 
+function FixtureTasks() {
+  return <textarea aria-label="Notes" />;
+}
+
+function mockNarrow(initial: boolean) {
+  const query = '(max-width: 880px)';
+  const real = window.matchMedia.bind(window);
+  const media = Object.assign(new EventTarget(), {
+    matches: initial,
+    media: query,
+    onchange: null,
+  });
+  vi.spyOn(window, 'matchMedia').mockImplementation((input) =>
+    input === query ? (media as unknown as MediaQueryList) : real(input),
+  );
+  return (matches: boolean) => {
+    act(() => {
+      media.matches = matches;
+      media.dispatchEvent(new Event('change'));
+    });
+  };
+}
+
 function renderShell(initialPath = '/') {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0, staleTime: 0 } },
   });
   return render(
     <QueryClientProvider client={queryClient}>
-      <TooltipProvider delayDuration={0}>
-        <MemoryRouter initialEntries={[initialPath]}>
-          <Routes>
-            <Route element={<AppShell />}>
-              <Route path="/" element={<div>chat screen</div>} />
-              <Route path="/search" element={<div>search screen</div>} />
-              <Route path="/documents" element={<div>documents screen</div>} />
-              <Route path="/audit" element={<div>audit screen</div>} />
-              <Route path="/admin" element={<div>admin screen</div>} />
-              {/* Deep links into the #374 surfaces still render the shell. */}
-              <Route path="*" element={<div>feature screen</div>} />
-            </Route>
-          </Routes>
-        </MemoryRouter>
-      </TooltipProvider>
+      <PrincipalLifecycle>
+        <TooltipProvider delayDuration={0}>
+          <MemoryRouter initialEntries={[initialPath]}>
+            <Routes>
+              <Route element={<AppShell />}>
+                <Route path="/" element={<div>chat screen</div>} />
+                <Route
+                  path="/chat"
+                  element={
+                    <AssistantWorkspaceLayout Tasks={FixtureTasks}>
+                      <textarea aria-label="Message" />
+                    </AssistantWorkspaceLayout>
+                  }
+                />
+                <Route path="/search" element={<div>search screen</div>} />
+                <Route path="/documents" element={<div>documents screen</div>} />
+                <Route path="/audit" element={<div>audit screen</div>} />
+                <Route path="/admin" element={<div>admin screen</div>} />
+                {/* Deep links into the #374 surfaces still render the shell. */}
+                <Route path="*" element={<div>feature screen</div>} />
+              </Route>
+            </Routes>
+          </MemoryRouter>
+        </TooltipProvider>
+      </PrincipalLifecycle>
     </QueryClientProvider>,
   );
 }
@@ -69,6 +104,114 @@ afterEach(() => {
 });
 
 describe('AppShell', () => {
+  it('keeps mobile navigation out of the tab order and traps focus while open', async () => {
+    const real = window.matchMedia.bind(window);
+    vi.spyOn(window, 'matchMedia').mockImplementation((query) =>
+      query === '(max-width: 880px)' ? { ...real(query), matches: true } : real(query),
+    );
+    const user = userEvent.setup();
+    renderShell();
+    const main = screen.getByRole('main');
+    const toggle = screen.getByRole('button', { name: /toggle navigation rail/i });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('navigation', { name: 'Primary' })).toBeNull();
+
+    await user.click(toggle);
+    const menu = screen.getByRole('dialog', { name: 'Navigation' });
+    const dismiss = within(menu).getByRole('button', { name: 'Close navigation' });
+    await waitFor(() => expect(dismiss).toHaveFocus());
+    await user.tab({ shift: true });
+    expect(menu).toContainElement(document.activeElement as HTMLElement);
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog', { name: 'Navigation' })).toBeNull();
+    expect(toggle).toHaveFocus();
+
+    await user.click(toggle);
+    await user.click(
+      within(screen.getByRole('navigation', { name: 'Primary' })).getByRole('link', {
+        name: 'Search',
+      }),
+    );
+    expect(screen.queryByRole('dialog', { name: 'Navigation' })).toBeNull();
+    await waitFor(() => expect(main).toHaveFocus());
+    expect(screen.getByText('search screen')).toBeVisible();
+  });
+
+  it('contains the keyboard in the palette and forgets its contents on an account switch', async () => {
+    const user = userEvent.setup();
+    renderShell();
+    await user.keyboard('{Control>}k{/Control}');
+    const search = screen.getByRole('combobox', { name: 'Search commands' });
+    expect(search).toHaveFocus();
+    await user.tab();
+    expect(search).toHaveFocus();
+    await user.type(search, 'private draft query');
+    act(() => setAccessToken('another-person', 'login'));
+    expect(screen.queryByRole('dialog', { name: /command palette/i })).toBeNull();
+    await user.keyboard('{Control>}k{/Control}');
+    expect(screen.getByRole('combobox', { name: 'Search commands' })).toHaveValue('');
+  });
+
+  it('keeps the narrow Tasks sheet as the only modal while its keyboard trap is active', async () => {
+    mockNarrow(true);
+    const user = userEvent.setup();
+    renderShell('/chat');
+    const opener = screen.getByRole('button', { name: 'Open Tasks beside Assistant' });
+    await user.click(opener);
+    const sheet = await screen.findByRole('dialog', { name: 'Tasks beside Assistant' });
+    const close = within(sheet).getByRole('button', { name: 'Close Tasks beside Assistant' });
+    await waitFor(() => expect(close).toHaveFocus());
+    await user.keyboard('{Control>}k{/Control}');
+    expect(screen.getAllByRole('dialog')).toEqual([sheet]);
+    await user.keyboard('{Meta>}k{/Meta}');
+    expect(screen.getAllByRole('dialog')).toEqual([sheet]);
+    expect(close).toHaveFocus();
+    await user.keyboard('{Escape}');
+    expect(opener).toHaveFocus();
+    await user.keyboard('{Control>}k{/Control}');
+    expect(screen.getByRole('combobox', { name: 'Search commands' })).toHaveFocus();
+  });
+
+  it('suspends a pending Tasks sheet until the open palette closes after a narrow resize', async () => {
+    const resize = mockNarrow(false);
+    const user = userEvent.setup();
+    renderShell('/chat');
+    await user.click(screen.getByRole('button', { name: 'Open Tasks beside Assistant' }));
+    const pane = screen.getByRole('complementary', { name: 'Tasks beside Assistant' });
+    await user.type(within(pane).getByRole('textbox', { name: 'Notes' }), 'Unsaved');
+    await user.keyboard('{Control>}k{/Control}');
+    const palette = screen.getByRole('dialog', { name: 'Command palette' });
+    resize(true);
+    expect(screen.getAllByRole('dialog')).toEqual([palette]);
+    expect(screen.getByRole('combobox', { name: 'Search commands' })).toHaveFocus();
+    await user.keyboard('{Escape}');
+    const sheet = screen.getByRole('dialog', { name: 'Tasks beside Assistant' });
+    expect(within(sheet).getByRole('textbox', { name: 'Notes' })).toHaveValue('Unsaved');
+    await waitFor(() => expect(sheet).toContainElement(document.activeElement as HTMLElement));
+  });
+
+  it('focuses main for a route command on the current page and restores the opener on Escape', async () => {
+    const user = userEvent.setup();
+    renderShell('/chat');
+    const opener = screen.getByRole('button', { name: /search or ask across your workspace/i });
+    await user.click(opener);
+    await user.keyboard('{Escape}');
+    expect(opener).toHaveFocus();
+
+    await user.click(opener);
+    await user.type(screen.getByRole('combobox', { name: 'Search commands' }), 'Go to Assistant');
+    await user.keyboard('{Enter}');
+    expect(screen.queryByRole('dialog', { name: 'Command palette' })).toBeNull();
+    await waitFor(() => expect(screen.getByRole('main')).toHaveFocus());
+  });
+
+  it('returns to Home on a principal transition from a prior chat link', async () => {
+    renderShell('/c/previous-principal-session');
+    expect(screen.getByText('feature screen')).toBeVisible();
+    act(() => setAccessToken('replacement-principal', 'login'));
+    expect(await screen.findByText('chat screen')).toBeVisible();
+    expect(screen.queryByText('feature screen')).toBeNull();
+  });
   it('renders the brand cell and both rail groups', () => {
     renderShell();
     expect(screen.getByText('Lumen')).toBeInTheDocument();

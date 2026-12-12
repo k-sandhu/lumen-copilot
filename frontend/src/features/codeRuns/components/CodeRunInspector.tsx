@@ -57,6 +57,18 @@ export function CodeRunInspector({
   const denied = status === 'denied';
   const stderrTail = view.stderr.trim();
   const usage = usageRows(view.resourceUsage);
+  const capture = view.outputCaptureStatus;
+  const files =
+    capture === 'failed' || capture === 'not_attempted'
+      ? []
+      : [
+          ...new Set(
+            view.artifactIds.filter(
+              (id) => typeof id === 'string' && id.length > 0 && id !== view.runId,
+            ),
+          ),
+        ];
+  const captureMessage = outputMessage(view.streaming, capture, files.length);
 
   return (
     <section
@@ -200,14 +212,18 @@ export function CodeRunInspector({
         </div>
       ) : null}
 
-      {/* Produced artifacts — links to the files the run emitted. */}
-      {view.artifactIds.length > 0 ? (
-        <div className="space-y-1">
-          <h3 className="text-xs font-medium text-foreground-muted">
-            Output files ({view.artifactIds.length})
-          </h3>
+      <section className="space-y-1" aria-label="Output files">
+        <h3 className="text-xs font-medium text-foreground-muted">
+          {files.length ? `Output files (${files.length})` : 'Output files'}
+        </h3>
+        {captureMessage && (
+          <p role="status" className="text-xs text-foreground-muted">
+            {captureMessage}
+          </p>
+        )}
+        {files.length > 0 && (
           <ul className="flex flex-wrap gap-1.5" aria-label="Produced artifacts">
-            {view.artifactIds.map((id) => {
+            {files.map((id) => {
               const href = resolveArtifactHref?.(id);
               return (
                 <li key={id}>
@@ -230,8 +246,8 @@ export function CodeRunInspector({
               );
             })}
           </ul>
-        </div>
-      ) : null}
+        )}
+      </section>
 
       {/* Reproducibility (E3-7): the pinned image digest, when present. */}
       {view.imageDigest ? (
@@ -310,6 +326,26 @@ function toPythonBlock(code: string): string {
   const longestRun = (code.match(/`+/g) ?? []).reduce((m, run) => Math.max(m, run.length), 0);
   const fence = '`'.repeat(Math.max(3, longestRun + 1));
   return `${fence}python\n${code}\n${fence}`;
+}
+
+function outputMessage(
+  streaming: boolean,
+  capture: CodeRunView['outputCaptureStatus'],
+  count: number,
+) {
+  if (streaming && capture === undefined) return 'Waiting for output capture…';
+  switch (capture) {
+    case 'complete':
+      return count === 0 ? 'No output files were produced.' : null;
+    case 'partial':
+      return 'Some output files could not be captured.';
+    case 'failed':
+      return 'Output file capture failed. No files were saved.';
+    case 'not_attempted':
+      return 'Output files were not collected.';
+    default:
+      return 'Output capture is unknown for this run.';
+  }
 }
 
 /** Short display form of a uuid artifact id (first segment) for a compact chip. */

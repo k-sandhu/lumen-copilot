@@ -26,6 +26,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import AsyncIterator
 
+import pytest
 import pytest_asyncio
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
@@ -42,7 +43,7 @@ from app.domain.code_execution import (
     SANDBOX_REASON_DEPLOY_DISABLED,
     SANDBOX_REASON_RUNNER_UNAVAILABLE,
 )
-from app.domain.entities import AuditEvent, CodeRunStatus, Role
+from app.domain.entities import AuditEvent, CodeRunStatus, Role, SandboxOutputCaptureStatus
 from app.domain.llm import ToolCall
 from app.domain.tools import (
     ERROR_APPROVAL_DENIED,
@@ -100,8 +101,17 @@ class _FakeSandbox:
         self._run = run
         self.calls: list[dict[str, object]] = []
 
-    async def submit(self, *, code: str, packages: tuple[str, ...] = ()) -> SandboxRun:
-        self.calls.append({"code": code, "packages": packages})
+    async def submit(
+        self,
+        *,
+        code: str,
+        packages: tuple[str, ...] = (),
+        tool_invocation_id: uuid.UUID | None = None,
+    ) -> SandboxRun:
+        args: dict[str, object] = {"code": code, "packages": packages}
+        if tool_invocation_id is not None:
+            args["tool_invocation_id"] = tool_invocation_id
+        self.calls.append(args)
         return self._run
 
 
@@ -113,6 +123,7 @@ def _run(
     stderr: str = "",
     artifact_ids: tuple[uuid.UUID, ...] = (),
     reason_code: str | None = None,
+    output_capture_status: SandboxOutputCaptureStatus | None = None,
 ) -> SandboxRun:
     return SandboxRun(
         code_run_id=uuid.uuid4(),
@@ -123,6 +134,7 @@ def _run(
         stderr=stderr,
         artifact_ids=artifact_ids,
         reason_code=reason_code,
+        output_capture_status=output_capture_status,
     )
 
 
@@ -204,8 +216,8 @@ async def test_success_returns_status_artifacts_and_run_id(world: _World) -> Non
     assert result.payload["runId"] == str(run.code_run_id)
     assert result.payload["status"] == "succeeded"
     assert result.payload["artifactIds"] == [str(artifact_id)]
-    # The model-visible reply carries the run id (for GET /code-runs/{id}) + the ids.
-    assert str(run.code_run_id) in result.content
+    # Only real downloadable file IDs belong in the model-visible reply.
+    assert str(run.code_run_id) not in result.content
     assert str(artifact_id) in result.content
     # The code was submitted to the seam verbatim.
     assert sandbox.calls == [{"code": "print(6*7)", "packages": ()}]
@@ -456,7 +468,8 @@ async def test_off_allowlist_run_python_is_not_permitted(world: _World) -> None:
     assert sandbox.calls == []
 
 
-async def test_approved_run_python_executes_through_gate(world: _World) -> None:
+@pytest.mark.parametrize("partial", [False, True])
+async def test_approved_run_python_executes_through_gate(world: _World, partial: bool) -> None:
     """An approved T2 call reaches the seam and returns the run outcome (the positive)."""
 
     class _AllowGate:
@@ -471,7 +484,18 @@ async def test_approved_run_python_executes_through_gate(world: _World) -> None:
             )
 
     artifact_id = uuid.uuid4()
-    sandbox = _FakeSandbox(_run(CodeRunStatus.SUCCEEDED, stdout="ok", artifact_ids=(artifact_id,)))
+    sandbox = _FakeSandbox(
+        _run(
+            CodeRunStatus.SUCCEEDED,
+            stdout="ok",
+            artifact_ids=(artifact_id,),
+            output_capture_status=(
+                SandboxOutputCaptureStatus.PARTIAL
+                if partial
+                else SandboxOutputCaptureStatus.COMPLETE
+            ),
+        )
+    )
     runner = ToolRunner(
         allowed=frozenset({RUN_PYTHON_TOOL_NAME}),
         invocations=ToolInvocationRepository(world.session, world.tenant_id),
@@ -484,6 +508,8 @@ async def test_approved_run_python_executes_through_gate(world: _World) -> None:
     )
     call = ToolCall(id="c1", name=RUN_PYTHON_TOOL_NAME, arguments={"code": "print(1)"})
     result = await runner.run(call=call, context=world.context(sandbox))
-    assert result.ok is True
+    assert result.ok is not partial
+    assert result.error == ("code_output_capture_incomplete" if partial else None)
+    assert result.payload["outputCaptureStatus"] == ("partial" if partial else "complete")
     assert len(sandbox.calls) == 1  # the approved call reached the seam
     assert result.payload["artifactIds"] == [str(artifact_id)]

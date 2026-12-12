@@ -310,14 +310,14 @@ export function ingestSteps(doc: Pick<Document, 'status' | 'chunk_count'>): Inge
   const chunked = doc.chunk_count > 0;
   const readyWithoutChunks = doc.status === 'ready' && !chunked;
   const labels: Record<IngestStep['key'], string> = {
-    parse: readyWithoutChunks ? 'Parse status unknown' : 'Parsed',
+    parse: readyWithoutChunks ? 'File reading status unknown' : 'Read the file',
     chunk: readyWithoutChunks
-      ? 'Chunk status unknown'
+      ? 'Text preparation status unknown'
       : chunked
-        ? `Chunked into ${doc.chunk_count} passages`
-        : 'Chunked into passages',
-    embed: readyWithoutChunks ? 'Embedding status unknown' : 'Embedded',
-    ready: readyWithoutChunks ? 'No indexed text' : 'Indexed & permission-scoped',
+        ? `Prepared ${doc.chunk_count} text passages`
+        : 'Prepared passages',
+    embed: readyWithoutChunks ? 'Search preparation status unknown' : 'Added text to search',
+    ready: readyWithoutChunks ? 'No indexed text' : 'Searchable by people with access',
   };
 
   // Per-status completion frontier: how many stages are fully done.

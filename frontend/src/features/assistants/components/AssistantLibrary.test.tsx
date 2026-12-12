@@ -8,7 +8,7 @@
  * Phase 1).
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { screen, within, waitFor } from '@testing-library/react';
+import { act, screen, within, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Routes, Route, useLocation } from 'react-router-dom';
 import type { ReactElement } from 'react';
@@ -192,6 +192,33 @@ describe('AssistantLibrary — Start chat (AC-2)', () => {
     expect(openSession).toHaveBeenCalledWith('sess-1');
     // #581: no scope is seeded from the assistant's mutable head into client
     // state — the chat view hydrates the pinned scope from the server.
+  });
+
+  it('aborts a late assistant chat create and keeps the new account on Assistants', async () => {
+    let finish: (result: Response) => void = () => undefined;
+    let signal: AbortSignal | null | undefined;
+    const requested = vi.fn();
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      if (init?.method === 'POST' && String(input).includes('/chat/sessions')) {
+        signal = init.signal;
+        requested();
+        return new Promise((resolve) => {
+          finish = resolve;
+        });
+      }
+      return json(list([makeAssistant()]));
+    });
+    const user = userEvent.setup();
+    renderLibrary();
+    await user.click(await screen.findByRole('button', { name: /start chat/i }));
+    await waitFor(() => expect(requested).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      setAccessToken('next-account', 'login');
+      finish(json({ id: 'old-scope-late-chat' }, 201));
+    });
+    expect(signal?.aborted).toBe(true);
+    expect(screen.getByTestId('location')).toHaveTextContent('/assistants');
+    expect(useChatStore.getState().activeSessionId).toBeNull();
   });
 
   it('a draft card makes no create-session request (#600)', async () => {

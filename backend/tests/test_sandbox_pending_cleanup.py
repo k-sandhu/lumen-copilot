@@ -364,16 +364,22 @@ async def test_renewal_failure_after_execution_finalises_normally(
             self.release: asyncio.Future[None] | None = None
 
         async def put_artifact(
-            self, tenant_id: str, data: bytes, content_type: str, filename: str
+            self,
+            tenant_id: str,
+            data: bytes,
+            content_type: str,
+            filename: str,
+            *,
+            object_id: str | None = None,
         ) -> object:
             from app.storage.object_store import StoredObject
 
             self.release = asyncio.get_running_loop().create_future()
             self.entered.set()
             await self.release
-            key = build_artifact_key(tenant_id, data, filename)
+            key = build_artifact_key(tenant_id, data, filename, object_id=object_id)
             return StoredObject(
-                key=key, sha256=key.split("/")[2], size_bytes=len(data), content_type=content_type
+                key=key, sha256=key.split("/")[-2], size_bytes=len(data), content_type=content_type
             )
 
     tenant, owner, chat = await _setup(session, concurrency=1)

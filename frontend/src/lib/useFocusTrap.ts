@@ -30,6 +30,8 @@ const FOCUSABLE_SELECTOR = [
 interface FocusTrapOptions {
   /** Element to focus on open instead of the first focusable child. */
   initialFocus?: RefObject<HTMLElement | null>;
+  /** Element to restore when the modal opens from an already active surface. */
+  restoreFocus?: RefObject<HTMLElement | null>;
   /** When true the trap is inert (no focus move, no key handling). */
   disabled?: boolean;
 }
@@ -58,7 +60,7 @@ export function useFocusTrap(
   onClose: () => void,
   opts: FocusTrapOptions = {},
 ): void {
-  const { initialFocus, disabled = false } = opts;
+  const { initialFocus, restoreFocus, disabled = false } = opts;
 
   useEffect(() => {
     if (!open || disabled) return;
@@ -68,6 +70,7 @@ export function useFocusTrap(
     if (!container) return;
 
     const lastFocused = (document.activeElement as HTMLElement | null) ?? null;
+    const returnFocus = restoreFocus?.current ?? lastFocused;
 
     // Move focus inside on the next frame so children are mounted/measurable.
     const frame = window.requestAnimationFrame(() => {
@@ -114,9 +117,9 @@ export function useFocusTrap(
     return () => {
       window.cancelAnimationFrame(frame);
       document.removeEventListener('keydown', onKey);
-      lastFocused?.focus?.();
+      returnFocus?.focus();
     };
-    // initialFocus is a stable ref object; only re-run on open/disabled/onClose.
+    // Focus targets are stable refs; re-run when the modal opens or closes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, disabled, onClose]);
 }

@@ -1,5 +1,7 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { act, render, screen } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { renderWithQuery } from '@/test/renderWithQuery';
 import type { Message } from '@/api';
 import { ChatThread, type ChatThreadProps, type LiveAnswer } from './ChatThread';
 
@@ -151,6 +153,58 @@ describe('ChatThread', () => {
 
     rerender(thread());
     expect(screen.getByText(/ask a question to start/i)).toBeInTheDocument();
+  });
+
+  it('restores only the exact linked code execution after reloading a message', async () => {
+    mockScrollIntoView();
+    const codeRun = '00000000-0000-4000-8000-000000000577';
+    const unrelated = '00000000-0000-4000-8000-000000000578';
+    const fetcher = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          id: codeRun,
+          session_id: 'sess-1',
+          message_id: 'm1',
+          status: 'succeeded',
+          code: 'print(42)',
+          stdout: '42 from persisted execution',
+          stderr: '',
+          requested_packages: [],
+          artifact_ids: [],
+          created_at: '2026-06-18T00:01:00Z',
+          output_capture_status: 'complete',
+        }),
+        { status: 200 },
+      ),
+    );
+    try {
+      const trace = { duration_ms: 4, created_at: '2026-06-18T00:01:00Z', ok: true };
+      renderWithQuery(
+        thread({
+          messages: [
+            {
+              ...message('m1', `Completed. An unrelated reference is ${unrelated}.`),
+              role: 'assistant',
+              tool_invocations: [
+                { ...trace, id: 'i1', tool_name: 'run_python', code_run_id: codeRun },
+                { ...trace, id: 'i2', tool_name: 'run_python' },
+                { ...trace, id: 'i3', tool_name: 'web_search', code_run_id: unrelated },
+              ],
+            },
+          ],
+        }),
+      );
+      const runs = screen.getByLabelText('Code runs');
+      expect(within(runs).getAllByRole('button', { name: /code run/i })).toHaveLength(1);
+      expect(fetcher).not.toHaveBeenCalled();
+      await userEvent.click(within(runs).getByRole('button', { name: /code run/i }));
+      expect(await screen.findByText('42 from persisted execution')).toBeInTheDocument();
+      expect(screen.getByText('No output files were produced.')).toBeInTheDocument();
+      await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1));
+      expect(String(fetcher.mock.calls[0]?.[0])).toMatch(new RegExp(`/code-runs/${codeRun}$`));
+    } finally {
+      fetcher.mockRestore();
+    }
   });
 
   it('renders persisted tool invocations on a reloaded assistant message (#377)', () => {

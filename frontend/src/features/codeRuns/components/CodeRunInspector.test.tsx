@@ -64,6 +64,41 @@ describe('CodeRunInspector', () => {
     expect(screen.queryByRole('link', { name: /open output file/i })).not.toBeInTheDocument();
   });
 
+  it('distinguishes verified no output from legacy unknown capture', () => {
+    const { rerender } = render(<CodeRunInspector view={view()} />);
+    expect(screen.getByText('Output capture is unknown for this run.')).toBeInTheDocument();
+    expect(screen.queryByText('No output files were produced.')).not.toBeInTheDocument();
+    rerender(<CodeRunInspector view={view({ outputCaptureStatus: 'complete' })} />);
+    expect(screen.getByText('No output files were produced.')).toBeInTheDocument();
+  });
+
+  it('shows partial capture and links only committed artifact IDs', () => {
+    render(
+      <CodeRunInspector
+        view={view({ outputCaptureStatus: 'partial', artifactIds: ['run-1', 'file-exact'] })}
+        resolveArtifactHref={(id) => `/artifacts?artifact=${id}`}
+      />,
+    );
+    expect(screen.getByText(/some output files could not be captured/i)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Open output file file-exact' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Open output file run-1' })).not.toBeInTheDocument();
+  });
+
+  it('does not offer links for failed or unattempted capture', () => {
+    const { rerender } = render(
+      <CodeRunInspector
+        view={view({ outputCaptureStatus: 'failed', artifactIds: ['unconfirmed-file'] })}
+        resolveArtifactHref={(id) => `/artifacts?artifact=${id}`}
+      />,
+    );
+    expect(
+      screen.getByText('Output file capture failed. No files were saved.'),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('link')).not.toBeInTheDocument();
+    rerender(<CodeRunInspector view={view({ outputCaptureStatus: 'not_attempted' })} />);
+    expect(screen.getByText('Output files were not collected.')).toBeInTheDocument();
+  });
+
   it('shows a live status + streamed output while running (AC-1)', () => {
     render(
       <CodeRunInspector

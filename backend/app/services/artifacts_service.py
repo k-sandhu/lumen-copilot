@@ -56,19 +56,26 @@ from __future__ import annotations
 
 import base64
 import binascii
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from uuid import UUID
+from uuid import UUID, uuid4
 
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.errors import ValidationError
+from app.core.logging import get_logger
 from app.db.repositories import ArtifactRepository
+from app.db.tenant_context import bind_tenant
 from app.domain.audit import AuditAction, AuditActor
 from app.domain.entities import Artifact, ArtifactProducedBy, AuditOutcome
 from app.services.audit import AuditSink, PermissionDeniedContext, audited_resource
 from app.storage import ObjectStore
+from app.storage.keys import build_artifact_key
 from app.storage.validation import validate_upload
+
+log = get_logger(__name__)
 
 # Pagination bounds mirror the documents/collections list contract (min 1, max 100).
 _MIN_LIMIT = 1
@@ -77,6 +84,45 @@ _DEFAULT_LIMIT = 20
 
 # A short, stable cursor prefix so a decoded payload is recognisably one of ours.
 _CURSOR_PREFIX = "art:"
+
+
+class ArtifactWriteJournal:
+    """Track unique object writes until the owning DB transaction has closed."""
+
+    def __init__(self, tenant_id: UUID, store: ObjectStore) -> None:
+        self._tenant_id = tenant_id
+        self._store = store
+        self._keys: set[str] = set()
+
+    def reserve(self, data: bytes, filename: str) -> str:
+        object_id = uuid4().hex
+        self._keys.add(
+            build_artifact_key(str(self._tenant_id), data, filename, object_id=object_id)
+        )
+        return object_id
+
+    @asynccontextmanager
+    async def until_session_closed(
+        self, sessionmaker: async_sessionmaker[AsyncSession]
+    ) -> AsyncIterator[None]:
+        try:
+            yield
+        finally:
+            await self.reconcile(sessionmaker)
+
+    async def reconcile(self, sessionmaker: async_sessionmaker[AsyncSession]) -> None:
+        if not self._keys:
+            return
+        try:
+            async with sessionmaker() as session:
+                await bind_tenant(session, self._tenant_id)
+                repository = ArtifactRepository(session, self._tenant_id)
+                for key in sorted(self._keys):
+                    if not await repository.exists_with_storage_key(key):
+                        await self._store.delete_artifact(str(self._tenant_id), key)
+                    self._keys.discard(key)
+        except Exception as exc:  # noqa: BLE001 — an uncertain commit cannot justify deleting bytes
+            log.error("artifact.compensation_failed", error_type=type(exc).__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -93,6 +139,7 @@ class ArtifactLinks:
     run_id: UUID | None = None
     tool_invocation_id: UUID | None = None
     message_id: UUID | None = None
+    code_run_id: UUID | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -288,6 +335,7 @@ class ArtifactsService:
             session_id=link.session_id,
             run_id=link.run_id,
             tool_invocation_id=link.tool_invocation_id,
+            code_run_id=link.code_run_id,
             retention_expires_at=self._retention_expires_at(now),
         )
 
@@ -307,6 +355,8 @@ class ArtifactsService:
                 "produced_by": artifact.produced_by.value,
                 "session_id": str(link.session_id) if link.session_id else None,
                 "message_id": str(link.message_id) if link.message_id else None,
+                **({"code_run_id": str(link.code_run_id)} if link.code_run_id is not None else {}),
+                **({"run_id": str(link.run_id)} if link.run_id is not None else {}),
                 "tool_invocation_id": (
                     str(link.tool_invocation_id) if link.tool_invocation_id else None
                 ),

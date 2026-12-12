@@ -62,14 +62,10 @@ export interface MessageBubbleProps {
   traceSteps?: TraceStep[];
   /** Live tool activity (assistant streaming turn only). */
   tools?: ToolActivityItem[];
-  /**
-   * Sandbox code runs on this turn (#232). While streaming these carry live
-   * stdout/stderr folded from the WS; each renders an inspectable CodeRunPanel
-   * that also backfills the full record from GET /code-runs/{id}. Only the live
-   * turn passes this today — the chat-message wire carries no run reference yet,
-   * so a persisted turn renders none (a past run is inspected via CodeRunDetail).
-   */
+  /** Live sandbox executions assembled from the chat transport. */
   codeRuns?: CodeRunActivity[];
+  /** Execution IDs supplied by matching persisted tool invocations. */
+  codeRunIds?: string[];
   /** True while this assistant turn is still streaming (shows a caret). */
   streaming?: boolean;
   /** The server's complete, code-built research limitation, when a ceiling ended the turn. */
@@ -117,6 +113,7 @@ function MessageBubbleComponent({
   traceSteps,
   tools = [],
   codeRuns = [],
+  codeRunIds = [],
   streaming = false,
   limit,
   steps = [],
@@ -129,6 +126,8 @@ function MessageBubbleComponent({
   webUsed = false,
   onOpenCitation,
 }: MessageBubbleProps) {
+  const liveExecutions = new Map(codeRuns.map((run) => [run.runId, run]));
+  const executionIds = [...new Set([...liveExecutions.keys(), ...codeRunIds])];
   const isUser = role === 'user';
   const badge = !isUser ? (modelLabel ?? model) : undefined;
   // Web citations render distinctly from corpus-document citations (#221 AC-2).
@@ -241,16 +240,19 @@ function MessageBubbleComponent({
             {/* Sandbox code runs (#232, E3-7): computed results separated from the
                 narrative, each inspectable (code + streamed output + result +
                 artifacts). Rendered after the answer so the prose leads. */}
-            {codeRuns.length > 0 && (
+            {executionIds.length > 0 && (
               <div className="mt-1" aria-label="Code runs">
-                {codeRuns.map((run) => (
-                  <CodeRunPanel
-                    key={run.runId}
-                    runId={run.runId}
-                    activity={run}
-                    resolveArtifactHref={artifactHref}
-                  />
-                ))}
+                {executionIds.map((id) => {
+                  const activity = liveExecutions.get(id);
+                  return (
+                    <CodeRunPanel
+                      key={id}
+                      runId={id}
+                      {...(activity ? { activity } : {})}
+                      resolveArtifactHref={artifactHref}
+                    />
+                  );
+                })}
               </div>
             )}
 
