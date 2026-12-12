@@ -27,6 +27,11 @@ Two decisions are load-bearing on the invariants and are non-negotiable in every
 
 ## Decision
 
+Built-in skills amendment (2026-12-11, #1017):
+[spec 0041](../specs/0041-built-in-skills.md) adds a versioned, curated library
+without widening assistant or user permissions. The custom Skills data model
+and sharing decision in §6 remains deferred.
+
 Session scope projection amendment (2026-10-29, #581 part 2):
 [spec 0030](../specs/0030-session-effective-knowledge-scope.md) defines the
 server-authoritative pinned scope returned on chat sessions and the fixed

@@ -22,7 +22,7 @@ from functools import lru_cache
 from typing import Annotated, Self
 from urllib.parse import urlsplit
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, StrictInt, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 from app import __version__ as _APP_VERSION
@@ -833,6 +833,9 @@ class Settings(PasswordHashingSettings):
     # limits are config). Bounded to the same 1–50 band as the per-tenant
     # override so neither path can disable bounding or explode answer cost.
     chat_max_tool_turns: int = Field(default=20, alias="CHAT_MAX_TOOL_TURNS")
+    builtin_skill_versions: dict[str, StrictInt | None] = Field(
+        default_factory=dict, alias="BUILTIN_SKILL_VERSIONS"
+    )
 
     @field_validator("chat_max_tool_turns")
     @classmethod
