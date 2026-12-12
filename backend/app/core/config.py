@@ -1035,6 +1035,64 @@ class Settings(PasswordHashingSettings):
         ge=1,
         alias="LLM_EMBEDDING_DIMENSIONS",
     )
+    # --- Local / Air-Gapped LLM profiles (issue #1134) ------------------------
+    # When True, refuses unintended external SaaS model/reranker/STT calls fail-
+    # closed: only local/private/allowlisted endpoints (Ollama, vLLM, TEI, LAN)
+    # may be dispatched. Off by default for cloud/OpenRouter deployments.
+    air_gapped_mode: bool = Field(default=False, alias="AIR_GAPPED_MODE")
+    air_gapped_allowed_hosts: Annotated[frozenset[str], NoDecode] = Field(
+        default=frozenset(
+            {
+                "localhost",
+                "127.0.0.1",
+                "::1",
+                "ollama",
+                "vllm",
+                "tei-reranker",
+                "host.docker.internal",
+            }
+        ),
+        alias="AIR_GAPPED_ALLOWED_HOSTS",
+    )
+    # First-class local OpenAI-compatible provider preset (`ollama` | `vllm`).
+    # `"none"` preserves the existing OpenRouter/managed/direct routing defaults.
+    llm_local_provider: Literal["none", "ollama", "vllm"] = Field(
+        default="none", alias="LLM_LOCAL_PROVIDER"
+    )
+    # Optional base URL override for the local provider (defaults to preset's
+    # local endpoint, e.g. http://localhost:11434/v1 for Ollama).
+    llm_local_api_base: str = Field(default="", alias="LLM_LOCAL_API_BASE")
+    # Optional Bearer API key for an authenticated local Ollama/vLLM gateway.
+    llm_local_api_key: SecretStr = Field(
+        default=SecretStr(""), alias="LLM_LOCAL_API_KEY", repr=False, exclude=True
+    )
+
+    @field_validator("air_gapped_allowed_hosts", mode="before")
+    @classmethod
+    def _split_air_gapped_allowed_hosts(cls, value: object) -> object:
+        return _string_set(value)
+
+    # --- Post-filter cross-encoder retrieval reranker (issue #1134) -----------
+    # Applied strictly AFTER INV-2 permission-filtered OpenSearch retrieval +
+    # Postgres hydration (can only reorder permitted candidates, never widen).
+    # Defaults to `"none"` (`NoopReranker`) — zero network overhead unless opted in.
+    reranker_provider: Literal["none", "tei", "cohere", "jina"] = Field(
+        default="none", alias="RERANKER_PROVIDER"
+    )
+    reranker_endpoint: str = Field(default="", alias="RERANKER_ENDPOINT")
+    reranker_model: str = Field(default="", alias="RERANKER_MODEL")
+    reranker_api_key: SecretStr = Field(
+        default=SecretStr(""), alias="RERANKER_API_KEY", repr=False, exclude=True
+    )
+    reranker_timeout_seconds: float = Field(
+        default=2.0, gt=0, le=30.0, alias="RERANKER_TIMEOUT_SECONDS"
+    )
+    reranker_max_candidates: int = Field(default=20, ge=2, le=100, alias="RERANKER_MAX_CANDIDATES")
+    # Opt-in for self-hosted private/loopback/Compose reranker endpoints (e.g.
+    # http://tei-reranker:80/rerank). Cloud metadata/link-local remain blocked.
+    reranker_allow_private_egress: bool = Field(
+        default=False, alias="RERANKER_ALLOW_PRIVATE_EGRESS"
+    )
     # Per-request wall-clock budget handed to LiteLLM so a stalled provider
     # surfaces as a typed timeout rather than hanging the caller (AC-4, AC-7).
     # This is the BATCH budget — ingestion, summarisation, headless runs — where a
@@ -2092,13 +2150,13 @@ class Settings(PasswordHashingSettings):
 
     @property
     def llm_enabled(self) -> bool:
-        """True when an LLM provider key is configured.
+        """True when an LLM provider key or local provider preset is configured.
 
         The gateway no-ops gracefully when this is False so the skeleton boots
         and runs without any model provider (per the compose contract — the key
         may be left blank in ``.env``).
         """
-        return bool(self.openrouter_api_key.strip())
+        return bool(self.openrouter_api_key.strip()) or self.llm_local_provider != "none"
 
     @property
     def embedding_space_fingerprint(self) -> str:

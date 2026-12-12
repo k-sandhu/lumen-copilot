@@ -25,10 +25,22 @@ The SQL builders (:mod:`app.retrieval.queries`), the pure fusion/ranking
 from __future__ import annotations
 
 from app.retrieval.permissions import AllowSet
+from app.retrieval.reranker import (
+    HttpCrossEncoderReranker,
+    NoopReranker,
+    Reranker,
+    RerankerKind,
+    build_reranker,
+)
 from app.retrieval.service import MAX_K, RetrievalService
 
 __all__ = [
     "MAX_K",
     "AllowSet",
+    "HttpCrossEncoderReranker",
+    "NoopReranker",
+    "Reranker",
+    "RerankerKind",
     "RetrievalService",
+    "build_reranker",
 ]

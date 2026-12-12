@@ -64,6 +64,10 @@ from app.domain.llm import (
 )
 from app.llm.cache_scope import cache_scopes
 from app.llm.calls import mark_dispatched
+from app.llm.local_profiles import (
+    assert_air_gapped_egress_allowed,
+    resolve_local_provider_route,
+)
 from app.llm.managed import (
     ManagedCredentials,
     ManagedDispatch,
@@ -545,7 +549,47 @@ class LLMGateway:
             self._settings.llm_enabled
             or self._settings.llm_model in self._settings.direct_chat_models
             or (route is not None and "chat" in route.capabilities)
+            or resolve_local_provider_route(self._settings.llm_model, self._settings) is not None
         )
+
+    async def _resolve_chat_dispatch(
+        self,
+        model_id: str,
+        capability: ManagedCapability,
+        *,
+        api_key: str | None,
+        api_base: str | None,
+        messages: Sequence[ChatMessage] = (),
+        tools: bool = False,
+    ) -> tuple[ManagedDispatch | None, dict[str, Any], str]:
+        """Resolve local/managed/OpenRouter credentials and enforce air-gapped mode."""
+        local = resolve_local_provider_route(
+            model_id,
+            self._settings,
+            api_key=api_key,
+            api_base=api_base,
+            capability="chat",
+        )
+        if local is not None:
+            assert_air_gapped_egress_allowed(
+                self._settings, model_id=model_id, api_base=local.api_base
+            )
+            return None, {"api_key": local.api_key, "api_base": local.api_base}, local.wire_model
+
+        assert_air_gapped_egress_allowed(self._settings, model_id=model_id, api_base=api_base)
+        managed = await self._managed_request(
+            model_id,
+            capability,
+            api_key=api_key,
+            api_base=api_base,
+            messages=messages,
+            tools=tools,
+        )
+        credentials = (
+            managed.options if managed else self._credentials(api_key=api_key, api_base=api_base)
+        )
+        wire_model = managed.model if managed else model_id
+        return managed, credentials, wire_model
 
     def _require_enabled(self) -> None:
         if not self._settings.llm_enabled:
@@ -664,17 +708,13 @@ class LLMGateway:
         unchanged.
         """
         model_id = model or self._settings.llm_model
-        managed = await self._managed_request(
+        managed, credentials, wire_model = await self._resolve_chat_dispatch(
             model_id,
             "chat",
             api_key=api_key,
             api_base=api_base,
             messages=messages,
         )
-        credentials = (
-            managed.options if managed else self._credentials(api_key=api_key, api_base=api_base)
-        )
-        wire_model = managed.model if managed else model_id
         install_provider_session()  # #854: pooled, loop-scoped keep-alive
 
         # The LLM span (ADR-0027) is handed domain messages and non-secret
@@ -756,17 +796,13 @@ class LLMGateway:
         default credentials, unchanged.
         """
         model_id = model or self._settings.llm_model
-        managed = await self._managed_request(
+        managed, credentials, wire_model = await self._resolve_chat_dispatch(
             model_id,
             "stream",
             api_key=api_key,
             api_base=api_base,
             messages=messages,
         )
-        credentials = (
-            managed.options if managed else self._credentials(api_key=api_key, api_base=api_base)
-        )
-        wire_model = managed.model if managed else model_id
         install_provider_session()  # #854: pooled, loop-scoped keep-alive
 
         call = LlmCall(
@@ -939,7 +975,7 @@ class LLMGateway:
         the existing best-effort cleanup and error behaviour.
         """
         model_id = model or self._settings.llm_model
-        managed = await self._managed_request(
+        managed, credentials, wire_model = await self._resolve_chat_dispatch(
             model_id,
             "stream",
             api_key=api_key,
@@ -947,10 +983,6 @@ class LLMGateway:
             messages=messages,
             tools=tool_choice != "none" and (bool(tools) or tool_choice is not None),
         )
-        credentials = (
-            managed.options if managed else self._credentials(api_key=api_key, api_base=api_base)
-        )
-        wire_model = managed.model if managed else model_id
         install_provider_session()  # #854: pooled, loop-scoped keep-alive
 
         # ``tool_choice`` is optional: only send it when set so the default turn
@@ -1193,17 +1225,33 @@ class LLMGateway:
         span: EmbeddingSpan,
     ) -> list[Embedding]:
         model_id = model or self._settings.llm_embedding_model
-        managed = await self._managed_request(
-            model_id, "embedding", api_key=api_key, api_base=api_base
+        local = resolve_local_provider_route(
+            model_id,
+            self._settings,
+            api_key=api_key,
+            api_base=api_base,
+            capability="embedding",
         )
-        install_provider_session()  # #854: pooled, loop-scoped keep-alive
-
         # OpenRouter embeddings ride its OpenAI-compatible endpoint (#32): send
         # api_base when configured. Chat does not — it uses the native route. A
         # per-call ``api_base`` overrides the configured embedding base.
         effective_api_base = (
-            api_base if api_base is not None else self._settings.llm_embedding_api_base
+            local.api_base
+            if local is not None
+            else (api_base if api_base is not None else self._settings.llm_embedding_api_base)
         )
+        assert_air_gapped_egress_allowed(
+            self._settings, model_id=model_id, api_base=effective_api_base
+        )
+        if local is not None:
+            managed = None
+            wire_model = local.wire_model
+        else:
+            managed = await self._managed_request(
+                model_id, "embedding", api_key=api_key, api_base=api_base
+            )
+            wire_model = managed.model if managed else model_id
+        install_provider_session()  # #854: pooled, loop-scoped keep-alive
 
         # #395: serve a repeated single-text query from the process-local cache —
         # OPT-IN only (the caller passes its namespace; retrieval passes the
@@ -1246,11 +1294,13 @@ class LLMGateway:
             from app.llm.embedding_clients import embedding_client
 
             if managed is None:
-                credentials = self._credentials(
-                    api_key=api_key, api_base=effective_api_base or None
+                credentials = (
+                    {"api_key": local.api_key, "api_base": local.api_base}
+                    if local is not None
+                    else self._credentials(api_key=api_key, api_base=effective_api_base or None)
                 )
                 client = embedding_client(
-                    model=model_id,
+                    model=wire_model,
                     api_key=credentials["api_key"],
                     api_base=credentials.get("api_base"),
                     timeout=self._settings.llm_timeout_seconds,
@@ -1265,7 +1315,7 @@ class LLMGateway:
             response = await provider_await(
                 provider_embedding(
                     managed,
-                    model=managed.model if managed else model_id,
+                    model=managed.model if managed else wire_model,
                     input=list(inputs),
                     logger_fn=_provider_call_event,
                     timeout=self._settings.llm_timeout_seconds,
@@ -1313,6 +1363,11 @@ class LLMGateway:
         """
         from app.llm.openrouter_stt import OpenRouterTranscriber
 
+        assert_air_gapped_egress_allowed(
+            self._settings,
+            model_id=self._settings.transcription_model,
+            api_base=self._settings.transcription_base_url,
+        )
         adapter = OpenRouterTranscriber(
             api_key=self._settings.openrouter_api_key,
             base_url=self._settings.transcription_base_url,

@@ -1,0 +1,80 @@
+# Lumen Copilot — optional local/air-gapped LLM + TEI cross-encoder reranker overlay (issue #1134).
+#
+# Run alongside the base stack with zero external SaaS model calls:
+#   docker compose -f docker-compose.yml -f docker-compose.local-llm.yml --profile local-llm up -d
+#
+# Pull your chosen local models into Ollama once on first boot:
+#   docker compose -f docker-compose.yml -f docker-compose.local-llm.yml exec ollama ollama pull qwen2.5:7b-instruct
+#   docker compose -f docker-compose.yml -f docker-compose.local-llm.yml exec ollama ollama pull nomic-embed-text
+#
+# All images are version-pinned (no :latest) per AGENTS.md.
+# See docs/runbooks/air-gapped-local-llm.md for GPU/vLLM tuning and embedding dimension cutover.
+
+services:
+  ollama:
+    image: ollama/ollama:0.6.5
+    profiles: ["local-llm"]
+    restart: unless-stopped
+    ports:
+      - "${OLLAMA_PORT:-47191}:11434"
+    volumes:
+      - ollamadata:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+
+  # HuggingFace Text Embeddings Inference (TEI) cross-encoder reranker.
+  # Uses the CPU image by default so laptops boot without NVIDIA Container Toolkit;
+  # GPU hosts may override TEI_RERANKER_IMAGE to a pinned CUDA tag (e.g. :1.6).
+  tei-reranker:
+    image: ${TEI_RERANKER_IMAGE:-ghcr.io/huggingface/text-embeddings-inference:cpu-1.6}
+    profiles: ["local-llm"]
+    restart: unless-stopped
+    command:
+      - "--model-id"
+      - "${TEI_RERANKER_MODEL:-BAAI/bge-reranker-base}"
+      - "--port"
+      - "80"
+    ports:
+      - "${TEI_RERANKER_PORT:-47192}:80"
+    volumes:
+      - teidata:/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:80/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+      start_period: 60s
+
+  backend:
+    environment:
+      AIR_GAPPED_MODE: ${AIR_GAPPED_MODE:-true}
+      LLM_LOCAL_PROVIDER: ${LLM_LOCAL_PROVIDER:-ollama}
+      LLM_LOCAL_API_BASE: ${LLM_LOCAL_API_BASE:-http://ollama:11434/v1}
+      LLM_MODEL: ${LLM_MODEL:-ollama/qwen2.5:7b-instruct}
+      LLM_EMBEDDING_MODEL: ${LLM_EMBEDDING_MODEL:-ollama/nomic-embed-text}
+      LLM_EMBEDDING_API_BASE: ${LLM_EMBEDDING_API_BASE:-http://ollama:11434/v1}
+      LLM_EMBEDDING_DIMENSIONS: ${LLM_EMBEDDING_DIMENSIONS:-768}
+      RERANKER_PROVIDER: ${RERANKER_PROVIDER:-tei}
+      RERANKER_ENDPOINT: ${RERANKER_ENDPOINT:-http://tei-reranker:80/rerank}
+      RERANKER_ALLOW_PRIVATE_EGRESS: ${RERANKER_ALLOW_PRIVATE_EGRESS:-true}
+
+  worker:
+    environment:
+      AIR_GAPPED_MODE: ${AIR_GAPPED_MODE:-true}
+      LLM_LOCAL_PROVIDER: ${LLM_LOCAL_PROVIDER:-ollama}
+      LLM_LOCAL_API_BASE: ${LLM_LOCAL_API_BASE:-http://ollama:11434/v1}
+      LLM_MODEL: ${LLM_MODEL:-ollama/qwen2.5:7b-instruct}
+      LLM_EMBEDDING_MODEL: ${LLM_EMBEDDING_MODEL:-ollama/nomic-embed-text}
+      LLM_EMBEDDING_API_BASE: ${LLM_EMBEDDING_API_BASE:-http://ollama:11434/v1}
+      LLM_EMBEDDING_DIMENSIONS: ${LLM_EMBEDDING_DIMENSIONS:-768}
+      RERANKER_PROVIDER: ${RERANKER_PROVIDER:-tei}
+      RERANKER_ENDPOINT: ${RERANKER_ENDPOINT:-http://tei-reranker:80/rerank}
+      RERANKER_ALLOW_PRIVATE_EGRESS: ${RERANKER_ALLOW_PRIVATE_EGRESS:-true}
+
+volumes:
+  ollamadata:
+  teidata:
