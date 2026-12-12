@@ -38,6 +38,7 @@ import { AutonomyGovernancePanel } from './AutonomyGovernancePanel';
 import { DataMinimizationPanel } from './DataMinimizationPanel';
 import { BrandingPanel } from './BrandingPanel';
 import { DatabaseCatalogPanel } from './DatabaseCatalogPanel';
+import { DatabaseControlsPanel } from './DatabaseControlsPanel';
 
 const TAB_PREFIX = 'admin';
 
@@ -52,7 +53,8 @@ type TabId =
   | 'autonomy'
   | 'data'
   | 'branding'
-  | 'database-sources';
+  | 'database-sources'
+  | 'database-controls';
 
 const TABS: AdminTab[] = [
   { id: 'members', label: 'Members & roles', icon: 'user' },
@@ -65,7 +67,11 @@ const TABS: AdminTab[] = [
   { id: 'autonomy', label: 'Autonomy', icon: 'shield-check' },
   { id: 'branding', label: 'Branding', icon: 'sparkles' },
   { id: 'data', label: 'Data minimization', icon: 'lock' },
+];
+const ALL_TABS: AdminTab[] = [
+  ...TABS,
   { id: 'database-sources', label: 'Database sources', icon: 'database' },
+  { id: 'database-controls', label: 'Database controls', icon: 'database' },
 ];
 
 const PANELS: Record<TabId, { label: string; render: () => ReactNode }> = {
@@ -80,13 +86,15 @@ const PANELS: Record<TabId, { label: string; render: () => ReactNode }> = {
   branding: { label: 'Branding', render: () => <BrandingPanel /> },
   data: { label: 'Data minimization', render: () => <DataMinimizationPanel /> },
   'database-sources': { label: 'Database sources', render: () => <DatabaseCatalogPanel /> },
+  'database-controls': { label: 'Database controls', render: () => <DatabaseControlsPanel /> },
 };
 
 export function AdminPage() {
   const [section, setActive] = useState<TabId>('members');
   const me = useCurrentUser();
-  const canArrange = !me.isError && (me.data?.roles.includes('admin') ?? false);
-  const active = section === 'database-sources' && !canArrange ? 'members' : section;
+  const canArrange = me.isSuccess && (me.data?.roles.includes('admin') ?? false);
+  const databaseSection = section === 'database-sources' || section === 'database-controls';
+  const active = databaseSection && !canArrange ? 'members' : section;
   const panel = PANELS[active];
   const ids = adminTabIds(TAB_PREFIX, active);
   const content = <ErrorBoundary label={panel.label}>{panel.render()}</ErrorBoundary>;
@@ -99,7 +107,7 @@ export function AdminPage() {
         >
           <AdminHeader />
           <AdminTabs
-            tabs={canArrange ? TABS : TABS.filter((tab) => tab.id !== 'database-sources')}
+            tabs={canArrange ? ALL_TABS : TABS}
             value={active}
             onChange={(id) => setActive(id as TabId)}
             idPrefix={TAB_PREFIX}

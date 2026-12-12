@@ -214,6 +214,14 @@ The entire rendered recall result is bounded before it enters the transcript. Le
 
 ### 6. Narration streaming ([#414](https://github.com/k-sandhu/lumen-copilot/issues/414)) — named `event:narration`
 
+The [evidence gate](../specs/0025-inline-evidence-handles.md) supersedes
+speculative answer publication and free-form model narration described in the
+earlier amendments below. One late citation marker can invalidate the entire
+candidate. Buffer the bounded model response and continuation before releasing
+any answer text. On a tool fragment the runtime can publish deterministic status
+under the existing narration envelope, preserving its retry boundary. Whole-turn
+retraction still clears visible uncommitted text on persistence failure or Stop.
+
 A tool-calling turn's text streams live as **`event:narration`** (not "thinking": this is the model's ordinary *visible* narration text; **provider hidden-reasoning blocks are explicitly excluded** — never requested, never forwarded). Never a `delta`, never persisted — the #148 invariant (streamed answer == stored message) holds. The §4 interaction is explicit: narration emission **closes the turn's retry window**; replays (the Redis buffer) re-deliver narration envelopes idempotently by `seq` like every other event, rendered as transient status — no user-visible duplication.
 
 **The classification point (amended per #427 item 11): buffer-until-first-tool-fragment.** A turn's streamed text is BUFFERED until the stream carries its **first tool-call fragment** — the earliest moment the turn is provably tool-calling, hence its text provably narration rather than answer. At that moment the buffered text **flushes as `event:narration`** (subsequent turn text streams as narration live) and the turn's **retry window closes** (§4: a turn that emitted anything is never retried or failed-over — the fault becomes the typed terminal). A turn that ends with **no** tool-call fragment stays fully buffered and is the answer (or the `ask_user` question), published exactly as before — the answer path's buffering is untouched. Consequences of this point, stated: providers that only reveal tool calls at stream end flush the narration just before the `tool_call` events (still ahead of them on the wire); the narration of a turn whose batch is later discarded (`ask_user` interception, spec 0006) has already streamed and stays what it is — transient status.

@@ -10,11 +10,12 @@
  * call) and the header shows the honest "tenant unavailable" fallback — never a
  * fabricated tenant name.
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
+import { ApiError, clearAccessToken, setAccessToken } from '@/api';
 import type {
   AutonomyPolicy,
   GroupList,
@@ -36,6 +37,9 @@ const getSandboxPolicy = vi.hoisted(() => vi.fn());
 const updateSandboxPolicy = vi.hoisted(() => vi.fn());
 const getAutonomyPolicy = vi.hoisted(() => vi.fn());
 const updateAutonomyPolicy = vi.hoisted(() => vi.fn());
+const getCurrentUser = vi.hoisted(() => vi.fn());
+const listDatabaseControls = vi.hoisted(() => vi.fn());
+const changeDatabaseControl = vi.hoisted(() => vi.fn());
 vi.mock('@/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/api')>();
   return {
@@ -50,6 +54,9 @@ vi.mock('@/api', async (importOriginal) => {
     updateSandboxPolicy,
     getAutonomyPolicy,
     updateAutonomyPolicy,
+    getCurrentUser,
+    listDatabaseControls,
+    changeDatabaseControl,
   };
 });
 
@@ -120,6 +127,13 @@ const AUTONOMY_POLICY: AutonomyPolicy = {
   levels: ['suggest', 'draft', 'act_with_approval', 'act_auto'],
 };
 
+const control = { connection: 'warehouse', paused: false, revision: 1, active: 2, waiting: 1 };
+
+function signIn(role: 'admin' | 'member' | 'security') {
+  getCurrentUser.mockResolvedValue({ id: 'u1', roles: [role], tenant_name: 'Fixture tenant' });
+  setAccessToken('synthetic-user-token', 'login');
+}
+
 function renderAdmin() {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0, staleTime: 0 } },
@@ -144,7 +158,13 @@ beforeEach(() => {
   updateSandboxPolicy.mockResolvedValue(SANDBOX_POLICY);
   getAutonomyPolicy.mockResolvedValue(AUTONOMY_POLICY);
   updateAutonomyPolicy.mockResolvedValue(AUTONOMY_POLICY);
+  getCurrentUser.mockReset();
+  listDatabaseControls.mockReset();
+  listDatabaseControls.mockResolvedValue({ sources: [control] });
+  changeDatabaseControl.mockReset();
 });
+
+afterEach(() => clearAccessToken());
 
 describe('AdminPage', () => {
   it('renders a tenant-scoped header (honest tenant, no fabricated name)', () => {
@@ -232,5 +252,87 @@ describe('AdminPage', () => {
     await userEvent.click(screen.getByRole('tab', { name: /^autonomy$/i }));
     // The autonomy cap form renders with its level select (the write surface).
     expect(await screen.findByLabelText(/maximum autonomy/i)).toBeInTheDocument();
+  });
+
+  it.each(['member', 'security'] as const)(
+    'withholds database controls and requests for %s',
+    async (role) => {
+      signIn(role);
+      renderAdmin();
+      await screen.findByText('Fixture tenant');
+      expect(screen.queryByRole('tab', { name: 'Database controls' })).not.toBeInTheDocument();
+      expect(listDatabaseControls).not.toHaveBeenCalled();
+    },
+  );
+
+  it('pauses and resumes with confirmation and the latest revision', async () => {
+    const paused = { ...control, paused: true, revision: 2, active: 1, waiting: 0 };
+    const resumed = { ...paused, paused: false, revision: 3, active: 0 };
+    listDatabaseControls
+      .mockResolvedValueOnce({ sources: [control] })
+      .mockResolvedValueOnce({ sources: [paused] })
+      .mockResolvedValue({ sources: [resumed] });
+    changeDatabaseControl.mockResolvedValueOnce(paused).mockResolvedValueOnce(resumed);
+    signIn('admin');
+    renderAdmin();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Database controls' }));
+    const pause = await screen.findByRole('button', { name: 'Pause warehouse' });
+    expect(screen.getByText('2 active')).toBeInTheDocument();
+    expect(screen.getByText('1 waiting')).toBeInTheDocument();
+    await user.click(pause);
+    const dialog = screen.getByRole('alertdialog', { name: 'Pause warehouse?' });
+    expect(changeDatabaseControl).not.toHaveBeenCalled();
+    await user.keyboard('{Escape}');
+    expect(pause).toHaveFocus();
+    await user.click(pause);
+    await user.click(
+      within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Pause queries' }),
+    );
+    expect(changeDatabaseControl).toHaveBeenNthCalledWith(
+      1,
+      { connection: control.connection, paused: true, revision: 1 },
+      expect.any(AbortSignal),
+    );
+    await user.click(await screen.findByRole('button', { name: 'Resume warehouse' }));
+    await user.click(
+      within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Resume queries' }),
+    );
+    expect(changeDatabaseControl).toHaveBeenNthCalledWith(
+      2,
+      { connection: control.connection, paused: false, revision: 2 },
+      expect.any(AbortSignal),
+    );
+    expect(await screen.findByRole('button', { name: 'Pause warehouse' })).toBeInTheDocument();
+    expect(dialog).not.toBeInTheDocument();
+  });
+
+  it('refreshes a stale control before requiring new confirmation', async () => {
+    listDatabaseControls
+      .mockResolvedValueOnce({ sources: [control] })
+      .mockResolvedValue({ sources: [{ ...control, paused: true, revision: 2 }] });
+    changeDatabaseControl.mockRejectedValueOnce(
+      new ApiError('Synthetic restricted detail', 409, {
+        type: 'about:blank',
+        title: 'Conflict',
+        status: 409,
+        code: 'database_control_stale',
+      }),
+    );
+    signIn('admin');
+    renderAdmin();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Database controls' }));
+    await user.click(await screen.findByRole('button', { name: 'Pause warehouse' }));
+    await user.click(
+      within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Pause queries' }),
+    );
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'The control changed. Review its current state before trying again.',
+    );
+    expect(await screen.findByRole('button', { name: 'Resume warehouse' })).toBeInTheDocument();
+    expect(screen.queryByText('Synthetic restricted detail')).not.toBeInTheDocument();
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    expect(changeDatabaseControl).toHaveBeenCalledTimes(1);
   });
 });

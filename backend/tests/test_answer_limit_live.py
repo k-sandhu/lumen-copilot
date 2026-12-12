@@ -10,6 +10,7 @@ from decimal import Decimal
 import pytest
 import uvicorn
 from alembic import command
+from alembic.script import ScriptDirectory
 from httpx import AsyncClient
 from sqlalchemy import inspect, select, text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -84,12 +85,12 @@ async def test_live_limit_http_reload_audit_isolation_and_migration(
                 {"id": billing_id, "tenant": tenant.id},
             )
             await session.commit()
-        await asyncio.to_thread(command.upgrade, _alembic_config(), "head")
+        config = _alembic_config()
+        head = ScriptDirectory.from_config(config).get_current_head()
+        assert head is not None
+        await asyncio.to_thread(command.upgrade, config, "head")
         async with engine.connect() as connection:
-            assert (
-                await connection.scalar(text("SELECT version_num FROM alembic_version"))
-                == "0060_shared_tasks"
-            )
+            assert await connection.scalar(text("SELECT version_num FROM alembic_version")) == head
             assert (
                 await connection.scalar(
                     text("SELECT limit_kind FROM messages WHERE id=:id"), {"id": historical_id}

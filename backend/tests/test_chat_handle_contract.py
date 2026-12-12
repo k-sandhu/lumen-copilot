@@ -235,31 +235,74 @@ async def test_inline_handle_persists_only_the_cited_retrieved_passage(ctx: obje
     assert citations[0].chunk_id == ctx.chunk_id
 
 
-async def test_unknown_inline_handle_is_stripped_and_never_creates_a_citation(
-    ctx: object,
+@pytest.mark.parametrize(
+    ("answer", "withhold"),
+    [
+        ("REJECTED_CLAIM is documented here [S999].", True),
+        ("REJECTED_CLAIM uses a zero reference [S0].", True),
+        ("REJECTED_CLAIM uses a leading zero [S01].", True),
+        ("REJECTED_CLAIM comes from the web [W999].", True),
+        ("REJECTED_CLAIM uses a document locator [D1].", True),
+        ("The deduction is $14,600 [S1]. REJECTED_CLAIM [S999].", True),
+        ("REJECTED_CLAIM is supported [S1][W999].", True),
+        ("Hello. I can help you look for a source.", False),
+        ("I couldn't verify that in the sources I found.", False),
+        ("Use `[S999]` to illustrate the syntax.", False),
+    ],
+)
+async def test_rejected_evidence_withholds_the_answer_through_reload(
+    ctx: object, answer: str, withhold: bool
 ) -> None:
-    from app.db.repositories import CitationRepository, MessageRepository
+    from app.core.config import get_settings
+    from app.db.repositories import AuditEventRepository, CitationRepository, MessageRepository
+    from app.domain.entities import MessageRole
+    from app.services.chat_service import ChatService
+    from app.services.prompts.grounded_answer import NO_SOURCES_FALLBACK
+    from tests._audit_helpers import RecordingDurableAuditTransactions, denial_context
     from tests.test_chat_runtime import _Ctx, _passage
 
     assert isinstance(ctx, _Ctx)
     envs, _ = await _run_answer(
         ctx,
-        answer="This claim has no valid source [S999].",
+        answer=answer,
         passages=[_passage(ctx.document_id, ctx.chunk_id, "taxes.pdf")],
     )
 
-    # The first model turn is speculative and may contain the unknown marker.
-    # A retraction clears those deltas; only the corrected answer is visible.
-    assert any(env["type"] == "event" and env.get("name") == "answer_retract" for env in envs)
-    assert "[S999]" not in _visible_answer(envs)
+    expected = NO_SOURCES_FALLBACK if withhold else answer
+    assert _visible_answer(envs) == expected
+    assert not any(
+        env.get("name") in {"citation", "web_citation", "answer_retract"} for env in envs
+    )
     terminal = next(env for env in envs if env["type"] == "done")
-    assert terminal["data"]["citationCount"] == 0  # type: ignore[index]
+    data = terminal["data"]
+    assert isinstance(data, dict)
+    assert data["citationCount"] == 0
+    if withhold:
+        assert "REJECTED_CLAIM" not in str(envs)
+        assert data.get("pendingSuggestions", False) is False
+
     async with ctx.sessionmaker() as session:
-        messages = await MessageRepository(session, ctx.tenant_id).list_for_session(ctx.session_id)
-        assistant = next(message for message in messages if message.role.value == "assistant")
-        citations = await CitationRepository(session, ctx.tenant_id).list_for_message(assistant.id)
-    assert "[S999]" not in assistant.content
-    assert citations == []
+        restored = await ChatService(
+            session,
+            tenant_id=ctx.tenant_id,
+            owner_id=ctx.principal.user_id,
+            settings=get_settings(),
+            denials=denial_context(
+                RecordingDurableAuditTransactions(), session, ctx.tenant_id, ctx.principal.user_id
+            ),
+        ).list_messages(ctx.session_id, cursor=None, limit=None)
+        assert restored is not None
+        item = next(item for item in restored.items if item.message.role == MessageRole.ASSISTANT)
+        row = await MessageRepository(session, ctx.tenant_id).get(item.message.id)
+        assert row is not None and row.content == item.message.content == expected
+        assert not item.web_citations
+        assert await CitationRepository(session, ctx.tenant_id).list_for_message(row.id) == []
+        events = await AuditEventRepository(session, ctx.tenant_id).list_recent(limit=100)
+        event = next(event for event in events if event.action == "answer.generated")
+        assert event.metadata.get("evidence_withheld", False) == withhold
+        assert event.metadata["document_ids"] == []
+        for rejected in ("REJECTED_CLAIM", "S999", "W999", "D1", str(ctx.document_id)):
+            assert rejected not in str(event.metadata)
 
 
 def test_web_citation_handle_survives_tool_result_compaction() -> None:

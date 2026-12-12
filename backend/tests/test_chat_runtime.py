@@ -2042,6 +2042,33 @@ async def test_ask_user_ends_turn_as_question(ctx: _Ctx) -> None:
         assert citations == []
 
 
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"question": "A fabricated fact [S999]. Which quarter?"},
+        {"options": [{"label": "A"}, {"label": "A fabricated fact [W999]"}]},
+        {"options": [{"label": "A"}, {"label": "B", "description": "A fabricated fact [D9]"}]},
+    ],
+)
+async def test_question_with_unverified_evidence_is_not_published(
+    ctx: _Ctx, overrides: dict[str, object]
+) -> None:
+    from app.services.prompts import NO_SOURCES_FALLBACK
+
+    gateway = _ScriptedGateway(
+        [[StreamEvent(tool_calls=(_ask_user_call(**overrides),), finish_reason="tool_calls")]]
+    )
+    events = await _run_coalesced(ctx, gateway=gateway, retrieval=_FakeRetrieval([]))
+    assert events[-1]["type"] == "done"
+    assert not any(event.get("name") == "ask_user" for event in events)
+    assert "A fabricated fact" not in str(events)
+    assert _effective_answer(events) == await _stored_answer(ctx) == NO_SOURCES_FALLBACK
+    async with ctx.sessionmaker() as session:
+        messages = await MessageRepository(session, ctx.tenant_id).list_for_session(ctx.session_id)
+        assistant = next(message for message in messages if message.role.value == "assistant")
+        assert assistant.question is None
+
+
 async def test_ask_user_mixed_batch_executes_nothing(ctx: _Ctx) -> None:
     """Spec 0006 §2: a valid ask_user in a batch wins — no other call executes."""
     import asyncio
@@ -4149,6 +4176,7 @@ async def _run_answer(
     retrieval: object,
     *,
     retry_sleep: object,
+    model: str = _PRIMARY,
 ) -> list[dict[str, object]]:
     backplane = InMemoryBackplane()
     stream_id = uuid.uuid4().hex
@@ -4169,7 +4197,7 @@ async def _run_answer(
         stream_id=stream_id,
         session_id=ctx.session_id,
         question="q",
-        model=_PRIMARY,
+        model=model,
         history=[],
         collection_ids=None,
     )
@@ -6136,10 +6164,8 @@ async def test_interactive_max_attempts_caps_the_retry_ladder(ctx: _Ctx) -> None
 # --- #414 (ADR-0016 §6): narration streaming ---------------------------------
 
 
-async def test_tool_turn_narration_streams_before_tool_events(ctx: _Ctx) -> None:
-    """AC-1 (#414): a tool-calling turn's text streams as event:narration
-    BEFORE its tool_call events; the answer turn's text stays a delta; the
-    stored message carries none of the narration."""
+async def test_server_status_precedes_tool_events(ctx: _Ctx) -> None:
+    """The wire reports tool progress without publishing free-form tool-turn text."""
     passage = _passage(ctx.document_id, ctx.chunk_id, "taxes.pdf")
     retrieval = _FakeRetrieval([passage])
     gateway = _ScriptedGateway(
@@ -6179,7 +6205,8 @@ async def test_tool_turn_narration_streams_before_tool_events(ctx: _Ctx) -> None
         for e in envs
         if e["type"] == "event" and e.get("name") == "narration"
     )
-    assert narration_text == "Let me search the docs… "
+    assert narration_text == "Preparing tool calls."
+    assert "Let me search the docs" not in str(envs)
     assert cast("dict[str, object]", envs[narration_at[0]]["data"])["turn"] == 1
     # The ANSWER text arrived as deltas only; narration never entered it.
     deltas = "".join(
@@ -6326,8 +6353,9 @@ async def test_signal_then_fault_closes_the_window_without_assembled_calls(ctx: 
         for e in envs
         if e["type"] == "event" and e.get("name") == "narration"
     )
-    # BOTH the pre-signal buffer flush and the post-signal live chunk streamed.
-    assert narration_text == "Narrating before the fragment… and after it "
+    assert narration_text == "Preparing tool calls."
+    assert "Narrating before the fragment" not in str(envs)
+    assert "and after it" not in str(envs)
 
 
 async def test_signal_only_fault_closes_the_window(ctx: _Ctx) -> None:
@@ -6370,8 +6398,7 @@ async def test_signal_only_fault_closes_the_window(ctx: _Ctx) -> None:
     assert types.count("error") == 1 and types.count("done") == 0
     assert sleeps == []  # zero backoffs
     assert gateway.calls_made == 1  # one attempt: no retry, no failover
-    # And no empty narration envelope was emitted for the textless flush.
-    assert not any(e["type"] == "event" and e.get("name") == "narration" for e in envs)
+    assert _texts_of(envs, "narration") == ["Preparing tool calls."]
 
 
 # --- The cache-hit KPI (#411 / ADR-0016 §2.6) --------------------------------
@@ -6812,7 +6839,7 @@ async def test_pending_narration_is_flushed_before_a_terminal_error(ctx: _Ctx) -
 
     types = [e["type"] for e in envs]
     assert types[-1] == "error" and types.count("error") == 1
-    assert _texts_of(envs, "narration") == ["Looking that up... "]
+    assert _texts_of(envs, "narration") == ["Preparing tool calls."]
     narration_at = max(
         i for i, e in enumerate(envs) if e["type"] == "event" and e.get("name") == "narration"
     )
@@ -6821,17 +6848,8 @@ async def test_pending_narration_is_flushed_before_a_terminal_error(ctx: _Ctx) -
     assert seqs == sorted(seqs) and len(set(seqs)) == len(seqs)
 
 
-async def test_the_elapsed_deadline_flushes_before_the_character_budget(ctx: _Ctx) -> None:
-    """AC-2: the time half of "whichever comes first", deterministically.
-
-    An injected monotonic clock advances 50ms per read, so every chunk sits past the
-    40ms deadline while the character budget (10k) never fires. Since #487/BE-4 the
-    elapsed deadline is evaluated PROACTIVELY between chunks (not only when the next
-    ``add`` happens), so each chunk flushes on its own already-elapsed deadline
-    rather than waiting for a successor — the whole point of BE-4, so a lone chunk is
-    never stranded by a provider stall. The character budget never being the trigger
-    is what this asserts. No test sleeps — the clock is the seam.
-    """
+async def test_verified_chunk_delivery_still_honors_the_elapsed_budget(ctx: _Ctx) -> None:
+    """The elapsed deadline can flush verified chunks ahead of the character budget."""
     reads = iter(range(1, 10_000))
     envs = await _run_coalesced(
         ctx,
@@ -6843,25 +6861,12 @@ async def test_the_elapsed_deadline_flushes_before_the_character_budget(ctx: _Ct
     )
 
     assert envs[-1]["type"] == "done"
-    # Each chunk's 40ms deadline has already elapsed (50ms/read) by the time the next
-    # event is awaited, so each flushes on its own deadline — never coalesced behind
-    # a char budget that never trips.
-    assert _texts_of(envs, "delta") == ["a", "b", "c"]
+    assert _texts_of(envs, "delta") == ["ab", "c"]
+    assert _effective_answer(envs) == "abc"
 
 
-async def test_lone_chunk_flushes_on_its_deadline_across_a_provider_stall(ctx: _Ctx) -> None:
-    """BE-4: a lone buffered chunk flushes on its elapsed TIME deadline even when the
-    provider then STALLS before the next chunk — driven by a real timer, not only by
-    the next ``add`` (which pre-BE-4 was the only thing that evaluated the deadline).
-
-    Fully deterministic, NO real sleeps: a constant injected clock means the add-time
-    check never time-flushes and the buffer's deadline is a fixed point in the future;
-    an injected flush timer that returns immediately models "that deadline elapsed";
-    and the SECOND chunk is withheld until the first's ``delta`` is observed on the
-    wire. Pre-BE-4 the first chunk would sit buffered until the second arrived — but
-    the second is gated on the first, so the run would deadlock; the timer is what
-    breaks the stall.
-    """
+async def test_tool_status_flushes_on_its_deadline_across_a_provider_stall(ctx: _Ctx) -> None:
+    """The timed flush still keeps trusted progress responsive during a model stall."""
     release_second = asyncio.Event()
 
     class _StallBetweenChunks(_ScriptedGateway):
@@ -6882,10 +6887,16 @@ async def test_lone_chunk_flushes_on_its_deadline_across_a_provider_stall(ctx: _
             session_id: object = None,
             max_tokens: object = None,
         ) -> AsyncIterator[StreamEvent]:
-            yield StreamEvent(text="chunk1")
-            await release_second.wait()  # the provider stall — chunk2 withheld
-            yield StreamEvent(text="chunk2")
-            yield StreamEvent(finish_reason="stop")
+            if tool_choice == "none":
+                yield StreamEvent(text="Final answer.")
+                yield StreamEvent(finish_reason="stop")
+                return
+            yield StreamEvent(tool_call_started=True)
+            await release_second.wait()
+            yield StreamEvent(
+                tool_calls=(ToolCall(id="c1", name="search_text", arguments={"query": "q"}),),
+                finish_reason="tool_calls",
+            )
 
     async def _fire_immediately(_delay: float) -> None:
         return  # the flush deadline "elapses" at once — no real sleep
@@ -6897,8 +6908,7 @@ async def test_lone_chunk_flushes_on_its_deadline_across_a_provider_stall(ctx: _
         seen: list[dict[str, object]] = []
         async for env in backplane.subscribe(stream_id):
             seen.append(env)
-            data = cast("dict[str, object]", env["data"])
-            if env["type"] == "delta" and "chunk1" in cast(str, data["text"]):
+            if env.get("name") == "narration":
                 release_second.set()
         return seen
 
@@ -6913,11 +6923,9 @@ async def test_lone_chunk_flushes_on_its_deadline_across_a_provider_stall(ctx: _
         text_coalesce_seconds=0.04,
         clock=lambda: 100.0,  # constant: add-time never time-flushes; deadline is fixed
         flush_sleep=_fire_immediately,
+        default_max_tool_turns=1,
     )
-    # ``run`` is launched as a background task (the production shape — off the 202
-    # send handler), never wrapped in ``wait_for``; the consumer's bounded wait is
-    # the hang guard. If the timed flush were missing, chunk1 would never surface,
-    # the consumer would never release chunk2, and the wait would time out.
+    # The consumer releases the stalled provider only after the status arrives.
     run_task = asyncio.create_task(
         runtime.run(
             stream_id=stream_id,
@@ -6932,10 +6940,8 @@ async def test_lone_chunk_flushes_on_its_deadline_across_a_provider_stall(ctx: _
     await asyncio.wait_for(run_task, timeout=2.0)
 
     assert envs[-1]["type"] == "done"
-    # chunk1 flushed as its OWN delta on its deadline BEFORE chunk2 was released; the
-    # two never coalesced into one, and the run did not deadlock waiting for chunk2.
-    assert _texts_of(envs, "delta") == ["chunk1", "chunk2"]
-    assert _effective_answer(envs) == "chunk1chunk2" == await _stored_answer(ctx)
+    assert _texts_of(envs, "narration") == ["Preparing tool calls."]
+    assert _effective_answer(envs) == "Final answer." == await _stored_answer(ctx)
     seqs = [cast(int, e["seq"]) for e in envs]
     assert seqs == sorted(seqs) and len(set(seqs)) == len(seqs)
 
@@ -6956,13 +6962,8 @@ async def test_coalescing_is_disabled_by_a_zero_character_budget(ctx: _Ctx) -> N
     assert _texts_of(envs, "delta") == chunks
 
 
-async def test_narration_is_coalesced_and_still_precedes_the_tool_events(ctx: _Ctx) -> None:
-    """AC-2 + the #414 ordering: narration coalesces too, and every narration
-    envelope still lands ahead of the turn's ``tool_call`` events.
-
-    Narration and answer text are different kinds and must never merge into one
-    envelope (that would leak narration into the answer — the #148 invariant).
-    """
+async def test_tool_status_stays_bounded_when_the_model_outputs_many_chunks(ctx: _Ctx) -> None:
+    """Trusted status is independent of the length of unvalidated tool-turn text."""
     narration_chunks = [f"step{i} " for i in range(60)]
     passage = _passage(ctx.document_id, ctx.chunk_id, "taxes.pdf")
     gateway = _ScriptedGateway(
@@ -6981,8 +6982,8 @@ async def test_narration_is_coalesced_and_still_precedes_the_tool_events(ctx: _C
 
     assert envs[-1]["type"] == "done"
     narrations = _texts_of(envs, "narration")
-    assert narrations and len(narrations) <= len(narration_chunks) // 4
-    assert "".join(narrations) == "".join(narration_chunks)
+    assert narrations == ["Preparing tool calls."]
+    assert all(chunk not in str(envs) for chunk in narration_chunks)
     narration_at = [
         i for i, e in enumerate(envs) if e["type"] == "event" and e.get("name") == "narration"
     ]
@@ -6990,10 +6991,6 @@ async def test_narration_is_coalesced_and_still_precedes_the_tool_events(ctx: _C
         i for i, e in enumerate(envs) if e["type"] == "event" and e.get("name") == "tool_call"
     ]
     assert tool_call_at and max(narration_at) < min(tool_call_at)
-    # The two kinds never merged: after honouring the speculative-streaming
-    # retraction (#488 — the 360-char narration prefix flushed as answer deltas
-    # before the tool fragment revealed the turn, then was retracted), the
-    # delivered-and-not-retracted answer carries ONLY the answer.
     assert _effective_answer(envs) == "The answer."
     assert _effective_answer(envs) == await _stored_answer(ctx)
     assert cast("dict[str, object]", envs[narration_at[0]]["data"])["turn"] == 1
@@ -7045,11 +7042,8 @@ def _step_index(envs: list[dict[str, object]], key: str, state: str, *, turn: in
     return -1
 
 
-async def test_answer_turn_streams_live_before_its_think_completed(ctx: _Ctx) -> None:
-    """AC-1 (#488): a tool-free answer turn's text reaches the wire as ``delta``
-    DURING the turn -- before the turn's ``think/completed`` step -- not buffered
-    and burst-replayed after it (the pre-#488 shape published after the step).
-    """
+async def test_answer_turn_publishes_only_after_think_completed(ctx: _Ctx) -> None:
+    """Completing synthesis precedes every answer delta, even with coalescing disabled."""
     passage = _passage(ctx.document_id, ctx.chunk_id, "taxes.pdf")
     gateway = _ScriptedGateway(
         [
@@ -7066,8 +7060,6 @@ async def test_answer_turn_streams_live_before_its_think_completed(ctx: _Ctx) ->
             ],
         ]
     )
-    # 0-char coalescing flushes each provider chunk immediately, so a live delta
-    # is observable the instant it is spoken (the streaming property under test).
     envs = await _run_coalesced(
         ctx, gateway=gateway, retrieval=_FakeRetrieval([passage]), text_coalesce_chars=0
     )
@@ -7076,15 +7068,12 @@ async def test_answer_turn_streams_live_before_its_think_completed(ctx: _Ctx) ->
     delta_at = [i for i, e in enumerate(envs) if e["type"] == "delta"]
     think_done_2 = _step_index(envs, "think", "completed", turn=2)
     assert delta_at and think_done_2 >= 0
-    # Every answer delta is on the wire BEFORE the answer turn's think/completed.
-    assert max(delta_at) < think_done_2
+    assert think_done_2 < min(delta_at)
     assert _effective_answer(envs) == "The 2024 answer." == await _stored_answer(ctx)
 
 
-async def test_forced_synthesis_streams_live_before_its_think_completed(ctx: _Ctx) -> None:
-    """AC-2 (#488): the forced tool-free synthesis (``tool_choice="none"``)
-    streams live in all cases -- its deltas precede its own ``think/completed``.
-    """
+async def test_forced_synthesis_publishes_only_after_think_completed(ctx: _Ctx) -> None:
+    """Forced synthesis must also finish before any candidate text is released."""
     passage = _passage(ctx.document_id, ctx.chunk_id, "taxes.pdf")
     gateway = _ScriptedGateway(
         [_tool_turn("narrating ", "c1")],  # the sole tool turn; budget = 1
@@ -7108,22 +7097,17 @@ async def test_forced_synthesis_streams_live_before_its_think_completed(ctx: _Ct
     # The synthesis turn is turn max_tool_turns + 1 = 2.
     synth_done = _step_index(envs, "think", "completed", turn=2)
     assert delta_at and synth_done >= 0
-    assert max(delta_at) < synth_done
+    assert synth_done < min(delta_at)
     assert _effective_answer(envs) == "Synthesised answer." == await _stored_answer(ctx)
 
 
-async def test_speculative_text_retracted_when_the_turn_calls_a_tool(ctx: _Ctx) -> None:
-    """AC-4 + the non-negotiable (#488/#148): a turn that streams text and THEN
-    emits a tool call retracts the speculative deltas with a defined
-    ``event:answer_retract``, re-emits them as ``event:narration``, and the
-    persisted message equals the delivered-and-not-retracted answer -- over a
-    turn that speculates, retracts, calls a tool, then answers.
-    """
+async def test_tool_status_never_echoes_a_model_claim(ctx: _Ctx) -> None:
+    """Tool detection cannot republish unverified answer text as status."""
     passage = _passage(ctx.document_id, ctx.chunk_id, "taxes.pdf")
     gateway = _ScriptedGateway(
         [
             [
-                StreamEvent(text="Let me look that up. "),  # speculative -- flushed live
+                StreamEvent(text="Fabricated claim [S999]. "),
                 StreamEvent(
                     tool_calls=(ToolCall(id="c1", name="search_text", arguments={"query": "q"}),),
                     finish_reason="tool_calls",
@@ -7137,33 +7121,17 @@ async def test_speculative_text_retracted_when_the_turn_calls_a_tool(ctx: _Ctx) 
     )
 
     assert envs[-1]["type"] == "done"
-    retract_at = [
-        i for i, e in enumerate(envs) if e["type"] == "event" and e.get("name") == "answer_retract"
-    ]
-    tool_call_at = [
-        i for i, e in enumerate(envs) if e["type"] == "event" and e.get("name") == "tool_call"
-    ]
-    spec_delta_at = [
-        i
-        for i, e in enumerate(envs)
-        if e["type"] == "delta"
-        and "Let me look that up." in cast(str, cast("dict[str, object]", e["data"])["text"])
-    ]
-    # The speculative delta streamed, then exactly one retraction, ahead of the tools.
-    assert spec_delta_at and len(retract_at) == 1
-    assert spec_delta_at[0] < retract_at[0] < tool_call_at[0]
-    # The retracted text is re-surfaced as narration (the transient affordance).
-    assert "".join(_texts_of(envs, "narration")) == "Let me look that up. "
-    # The delivered-and-not-retracted answer == the persisted message (#148).
+    status_at = next(i for i, env in enumerate(envs) if env.get("name") == "narration")
+    tool_at = next(i for i, env in enumerate(envs) if env.get("name") == "tool_call")
+    assert status_at < tool_at
+    assert _texts_of(envs, "narration") == ["Preparing tool calls."]
+    assert "Fabricated claim" not in str(envs)
+    assert not any(e.get("name") == "answer_retract" for e in envs)
     assert _effective_answer(envs) == "The answer is 42." == await _stored_answer(ctx)
 
 
-async def test_retraction_keeps_the_retry_window_open_across_live_streaming(ctx: _Ctx) -> None:
-    """The retry-window interaction (#488): live answer streaming does NOT close
-    the retry window. A turn that streams a speculative delta and then faults
-    retryably is RETRACTED and retried cleanly -- the client ends with one clean
-    answer, and the delivered-minus-retracted text equals the persisted one.
-    """
+async def test_unpublished_candidate_can_retry_without_retraction(ctx: _Ctx) -> None:
+    """A retryable generation fault returns only the next validated candidate."""
 
     class _SpeakThenFaultThenAnswer(_ScriptedGateway):
         def __init__(self) -> None:
@@ -7223,26 +7191,20 @@ async def test_retraction_keeps_the_retry_window_open_across_live_streaming(ctx:
     assert types.count("done") == 1 and "error" not in types
     assert sleeps == [0.5]  # the window stayed OPEN: one retry happened
     assert gateway.calls_made == 2
-    # The speculative half streamed, was retracted, and the clean answer replaced it.
-    assert any(e["type"] == "event" and e.get("name") == "answer_retract" for e in envs)
-    assert "Half-written spec " in "".join(_texts_of(envs, "delta"))
+    assert not any(e.get("name") == "answer_retract" for e in envs)
+    assert _texts_of(envs, "delta") == ["Clean answer."]
     assert _effective_answer(envs) == "Clean answer." == await _stored_answer(ctx)
 
 
-async def test_retraction_discards_the_pending_coalesce_buffer_without_racing(ctx: _Ctx) -> None:
-    """The #487 interaction (#488): a retraction must discard the pending
-    coalesce buffer, never race a buffered delta onto the wire AFTER the
-    ``answer_retract``. With real coalescing, a long chunk flushes but a short
-    trailing chunk is still buffered when the tool fragment lands -- the buffered
-    tail must be dropped, not published with a higher seq than the retraction.
-    """
+async def test_large_tool_turn_candidate_stays_off_the_wire(ctx: _Ctx) -> None:
+    """Provider chunk length and coalescing cannot bypass the evidence gate."""
     passage = _passage(ctx.document_id, ctx.chunk_id, "taxes.pdf")
-    flushed = "A" * 200  # > 160-char budget -> flushes as a live delta
+    prefix = "A" * 200
     gateway = _ScriptedGateway(
         [
             [
-                StreamEvent(text=flushed),
-                StreamEvent(text="TAIL"),  # buffered (< budget), never flushed
+                StreamEvent(text=prefix),
+                StreamEvent(text="TAIL"),
                 StreamEvent(
                     tool_calls=(ToolCall(id="c1", name="search_text", arguments={"query": "q"}),),
                     finish_reason="tool_calls",
@@ -7255,12 +7217,9 @@ async def test_retraction_discards_the_pending_coalesce_buffer_without_racing(ct
     envs = await _run_coalesced(ctx, gateway=gateway, retrieval=_FakeRetrieval([passage]))
 
     assert envs[-1]["type"] == "done"
-    assert any(e["type"] == "event" and e.get("name") == "answer_retract" for e in envs)
-    # The buffered tail was DISCARDED -- it never appears in any delta (which would
-    # be a stray delta racing the retraction out of order). It survives only as
-    # narration, and the persisted answer is the final turn alone.
-    assert "TAIL" not in "".join(_texts_of(envs, "delta"))
-    assert "TAIL" in "".join(_texts_of(envs, "narration"))
+    assert not any(e.get("name") == "answer_retract" for e in envs)
+    assert prefix not in str(envs)
+    assert "TAIL" not in str(envs)
     assert _effective_answer(envs) == "Final answer." == await _stored_answer(ctx)
     # seq is still strictly monotonic and unique across the whole stream.
     seqs = [cast(int, e["seq"]) for e in envs]
@@ -7273,12 +7232,8 @@ async def _assistant_message_count(ctx: _Ctx) -> int:
         return len([m for m in rows if m.role.value == "assistant"])
 
 
-async def test_speculative_answer_retracted_on_terminal_fault(ctx: _Ctx) -> None:
-    """BE-3 (#148): a turn that streams speculative answer text and THEN raises a
-    TERMINAL (non-retryable) provider fault must UN-publish that text before the
-    ``error`` terminal — never flush a pre-tool / unpersisted fragment as answer.
-    The client sees an ``answer_retract`` then the ``error``; the delivered-and-not-
-    retracted answer is empty, and nothing persisted."""
+async def test_unverified_answer_is_never_published_on_terminal_fault(ctx: _Ctx) -> None:
+    """A provider can fail after emitting text without exposing it to a subscriber."""
 
     class _SpeakThenTerminalFault(_ScriptedGateway):
         def __init__(self) -> None:
@@ -7298,12 +7253,10 @@ async def test_speculative_answer_retracted_on_terminal_fault(ctx: _Ctx) -> None
             session_id: object = None,
             max_tokens: object = None,
         ) -> AsyncIterator[StreamEvent]:
-            yield StreamEvent(text="Partial unpersisted answer. ")  # speculative, flushed live
+            yield StreamEvent(text="Partial unpersisted answer. ")
             raise cast(Exception, _terminal())
 
     sleeps, recorder = _sleep_recorder()
-    # 0-char coalescing flushes the speculative chunk live, so a delta genuinely
-    # reaches the wire (and must therefore earn an ``answer_retract``).
     envs = await _run_coalesced(
         ctx,
         gateway=_SpeakThenTerminalFault(),
@@ -7315,8 +7268,8 @@ async def test_speculative_answer_retracted_on_terminal_fault(ctx: _Ctx) -> None
     types = [e["type"] for e in envs]
     assert types[-1] == "error" and types.count("error") == 1 and types.count("done") == 0
     assert sleeps == []  # a terminal fault is not retried
-    # The speculative delta streamed, then was retracted ahead of the error.
-    assert any(e["type"] == "event" and e.get("name") == "answer_retract" for e in envs)
+    assert not _texts_of(envs, "delta")
+    assert not any(e.get("name") == "answer_retract" for e in envs)
     # #148: no dangling answer text remains on the wire, and nothing persisted.
     assert _effective_answer(envs) == ""
     assert await _assistant_message_count(ctx) == 0
@@ -7324,11 +7277,8 @@ async def test_speculative_answer_retracted_on_terminal_fault(ctx: _Ctx) -> None
     assert seqs == sorted(seqs) and len(set(seqs)) == len(seqs)
 
 
-async def test_speculative_answer_retracted_on_interactive_timeout(ctx: _Ctx) -> None:
-    """BE-3 (#148 + #489): when speculative streaming is active and the interactive
-    per-turn deadline fires (a provider that streams one chunk then stalls), the
-    buffered/streamed answer text is retracted before the typed 503 terminal — no
-    un-persisted fragment is left on the wire as answer."""
+async def test_unverified_answer_is_never_published_on_interactive_timeout(ctx: _Ctx) -> None:
+    """A provider stall leads to one typed timeout without disclosing its candidate."""
 
     class _SpeakThenHang:
         def __init__(self) -> None:
@@ -7349,7 +7299,7 @@ async def test_speculative_answer_retracted_on_interactive_timeout(ctx: _Ctx) ->
             max_tokens: object = None,
         ) -> AsyncIterator[StreamEvent]:
             self.calls += 1
-            yield StreamEvent(text="Half-streamed answer ")  # speculative, flushed live
+            yield StreamEvent(text="Half-streamed answer ")
             await asyncio.Event().wait()  # never returns -> the deadline must bound it
             yield StreamEvent(finish_reason="stop")  # pragma: no cover — unreachable
 
@@ -7369,8 +7319,8 @@ async def test_speculative_answer_retracted_on_interactive_timeout(ctx: _Ctx) ->
     assert types[-1] == "error" and types.count("error") == 1 and types.count("done") == 0
     problem = cast("dict[str, object]", envs[-1]["problem"])
     assert problem["status"] == 503
-    # The speculative half was retracted; nothing dangling, nothing persisted.
-    assert any(e["type"] == "event" and e.get("name") == "answer_retract" for e in envs)
+    assert not _texts_of(envs, "delta")
+    assert not any(e.get("name") == "answer_retract" for e in envs)
     assert _effective_answer(envs) == ""
     assert await _assistant_message_count(ctx) == 0
 
@@ -8016,10 +7966,11 @@ async def test_provider_guard_length_continuation_stream_matches_saved_answer(
 class _BlockingGateway:
     """Streams one chunk, signals, then blocks until released (deterministic)."""
 
-    def __init__(self) -> None:
+    def __init__(self, prefix: str = "Partial answer so far. ") -> None:
         self.entered = asyncio.Event()
         self.release = asyncio.Event()
         self.calls = 0
+        self.prefix = prefix
 
     async def stream_tools(
         self,
@@ -8036,17 +7987,18 @@ class _BlockingGateway:
         max_tokens: object = None,
     ) -> AsyncIterator[StreamEvent]:
         self.calls += 1
-        yield StreamEvent(text="Partial answer so far. ")
+        yield StreamEvent(text=self.prefix)
         self.entered.set()
         await self.release.wait()
         yield StreamEvent(text="LATE TEXT THAT MUST NEVER LAND")
         yield StreamEvent(finish_reason="stop")
 
 
-async def test_user_cancel_persists_partial_and_emits_one_cancelled_terminal(
-    ctx: _Ctx,
+@pytest.mark.parametrize("prefix", ["Unverified partial claim. ", "Unverified claim [S999]."])
+async def test_user_cancel_withholds_unverified_text_and_emits_one_cancelled_terminal(
+    ctx: _Ctx, prefix: str
 ) -> None:
-    """#574/#279: Stop cancels the producer, keeps the partial marked cancelled.
+    """Stop cancels the producer and saves a cancelled turn without unchecked text.
 
     Deterministic handshake: the gateway signals after its first chunk and
     blocks; the test then requests cancellation (registry semantics: mark +
@@ -8058,7 +8010,7 @@ async def test_user_cancel_persists_partial_and_emits_one_cancelled_terminal(
 
     import app.db.models as db_models
 
-    gateway = _BlockingGateway()
+    gateway = _BlockingGateway(prefix)
     backplane = InMemoryBackplane()
     stream_id = uuid.uuid4().hex
     runtime = _runtime(ctx, gateway=gateway, retrieval=_FakeRetrieval([]), backplane=backplane)
@@ -8090,14 +8042,13 @@ async def test_user_cancel_persists_partial_and_emits_one_cancelled_terminal(
     assert types.count("done") == 0 and types.count("error") == 0
     assert types[-1] == "cancelled"
     assert gateway.calls == 1
-    streamed = "".join(e["data"]["text"] for e in envs if e["type"] == "delta")  # type: ignore[index]
-    assert "LATE TEXT" not in streamed
+    assert not [e for e in envs if e["type"] == "delta"]
 
     async with ctx.sessionmaker() as session:
         msgs = await MessageRepository(session, ctx.tenant_id).list_for_session(ctx.session_id)
         assistant = [m for m in msgs if m.role.value == "assistant"]
         assert len(assistant) == 1
-        assert assistant[0].content == "Partial answer so far. "
+        assert assistant[0].content == ""
         assert assistant[0].finish_reason == "cancelled"
         count = await session.scalar(
             select(func.count())
@@ -8373,3 +8324,22 @@ async def test_no_sources_fallback_answer_writes_exactly_one_usage_row(ctx: _Ctx
     rows = await _usage_rows(ctx)
     assert len(rows) == 1
     assert rows[0].message_id is not None
+
+
+@pytest.mark.parametrize("direct_primary", [True, False])
+async def test_direct_routes_cannot_send_or_receive_fallback_traffic(
+    ctx: _Ctx, direct_primary: bool
+) -> None:
+    direct = "direct/openai/gpt-6-luna"
+    primary, alternate = (direct, _PRIMARY) if direct_primary else (_PRIMARY, direct)
+    await _set_fallbacks(ctx, [alternate])
+    gateway = _ModelRoutedGateway(
+        [[StreamEvent(text="Unwanted fallback"), StreamEvent(finish_reason="stop")]],
+        failures={primary: [_retryable() for _ in range(3)]},
+    )
+    _, recorder = _sleep_recorder()
+    events = await _run_answer(
+        ctx, gateway, _FakeRetrieval([]), retry_sleep=recorder, model=primary
+    )
+    assert gateway.models_called == [primary] * 3
+    assert events[-1]["type"] == "error"

@@ -68,11 +68,17 @@ export function ModelPicker({ models, value, onChange, disabled = false }: Model
         onChange={(e) => onChange(e.target.value)}
         className="lc-modelpicker"
       >
+        {!value && (
+          <option value="" disabled>
+            {disabled ? 'Waiting for model…' : 'Choose a model'}
+          </option>
+        )}
         {groups.map((group) => (
           <optgroup key={group.key} label={group.label}>
             {group.items.map((m) => (
               <option key={m.id} value={m.id}>
                 {m.label}
+                {m.id.startsWith('direct/') ? ' · Metered' : ''}
                 {m.is_default ? ' (default)' : ''}
               </option>
             ))}

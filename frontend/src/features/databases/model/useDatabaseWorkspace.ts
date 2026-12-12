@@ -1,6 +1,7 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import {
   ApiError,
+  cancelDatabaseQuery,
   listDatabaseSources,
   planDatabaseQuery,
   runDatabaseQuery,
@@ -14,18 +15,38 @@ import { registerPrincipalScopedReset } from '@/lib/principalScopedState';
 
 type Scope = { connection: string; view: string };
 type Catalog = { status: 'loading' | 'error' } | { status: 'ready'; data: DatabaseCatalog };
-type Pending = 'planning' | 'querying';
+type Operation = { kind: 'planning' | 'stopping' } | { kind: 'querying'; operationId: string };
+type Pending = Operation['kind'];
 
 export interface DatabaseResult {
   page: DatabasePage;
-  input: DatabaseQuery;
+  input: Omit<DatabaseQuery, 'operation_id'>;
   pageNumber: number;
 }
 
 const emptyScope: Scope = { connection: '', view: '' };
+const stopResponseTimeoutMs = 5_000;
+const stopUnconfirmed = 'Could not confirm the query ended. No results were shown.';
 
 function matchesScope(a: Scope, b: Scope) {
   return a.connection === b.connection && a.view === b.view;
+}
+
+function queryErrorMessage(cause: unknown) {
+  const code = cause instanceof ApiError ? cause.problem?.code : undefined;
+  switch (code) {
+    case 'direct_query_busy':
+      return 'The database is busy. Try again later.';
+    case 'database_daily_limit':
+      return 'The daily query limit was reached. Try again after midnight UTC.';
+    case 'database_cleanup_pending':
+      return 'The database is still ending this query. No results were shown.';
+    case 'database_operation_conflict':
+    case 'database_stopped':
+      return 'This query could not continue. Run it again when the view is available.';
+    default:
+      return 'Could not run the query. Review the SQL or run it again.';
+  }
 }
 
 export function useDatabaseWorkspace() {
@@ -39,7 +60,7 @@ export function useDatabaseWorkspace() {
   const [notice, setNotice] = useState<string | null>(null);
   const [result, setResult] = useState<DatabaseResult | null>(null);
   const catalogJob = useRef<AbortController>();
-  const operation = useRef<{ controller: AbortController; kind: Pending }>();
+  const operation = useRef<Operation & { controller: AbortController }>();
 
   const dismissOperation = useCallback(() => {
     operation.current?.controller.abort();
@@ -122,11 +143,11 @@ export function useDatabaseWorkspace() {
     setScope(next);
   }
 
-  function begin(kind: Pending) {
+  function begin(stage: Operation) {
     if (operation.current) return null;
     const controller = new AbortController();
-    operation.current = { controller, kind };
-    setPending(kind);
+    operation.current = { controller, ...stage };
+    setPending(stage.kind);
     setError(null);
     setNotice(null);
     return controller;
@@ -141,7 +162,7 @@ export function useDatabaseWorkspace() {
 
   async function plan() {
     if (!selectedView || !question.trim()) return;
-    const controller = begin('planning');
+    const controller = begin({ kind: 'planning' });
     if (!controller) return;
     try {
       const draft = await planDatabaseQuery({ ...scope, question }, controller.signal);
@@ -161,12 +182,16 @@ export function useDatabaseWorkspace() {
     }
   }
 
-  async function execute(input: DatabaseQuery, pageNumber: number) {
-    const controller = begin('querying');
+  async function execute(input: DatabaseResult['input'], pageNumber: number) {
+    const operationId = crypto.randomUUID();
+    const controller = begin({ kind: 'querying', operationId });
     if (!controller) return;
     setResult(null);
     try {
-      const page = await runDatabaseQuery(input, controller.signal);
+      const page = await runDatabaseQuery(
+        { ...input, operation_id: operationId },
+        controller.signal,
+      );
       if (controller.signal.aborted) return;
       if (!matchesScope(input, page.evidence)) throw new Error('Mismatched database scope.');
       setResult({ page, input, pageNumber });
@@ -175,9 +200,9 @@ export function useDatabaseWorkspace() {
       if (controller.signal.aborted) return;
       if (cause instanceof ApiError && [401, 403, 404].includes(cause.status)) {
         refreshCatalog();
-        setError('Access to the view changed. Choose an available view.');
+        setError('This view is no longer available. Choose an available view.');
       } else {
-        setError('Could not run the query. Review the SQL or run it again.');
+        setError(queryErrorMessage(cause));
       }
     } finally {
       finish(controller);
@@ -204,10 +229,42 @@ export function useDatabaseWorkspace() {
     void execute({ ...result.input, cursor: result.page.next_cursor }, result.pageNumber + 1);
   }
 
-  function stop() {
-    const kind = operation.current?.kind;
+  async function stop() {
+    const running = operation.current;
+    if (!running || running.kind === 'stopping') return;
     dismissOperation();
-    if (kind) setNotice(kind === 'planning' ? 'Draft stopped.' : 'Query stopped.');
+    if (running.kind !== 'querying') {
+      setNotice('Draft stopped.');
+      return;
+    }
+    // The Stop POST must survive aborting the original query transport.
+    const controller = begin({ kind: 'stopping' });
+    if (!controller) return;
+    const timeout = window.setTimeout(() => {
+      controller.abort();
+      setError(stopUnconfirmed);
+      finish(controller);
+    }, stopResponseTimeoutMs);
+    controller.signal.addEventListener('abort', () => window.clearTimeout(timeout), { once: true });
+    try {
+      const acknowledgement = await cancelDatabaseQuery(
+        { operation_id: running.operationId },
+        controller.signal,
+      );
+      if (controller.signal.aborted) return;
+      if (acknowledgement.status === 'settled') {
+        setNotice('Query ended. No results were shown.');
+      } else if (acknowledgement.status === 'requested') {
+        setNotice('Stop requested. The query may still be ending.');
+      } else {
+        setError(stopUnconfirmed);
+      }
+    } catch {
+      if (!controller.signal.aborted) setError(stopUnconfirmed);
+    } finally {
+      window.clearTimeout(timeout);
+      finish(controller);
+    }
   }
 
   const onResultVisibility = useCallback(

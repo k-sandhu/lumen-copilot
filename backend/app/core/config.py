@@ -25,12 +25,12 @@ from typing import Annotated, Literal, Self
 from urllib.parse import urlsplit
 from uuid import UUID
 
-from pydantic import BaseModel, Field, StrictInt, field_validator, model_validator
+from pydantic import BaseModel, Field, SecretStr, StrictInt, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 from app import __version__ as _APP_VERSION
 from app.core.database_catalog_settings import DatabaseCatalogPolicy
-from app.core.direct_postgres_settings import DirectPostgresTarget
+from app.core.direct_postgres_settings import DirectPostgresTarget, QueryCeiling
 from app.core.managed_model_settings import ManagedModelSetting, ManagedProvider
 from app.domain.models import ModelTier
 
@@ -62,6 +62,17 @@ class ChatModelSetting(BaseModel):
     is_default: bool = False
     description: str | None = None
 
+
+# Routes in this opt-in profile have explicit gateway and context support.
+DIRECT_CHAT_CATALOG = {
+    "direct/openai/gpt-6-luna": ("GPT-6 Luna", ModelTier.FAST),
+    "direct/openai/gpt-6.2-sol": ("GPT-6.2 Sol", ModelTier.FRONTIER),
+    "direct/openai/gpt-6.3-astra": ("GPT-6.3 Astra", ModelTier.FRONTIER),
+    "direct/openai/gpt-6.2-astra": ("GPT-6.2 Astra", ModelTier.FRONTIER),
+    "direct/anthropic/claude-sonnet-5-5": ("Claude Sonnet 5.5", ModelTier.FRONTIER),
+    "direct/anthropic/claude-haiku-5-5": ("Claude Haiku 5.5", ModelTier.FAST),
+    "direct/google/gemini-3.8-flash": ("Gemini 3.8 Flash", ModelTier.FAST),
+}
 
 # Seed registry (issue #47 AC-2): curated, config-driven, exactly one default.
 # Ids are provider-qualified as the chat runtime expects (and as listed on
@@ -249,6 +260,7 @@ class PasswordHashingSettings(BaseSettings):
 
     model_config = SettingsConfigDict(
         env_file=".env",
+        hide_input_in_errors=True,
         env_file_encoding="utf-8",
         case_sensitive=False,
         extra="ignore",
@@ -432,6 +444,10 @@ class Settings(PasswordHashingSettings):
 
     # --- Datastores / infra (required: misconfig should fail fast) ---
     database_url: str = Field(alias="DATABASE_URL")
+    direct_query_actor: QueryCeiling = QueryCeiling()
+    direct_query_tenant: QueryCeiling = QueryCeiling(concurrency=8, queue=16)
+    direct_query_actor_daily: int = Field(default=500, ge=1, le=100000)
+    direct_query_tenant_daily: int = Field(default=10000, ge=1, le=100000)
     direct_postgres_targets: tuple[DirectPostgresTarget, ...] = Field(
         default=(), alias="DIRECT_POSTGRES_TARGETS", repr=False
     )
@@ -693,6 +709,78 @@ class Settings(PasswordHashingSettings):
     opensearch_password: str = Field(default="", alias="OPENSEARCH_PASSWORD")
 
     # --- LLM gateway (LiteLLM -> OpenRouter first; key may be blank) ---
+    direct_promote: bool = Field(default=False, alias="LUMEN_DIRECT_PROMOTE")
+    direct_openai_key: SecretStr = Field(
+        default=SecretStr(""), alias="LUMEN_DIRECT_OPENAI_KEY", repr=False, exclude=True
+    )
+    direct_anthropic_key: SecretStr = Field(
+        default=SecretStr(""), alias="LUMEN_DIRECT_ANTHROPIC_KEY", repr=False, exclude=True
+    )
+    direct_google_key: SecretStr = Field(
+        default=SecretStr(""), alias="LUMEN_DIRECT_GOOGLE_KEY", repr=False, exclude=True
+    )
+    direct_chat_models: Annotated[tuple[str, ...], NoDecode] = Field(
+        default=(), alias="LUMEN_DIRECT_CHAT_MODELS"
+    )
+
+    @field_validator("direct_chat_models", mode="before")
+    @classmethod
+    def _parse_direct_chat(cls, value: object) -> object:
+        if isinstance(value, str):
+            return json.loads(value) if value.strip() else ()
+        return value
+
+    def direct_key(self, vendor: str) -> SecretStr:
+        return {
+            "openai": self.direct_openai_key,
+            "anthropic": self.direct_anthropic_key,
+            "google": self.direct_google_key,
+        }[vendor]
+
+    @model_validator(mode="after")
+    def _check_direct_models(self) -> Self:
+        if self.llm_embedding_model.lower().startswith("direct/"):
+            raise ValueError("A direct chat route cannot provide embeddings.")
+        if len(set(self.direct_chat_models)) != len(self.direct_chat_models):
+            raise ValueError("Duplicate direct chat route.")
+        direct: list[ChatModelSetting] = []
+        for route in self.direct_chat_models:
+            if route not in DIRECT_CHAT_CATALOG:
+                raise ValueError("Unsupported direct chat route.")
+            vendor = route.split("/")[1]
+            key = self.direct_key(vendor).get_secret_value()
+            if not key.strip() or not key.isascii() or not key.isprintable() or key.strip() != key:
+                raise ValueError("A selected direct chat provider requires a dedicated credential.")
+            label, tier = DIRECT_CHAT_CATALOG[route]
+            direct.append(
+                ChatModelSetting(
+                    id=route,
+                    label=label,
+                    provider=vendor,
+                    tier=tier,
+                    is_default=not direct,
+                    description="Direct API",
+                )
+            )
+        for name in [self.llm_model, *(m.id for m in self.chat_model_registry)]:
+            if name.lower().startswith("direct/") and name not in self.direct_chat_models:
+                raise ValueError("Direct model is missing from the active deployment profile.")
+        if direct and (
+            self.direct_promote or self.chat_model_registry == _DEFAULT_CHAT_MODEL_REGISTRY
+        ):
+            carry = [
+                m.model_copy(update={"is_default": False})
+                for m in self.chat_model_registry
+                if m.id not in self.direct_chat_models
+                and (self.openrouter_api_key.strip() or not m.id.startswith("openrouter/"))
+            ]
+            prior = next(m.id for m in self.chat_model_registry if m.is_default)
+            if not self.chat_summary_model and any(m.id == prior for m in carry):
+                # Do not opt background compaction into a paid chat experiment.
+                self.chat_summary_model = prior
+            self.chat_model_registry = tuple(direct + carry)
+        return self
+
     openrouter_api_key: str = Field(default="", alias="OPENROUTER_API_KEY")
     # OpenRouter speech-to-text adapter (ADR-0023's narrow LiteLLM exception).
     transcription_model: str = Field(default="x-ai/grok-stt-1.0", alias="TRANSCRIPTION_MODEL")
