@@ -114,3 +114,10 @@ retrieval audits, changed media provenance on around-passage reads,
 and legacy callable names. The canonical context-budget route
 also verifies that the actual provider prompt names the offered corpus tools,
 while refusing oversized evidence before a second provider request.
+
+Passage searches accept the optional boolean `rerank` on both
+`search_passages` and `search_text`. The default is `true`. Set `false` to
+keep the hybrid ranking and bypass the additional scorer. An unavailable
+scorer leaves the hybrid order. Each invocation runs the query the agent
+supplied. The agent can choose separate queries or combine terms. See
+[spec 0033](0033-retrieval-ranking-experiments.md) for bounds and verification.
