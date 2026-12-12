@@ -401,6 +401,14 @@ class Settings(PasswordHashingSettings):
     gdrive_fetch_max_bytes: int = Field(
         default=20 * 1024 * 1024, ge=1, alias="GDRIVE_FETCH_MAX_BYTES"
     )
+    # --- Confluence Cloud connector (Issue #1127, ADR-0019) ---
+    # Optional deployment-level Atlassian OAuth 2.0 (3LO) app registration.
+    confluence_oauth_client_id: str = Field(default="", alias="CONFLUENCE_OAUTH_CLIENT_ID")
+    confluence_oauth_client_secret: str = Field(default="", alias="CONFLUENCE_OAUTH_CLIENT_SECRET")
+    # Per-attachment download size cap for the Confluence connector (bytes).
+    confluence_fetch_max_bytes: int = Field(
+        default=20 * 1024 * 1024, ge=1, alias="CONFLUENCE_FETCH_MAX_BYTES"
+    )
     # Mirrored-ACL freshness window (ADR-0019 §2, spec 0004 §2.2): a mirrored
     # ACL older than this is DENIED at retrieval — a stalled sync progressively
     # hides connector content rather than serving stale rights. This is also the
