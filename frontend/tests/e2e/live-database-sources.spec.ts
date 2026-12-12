@@ -153,7 +153,7 @@ test('a narrow Sources grid opens only permitted live views', async ({
     const started = performance.now();
     await card.getByRole('link', { name: 'Sales totals' }).press('Enter');
     await expect(page).toHaveURL(/\/databases\?connection=warehouse&view=sales$/);
-    await expect(page.getByLabel('View', { exact: true })).toHaveValue('sales');
+    await expect(page.getByRole('combobox', { name: 'View', exact: true })).toHaveValue('sales');
     info.annotations.push({
       type: 'editor-access-ms',
       description: (performance.now() - started).toFixed(0),
@@ -163,7 +163,7 @@ test('a narrow Sources grid opens only permitted live views', async ({
     fixture.revoke();
     await card.getByRole('link', { name: 'Open query editor' }).press('Enter');
     await expect(page.getByText('This live source is unavailable.')).toBeVisible();
-    await expect(page.getByLabel('Connection', { exact: true })).toHaveValue('');
+    await expect(page.getByRole('combobox', { name: 'Connection', exact: true })).toHaveValue('');
     await expect(page.getByText(label)).toHaveCount(0);
     await expect(page.locator('body')).toHaveJSProperty('scrollWidth', 390);
     expect(fixture.writes).toEqual([]);
