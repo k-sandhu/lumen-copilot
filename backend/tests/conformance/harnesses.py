@@ -5010,6 +5010,287 @@ _DROPBOX = _DropboxHarness(
 )
 
 
+# --- box ---------------------------------------------------------------------
+
+
+def _box_cursor(stream_position: str, folder_ids: list[str] | None = None) -> str:
+    return json.dumps(
+        {
+            "v": 1,
+            "stream_position": stream_position,
+            "folder_ids": sorted(folder_ids if folder_ids is not None else ["100"]),
+        },
+        separators=(",", ":"),
+        sort_keys=True,
+    )
+
+
+class _FakeBoxConformance:
+    """Minimal offline Box Content API v2 double for the SDK conformance kit."""
+
+    def __init__(self) -> None:
+        self.fail_all = False
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        if self.fail_all:
+            return httpx.Response(500, json={"type": "error", "message": "box is unwell"})
+        path = request.url.path
+        params = request.url.params
+        if path == "/2.0/users/me":
+            return self._json({"type": "user", "id": "u-admin", "login": "admin@acme.test"})
+        if path == "/2.0/events":
+            pos = params.get("stream_position", "")
+            if pos == "now":
+                return self._json({"chunk_size": 0, "next_stream_position": "1000", "entries": []})
+            if pos == "pos-expired":
+                return httpx.Response(410, json={"message": "cursor expired"})
+            if pos == "pos-fault":
+                return httpx.Response(500, json={"message": "transient error"})
+            if pos == "pos-start":
+                return self._json(
+                    {
+                        "chunk_size": 2,
+                        "next_stream_position": "pos-next",
+                        "entries": [
+                            {
+                                "event_id": "evt-upload",
+                                "event_type": "ITEM_UPLOAD",
+                                "source": {"type": "file", "id": "5001", "item_status": "active"},
+                            },
+                            {
+                                "event_id": "evt-trash",
+                                "event_type": "ITEM_TRASH",
+                                "source": {"type": "file", "id": "5002", "item_status": "trashed"},
+                            },
+                        ],
+                    }
+                )
+            if pos == "pos-cascade":
+                return self._json(
+                    {
+                        "chunk_size": 1,
+                        "next_stream_position": "pos-after-cascade",
+                        "entries": [
+                            {
+                                "event_id": "evt-collab",
+                                "event_type": "COLLAB_REMOVE",
+                                "source": {
+                                    "type": "collaboration",
+                                    "id": "collab-1",
+                                    "item": {"type": "folder", "id": "100"},
+                                },
+                            }
+                        ],
+                    }
+                )
+            if pos == "pos-incomplete":
+                return self._json(
+                    {
+                        "chunk_size": 1,
+                        "next_stream_position": "pos-after-incomplete",
+                        "entries": [
+                            {
+                                "event_id": "evt-mystery",
+                                "event_type": "ITEM_UPLOAD",
+                                "source": {},
+                            }
+                        ],
+                    }
+                )
+            return self._json({"chunk_size": 0, "next_stream_position": pos, "entries": []})
+        if path == "/2.0/folders/100":
+            return self._json(
+                {
+                    "id": "100",
+                    "type": "folder",
+                    "name": "Engineering",
+                    "item_status": "active",
+                    "parent": {"type": "folder", "id": "0", "name": "All Files"},
+                    "path_collection": {
+                        "total_count": 1,
+                        "entries": [{"type": "folder", "id": "0", "name": "All Files"}],
+                    },
+                }
+            )
+        if path == "/2.0/folders/100/items":
+            return self._json({"entries": [self._sample_file()], "total_count": 1})
+        if path == "/2.0/folders/100/collaborations":
+            return self._json(
+                {
+                    "entries": [
+                        {
+                            "role": "viewer",
+                            "status": "accepted",
+                            "expires_at": None,
+                            "accessible_by": {"type": "user", "login": "alice@acme.test"},
+                        }
+                    ]
+                }
+            )
+        if path == "/2.0/files/5001":
+            return self._json(self._sample_file())
+        if path == "/2.0/files/5001/content":
+            return httpx.Response(200, content=b"Box conformance content.")
+        if path == "/2.0/files/5001/collaborations":
+            return self._json({"entries": []})
+        if path == "/2.0/files/5001/comments":
+            return self._json({"entries": [], "total_count": 0})
+        if path == "/2.0/files/5001/metadata":
+            return self._json({"entries": []})
+        return httpx.Response(404, json={"message": f"unrouted {path}"})
+
+    @staticmethod
+    def _sample_file() -> dict[str, Any]:
+        return {
+            "id": "5001",
+            "type": "file",
+            "name": "handbook.txt",
+            "extension": "txt",
+            "size": 24,
+            "modified_at": "2026-07-18T10:00:00Z",
+            "content_modified_at": "2026-07-18T10:00:00Z",
+            "item_status": "active",
+            "parent": {"type": "folder", "id": "100", "name": "Engineering"},
+            "path_collection": {
+                "total_count": 2,
+                "entries": [
+                    {"type": "folder", "id": "0", "name": "All Files"},
+                    {"type": "folder", "id": "100", "name": "Engineering"},
+                ],
+            },
+            "owned_by": {"type": "user", "id": "u-alice", "login": "alice@acme.test"},
+            "shared_link": None,
+        }
+
+    @staticmethod
+    def _json(payload: dict[str, Any]) -> httpx.Response:
+        return httpx.Response(
+            200, content=json.dumps(payload), headers={"content-type": "application/json"}
+        )
+
+
+class _BoxHarness(ConnectorHarness):
+    """Managed Box connector harness over the real framework-guarded client."""
+
+    @asynccontextmanager
+    async def run(self, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[ConnectorRun]:
+        async with self._client(monkeypatch, _FakeBoxConformance()) as http:
+            yield ConnectorRun(http=http, acl_context=_GDRIVE_CTX)
+
+    @asynccontextmanager
+    async def faulting_run(self, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[ConnectorRun]:
+        fake = _FakeBoxConformance()
+        fake.fail_all = True
+        async with self._client(monkeypatch, fake) as http:
+            yield ConnectorRun(http=http, acl_context=_GDRIVE_CTX)
+
+    @asynccontextmanager
+    async def _client(
+        self, monkeypatch: pytest.MonkeyPatch, fake: _FakeBoxConformance
+    ) -> AsyncIterator[httpx.AsyncClient]:
+        from app.connectors.oauth import build_authenticated_client
+        from app.connectors.registry import get_connector
+
+        monkeypatch.setattr(net_egress, "resolve_safe_ip", lambda host: "74.112.186.157")
+        monkeypatch.setattr(net_egress, "pin_url_to_ip", lambda url, ip: url)
+        spec = get_connector("box").oauth_spec()  # type: ignore[attr-defined]
+        client = build_authenticated_client(
+            spec,
+            access_token="box-conformance-token",
+            timeout=5.0,
+            inner_transport=httpx.MockTransport(fake.handler),
+        )
+        try:
+            yield client
+        finally:
+            await client.aclose()
+
+
+_BOX = _BoxHarness(
+    name="box",
+    valid_config={"folder_ids": ["100"]},
+    invalid_configs=(
+        {},
+        {"folder_ids": []},
+        {"folder_ids": ["not-numeric"]},
+        {"folder_ids": ["../100"]},
+        {"folder_ids": ["100"], "site_url": "http://app.box.com"},
+        {"folder_ids": ["100"], "include_comments": "yes"},
+    ),
+    sync_fault_code="box_api_error",
+    changes_fault_code="box_api_error",
+    start_cursor=_box_cursor("pos-start"),
+    expired_cursor=_box_cursor("pos-expired"),
+    fault_cursor=_box_cursor("pos-fault"),
+    cascade_cursor=_box_cursor("pos-cascade"),
+    cascade_scope_id="folder:100",
+    incomplete_cursor=_box_cursor("pos-incomplete"),
+    acl_context=_GDRIVE_CTX,
+    acl_cases=(
+        AclCase(
+            label="attested collaborator maps to that user only",
+            raw={
+                "collaborations": [
+                    {
+                        "role": "viewer",
+                        "status": "accepted",
+                        "accessible_by": {"type": "user", "login": "alice@acme.test"},
+                    },
+                    {
+                        "role": "viewer",
+                        "status": "accepted",
+                        "accessible_by": {"type": "user", "login": "bob@acme.test"},
+                    },
+                ]
+            },
+            source_allow=frozenset({f"user:{_ALICE}", "user:<bob-unattested>"}),
+            expected=frozenset({f"user:{_ALICE}"}),
+        ),
+        AclCase(
+            label="open shared link fails closed in v1",
+            raw={
+                "collaborations": [],
+                "shared_link": {
+                    "access": "open",
+                    "effective_access": "open",
+                    "is_password_enabled": False,
+                },
+            },
+            source_allow=frozenset({"tenant"}),
+            expected=frozenset(),
+        ),
+        AclCase(
+            label="unexpanded enterprise group fails closed",
+            raw={
+                "collaborations": [
+                    {
+                        "role": "viewer",
+                        "status": "accepted",
+                        "accessible_by": {"type": "group", "name": "box-eng"},
+                    }
+                ]
+            },
+            source_allow=frozenset({f"user:{_ALICE}"}),
+            expected=frozenset(),
+        ),
+        AclCase(
+            label="uploader role grants no content read access",
+            raw={
+                "collaborations": [
+                    {
+                        "role": "uploader",
+                        "status": "accepted",
+                        "accessible_by": {"type": "user", "login": "alice@acme.test"},
+                    }
+                ]
+            },
+            source_allow=frozenset({f"user:{_ALICE}"}),
+            expected=frozenset(),
+        ),
+    ),
+)
+
+
 _HARNESSES: dict[str, ConnectorHarness] = {
     _WEB.name: _WEB,
     _GDRIVE.name: _GDRIVE,
@@ -5028,6 +5309,7 @@ _HARNESSES: dict[str, ConnectorHarness] = {
     _ZENDESK.name: _ZENDESK,
     _HUBSPOT.name: _HUBSPOT,
     _DROPBOX.name: _DROPBOX,
+    _BOX.name: _BOX,
 }
 
 
