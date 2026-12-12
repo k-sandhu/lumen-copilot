@@ -8,6 +8,7 @@
  * The slice owns only its own files (ADR-0008 §1) — no edit to routes/.
  */
 import { ErrorBoundary } from '@/components/ErrorBoundary';
+import { WorkspacePanel } from '@/components/workspacePanels/WorkspacePanel';
 import { PageChrome } from '@/components/PageChrome';
 import { ServersPanel } from './ServersPanel';
 
@@ -15,7 +16,15 @@ export function ServersPage() {
   return (
     <PageChrome title="MCP servers">
       <ErrorBoundary label="MCP servers">
-        <ServersPanel />
+        <WorkspacePanel
+          workspace="mcp"
+          panel="list"
+          label="Server list"
+          clampParentHeight
+          className="lc-workspace-panel--fill"
+        >
+          <ServersPanel />
+        </WorkspacePanel>
       </ErrorBoundary>
     </PageChrome>
   );

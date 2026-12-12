@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import type { HomeLayout } from '@/api';
+import { WorkspacePanel } from '@/components/workspacePanels/WorkspacePanel';
 import { usePrincipalScopeKey } from '@/lib/usePrincipalScopeKey';
 import { Icon, type IconName } from '@/ui';
 import { useHomeLayout, useStartQuestion } from '../model/useHomeActions';
@@ -169,7 +170,15 @@ function AccountHome() {
         </div>
         <div className="lc-home__workspace">
           {workspace && (
-            <section className="lc-home__spaces" aria-labelledby="home-spaces-heading">
+            <WorkspacePanel
+              workspace="home"
+              panel="spaces"
+              label="Spaces"
+              initialWidth={220}
+              maxWideWidth={0.5}
+              className="lc-home__spaces"
+              aria-labelledby="home-spaces-heading"
+            >
               <div className="lc-home__space-icon">
                 <Icon name="inbox" />
               </div>
@@ -178,7 +187,7 @@ function AccountHome() {
               <Link to="/documents" className="lc-home__action">
                 Browse Spaces <Icon name="arrow-up-right" />
               </Link>
-            </section>
+            </WorkspacePanel>
           )}
           <div className="lc-home__activity" key={iteration}>
             <ActivityPanel feed="chats" iteration={iteration} />

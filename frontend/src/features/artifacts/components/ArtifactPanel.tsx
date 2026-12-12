@@ -17,15 +17,21 @@
  * in TanStack Query (queries.ts); only the selection + confirm/download UI state
  * is local.
  */
+import { WorkspacePanel } from '@/components/workspacePanels/WorkspacePanel';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ApiError, fetchArtifactContent } from '@/api';
 import type { Artifact, ArtifactProducedBy } from '@/api';
-import { Card } from '@/components/Card';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { ScrollArea } from '@/components/ScrollArea';
 import { Icon } from '@/ui';
 import { useArtifacts, useDeleteArtifact, type ArtifactFilters } from '../model/queries';
-import { fileKind, formatBytes, previewKind, producedByLabel, relativeTime } from '../model/presentation';
+import {
+  fileKind,
+  formatBytes,
+  previewKind,
+  producedByLabel,
+  relativeTime,
+} from '../model/presentation';
 import { ArtifactPreview } from './ArtifactPreview';
 
 const ORIGIN_FILTERS: { value: ArtifactProducedBy | 'all'; label: string }[] = [
@@ -138,9 +144,15 @@ export function ArtifactPanel({ sessionId, initialArtifactId, headingId }: Artif
         </div>
       </header>
 
-      <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 md:grid-cols-[minmax(0,20rem)_1fr]">
+      <div className="flex min-h-0 flex-1 flex-wrap items-start gap-3 overflow-auto">
         {/* --- List pane (independently scrollable) --- */}
-        <Card className="flex min-h-0 flex-col overflow-hidden">
+        <WorkspacePanel
+          workspace={sessionId ? 'chat' : 'artifacts'}
+          panel="artifact-list"
+          label="Artifact list"
+          initialWidth={320}
+          className="rounded-lg border border-border"
+        >
           <ScrollArea className="min-h-0 flex-1" viewportClassName="p-1.5">
             <ArtifactListBody
               query={query}
@@ -149,10 +161,16 @@ export function ArtifactPanel({ sessionId, initialArtifactId, headingId }: Artif
               onSelect={setSelectedId}
             />
           </ScrollArea>
-        </Card>
+        </WorkspacePanel>
 
         {/* --- Detail pane (preview + actions) --- */}
-        <Card className="flex min-h-0 flex-col overflow-hidden">
+        <WorkspacePanel
+          workspace={sessionId ? 'chat' : 'artifacts'}
+          panel="artifact-preview"
+          label="Artifact preview"
+          initialWidth={576}
+          className="rounded-lg border border-border"
+        >
           {selected ? (
             <ArtifactDetail
               artifact={selected}
@@ -168,7 +186,7 @@ export function ArtifactPanel({ sessionId, initialArtifactId, headingId }: Artif
               </p>
             </div>
           )}
-        </Card>
+        </WorkspacePanel>
       </div>
 
       <ConfirmDialog
@@ -206,7 +224,11 @@ function ArtifactListBody({
       <div role="status" aria-live="polite" aria-busy="true" className="space-y-1.5 p-1.5">
         <span className="sr-only">Loading artifacts…</span>
         {[0, 1, 2].map((i) => (
-          <div key={i} className="h-12 animate-pulse rounded-md bg-surface-muted" aria-hidden="true" />
+          <div
+            key={i}
+            className="h-12 animate-pulse rounded-md bg-surface-muted"
+            aria-hidden="true"
+          />
         ))}
       </div>
     );
@@ -337,7 +359,10 @@ function ArtifactDetail({
       </div>
 
       {downloadError ? (
-        <p role="alert" className="shrink-0 border-b border-border bg-danger/10 px-4 py-2 text-xs text-danger">
+        <p
+          role="alert"
+          className="shrink-0 border-b border-border bg-danger/10 px-4 py-2 text-xs text-danger"
+        >
           {downloadError}
         </p>
       ) : null}
