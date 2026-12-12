@@ -42,10 +42,6 @@ export function AdminHeader() {
           </div>
           <p className="lc-page-header__sub">Governance, models, and data controls.</p>
         </div>
-        <div className="max-w-md rounded-[var(--r-md)] border border-border bg-surface-muted/70 px-3 py-2 text-xs leading-relaxed text-foreground-muted">
-          Read-only for v1: viewing members, model policy, approval tiers, and data-minimization
-          policy. Editing them is gated behind read-before-write controls and is not available here.
-        </div>
       </div>
     </header>
   );

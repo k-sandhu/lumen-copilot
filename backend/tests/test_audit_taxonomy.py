@@ -74,6 +74,8 @@ def test_taxonomy_is_exactly_spec_0004_set() -> None:
         "retrieval.query",
         "answer.generated",
         "answer.cancelled",
+        # An independent copy of a completed prefix (spec 0052).
+        "chat.session.forked",
         "permission.denied",
         # Explicit ACL grants (CC-1 / issue #18, spec 0004 §2.2) — additive.
         "permission.granted",

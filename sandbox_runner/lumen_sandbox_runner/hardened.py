@@ -54,6 +54,15 @@ sys.exit(0 if (
     and stat.S_IMODE(workspace.st_mode) == 0o755
 ) else 1)
 """
+HARDENED_INPUTS_CHECK = f"""
+import os
+import sys
+
+sys.exit(0 if (
+    os.geteuid() == os.getegid() == {HARDENED_UID}
+    and os.statvfs('/workspace/inputs').f_flag & os.ST_RDONLY
+) else 1)
+"""
 _DIGEST_ID = re.compile(r"sha256:[0-9a-f]{64}")
 _CURATED_ENV = frozenset(
     {

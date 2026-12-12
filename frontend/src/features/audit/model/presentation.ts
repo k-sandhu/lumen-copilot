@@ -27,6 +27,7 @@ export function kindForEventType(type: AuditEventType): AuditKind {
     case 'document.viewed':
     case 'document.downloaded':
       return 'access';
+    case 'chat.session.forked':
     case 'collection.created':
     case 'document.uploaded':
     case 'document.deleted':
@@ -84,6 +85,7 @@ export function eventTypeLabel(type: AuditEventType): string {
     'document.deleted': 'Deleted document',
     'retrieval.query': 'Retrieval',
     'answer.generated': 'Generated answer',
+    'chat.session.forked': 'Forked conversation',
     'permission.denied': 'Permission denied',
     'action.requested': 'Action requested',
     'action.approved': 'Action approved',

@@ -177,6 +177,7 @@ class SecretKind(str, enum.Enum):
     MCP_AUTH = "mcp_auth"
     SEARCH_API = "search_api"
     CONNECTOR_OAUTH = "connector_oauth"
+    POSTGRES_READ = "postgres_read"
     OTHER = "other"
 
 
@@ -1129,6 +1130,9 @@ class ChatSession:
     assistant_id: UUID | None = None
     assistant_version_id: UUID | None = None
     assistant_bound: bool = False
+    fork_origin_session_id: UUID | None = None
+    fork_origin_message_id: UUID | None = None
+    fork_source_document_ids: tuple[UUID, ...] | None = None
 
 
 class HomeLayout(str, enum.Enum):

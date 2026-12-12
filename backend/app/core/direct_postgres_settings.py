@@ -8,7 +8,16 @@ from typing import Annotated, Self
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, StringConstraints, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    IPvAnyAddress,
+    IPvAnyNetwork,
+    SecretStr,
+    StringConstraints,
+    model_validator,
+)
 
 from app.domain.direct_query import Column, ColumnType, View
 
@@ -31,6 +40,9 @@ class DirectColumnSetting(_OperatorModel):
     aggregatable: bool = False
     unit: str | None = Field(default=None, min_length=1, max_length=32)
     precision: int | None = Field(default=None, ge=0, le=38)
+    selectable: bool = True
+    discoverable: bool = True
+    groupable: bool | None = None
 
     def column(self) -> Column:
         return Column(
@@ -42,6 +54,8 @@ class DirectColumnSetting(_OperatorModel):
             self.aggregatable,
             self.unit,
             self.precision,
+            self.selectable,
+            self.groupable,
         )
 
 
@@ -97,6 +111,19 @@ class DirectViewSetting(_OperatorModel):
         )
 
 
+class ManagedCatalogBoundary(_OperatorModel):
+    """Endpoint pin and independently verified physical metadata for a managed source."""
+
+    pinned_ip: IPvAnyAddress
+    allow_networks: tuple[IPvAnyNetwork, ...] = Field(min_length=1)
+    deny_networks: tuple[IPvAnyNetwork, ...] = Field(min_length=1)
+    allow_private: bool = False
+    views: tuple[DirectViewSetting, ...] = Field(min_length=1)
+    fingerprint: str | None = Field(default=None, min_length=64, max_length=64)
+    source_id: UUID | None = None
+    revision: int | None = Field(default=None, ge=1)
+
+
 class QueryCeiling(_OperatorModel):
     concurrency: int = Field(default=2, ge=1, le=64)
     queue: int = Field(default=4, ge=0, le=128)
@@ -115,6 +142,7 @@ class DirectPostgresTarget(_OperatorModel):
     database: _PhysicalName
     role: _PhysicalName
     password: SecretStr
+    managed_catalog: ManagedCatalogBoundary | None = Field(default=None, repr=False)
     ca_file: Path | None = None
     source_principals: dict[UUID, _SourcePrincipal] = Field(min_length=1, max_length=10_000)
     views: tuple[DirectViewSetting, ...] = Field(min_length=1, max_length=100)

@@ -5,7 +5,9 @@ from __future__ import annotations
 import base64
 import io
 import tarfile
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from pathlib import Path
 from types import SimpleNamespace
@@ -16,6 +18,7 @@ import pytest
 from test_engine import _Api, _Client, _Container, _Containers
 
 from lumen_sandbox_runner import hardened
+from lumen_sandbox_runner.binary import InputFile, InputManifest, Transfer
 from lumen_sandbox_runner.engine import DockerSandboxEngine, RunnerError
 from lumen_sandbox_runner.models import EnsureSessionRequest, ExecuteRequest
 
@@ -26,6 +29,7 @@ IMAGE_ID = "sha256:" + "b" * 64
 class HardenedContainers(_Containers):
     def create(self, image: str, **kwargs: object) -> _Container:
         value = super().run(image, **kwargs)
+        value.name = str(kwargs.get("name", value.id))
         value.attrs["Image"] = image
         value.attrs["HostConfig"].update(
             {
@@ -46,7 +50,14 @@ class HardenedContainers(_Containers):
             }
         )
         value.attrs["Mounts"] = [
-            {"Type": "volume", "Driver": "local", "Destination": "/workspace", "RW": True}
+            {
+                "Type": "volume",
+                "Driver": "local",
+                "Destination": mount["Target"],
+                "Name": mount.get("Source", "anonymous"),
+                "RW": not mount.get("ReadOnly", False),
+            }
+            for mount in kwargs.get("mounts", [])
         ]
         value.image = SimpleNamespace(id=IMAGE_ID, attrs={"RepoDigests": [IMAGE]})
         value.status = "created"
@@ -77,6 +88,27 @@ class Daemon(_Client):
             attrs={"RepoDigests": [IMAGE], "Os": "linux", "Config": {"Env": [], "Volumes": {}}},
         )
         self.images.get = lambda name: self.image if name == IMAGE else None
+        self.named_volumes: list[Any] = []
+        self.volumes = SimpleNamespace(create=self._volume, list=self._list_volumes)
+
+    def _volume(self, *, name, **kwargs):
+        volume = SimpleNamespace(name=name, removed=False, attrs=kwargs)
+        volume.remove = lambda **_: setattr(volume, "removed", True)
+        self.named_volumes.append(volume)
+        return volume
+
+    def _list_volumes(self, *, filters):
+        volumes = []
+        for volume in self.named_volumes:
+            labels = volume.attrs["labels"]
+            if not volume.removed and all(
+                key in labels and (not separator or labels[key] == value)
+                for key, separator, value in (
+                    label.partition("=") for label in filters.get("label", [])
+                )
+            ):
+                volumes.append(volume)
+        return volumes
 
     def info(self) -> dict[str, Any]:
         return deepcopy(self.inspection)
@@ -203,6 +235,222 @@ def test_ready_requires_the_pinned_image_and_safe_metadata(daemon: Daemon) -> No
     with pytest.raises(RunnerError, match="hardened"):
         engine.ready()
     assert not daemon.images.pulls
+
+
+def test_analytical_input_uses_a_fresh_non_root_workload_and_readonly_mount(daemon: Daemon) -> None:
+    engine = DockerSandboxEngine(daemon)
+    session = uuid4()
+    engine.ensure(session, session_request())
+    data = b"fixture"
+    transfer = Transfer(
+        inputs=[
+            InputFile(
+                InputManifest(
+                    ref_id=uuid4(),
+                    revision_id=uuid4(),
+                    dest_path="sample.csv",
+                    size=len(data),
+                    sha256="0" * 64,
+                ),
+                io.BytesIO(data),
+            )
+        ]
+    )
+    try:
+        result = engine.execute_existing(session, execute_request(analytical=True), transfer)
+    finally:
+        transfer.close()
+    assert result["status"] == "succeeded"
+    reusable, staging, workload = daemon.containers.values
+    assert reusable.python_calls == staging.python_calls == 0
+    assert workload.python_calls == 1
+    assert workload.attrs["Config"]["User"] == hardened.HARDENED_USER
+    assert workload.attrs["HostConfig"]["NetworkMode"] == "none"
+    inputs = next(
+        mount for mount in workload.attrs["Mounts"] if mount["Destination"] == "/workspace/inputs"
+    )
+    assert inputs["RW"] is False
+    assert inputs["Name"] == daemon.named_volumes[0].name
+    assert staging.removed and workload.removed and daemon.named_volumes[0].removed
+    assert not reusable.removed
+
+
+@pytest.mark.parametrize("same_generation", [False, True])
+def test_stop_finishes_while_analytical_attestation_is_stalled(
+    daemon: Daemon,
+    monkeypatch: pytest.MonkeyPatch,
+    same_generation: bool,
+) -> None:
+    engine = DockerSandboxEngine(daemon)
+    analytical, other = uuid4(), uuid4()
+    engine.ensure(analytical, session_request())
+    engine.ensure(other, session_request())
+    entered = threading.Event()
+    resume = threading.Event()
+    original = engine._exec_checked
+
+    def block_attestation(container: Any, command: list[str], **options: Any) -> None:
+        if command[-1] == hardened.HARDENED_INPUTS_CHECK:
+            entered.set()
+            assert resume.wait(5)
+        original(container, command, **options)
+
+    monkeypatch.setattr(engine, "_exec_checked", block_attestation)
+    with ThreadPoolExecutor(2) as pool:
+        transfer = Transfer()
+        running = pool.submit(
+            engine.execute_existing,
+            analytical,
+            execute_request(analytical=True),
+            transfer,
+        )
+        try:
+            assert entered.wait(2)
+            target = analytical if same_generation else other
+            pool.submit(engine.close, target, 1).result(timeout=0.5)
+        finally:
+            resume.set()
+        if same_generation:
+            with pytest.raises((TimeoutError, RunnerError)):
+                running.result(timeout=2)
+            assert all(container.python_calls == 0 for container in daemon.containers.values)
+        else:
+            assert running.result(timeout=2)["status"] == "succeeded"
+        assert all(volume.removed for volume in daemon.named_volumes)
+
+
+def test_stop_reports_pending_when_analytical_create_can_finish_later(
+    daemon: Daemon,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    engine = DockerSandboxEngine(daemon)
+    analytical, unrelated = uuid4(), uuid4()
+    engine.ensure(analytical, session_request())
+    engine.ensure(unrelated, session_request())
+    entered = threading.Event()
+    resume = threading.Event()
+    create = daemon.volumes.create
+
+    def delayed_create(**kwargs):
+        entered.set()
+        assert resume.wait(5)
+        return create(**kwargs)
+
+    monkeypatch.setattr(daemon.volumes, "create", delayed_create)
+    with ThreadPoolExecutor(3) as pool:
+        running = pool.submit(
+            engine.execute_existing,
+            analytical,
+            execute_request(analytical=True),
+            Transfer(),
+        )
+        try:
+            assert entered.wait(2)
+            with pytest.raises(RunnerError, match="cleanup pending") as pending:
+                pool.submit(engine.close, analytical, 1).result(timeout=0.5)
+            assert pending.value.status_code == 503
+            pool.submit(engine.close, unrelated, 1).result(timeout=0.5)
+            assert not daemon.named_volumes
+        finally:
+            resume.set()
+        with pytest.raises((TimeoutError, RunnerError)):
+            running.result(timeout=2)
+    assert all(container.python_calls == 0 for container in daemon.containers.values)
+    assert len(daemon.named_volumes) == 1 and daemon.named_volumes[0].removed
+    engine.close(analytical, 1)
+
+
+def test_stop_keeps_pending_if_create_finishes_after_its_sweep_snapshot(
+    daemon: Daemon,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    engine = DockerSandboxEngine(daemon)
+    sandbox_id = uuid4()
+    engine.ensure(sandbox_id, session_request())
+    create_entered, finish_create = threading.Event(), threading.Event()
+    cleanup_entered, finish_cleanup = threading.Event(), threading.Event()
+    create_volume, list_volumes = daemon.volumes.create, daemon.volumes.list
+
+    def delayed_create(**kwargs):
+        create_entered.set()
+        assert finish_create.wait(5)
+        volume = create_volume(**kwargs)
+        remove = volume.remove
+
+        def delayed_cleanup():
+            cleanup_entered.set()
+            assert finish_cleanup.wait(5)
+            remove()
+
+        volume.remove = delayed_cleanup
+        return volume
+
+    def snapshot_then_allow_creation(**kwargs):
+        snapshot = list_volumes(**kwargs)
+        finish_create.set()
+        assert cleanup_entered.wait(5)
+        return snapshot
+
+    monkeypatch.setattr(daemon.volumes, "create", delayed_create)
+    monkeypatch.setattr(daemon.volumes, "list", snapshot_then_allow_creation)
+    with ThreadPoolExecutor(2) as pool:
+        running = pool.submit(
+            engine.execute_existing,
+            sandbox_id,
+            execute_request(analytical=True),
+            Transfer(),
+        )
+        try:
+            assert create_entered.wait(2)
+            with pytest.raises(RunnerError, match="cleanup pending"):
+                pool.submit(engine.close, sandbox_id, 1).result(timeout=2)
+            assert not daemon.named_volumes[0].removed
+        finally:
+            finish_create.set()
+            finish_cleanup.set()
+        with pytest.raises((TimeoutError, RunnerError)):
+            running.result(timeout=2)
+    engine.close(sandbox_id, 1)
+    assert daemon.named_volumes[0].removed
+
+
+@pytest.mark.parametrize("kind", ["volume", "container"])
+def test_stop_requires_positive_reconciliation_after_lost_create_reply(
+    daemon: Daemon,
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+) -> None:
+    engine = DockerSandboxEngine(daemon)
+    analytical, unrelated = uuid4(), uuid4()
+    for session in (analytical, unrelated):
+        engine.ensure(session, session_request())
+    collection = daemon.volumes if kind == "volume" else daemon.containers
+    original_create = collection.create
+    submitted_args: list[object] = []
+    submitted: dict[str, object] = {}
+
+    def lose_reply(*args, **kwargs):
+        submitted_args.extend(args)
+        submitted.update(kwargs)
+        raise TimeoutError("isolated daemon fixture lost reply")
+
+    monkeypatch.setattr(collection, "create", lose_reply)
+    with pytest.raises(TimeoutError):
+        engine.execute_existing(analytical, execute_request(analytical=True), Transfer())
+    for _ in range(2):
+        with pytest.raises(RunnerError, match="cleanup pending") as pending:
+            engine.close(analytical, 1)
+        assert pending.value.status_code == 503
+    with pytest.raises(RunnerError, match="cleanup pending"):
+        engine.ensure(analytical, session_request())
+    with pytest.raises(RunnerError, match="cleanup pending"):
+        engine.execute_existing(analytical, execute_request())
+    engine.close(unrelated, 1)
+    # The original RPC can still become visible under the exact submitted name.
+    late = original_create(*submitted_args, **submitted)
+    engine.close(analytical, 1)
+    assert late.removed
+    assert all(container.python_calls == 0 for container in daemon.containers.values)
 
 
 def test_launch_inspects_controls_and_packages_cannot_reach_the_resolver(daemon: Daemon) -> None:

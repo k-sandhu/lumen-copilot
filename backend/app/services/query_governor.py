@@ -17,11 +17,13 @@ from app.auth.principal import Principal
 from app.core.config import Settings
 from app.core.direct_postgres_settings import DirectPostgresTarget
 from app.core.errors import AppError, ConflictError, DependencyError, ForbiddenError, NotFoundError
+from app.db.database_catalog import DatabaseCatalogRepository
 from app.db.query_leases import Control, Lease, LeaseStore
 from app.db.repositories import AuditEventRepository, UserRepository
 from app.domain.audit import AuditAction, AuditActor
 from app.domain.entities import AuditOutcome, Role
 from app.services.audit import AuditSink
+from app.services.database_catalog_policy import catalog_policies
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,6 +89,24 @@ class QueryGovernor:
     async def paused(self) -> set[str]:
         return {s for s, c in (await self.store.controls()).items() if c.paused}
 
+    async def _catalog_sources(self) -> set[str]:
+        tenant = self.principal.tenant_id
+        enabled = {
+            alias: policy
+            for alias, policy in catalog_policies(self.settings, tenant).items()
+            if policy.activate_queries
+        }
+        if not enabled:
+            return set()
+        return {
+            row.policy_alias
+            for row in await DatabaseCatalogRepository(self.store.db, tenant).active()
+            if (policy := enabled.get(row.policy_alias)) is not None
+            and row.policy_generation == policy.generation
+            and row.secret_ref == policy.secret_ref
+            and row.fingerprint
+        }
+
     async def controls(
         self, connection: str | None = None, paused: bool = False, revision: int = 0
     ) -> list[SourceStatus]:
@@ -105,7 +125,9 @@ class QueryGovernor:
                 or Role.ADMIN not in actor.roles
             ):
                 error = ForbiddenError()
-            elif connection is not None:
+            else:
+                sources.update(await self._catalog_sources())
+            if error is None and connection is not None:
                 if connection not in sources:
                     error = NotFoundError()
                 elif current.get(connection, Control(connection)).revision != revision:

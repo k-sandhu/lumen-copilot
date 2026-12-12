@@ -14,11 +14,13 @@ all capabilities dropped and contained UID 0. ADR-0029 (Proposed) adds default-o
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Literal
 from uuid import UUID, uuid4
 
 from app.domain.entities import CodeRunStatus, ResourceUsage
+from app.storage.file_data import FileData
 
 # The metadata IP an SSRF/escape attempt targets for cloud credentials. It is
 # **never** allowlistable (G4) — the policy strips it from any egress allowlist.
@@ -179,8 +181,10 @@ class StagedInput:
 
     ref_id: UUID
     dest_path: str
-    data: bytes
+    data: bytes | FileData
     read_only: bool = True
+    revision_id: UUID | None = None
+    content_type: str = "application/octet-stream"
 
 
 @dataclass(frozen=True, slots=True)
@@ -211,6 +215,7 @@ class RunSpec:
     # Minimal, curated env handed to the run. NEVER app secrets / DB creds (G5) —
     # the service builds this and the runner passes ONLY this, dropping the host env.
     env: tuple[tuple[str, str], ...] = ()
+    analytical: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -224,7 +229,7 @@ class OutputFile:
 
     filename: str
     content_type: str
-    data: bytes
+    data: bytes | FileData
 
 
 @dataclass(frozen=True, slots=True)
@@ -255,3 +260,11 @@ class RunResult:
     #: Why the run ended (#589): ``completed`` or a ``sandbox_limit_*`` /
     #: ``killed`` code from the runner. Persisted on the code-run row.
     termination_reason: str | None = None
+    release_output_slot: Callable[[], None] | None = field(default=None, repr=False, compare=False)
+
+    def close_outputs(self) -> None:
+        for output in self.output_files:
+            if isinstance(output.data, FileData):
+                output.data.body.close()
+        if self.release_output_slot is not None:
+            self.release_output_slot()

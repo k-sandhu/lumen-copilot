@@ -65,7 +65,19 @@ export function createChatSession(
 
 /** Get a chat session by id (404 if not yours / cross-tenant — INV-1/INV-2). */
 export function getChatSession(sessionId: string, signal?: AbortSignal): Promise<ChatSession> {
-  return request<ChatSession>(`/chat/sessions/${sessionId}`, { signal });
+  return request<ChatSession>(`/chat/sessions/${sessionId}`, { signal, cache: 'no-store' });
+}
+
+/** Copy the authorized prefix through a persisted answer. This never sends a turn. */
+export function forkChatSession(
+  sessionId: string,
+  messageId: string,
+  signal: AbortSignal,
+): Promise<ChatSession> {
+  return request<ChatSession>(
+    `/chat/sessions/${encodeURIComponent(sessionId)}/messages/${encodeURIComponent(messageId)}/fork`,
+    { method: 'POST', cache: 'no-store', signal },
+  );
 }
 
 /** Rename a session or change its default model. */
@@ -109,6 +121,7 @@ export function listMessages(
 ): Promise<MessageList> {
   return request<MessageList>(`/chat/sessions/${sessionId}/messages${pageQuery(params)}`, {
     signal,
+    cache: 'no-store',
   });
 }
 

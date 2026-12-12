@@ -72,6 +72,7 @@ from app.domain.audit import AuditAction, AuditActor
 from app.domain.entities import Artifact, ArtifactProducedBy, AuditOutcome
 from app.services.audit import AuditSink, PermissionDeniedContext, audited_resource
 from app.storage import ObjectStore
+from app.storage.file_data import FileData
 from app.storage.keys import build_artifact_key
 from app.storage.validation import validate_upload
 
@@ -94,7 +95,7 @@ class ArtifactWriteJournal:
         self._store = store
         self._keys: set[str] = set()
 
-    def reserve(self, data: bytes, filename: str) -> str:
+    def reserve(self, data: bytes | FileData, filename: str) -> str:
         object_id = uuid4().hex
         self._keys.add(
             build_artifact_key(str(self._tenant_id), data, filename, object_id=object_id)
@@ -278,7 +279,7 @@ class ArtifactsService:
     async def create_artifact(
         self,
         *,
-        data: bytes,
+        data: bytes | FileData,
         filename: str,
         content_type: str,
         produced_by: ArtifactProducedBy,

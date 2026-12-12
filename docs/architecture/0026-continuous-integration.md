@@ -48,3 +48,37 @@ scripts and the remaining harness work still belong to OD-6.
 The agent contracts are protected by the session's explicit instruction. Their
 stale CI/test-command wording is proposed in the PR for owner approval, rather
 than edited as part of this change.
+
+## Path-filtered lightweight PR CI, private LAN offload, and releases (2026-12-12, #1107)
+
+Running the full backend and frontend test suites unconditionally on every PR
+push and again on every `push` to `main` consumed ~11.4 billed runner-minutes
+and 7–10 minutes of wall-clock time per run, including on docs-only PRs, while
+leaving `sandbox_runner/`, root `tests/`, and Docker Compose configs unchecked.
+
+Per sponsor direction:
+
+- **Path-filtered lightweight PR CI:** A `changes` job uses `git diff --name-only`
+  (official actions only) to run only affected lanes on non-draft PRs:
+  - `backend` (`backend/`, `contracts/`): Ruff lint + format + `.mypy_cache`-cached `mypy app`.
+  - `frontend` (`frontend/`, `contracts/`): ESLint + `pnpm typecheck` (`gen:api && tsc --noEmit`) + `vite build` (without duplicating `typecheck`).
+  - `sandbox-runner` (`sandbox_runner/`, `sandbox_exec/`): Ruff + all security-critical runner pytest suites.
+  - `infra` (`tests/`, `docker/`, `docker-compose*.yml`, `.env.example`, `scripts/`): all root `tests/test_*.py` + `docker compose config` validation.
+  - `qa-tracking` (`docs/qa/`, `qa/`, `scripts/qa_tracking.py`, `tests/test_qa_tracking.py`): catalog/ledger validation + tracking tests.
+  - Docs-only PRs skip all heavy lanes. Automatic duplicate `push` to `main` runs are removed.
+- **On-demand full suite:** Manual `workflow_dispatch` (`full_suite=true`) runs
+  the full offline `pytest -n auto` and `vitest` suites and retains JUnit QA
+  provenance artifacts for 30 days (skipping provenance on cancelled runs via
+  `!cancelled()`).
+- **Private LAN test offload (never a public self-hosted runner):** Heavy local
+  test suites can be offloaded to one or more developer-owned LAN machines via
+  `scripts/test_offload.py`, configured exclusively in a git-ignored
+  `.env.offload.local` file (template: `.env.offload.example`). The runner
+  enforces private-network addresses by default, excludes `.env*` secrets from
+  sync archives, and falls back to local execution when no offload host is
+  reachable. Public repositories must never attach self-hosted GitHub Actions
+  runners.
+- **Tag-triggered Releases & GHCR Packages:** `.github/workflows/release.yml`
+  runs only on `v*` tags (or manual `workflow_dispatch`) to build and publish
+  versioned container images to `ghcr.io` and create a GitHub Release with image
+  digests and `docker-compose.release.yml` — zero per-PR Actions overhead.

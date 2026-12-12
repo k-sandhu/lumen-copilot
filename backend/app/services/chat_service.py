@@ -39,7 +39,7 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
-from app.core.errors import DependencyError, NotFoundError, ValidationError
+from app.core.errors import ConflictError, DependencyError, NotFoundError, ValidationError
 from app.core.logging import get_logger
 from app.db.evidence_handles import WebCitationRepository
 from app.db.repositories import (
@@ -57,9 +57,11 @@ from app.db.repositories import (
     ToolInvocationRepository,
     UserPreferenceRepository,
 )
+from app.domain.audit import AuditAction, AuditActor
 from app.domain.chat import WebCitation
 from app.domain.entities import (
     AssistantStatus,
+    AuditOutcome,
     ChatSession,
     LlmUsageRecord,
     LlmUsageTotals,
@@ -75,7 +77,7 @@ from app.realtime.backplane import Backplane, StreamOwner
 from app.retrieval.permissions import AllowSet
 from app.services.assistant_runtime import AssistantRunConfig, assemble_run_config
 from app.services.audit import AuditSink, PermissionDeniedContext, audited_resource
-from app.services.citation_access import enforce_citation_permissions
+from app.services.citation_access import enforce_citation_permissions, resolve_permitted_documents
 from app.services.knowledge_scope import (
     EffectiveKnowledgeScope,
     effective_scope_from_version,
@@ -124,6 +126,7 @@ class SessionView:
     session: ChatSession
     message_count: int
     effective_scope: EffectiveKnowledgeScope | None = None
+    fork_origin: tuple[UUID, UUID] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -362,7 +365,12 @@ class ChatService:
         """Resolve one owned session or durably audit its non-disclosing 404."""
         session = await self._sessions.get(session_id)
         if session is not None and self._owns(session):
-            return session
+            # An authorized snapshot is independent of the original chat, but
+            # never outlives a source grant. Preserve the owner's deletion path.
+            if attempted_action == "chat.session.delete" or await self._can_reuse_sources(
+                session.fork_source_document_ids or ()
+            ):
+                return session
         await self._denials.emit(
             resource_type="chat_session",
             resource_id=str(session_id),
@@ -388,13 +396,97 @@ class ChatService:
 
     async def _view(self, session: ChatSession) -> SessionView:
         count = await self._sessions.count_messages(session.id)
+        origin = None
+        if session.fork_origin_session_id and session.fork_origin_message_id:
+            parent = await self._sessions.get(session.fork_origin_session_id)
+            if (
+                parent
+                and self._owns(parent)
+                and await self._can_reuse_sources(parent.fork_source_document_ids or ())
+            ):
+                target = await self._messages.get(session.fork_origin_message_id)
+                if (
+                    target
+                    and target.session_id == parent.id
+                    and target.role is MessageRole.ASSISTANT
+                ):
+                    origin = (parent.id, target.id)
         return SessionView(
+            fork_origin=origin,
             session=session,
             message_count=count,
             effective_scope=await self._resolve_scope(session),
         )
 
     # --- session use-cases --------------------------------------------------
+
+    async def _can_reuse_sources(self, ids: tuple[UUID, ...]) -> bool:
+        if not ids:
+            return True
+        permitted = await resolve_permitted_documents(
+            self._session, allow_set=await self._resolve_allow_set(), document_ids=ids
+        )
+        return permitted == set(ids)
+
+    async def _authorize_fork(self, parent: ChatSession, sources: tuple[UUID, ...]) -> None:
+        if not self._owns(parent) or parent.tenant_id != self._tenant_id:
+            raise NotFoundError("Chat answer not found.")
+        if not await self._is_allowed(parent.model):
+            raise ConflictError("Choose an available model for this conversation before forking.")
+        if parent.assistant_bound or parent.assistant_id or parent.assistant_version_id:
+            assistant = (
+                await self._assistants.get(parent.assistant_id) if parent.assistant_id else None
+            )
+            if (
+                assistant is None
+                or assistant.owner_id != self._owner_id
+                or assistant.status is not AssistantStatus.PUBLISHED
+                or await self._resolve_scope(parent) is None
+            ):
+                raise ConflictError("This assistant version is no longer available.")
+        if not await self._can_reuse_sources((*sources, *(parent.fork_source_document_ids or ()))):
+            raise ConflictError("The selected history can no longer be copied.")
+
+    @audited_resource("chat.session.fork", "chat_session", "session_id", missing_result=True)
+    async def fork_session(self, session_id: UUID, *, message_id: UUID) -> SessionView | None:
+        """Copy approved history and record the child in the same transaction."""
+        from app.db.chat_forks import ChatForkRepository
+
+        if self._audit is None:
+            raise DependencyError("Fork audit is unavailable.")
+        branch = await ChatForkRepository(self._session, self._tenant_id).fork(
+            owner_id=self._owner_id,
+            session_id=session_id,
+            message_id=message_id,
+            authorize=self._authorize_fork,
+        )
+        if branch is None:
+            await self._denials.emit(
+                resource_type="chat_session",
+                resource_id=str(session_id),
+                attempted_action="chat.session.fork",
+                reason="not_visible",
+            )
+            return None
+        await self._audit.emit(
+            action=AuditAction.CHAT_SESSION_FORKED,
+            actor=AuditActor.user(self._owner_id),
+            resource_type="chat_session",
+            resource_id=str(branch.session.id),
+            outcome=AuditOutcome.ALLOWED,
+            request_id=self._request_id,
+            source_ip=self._source_ip,
+            metadata={
+                "message_count": branch.message_count,
+                "citation_count": branch.citation_count,
+            },
+        )
+        return SessionView(
+            session=branch.session,
+            message_count=branch.message_count,
+            fork_origin=(session_id, message_id),
+            effective_scope=await self._resolve_scope(branch.session),
+        )
 
     @audited_resource("chat.session.create", "assistant", "assistant_id")
     async def create_session(

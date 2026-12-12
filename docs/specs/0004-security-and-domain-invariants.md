@@ -59,6 +59,11 @@ earlier expressions, including the risk of a failed system lookup.
 
 ### 2.4 Audit taxonomy (CC-8, [#23])
 
+[Conversation forks](0052-fork-conversation.md) add `chat.session.forked`.
+Record the actor and child session ID with message and citation counts in the
+same transaction as the copy. Keep transcript text and source details out of
+the event. The audit filter labels this action **Forked conversation**.
+
 **Merged seam coverage (#579 / PR #604).** Direct v2 upload initiation, status,
 part signing, completion, abort, completion recovery and expiry preparation,
 signed document access, and transcript reads have mandatory trusted denial

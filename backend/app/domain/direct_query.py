@@ -58,6 +58,8 @@ class Column:
     aggregatable: bool = False
     unit: str | None = None
     precision: int | None = None
+    selectable: bool = True
+    groupable: bool | None = None
 
 
 @dataclass(frozen=True, slots=True)

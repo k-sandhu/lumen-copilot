@@ -183,9 +183,10 @@ def test_reused_install_import_and_resolution_agree(tmp_path, monkeypatch, scrat
         return value.replace("/workspace", str(workspace).replace("\\", "/"))
 
     def exec_run(command, **kwargs):
-        if command[:4] in (["python", "-m", "pip", "install"], ["python3", "-I", "-S", "-c"]):
+        if command[:4] in (["python3", "-I", "-m", "pip"], ["python3", "-I", "-S", "-c"]):
             command = [sys._base_executable, *(translated(value) for value in command[1:])]
-            outcome = subprocess.run(command, capture_output=True, timeout=30)
+            environment = {**os.environ, "PIP_CONFIG_FILE": os.devnull}
+            outcome = subprocess.run(command, env=environment, capture_output=True, timeout=30)
             return SimpleNamespace(
                 exit_code=outcome.returncode, output=(outcome.stdout, outcome.stderr)
             )
@@ -198,28 +199,19 @@ def test_reused_install_import_and_resolution_agree(tmp_path, monkeypatch, scrat
             archive.extractall(target, filter="data")
         return True
 
-    def run_model():
-        environment = dict(os.environ)
-        environment.pop("PYTHONPATH", None)
-        environment.update(
-            {
-                key: translated(value)
-                for key, value in client.containers.run_kwargs[0]["environment"].items()
-            }
-        )
+    def run_model(container, command, *, workdir, environment):
+        del container, workdir
         outcome = subprocess.run(
-            [sys._base_executable, "-c", "import reviewdemo; print(reviewdemo.__version__)"],
-            env=environment,
+            [sys._base_executable, *(translated(value) for value in command[1:])],
+            env={**os.environ, **environment},
             capture_output=True,
             timeout=30,
         )
-        return SimpleNamespace(
-            exit_code=outcome.returncode, output=(outcome.stdout, outcome.stderr)
-        )
+        return outcome.returncode, outcome.stdout.decode(), outcome.stderr.decode()
 
     monkeypatch.setattr(container, "exec_run", exec_run)
     monkeypatch.setattr(container, "put_archive", put_archive)
-    monkeypatch.setattr(container, "_run_model_code", run_model)
+    monkeypatch.setattr(engine, "_exec_streaming", run_model)
     # Process-namespace cleanup is tested separately; this seam runs on the host.
     monkeypatch.setattr(engine, "_snapshot_processes", lambda container: {}, raising=False)
     monkeypatch.setattr(
@@ -231,7 +223,11 @@ def test_reused_install_import_and_resolution_agree(tmp_path, monkeypatch, scrat
             ExecuteRequest(
                 generation=1,
                 execution_id=uuid4(),
-                code="import reviewdemo",
+                code=(
+                    "import sys, reviewdemo\n"
+                    "assert sys.flags.isolated\n"
+                    "print(reviewdemo.__version__)"
+                ),
                 packages=[f"reviewdemo=={version}"],
             ),
         )

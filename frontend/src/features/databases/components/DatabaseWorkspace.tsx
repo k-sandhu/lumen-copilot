@@ -7,11 +7,13 @@ import {
   useState,
   type FormEvent,
   type KeyboardEvent,
+  type ReactNode,
 } from 'react';
 import { WorkspacePanel } from '@/components/workspacePanels/WorkspacePanel';
 import { usePrincipalScopeKey } from '@/lib/usePrincipalScopeKey';
 import { Icon } from '@/ui';
 import { useDatabaseWorkspace } from '../model/useDatabaseWorkspace';
+import type { DatabaseScope } from '../links';
 import { QueryResult } from './QueryResult';
 import './databaseWorkspace.css';
 
@@ -27,13 +29,18 @@ const NUMERIC_KINDS = new Set([
   'number',
 ]);
 
-export function DatabaseWorkspace() {
-  const accountKey = usePrincipalScopeKey();
-  return <AccountWorkspace key={accountKey} />;
+interface WorkspaceProps {
+  initialScope?: DatabaseScope;
+  sourcesLink?: ReactNode;
 }
 
-function AccountWorkspace() {
-  const db = useDatabaseWorkspace();
+export function DatabaseWorkspace(props: WorkspaceProps = {}) {
+  const accountKey = usePrincipalScopeKey();
+  return <AccountWorkspace key={accountKey} {...props} />;
+}
+
+function AccountWorkspace({ initialScope, sourcesLink }: WorkspaceProps) {
+  const db = useDatabaseWorkspace(initialScope);
   const { onResultVisibility } = db;
   const paramsHintId = useId();
   const [resultPanelHidden, setResultPanelHidden] = useState(false);
@@ -119,6 +126,7 @@ function AccountWorkspace() {
             </p>
           </div>
           <div className="lc-page-header__actions">
+            {sourcesLink}
             <span className="lc-perm">
               <Icon name="shield-check" /> Read-only governed
             </span>
@@ -145,6 +153,12 @@ function AccountWorkspace() {
           <div role="alert" className="db-workspace__banner db-workspace__banner--error">
             <Icon name="alert-triangle" />
             <span>Could not load database sources. Refresh sources to try again.</span>
+          </div>
+        )}
+        {db.linkUnavailable && (
+          <div role="status" className="db-workspace__banner">
+            <Icon name="alert-triangle" />
+            <span>This live source is unavailable.</span>
           </div>
         )}
 

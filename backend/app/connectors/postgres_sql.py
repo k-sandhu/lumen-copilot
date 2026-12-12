@@ -85,6 +85,8 @@ def _project(
     projection: Projection, allowed: Mapping[str, Column]
 ) -> tuple[str, ResultColumn, str | None]:
     column = _column(allowed, projection.column) if projection.column is not None else None
+    if column is not None and not column.selectable:
+        raise QueryRejected("column_scope")
     aggregate = projection.aggregate
     if aggregate is None:
         if column is None:
@@ -171,7 +173,10 @@ def _group_and_order(
         if any(order.column not in grouping for order in query.orders):
             raise QueryRejected("invalid_grouping")
     grouped_columns = [_column(allowed, alias) for alias in query.groups]
-    if any(not column.orderable for column in grouped_columns):
+    if any(
+        not (column.orderable if column.groupable is None else column.groupable)
+        for column in grouped_columns
+    ):
         raise QueryRejected("column_scope")
     grouped_fields = [column.physical for column in grouped_columns]
     groups = [f'"source".{identifier(field)}' for field in grouped_fields]

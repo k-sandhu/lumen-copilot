@@ -41,6 +41,7 @@ from app.db.repositories import (
     AuditEventRepository,
     ChatSessionRepository,
     CitationRepository,
+    GroupRepository,
     LlmUsageRepository,
     MessageRepository,
     SessionSummaryRepository,
@@ -61,7 +62,9 @@ from app.domain.summary import (
 from app.llm import LLMGateway
 from app.llm.calls import begin_call
 from app.llm.reasoning_guard import sanitize_provider_text
+from app.retrieval.permissions import AllowSet
 from app.services.audit import AuditSink
+from app.services.citation_access import resolve_permitted_documents
 from app.services.provider_models import (
     ModelRoute,
     build_model_route_resolver,
@@ -495,6 +498,18 @@ async def _summarize(tenant_id: UUID, session_id: UUID) -> str:
         chat_row = await ChatSessionRepository(session, tenant_id).get(session_id)
         if chat_row is None:
             return "skipped_no_session"
+        # A delayed compaction job must not send copied evidence after revocation.
+        if chat_row.fork_source_document_ids:
+            groups = await GroupRepository(session, tenant_id).group_ids_for_user(chat_row.owner_id)
+            allowed = await resolve_permitted_documents(
+                session,
+                allow_set=AllowSet.for_user(
+                    tenant_id=tenant_id, user_id=chat_row.owner_id, group_ids=groups
+                ),
+                document_ids=chat_row.fork_source_document_ids,
+            )
+            if allowed != set(chat_row.fork_source_document_ids):
+                return "skipped_source_unavailable"
         route = await _resolve_summary_route(
             session,
             settings,

@@ -32,6 +32,7 @@ from app.domain.code_execution import (
     SANDBOX_REASON_ACCOUNTING_UNAVAILABLE,
     SANDBOX_REASON_CONCURRENCY_EXCEEDED,
     SANDBOX_REASON_DAILY_RUNTIME_EXCEEDED,
+    SANDBOX_REASON_LINEAGE_UNAVAILABLE,
     SANDBOX_REASON_PACKAGE_DENIED,
     SANDBOX_REASON_RUN_ERROR,
     SANDBOX_REASON_RUNNER_UNAVAILABLE,
@@ -477,18 +478,27 @@ class SandboxSessionService:
         current = await self._sessions.get_for_chat(chat_session_id)
         if current is None or current.status is SandboxSessionStatus.CLOSED:
             return
-        await self._runner.close_session(self._spec(current))
-        closed = await self._sessions.close(current.id, expected_generation=current.generation)
-        if closed is None:
+        if not await self._close_generation(current, self._spec(current)):
             raise ConflictError(
                 "Sandbox session changed while it was being closed. Retry the request.",
                 code="sandbox_generation_changed",
             )
+
+    async def _close_generation(
+        self,
+        current: SandboxSession,
+        spec: SandboxSessionSpec,
+    ) -> bool:
+        await self._runner.close_session(spec)
+        closed = await self._sessions.close(current.id, expected_generation=current.generation)
+        if closed is None:
+            return False
         await self._audit(
             AuditAction.SANDBOX_SESSION_CLOSED,
             closed,
             metadata={"generation": closed.generation},
         )
+        return True
 
     @audited_resource("code_run.cancel", "code_run", "code_run_id")
     async def cancel(self, code_run_id: UUID) -> CodeRun:
@@ -812,6 +822,9 @@ class SandboxService:
         if not policy.enabled:
             reason = policy.disabled_reason or SANDBOX_REASON_TENANT_DISABLED
             denial = sandbox_reason_public_message(reason)
+        elif inputs:
+            reason = SANDBOX_REASON_LINEAGE_UNAVAILABLE
+            denial = sandbox_reason_public_message(reason)
         elif run.session_id is None:
             reason = SANDBOX_REASON_SESSION_REQUIRED
             denial = sandbox_reason_public_message(reason)
@@ -1034,6 +1047,17 @@ class SandboxService:
                 runs, audit, run.id, started_at, reason=_failure_reason(exc), limits=limits
             )
         session_spec = lifecycle._spec(sandbox, policy)  # noqa: SLF001 - same owning module
+        lineage = await SandboxSessionRepository(session, self._tenant_id).staged_lineage(
+            sandbox.id, self._owner_id, sandbox.generation
+        )
+        if lineage is None or lineage.roots:
+            # A changed generation cannot dispatch. A retained-source
+            # generation is retired until governed revalidation is enrolled.
+            if lineage is not None:
+                await lifecycle._close_generation(sandbox, session_spec)  # noqa: SLF001
+            return await self._finalize_denial(
+                runs, audit, run.id, reason=SANDBOX_REASON_LINEAGE_UNAVAILABLE, limits=limits
+            )
         if lease.accounting_lost:
             # Accounting was lost before any remote execution started: refuse
             # fail-closed instead of launching unaccounted work (R3-001).
@@ -1095,6 +1119,12 @@ class SandboxService:
         try:
             result = await execute_task
         except asyncio.CancelledError:
+            if (
+                execute_task.done()
+                and not execute_task.cancelled()
+                and execute_task.exception() is None
+            ):
+                execute_task.result().close_outputs()
             producer = asyncio.current_task()
             producer_cancelled = producer is not None and producer.cancelling() > 0
             # First established cause wins for the run's terminal
@@ -1257,13 +1287,18 @@ class SandboxService:
         finally:
             lease.detach_in_flight(execute_task)
 
-        await bind_tenant(session, self._tenant_id)
-        # Take the same terminal-row lock used by the status update before any
-        # external artifact write. If cancellation won, a late manifest has no owner.
-        current = await runs.lock_for_completion(run.id)
-        if current is None or current.is_terminal:
-            return ExecutionOutcome(current.status if current is not None else CodeRunStatus.FAILED)
-        artifact_ids, capture_status = await self._capture_outputs(session, result, run, limits)
+        try:
+            await bind_tenant(session, self._tenant_id)
+            # Take the same terminal-row lock used by the status update before any
+            # external artifact write. If cancellation won, a late manifest has no owner.
+            current = await runs.lock_for_completion(run.id)
+            if current is None or current.is_terminal:
+                return ExecutionOutcome(
+                    current.status if current is not None else CodeRunStatus.FAILED
+                )
+            artifact_ids, capture_status = await self._capture_outputs(session, result, run, limits)
+        finally:
+            result.close_outputs()
         terminal = await runs.mark_terminal(
             run.id,
             status=result.status,

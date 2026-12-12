@@ -37,6 +37,7 @@ import { SandboxGovernancePanel } from './SandboxGovernancePanel';
 import { AutonomyGovernancePanel } from './AutonomyGovernancePanel';
 import { DataMinimizationPanel } from './DataMinimizationPanel';
 import { BrandingPanel } from './BrandingPanel';
+import { DatabaseCatalogPanel } from './DatabaseCatalogPanel';
 import { DatabaseControlsPanel } from './DatabaseControlsPanel';
 
 const TAB_PREFIX = 'admin';
@@ -52,6 +53,7 @@ type TabId =
   | 'autonomy'
   | 'data'
   | 'branding'
+  | 'database-sources'
   | 'database-controls';
 
 const TABS: AdminTab[] = [
@@ -68,6 +70,7 @@ const TABS: AdminTab[] = [
 ];
 const ALL_TABS: AdminTab[] = [
   ...TABS,
+  { id: 'database-sources', label: 'Database sources', icon: 'database' },
   { id: 'database-controls', label: 'Database controls', icon: 'database' },
 ];
 
@@ -82,17 +85,18 @@ const PANELS: Record<TabId, { label: string; render: () => ReactNode }> = {
   autonomy: { label: 'Autonomy cap', render: () => <AutonomyGovernancePanel /> },
   branding: { label: 'Branding', render: () => <BrandingPanel /> },
   data: { label: 'Data minimization', render: () => <DataMinimizationPanel /> },
+  'database-sources': { label: 'Database sources', render: () => <DatabaseCatalogPanel /> },
   'database-controls': { label: 'Database controls', render: () => <DatabaseControlsPanel /> },
 };
 
 export function AdminPage() {
-  const [active, setActive] = useState<TabId>('members');
-  const currentUser = useCurrentUser();
-  const canArrange = currentUser.data?.roles.includes('admin') ?? false;
-  const canControlDatabases = currentUser.isSuccess && canArrange;
-  const selected = active === 'database-controls' && !canControlDatabases ? 'members' : active;
-  const panel = PANELS[selected];
-  const ids = adminTabIds(TAB_PREFIX, selected);
+  const [section, setActive] = useState<TabId>('members');
+  const me = useCurrentUser();
+  const canArrange = me.isSuccess && (me.data?.roles.includes('admin') ?? false);
+  const databaseSection = section === 'database-sources' || section === 'database-controls';
+  const active = databaseSection && !canArrange ? 'members' : section;
+  const panel = PANELS[active];
+  const ids = adminTabIds(TAB_PREFIX, active);
   const content = <ErrorBoundary label={panel.label}>{panel.render()}</ErrorBoundary>;
 
   return (
@@ -103,8 +107,8 @@ export function AdminPage() {
           <ScrollArea viewportClassName="px-6 py-6 lg:pt-8">
             <div className="mx-auto grid max-w-6xl grid-cols-1 items-start gap-6 lg:grid-cols-[240px_minmax(0,1fr)]">
               <AdminTabs
-                tabs={canControlDatabases ? ALL_TABS : TABS}
-                value={selected}
+                tabs={canArrange ? ALL_TABS : TABS}
+                value={active}
                 onChange={(id) => setActive(id as TabId)}
                 idPrefix={TAB_PREFIX}
               />
@@ -115,10 +119,10 @@ export function AdminPage() {
                 tabIndex={0}
                 className="min-w-0 rounded-[var(--r-lg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg)] [&_.lc-surface-card]:min-h-[320px]"
               >
-                {canArrange ? (
+                {canArrange && active !== 'database-sources' ? (
                   <WorkspacePanel
                     workspace="admin"
-                    panel={selected}
+                    panel={active}
                     label={panel.label}
                     className="lg:-mt-[1.85rem]"
                   >

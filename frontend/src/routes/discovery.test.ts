@@ -14,7 +14,7 @@ import { featureNavItems, featureRoutes } from './discovery';
 const EXPECTED_PATHS = ['/', '/docs/*', '/features', '/documents', '/databases'];
 
 // Representative navigation entries.
-const EXPECTED_NAV_TARGETS = ['/documents', '/docs', '/features', '/databases'];
+const EXPECTED_NAV_TARGETS = ['/documents', '/docs', '/features', '/sources'];
 
 describe('route auto-discovery (import.meta.glob)', () => {
   it('resolves every existing feature route with its exact path', () => {
@@ -61,6 +61,7 @@ describe('nav auto-discovery (import.meta.glob)', () => {
     for (const expected of EXPECTED_NAV_TARGETS) {
       expect(targets).toContain(expected);
     }
+    expect(targets).not.toContain('/databases');
   });
 
   it('every nav target matches a discovered route', () => {

@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from dataclasses import replace
+from typing import Any
 from uuid import uuid4
 
 import httpx
@@ -27,7 +29,7 @@ from app.sandbox.runner import (
     SandboxRunnerUnauthorized,
     SandboxRunnerUnavailable,
 )
-from app.sandbox.spec import RunSpec, SandboxSessionSpec
+from app.sandbox.spec import RunSpec, SandboxSessionSpec, StagedInput
 
 
 def _session(*, generation: int = 1) -> SandboxSessionSpec:
@@ -41,6 +43,106 @@ def _session(*, generation: int = 1) -> SandboxSessionSpec:
     )
 
 
+async def test_binary_execution_transfers_and_verifies_file_bytes() -> None:
+    session = _session()
+    data = b"small binary fixture\x00"
+    run = RunSpec(code="print('fixture')", inputs=(StagedInput(uuid4(), "sample.csv", data),))
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "PUT":
+            return httpx.Response(200, json={"status": "active"})
+        assert request.url.path.endswith("/binary-executions")
+        assert request.headers["content-type"] == "application/vnd.lumen.sandbox-v1"
+        header_end = 4 + int.from_bytes(request.content[:4], "big")
+        assert json.loads(request.content[4:header_end])["files"][0]["size"] == len(data)
+        assert request.content[header_end:] == data
+        reply = json.dumps(
+            {
+                "session_id": str(session.sandbox_session_id),
+                "execution_id": str(run.execution_id),
+                "generation": session.generation,
+                "result": {"status": "succeeded", "output_collection_incomplete": False},
+                "files": [
+                    {
+                        "filename": "sample.csv",
+                        "content_type": "text/csv",
+                        "sha256": hashlib.sha256(data).hexdigest(),
+                        "size": len(data),
+                    }
+                ],
+            }
+        ).encode()
+        return httpx.Response(
+            200,
+            headers={"Content-Type": "application/vnd.lumen.sandbox-v1"},
+            content=len(reply).to_bytes(4, "big") + reply + data,
+        )
+
+    runner = HttpSandboxRunner("http://sandbox-runner", transport=httpx.MockTransport(handler))
+    result = await runner.execute(session, run)
+    file = result.output_files[0].data
+    assert not isinstance(file, bytes)
+    assert file.size_bytes == len(data)
+    assert file.body.read() == data
+    result.close_outputs()
+    assert file.body.closed
+
+
+@pytest.mark.parametrize(
+    "alteration", ["generation", "execution", "size", "hash", "truncated", "tail"]
+)
+async def test_binary_result_rejects_bad_correlation_or_payload(alteration: str) -> None:
+    session, run = _session(), RunSpec(code="print('fixture')")
+    data = b"synthetic fixture"
+    result = {
+        "session_id": str(session.sandbox_session_id),
+        "execution_id": str(run.execution_id) if alteration != "execution" else str(uuid4()),
+        "generation": session.generation if alteration != "generation" else True,
+        "result": {"status": "succeeded"},
+        "files": [
+            {
+                "filename": "sample.txt",
+                "content_type": "text/plain",
+                "size": len(data) if alteration != "size" else 5 * 1024**2,
+                "sha256": hashlib.sha256(data).hexdigest() if alteration != "hash" else "0" * 64,
+            }
+        ],
+    }
+    if alteration == "truncated":
+        data = data[:-1]
+    if alteration == "tail":
+        data += b"extra"
+    header = json.dumps(result).encode()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "PUT":
+            return httpx.Response(200, json={"status": "active"})
+        return httpx.Response(
+            200,
+            headers={"Content-Type": "application/vnd.lumen.sandbox-v1"},
+            content=len(header).to_bytes(4, "big") + header + data,
+        )
+
+    runner = HttpSandboxRunner("http://sandbox-runner", transport=httpx.MockTransport(handler))
+    with pytest.raises(SandboxRunnerFailed):
+        await runner.execute(session, run)
+
+
+async def test_legacy_response_rejects_oversized_success_before_parsing() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "PUT":
+            return httpx.Response(200, json={"status": "active"})
+        return httpx.Response(200, content=b" " * (4 * 1024**2 + 1))
+
+    runner = _legacy_runner("http://sandbox-runner", transport=httpx.MockTransport(handler))
+    with pytest.raises(SandboxRunnerFailed):
+        await runner.execute(_session(), RunSpec(code="print('fixture')"))
+
+
+def _legacy_runner(base_url: str, **kwargs: Any) -> HttpSandboxRunner:
+    return HttpSandboxRunner(base_url, legacy_wire=True, **kwargs)
+
+
 async def test_hardened_profile_is_explicit_on_create_and_execute() -> None:
     calls: list[dict[str, object]] = []
 
@@ -48,7 +150,7 @@ async def test_hardened_profile_is_explicit_on_create_and_execute() -> None:
         calls.append(json.loads(request.content))
         return httpx.Response(200, json={"status": "succeeded"})
 
-    runner = HttpSandboxRunner("http://sandbox-runner", transport=httpx.MockTransport(handler))
+    runner = _legacy_runner("http://sandbox-runner", transport=httpx.MockTransport(handler))
     session = replace(_session(), profile="hardened")
     await runner.execute(session, RunSpec(code="print('ok')"))
     assert [body["profile"] for body in calls] == ["hardened", "hardened"]
@@ -76,7 +178,7 @@ async def test_execute_ensures_root_writable_unbounded_session_then_runs() -> No
         )
 
     value = _session()
-    runner = HttpSandboxRunner("http://sandbox-runner:8000", transport=httpx.MockTransport(handler))
+    runner = _legacy_runner("http://sandbox-runner:8000", transport=httpx.MockTransport(handler))
     result = await runner.execute(
         value,
         RunSpec(code="print('hi')", packages=("numpy==2.1.0",)),
@@ -124,7 +226,7 @@ async def test_reset_closes_old_generation_before_ensuring_new_generation() -> N
         image=first.image,
         runtime=first.runtime,
     )
-    runner = HttpSandboxRunner("http://sandbox-runner:8000", transport=httpx.MockTransport(handler))
+    runner = _legacy_runner("http://sandbox-runner:8000", transport=httpx.MockTransport(handler))
     await runner.reset_session(first, second)
 
     assert calls == [
@@ -137,7 +239,7 @@ async def test_unreachable_runner_raises_dependency_error() -> None:
     def handler(_request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("connection refused")
 
-    runner = HttpSandboxRunner("http://sandbox-runner:8000", transport=httpx.MockTransport(handler))
+    runner = _legacy_runner("http://sandbox-runner:8000", transport=httpx.MockTransport(handler))
     with pytest.raises(SandboxRunnerUnavailable) as refusal:
         await runner.execute(_session(), RunSpec(code="print(1)"))
     # Still a DependencyError for every existing handler; now also typed.
@@ -174,7 +276,7 @@ async def test_a_runner_that_answers_4xx_is_not_reported_as_unreachable(
     all answers from a **running** service. Reporting them as "unreachable" sent an
     operator to restart a container that was serving every request correctly.
     """
-    runner = HttpSandboxRunner("http://sandbox-runner:8000", transport=_answering(status, detail))
+    runner = _legacy_runner("http://sandbox-runner:8000", transport=_answering(status, detail))
     with pytest.raises(SandboxRunnerRejected) as refusal:
         await runner.execute(_session(), RunSpec(code="print(1)", packages=("numpy",)))
 
@@ -192,7 +294,7 @@ async def test_a_runner_that_answers_4xx_is_not_reported_as_unreachable(
 
 async def test_a_runner_that_answers_5xx_is_distinct_from_both() -> None:
     """A reachable-but-broken runner (e.g. the execution image is missing)."""
-    runner = HttpSandboxRunner(
+    runner = _legacy_runner(
         "http://sandbox-runner:8000",
         transport=_answering(503, "sandbox execution image is not present on the host daemon"),
     )
@@ -211,7 +313,7 @@ async def test_the_three_runner_outcomes_are_pairwise_distinct() -> None:
         (_answering(422, "invalid package requirement"), SandboxRunnerRejected),
         (_answering(500, "sandbox execution failed"), SandboxRunnerFailed),
     ):
-        runner = HttpSandboxRunner("http://sandbox-runner:8000", transport=transport)
+        runner = _legacy_runner("http://sandbox-runner:8000", transport=transport)
         with pytest.raises(expected) as refusal:
             await runner.execute(_session(), RunSpec(code="print(1)"))
         reasons.add(refusal.value.sandbox_reason)
@@ -219,7 +321,7 @@ async def test_the_three_runner_outcomes_are_pairwise_distinct() -> None:
     def _refuse_connection(_request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("connection refused")
 
-    down = HttpSandboxRunner(
+    down = _legacy_runner(
         "http://sandbox-runner:8000", transport=httpx.MockTransport(_refuse_connection)
     )
     with pytest.raises(SandboxRunnerUnavailable) as unreachable:
@@ -266,7 +368,7 @@ async def test_the_client_presents_the_shared_secret_on_every_request() -> None:
             )
         return httpx.Response(200, json={"status": "active"})
 
-    runner = HttpSandboxRunner(
+    runner = _legacy_runner(
         "http://sandbox-runner:8000",
         token="s" * 48,
         transport=httpx.MockTransport(handler),
@@ -286,7 +388,7 @@ async def test_a_401_is_its_own_reason_not_a_generic_rejection() -> None:
     service is up, reachable and working, and only the secret is wrong. Collapsing
     them would send an operator hunting a package failure that never happened.
     """
-    runner = HttpSandboxRunner(
+    runner = _legacy_runner(
         "http://sandbox-runner:8000",
         token="wrong-token-that-is-long-enough-to-pass",
         transport=_answering(401, "sandbox runner token missing or invalid"),
@@ -335,7 +437,7 @@ async def test_execution_transport_has_a_finite_deadline_and_forwards_wall_clock
             },
         )
 
-    runner = HttpSandboxRunner("http://runner:8000", transport=httpx.MockTransport(handler))
+    runner = _legacy_runner("http://runner:8000", transport=httpx.MockTransport(handler))
     result = await runner.execute(
         _session(), RunSpec(code="while True: pass", wall_clock_seconds=7)
     )

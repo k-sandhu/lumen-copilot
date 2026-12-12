@@ -51,11 +51,12 @@ janitor purging past ``retention_expires_at``) is #208's, stubbed in
 from __future__ import annotations
 
 import asyncio
+import io
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 from weakref import WeakKeyDictionary
 
 import aioboto3
@@ -65,6 +66,7 @@ from botocore.exceptions import BotoCoreError, ClientError
 
 from app.core.config import Settings
 from app.core.errors import DependencyError, NotFoundError
+from app.storage.file_data import FileData
 from app.storage.keys import (
     assert_artifact_key_owned_by,
     assert_key_owned_by,
@@ -194,6 +196,30 @@ async def aclose_object_store_clients() -> None:
             await context.__aexit__(None, None, None)
         except Exception:  # noqa: BLE001 - teardown must preserve the original outcome
             pass
+
+
+class _BorrowedUploadBody(io.BufferedIOBase):
+    """Expose a seekable SDK payload while its caller retains spool ownership."""
+
+    def __init__(self, body: BinaryIO) -> None:
+        self._body = body
+
+    def read(self, size: int | None = -1, /) -> bytes:
+        return self._body.read(-1 if size is None else size)
+
+    def seek(self, offset: int, whence: int = 0, /) -> int:
+        return self._body.seek(offset, whence)
+
+    def tell(self) -> int:
+        return self._body.tell()
+
+    def fileno(self) -> int:
+        return self._body.fileno()
+
+    def close(self) -> None:
+        # aiohttp closes request payloads even when the underlying file remains
+        # owned by the sandbox. It must still be seekable if the SDK retries.
+        pass
 
 
 class ObjectStore:
@@ -824,7 +850,7 @@ class ObjectStore:
     async def put_artifact(
         self,
         tenant_id: str,
-        data: bytes,
+        data: bytes | FileData,
         content_type: str,
         filename: str,
         *,
@@ -848,16 +874,19 @@ class ObjectStore:
             max_bytes=self._settings.max_artifact_bytes,
         )
         key = build_artifact_key(tenant_id, data, filename, object_id=object_id)
+        if isinstance(data, FileData):
+            data.body.seek(0)
         async with self._client() as client:
             await client.put_object(
                 Bucket=self._bucket,
                 Key=key,
-                Body=data,
+                Body=_BorrowedUploadBody(data.body) if isinstance(data, FileData) else data,
                 ContentType=content_type,
+                **({"ContentLength": len(data)} if isinstance(data, FileData) else {}),
             )
         return StoredObject(
             key=key,
-            sha256=sha256_hex(data),
+            sha256=data.sha256 if isinstance(data, FileData) else sha256_hex(data),
             size_bytes=len(data),
             content_type=content_type,
         )

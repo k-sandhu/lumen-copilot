@@ -26,6 +26,7 @@ from app.domain.audit import AuditAction, AuditActor
 from app.domain.direct_query import MAX_OFFSET, QueryRejected, View, parse_query
 from app.domain.entities import AuditOutcome
 from app.services.audit import AuditSink
+from app.services.database_catalog_runtime import CatalogRuntime
 from app.services.query_governor import QueryGovernor, bounded_target
 
 _CURSOR_MAX = 512
@@ -101,8 +102,10 @@ class DirectPostgresService:
         request_id: str,
         source_ip: str,
         governor: QueryGovernor | None = None,
+        catalog: CatalogRuntime | None = None,
     ) -> None:
         self._governor = governor
+        self._catalog = catalog
         self._target_lookup = target_lookup
         self._connector = connector
         self._groups = groups_for_user
@@ -112,6 +115,12 @@ class DirectPostgresService:
         )
         self._request_id = request_id
         self._source_ip = source_ip
+
+    async def _lookup(self, alias: str) -> DirectPostgresTarget | None:
+        target = self._target_lookup(alias)
+        if target is not None or self._catalog is None:
+            return target
+        return await self._catalog.find(alias)
 
     async def query(
         self,
@@ -186,7 +195,7 @@ class DirectPostgresService:
             or (cursor is not None and not isinstance(cursor, str))
         ):
             raise QueryRejected()
-        target = self._target_lookup(connection)
+        target = await self._lookup(connection)
         if target is None or not target.enabled or target.tenant_id != principal.tenant_id:
             raise NotFoundError("Direct data source is unavailable.")
         subject = target.source_principals.get(principal.user_id)
@@ -228,7 +237,7 @@ class DirectPostgresService:
             started = datetime.now(UTC)
 
             async def reauthorize() -> None:
-                fresh = self._target_lookup(connection)
+                fresh = await self._lookup(connection)
                 if (
                     fresh is None
                     or fresh != target
@@ -249,15 +258,34 @@ class DirectPostgresService:
                     raise NotFoundError("Direct data source is unavailable.")
 
             governor = self._governor
+            execution_target = target
+            catalog = self._catalog
+            boundary = target.managed_catalog
+            if boundary is not None:
+                if governor is None or catalog is None:
+                    raise NotFoundError("Direct data source is unavailable.")
+                await reauthorize()
+                execution_target = await catalog.read_target(target)
             if governor is not None:
-                await governor.recover(target, self._connector.confirm_gone)
+                await governor.recover(execution_target, self._connector.confirm_gone)
                 await governor.admit(
                     target, operation_id or uuid4(), compiled.sql, compiled.values, deadline
                 )
                 await governor.check_running(reauthorize)
-                rows = await self._read_governed(
-                    governor, target, view, compiled, deadline, reauthorize
-                )
+                try:
+                    rows = await self._read_governed(
+                        governor, execution_target, view, compiled, deadline, reauthorize
+                    )
+                except DirectReadFailure as exc:
+                    if (
+                        exc.reason == "database_catalog_drifted"
+                        and catalog is not None
+                        and boundary is not None
+                        and boundary.source_id is not None
+                        and boundary.revision is not None
+                    ):
+                        await catalog.mark_drift(boundary.source_id, boundary.revision)
+                    raise
             else:
                 rows = await self._connector.rows(
                     target=target, view=view, query=compiled, deadline=deadline
@@ -352,6 +380,11 @@ class DirectPostgresService:
                 principal.user_id.hex,
                 target.alias,
                 target.generation,
+                *(
+                    [target.managed_catalog.source_id, target.managed_catalog.revision]
+                    if target.managed_catalog is not None
+                    else []
+                ),
                 target.host,
                 target.port,
                 target.database,
@@ -482,6 +515,14 @@ def build_direct_postgres_service(
     return DirectPostgresService(
         target_lookup=targets.get,
         governor=governor,
+        catalog=CatalogRuntime(
+            principal=principal,
+            settings=settings,
+            session=session,
+            audit=audit,
+            request_id=request_id,
+            source_ip=source_ip,
+        ),
         connector=connector,
         groups_for_user=groups,
         audit=audit,

@@ -95,8 +95,11 @@ export function attestMemberIdentity(memberId: string): Promise<Member> {
  * Every group in this tenant — the derived "All members" group first, then user
  * groups by name (ADR-0022). Not paginated: a tenant has few groups.
  */
-export function listGroups(signal?: AbortSignal): Promise<GroupList> {
-  return request<GroupList>('/admin/groups', { signal });
+export function listGroups(
+  signal?: AbortSignal,
+  options: Pick<RequestInit, 'cache'> = {},
+): Promise<GroupList> {
+  return request<GroupList>('/admin/groups', { signal, ...options });
 }
 
 /**

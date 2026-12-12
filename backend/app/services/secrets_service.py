@@ -45,8 +45,8 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
-from app.core.crypto import EncryptedSecret, SecretsCipher
-from app.core.errors import NotFoundError, ValidationError
+from app.core.crypto import EncryptedSecret, SecretDecryptionError, SecretsCipher
+from app.core.errors import DependencyError, NotFoundError, ValidationError
 from app.db.repositories import SecretRepository
 from app.domain.audit import AuditAction, AuditActor
 from app.domain.entities import AuditOutcome, Role, Secret, SecretKind, SecretRef
@@ -322,6 +322,7 @@ class SecretsService:
         secret_id: UUID,
         *,
         accessor: AuditActor | None = None,
+        expected_kind: SecretKind | None = None,
     ) -> str:
         """**Internal only** — decrypt + return a secret's plaintext (never via a router).
 
@@ -361,16 +362,25 @@ class SecretsService:
         """
         actor = accessor if accessor is not None else AuditActor.user(self._owner_id)
         secret = await self._load_owned_or_404(secret_id, actor=actor)
+        if expected_kind is not None and secret.kind != expected_kind:
+            raise NotFoundError("Secret not found.")
         # Decrypt only after authorization. A wrong key raises (fail-closed) — the
         # `secret.accessed` audit below is reached only on a successful decrypt, so
         # a failed read is not recorded as an access (it is a crypto failure).
-        plaintext = self._cipher.decrypt(
-            EncryptedSecret(
-                ciphertext=secret.ciphertext,
-                nonce=secret.nonce,
-                key_version=secret.key_version,
+        try:
+            plaintext = self._cipher.decrypt(
+                EncryptedSecret(
+                    ciphertext=secret.ciphertext,
+                    nonce=secret.nonce,
+                    key_version=secret.key_version,
+                )
             )
-        )
+        except SecretDecryptionError:
+            if expected_kind is not SecretKind.POSTGRES_READ:
+                raise
+            raise DependencyError(
+                "Database source credential unavailable.", code="database_catalog_unavailable"
+            ) from None
         await self._audit.emit(
             action=AuditAction.SECRET_ACCESSED,
             actor=actor,
@@ -379,7 +389,11 @@ class SecretsService:
             outcome=AuditOutcome.ALLOWED,
             request_id=self._request_id,
             source_ip=self._source_ip,
-            metadata={"name": secret.name, "kind": secret.kind.value},
+            metadata=(
+                {"kind": secret.kind.value}
+                if expected_kind is SecretKind.POSTGRES_READ
+                else {"name": secret.name, "kind": secret.kind.value}
+            ),
         )
         return plaintext
 

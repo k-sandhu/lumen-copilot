@@ -10,7 +10,7 @@
  * NavOverlay are gone: the shell supersedes them.
  */
 import { lazy, useCallback, useMemo } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { ChatView, chatSessionPath, type SessionRoute } from '@/features/chat';
 import { CHAT_WORKSPACE_PATH } from '@/features/chat/launch';
@@ -29,14 +29,22 @@ const TaskPane = lazy(() =>
  */
 export function App() {
   const { sessionId } = useParams<{ sessionId?: string }>();
+  const location = useLocation();
   const navigate = useNavigate();
   const goToSession = useCallback<SessionRoute['navigate']>(
     (id, options) => navigate(id === null ? CHAT_WORKSPACE_PATH : chatSessionPath(id), options),
     [navigate],
   );
   const sessionRoute = useMemo<SessionRoute>(
-    () => ({ sessionId: sessionId ?? null, navigate: goToSession }),
-    [sessionId, goToSession],
+    () => ({
+      sessionId: sessionId ?? null,
+      answerId: sessionId
+        ? (new URLSearchParams(location.search).get('answer') ?? undefined)
+        : undefined,
+      visitKey: location.key,
+      navigate: goToSession,
+    }),
+    [sessionId, location.key, location.search, goToSession],
   );
   return (
     <AssistantWorkspaceLayout Tasks={TaskPane}>

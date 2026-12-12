@@ -38,12 +38,18 @@ interface AddSourceModalProps {
   onClose: () => void;
   /** Whether the CALLER is a tenant admin — gates the Google Drive connector (INV-5). */
   isAdmin?: boolean;
+  onPostgres?: () => void;
 }
 
-type ConnectorKind = 'web' | 'gdrive';
+type ConnectorKind = 'web' | 'gdrive' | 'postgresql';
 type GdriveMode = GdriveSourceConfig['mode'];
 
-export function AddSourceModal({ open, onClose, isAdmin = false }: AddSourceModalProps) {
+export function AddSourceModal({
+  open,
+  onClose,
+  isAdmin = false,
+  onPostgres,
+}: AddSourceModalProps) {
   const titleId = useId();
   const errorId = useId();
   const hintId = useId();
@@ -143,7 +149,9 @@ export function AddSourceModal({ open, onClose, isAdmin = false }: AddSourceModa
         return null;
       }
       const drive = driveId.trim();
-      return drive ? { mode: 'folder', folder_id: folder, drive_id: drive } : { mode: 'folder', folder_id: folder };
+      return drive
+        ? { mode: 'folder', folder_id: folder, drive_id: drive }
+        : { mode: 'folder', folder_id: folder };
     }
     const drive = driveId.trim();
     if (!drive) {
@@ -176,7 +184,9 @@ export function AddSourceModal({ open, onClose, isAdmin = false }: AddSourceModa
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (submitting) return;
-    if (kind === 'gdrive') submitGdrive();
+    if (kind === 'postgresql') {
+      if (isAdmin) onPostgres?.();
+    } else if (kind === 'gdrive') submitGdrive();
     else submitWeb();
   }
 
@@ -191,7 +201,7 @@ export function AddSourceModal({ open, onClose, isAdmin = false }: AddSourceModa
       // during a pending create/connect — without this, Tab could escape to
       // the page behind the overlay.
       tabIndex={-1}
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/50 p-4 pt-[12vh]"
+      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/50 p-4 pt-[8vh] sm:pt-[12vh]"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget && !submitting) onClose();
       }}
@@ -242,15 +252,32 @@ export function AddSourceModal({ open, onClose, isAdmin = false }: AddSourceModa
                       resetServerErrors();
                     }}
                   />
+                  {onPostgres && (
+                    <ConnectorOption
+                      checked={kind === 'postgresql'}
+                      disabled={submitting}
+                      label="PostgreSQL"
+                      description="Live read-only queries"
+                      onSelect={() => {
+                        setKind('postgresql');
+                        setClientError(null);
+                        resetServerErrors();
+                      }}
+                    />
+                  )}
                 </div>
               </fieldset>
             ) : null}
 
-            {kind === 'web' ? (
+            {kind === 'postgresql' ? (
+              <p className="text-sm text-foreground-muted">
+                Register an approved connection and grant access to its curated views.
+              </p>
+            ) : kind === 'web' ? (
               <>
                 <p className="text-sm text-foreground-muted">
-                  Paste a public link — a web page, an RSS/Atom feed, or a sitemap. Lumen ingests
-                  it so you can chat over it.
+                  Paste a public link — a web page, an RSS/Atom feed, or a sitemap. Lumen ingests it
+                  so you can chat over it.
                 </p>
 
                 <div>
@@ -326,7 +353,10 @@ export function AddSourceModal({ open, onClose, isAdmin = false }: AddSourceModa
                 {mode === 'folder' ? (
                   <>
                     <div>
-                      <label htmlFor={`${titleId}-folder`} className="mb-1 block text-xs font-medium">
+                      <label
+                        htmlFor={`${titleId}-folder`}
+                        className="mb-1 block text-xs font-medium"
+                      >
                         Drive folder ID
                       </label>
                       <input
@@ -349,7 +379,10 @@ export function AddSourceModal({ open, onClose, isAdmin = false }: AddSourceModa
                       />
                     </div>
                     <div>
-                      <label htmlFor={`${titleId}-folder-drive`} className="mb-1 block text-xs font-medium">
+                      <label
+                        htmlFor={`${titleId}-folder-drive`}
+                        className="mb-1 block text-xs font-medium"
+                      >
                         Shared Drive id{' '}
                         <span className="font-normal text-foreground-muted">
                           (only if the folder lives in a Shared Drive)
@@ -402,20 +435,24 @@ export function AddSourceModal({ open, onClose, isAdmin = false }: AddSourceModa
               </>
             )}
 
-            <SourceVisibility kind={kind} />
+            {kind !== 'postgresql' && <SourceVisibility kind={kind} />}
 
             {error ? (
-              <p id={errorId} role="alert" className="mt-1.5 flex items-start gap-1.5 text-xs text-danger">
+              <p
+                id={errorId}
+                role="alert"
+                className="mt-1.5 flex items-start gap-1.5 text-xs text-danger"
+              >
                 <Icon name="alert-triangle" className="mt-px shrink-0" />
                 <span>{error}</span>
               </p>
-            ) : (
+            ) : kind !== 'postgresql' ? (
               <p id={hintId} className="mt-1.5 text-xs text-foreground-muted">
                 {kind === 'web'
                   ? 'http:// and https:// links only.'
-                  : "Find the ID in the Drive folder or Shared Drive URL. After Google consent the first sync starts automatically."}
+                  : 'Find the ID in the Drive folder or Shared Drive URL. After Google consent the first sync starts automatically.'}
               </p>
-            )}
+            ) : null}
           </div>
 
           <footer className="flex items-center justify-end gap-2 border-t border-border px-5 py-3">
@@ -432,15 +469,17 @@ export function AddSourceModal({ open, onClose, isAdmin = false }: AddSourceModa
               disabled={submitting}
               className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-white hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-60"
             >
-              {kind === 'gdrive'
-                ? submitting
-                  ? connect.isPending
-                    ? 'Redirecting to Google…'
-                    : 'Creating…'
-                  : 'Continue to Google'
-                : submitting
-                  ? 'Adding…'
-                  : 'Add source'}
+              {kind === 'postgresql'
+                ? 'Continue to PostgreSQL'
+                : kind === 'gdrive'
+                  ? submitting
+                    ? connect.isPending
+                      ? 'Redirecting to Google…'
+                      : 'Creating…'
+                    : 'Continue to Google'
+                  : submitting
+                    ? 'Adding…'
+                    : 'Add source'}
             </button>
           </footer>
         </form>
@@ -530,7 +569,7 @@ function ScopeOption({
  * the contract can carry it, no control is rendered for anyone — never a
  * control the server would reject, and never one a member could see (INV-5).
  */
-function SourceVisibility({ kind }: { kind: ConnectorKind }) {
+function SourceVisibility({ kind }: { kind: Exclude<ConnectorKind, 'postgresql'> }) {
   const labelId = useId();
   return (
     <div

@@ -19,6 +19,8 @@ import tempfile
 import threading
 import time
 from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path, PurePosixPath
 from typing import Any
 from uuid import UUID
@@ -27,10 +29,23 @@ from docker.errors import NotFound
 from packaging.requirements import InvalidRequirement, Requirement
 from packaging.utils import canonicalize_name
 
-from lumen_sandbox_runner.commands import PACKAGE_REPLACE, PROCESS_CLEANUP, PROCESS_SNAPSHOT
+from lumen_sandbox_runner.binary import (
+    CHUNK,
+    MAX_LEGACY_BYTES,
+    OutputFile,
+    Transfer,
+    relative_input_path,
+)
+from lumen_sandbox_runner.commands import (
+    MODEL_LAUNCH,
+    PACKAGE_REPLACE,
+    PROCESS_CLEANUP,
+    PROCESS_SNAPSHOT,
+)
 from lumen_sandbox_runner.execution import ExecutionDeadline, check_deadline, current_deadline
 from lumen_sandbox_runner.hardened import (
     HARDENED_IDLE_COMMAND,
+    HARDENED_INPUTS_CHECK,
     HARDENED_LABEL,
     HARDENED_UID,
     HARDENED_USER,
@@ -44,6 +59,7 @@ from lumen_sandbox_runner.models import ContainerPolicy, EnsureSessionRequest, E
 _MANAGED_LABEL = "com.lumen.sandbox.managed"
 _SESSION_LABEL = "com.lumen.sandbox.session"
 _GENERATION_LABEL = "com.lumen.sandbox.generation"
+_ANALYTICAL_LABEL = "com.lumen.sandbox.analytical-execution"
 # Stable idle tree: periodic replacement sleeps would be mistaken for execution
 # descendants when a deployment permits an execution longer than an hour.
 _IDLE_COMMAND = ["sleep", "infinity"]
@@ -53,6 +69,8 @@ _KNOWN_RUNTIMES = ("runc", "runsc")
 
 _WORKSPACE = "/workspace"
 _HARDENED_WORKDIR = f"{_WORKSPACE}/work"
+_HARDENED_INPUTS = f"{_WORKSPACE}/inputs"
+_STAGING_DIRECTORY = "/lumen-inputs"
 _HARDENED_STAGED_BYTES_CAP = 16 * 1024 * 1024
 _HARDENED_STAGED_FILES_CAP = 64
 _HARDENED_ENV = {
@@ -95,6 +113,16 @@ def _workspace_volume(scratch_bytes: int, *, hardened: bool = False) -> dict[str
     }
 
 
+def _input_mount(name: str, *, readonly: bool) -> dict[str, object]:
+    return {
+        "Target": _HARDENED_INPUTS if readonly else _STAGING_DIRECTORY,
+        "Type": "volume",
+        "Source": name,
+        "ReadOnly": readonly,
+        "VolumeOptions": {"NoCopy": True},
+    }
+
+
 #: Hard ceiling on how many bytes of ONE execution's output directory this process
 #: will read into memory, whatever a caller asks for. ``get_archive`` streams a tar of
 #: a MODEL-CONTROLLED directory: without a budget, one ``open('big','wb').write(...)``
@@ -107,6 +135,8 @@ _OUTPUT_BYTES_CEILING = 64 * 1024 * 1024
 #: members, and each one becomes an object-store PUT + an artifacts row + an audit
 #: event in the caller's transaction. Generous for a chat turn, fatal as a fan-out.
 _MAX_OUTPUT_MEMBERS = 64
+_MAX_ARCHIVE_ENTRIES = 256
+_MAX_ANALYTICAL_OPERATIONS = 64
 
 #: Cap on the stdout/stderr this process retains per execution — and, since #519,
 #: on what it ever HOLDS. Model-code execs stream through the low-level API and drop
@@ -296,6 +326,16 @@ class SessionLocks:
             return self._locks.setdefault(session_id, threading.RLock())
 
 
+@dataclass(slots=True)
+class _AnalyticalOperation:
+    deadline: ExecutionDeadline
+    stopping: bool = False
+    finished: bool = False
+    creating: str | None = None
+    unconfirmed: set[str] = field(default_factory=set)
+    removed_during_create: set[str] = field(default_factory=set)
+
+
 class DockerSandboxEngine:
     """The only code that holds and uses the Docker socket."""
 
@@ -324,6 +364,9 @@ class DockerSandboxEngine:
         self._locks = SessionLocks()
         self._download = package_downloader or self._download_binary_packages
         self._results: dict[tuple[UUID, int, UUID], dict[str, object]] = {}
+        self._analytical_lock = threading.Lock()
+        self._analytical_active: dict[tuple[UUID, int], _AnalyticalOperation] = {}
+        self._analytical_closing: dict[tuple[UUID, int | None], int] = {}
         #: Retained bytes per cached key, so eviction can bound memory
         #: rather than only entry count.
         self._result_bytes: dict[tuple[UUID, int, UUID], int] = {}
@@ -371,6 +414,7 @@ class DockerSandboxEngine:
             )
             for container in containers:
                 self._remove(container)
+            self._remove_analytical_volumes()
             return len(containers)
         except HardenedProfileError as exc:
             raise RunnerError(str(exc), status_code=503) from exc
@@ -512,12 +556,25 @@ class DockerSandboxEngine:
                 self._remember(key, result)
             return result
 
-    def execute_existing(self, session_id: UUID, request: ExecuteRequest) -> dict[str, object]:
+    def execute_existing(
+        self, session_id: UUID, request: ExecuteRequest, transfer: Transfer | None = None
+    ) -> dict[str, object]:
         """Execute only in an already-ensured matching generation."""
         key = (session_id, request.generation, request.execution_id)
         with self._locks.get(session_id):
             self._require_profile(request.profile)
+            self._require_reconciled_generation(session_id, request.generation)
             cached = self._results.get(key)
+            if cached is not None and (transfer is not None or cached.get("binary_settled")):
+                raise RunnerError("sandbox execution already settled", status_code=409)
+            if request.analytical and (self._hardened is None or transfer is None):
+                raise RunnerError(
+                    "analytical sandbox requires hardened binary execution", status_code=422
+                )
+            if transfer and transfer.inputs and self._hardened and not request.analytical:
+                raise RunnerError(
+                    "hardened binary inputs require analytical execution", status_code=422
+                )
             if cached is not None and self._hardened is None:
                 return cached
             matches = [
@@ -533,34 +590,82 @@ class DockerSandboxEngine:
             self._check_hardened_execution(container, request)
             if cached is not None:
                 return cached
-            result = self._execute_unlocked(container, request)
+            result = (
+                self._execute_analytical(session_id, container, request, transfer)
+                if request.analytical and transfer is not None
+                else self._execute_unlocked(container, request, transfer)
+            )
             if result.get("status") != "killed":
-                self._remember(key, result)
+                self._remember(key, result if transfer is None else {"binary_settled": True})
             return result
 
     def close(self, session_id: UUID, generation: int | None = None) -> None:
         # Do not wait on the execution lock: close/cancel is the recovery path for
         # an unbounded process. Removing the container terminates its active exec.
-        if self._hardened is not None:
-            try:
-                self._hardened.require_host(self._client)
-            except HardenedProfileError as exc:
-                raise RunnerError(str(exc), status_code=503) from exc
-        for container in self._containers(session_id):
-            current = int(container.labels[_GENERATION_LABEL])
-            if generation is None or current == generation:
-                self._remove(container)
+        closure = (session_id, generation)
+        with self._analytical_lock:
+            self._analytical_closing[closure] = self._analytical_closing.get(closure, 0) + 1
+            operations = tuple(
+                (key, operation)
+                for key, operation in self._analytical_active.items()
+                if key[0] == session_id and (generation is None or key[1] == generation)
+            )
+            # A create can return after a Docker list snapshot. Keep this Stop
+            # pending even if the RPC settles during this sweep.
+            pending = any(operation.creating is not None for _, operation in operations)
+            for _, operation in operations:
+                operation.stopping = True
+        try:
+            for _, operation in operations:
+                operation.deadline.expire()
+            if self._hardened is not None:
+                try:
+                    self._hardened.require_host(self._client)
+                except HardenedProfileError as exc:
+                    raise RunnerError(str(exc), status_code=503) from exc
+            removed: set[str] = set()
+            for container in self._containers(session_id, include_analytical=True):
+                current = int(container.labels[_GENERATION_LABEL])
+                if generation is None or current == generation:
+                    self._remove(container)
+                    if operations:
+                        removed.add(container.name)
+            if self._hardened is not None:
+                removed.update(self._remove_analytical_volumes(session_id, generation))
+            with self._analytical_lock:
+                for key, operation in operations:
+                    operation.unconfirmed.difference_update(removed)
+                    if operation.creating is not None and operation.creating in removed:
+                        operation.removed_during_create.add(operation.creating)
+                    if operation.creating is not None or operation.unconfirmed:
+                        pending = True
+                    elif operation.finished:
+                        self._analytical_active.pop(key, None)
+        finally:
+            with self._analytical_lock:
+                self._analytical_closing[closure] -= 1
+                if self._analytical_closing[closure] == 0:
+                    del self._analytical_closing[closure]
         for key in tuple(self._results):
             if key[0] == session_id and (generation is None or key[1] == generation):
                 self._results.pop(key, None)
                 self._result_bytes.pop(key, None)
+        if pending:
+            raise RunnerError("analytical sandbox cleanup pending", status_code=503)
 
     def cancel(self, session_id: UUID, generation: int, execution_id: UUID) -> None:
         del execution_id  # container teardown is intentionally generation-wide
         self.close(session_id, generation)
 
+    def _require_reconciled_generation(self, session_id: UUID, generation: int) -> None:
+        with self._analytical_lock:
+            operation = self._analytical_active.get((session_id, generation))
+            if operation is not None and operation.unconfirmed:
+                raise RunnerError("analytical sandbox cleanup pending", status_code=503)
+
     def _ensure_unlocked(self, session_id: UUID, request: EnsureSessionRequest) -> Any:
         self._require_profile(request.profile)
+        self._require_reconciled_generation(session_id, request.generation)
         hardened_image = None
         if self._hardened is not None:
             self._require_hardened_bounds(request.container)
@@ -605,6 +710,19 @@ class DockerSandboxEngine:
                 return container
             self._remove(container)
 
+        return self._launch(session_id, request, hardened_image)
+
+    def _launch(
+        self,
+        session_id: UUID,
+        request: EnsureSessionRequest,
+        hardened_image: str | None,
+        *,
+        execution_id: UUID | None = None,
+        input_volume: str | None = None,
+        cleanup: contextlib.ExitStack | None = None,
+        operation: _AnalyticalOperation | None = None,
+    ) -> Any:
         # Preconditions of LAUNCH, checked before anything is created.
         self._require_agreed_runtime(request.container.runtime)
         launch_ref = hardened_image or self._require_local_image(request.image)
@@ -618,9 +736,10 @@ class DockerSandboxEngine:
         }
         if self._hardened is not None:
             labels[HARDENED_LABEL] = self._hardened.daemon_id
+        if execution_id is not None:
+            labels[_ANALYTICAL_LABEL] = str(execution_id)
         environment = {
             **request.env,
-            "PYTHONPATH": "/workspace/.packages",
             **(
                 {
                     "HOME": "/workspace/.home",
@@ -636,11 +755,21 @@ class DockerSandboxEngine:
         # create/start, so even a race with image removal cannot trigger a pull.
         containers = self._client.containers
         launch = containers.create if self._hardened is not None else containers.run
-        container = launch(
+        bounds = self._resource_bounds(request.container, hardened=self._hardened is not None)
+        if input_volume is not None:
+            bounds["mounts"] = [
+                _workspace_volume(request.container.scratch_bytes, hardened=True),
+                _input_mount(input_volume, readonly=True),
+            ]
+        name = f"lumen-sandbox-{session_id}-{request.generation}"
+        if execution_id is not None:
+            name += f"-{execution_id}"
+        create = partial(
+            launch,
             launch_ref,
             command=HARDENED_IDLE_COMMAND if self._hardened is not None else _IDLE_COMMAND,
             **({"detach": True} if self._hardened is None else {}),
-            name=f"lumen-sandbox-{session_id}-{request.generation}",
+            name=name,
             labels=labels,
             environment=_HARDENED_ENV if self._hardened is not None else environment,
             network_mode="none",
@@ -656,11 +785,17 @@ class DockerSandboxEngine:
             # reaps descendants using the pinned image's Python instead.
             init=self._hardened is None,
             **({"privileged": False, "ipc_mode": "none"} if self._hardened is not None else {}),
-            **self._resource_bounds(request.container, hardened=self._hardened is not None),
+            **bounds,
         )
+        container = (
+            create() if operation is None else self._create_analytical(operation, name, create)
+        )
+        if cleanup is not None:
+            cleanup.callback(self._remove, container)
+        check_deadline()
         container.reload()
         controls_match = (
-            self._matches_hardened(container, request.container, hardened_image)
+            self._matches_hardened(container, request.container, hardened_image, input_volume)
             if hardened_image is not None
             else self._matches_bounds(container, request.container)
         )
@@ -672,10 +807,11 @@ class DockerSandboxEngine:
                 )
             raise RunnerError("sandbox container bounds could not be verified")
         if hardened_image is not None:
+            check_deadline()
             container.start()
             container.reload()
             if container.status != "running" or not self._matches_hardened(
-                container, request.container, hardened_image
+                container, request.container, hardened_image, input_volume
             ):
                 self._remove(container)
                 raise RunnerError(
@@ -683,13 +819,21 @@ class DockerSandboxEngine:
                 )
         return container
 
-    def _matches_hardened(self, container: Any, policy: ContainerPolicy, image_id: str) -> bool:
+    def _matches_hardened(
+        self,
+        container: Any,
+        policy: ContainerPolicy,
+        image_id: str,
+        input_volume: str | None = None,
+    ) -> bool:
         assert self._hardened is not None
         try:
             attrs = container.attrs
             host = attrs["HostConfig"]
             config = attrs["Config"]
             mounts = attrs["Mounts"]
+            workspace = [mount for mount in mounts if mount.get("Destination") == _WORKSPACE]
+            inputs = [mount for mount in mounts if mount.get("Destination") == _HARDENED_INPUTS]
             expected_host = {
                 "Runtime": "runsc",
                 "NetworkMode": "none",
@@ -732,12 +876,23 @@ class DockerSandboxEngine:
                         "Tmpfs",
                     )
                 )
-                and len(mounts) == 1
-                and mounts[0].get("Type") == "volume"
-                and mounts[0].get("Driver") == "local"
-                and mounts[0].get("Destination") == _WORKSPACE
-                and mounts[0].get("RW") is True
-                and len(host["Mounts"]) == 1
+                and len(workspace) == 1
+                and workspace[0].get("Type") == "volume"
+                and workspace[0].get("Driver") == "local"
+                and workspace[0].get("RW") is True
+                and (
+                    len(mounts) == len(host["Mounts"]) == 1
+                    if input_volume is None
+                    else (
+                        len(mounts) == len(host["Mounts"]) == 2
+                        and len(inputs) == 1
+                        and inputs[0].get("Type") == "volume"
+                        and inputs[0].get("Driver") == "local"
+                        and inputs[0].get("Name") == input_volume
+                        and inputs[0].get("RW") is False
+                        and _input_mount(input_volume, readonly=True) in host["Mounts"]
+                    )
+                )
                 and (container.labels or {}).get(_WALL_CLOCK_LABEL)
                 == str(policy.wall_clock_seconds)
                 and self._output_cap_of(container)
@@ -823,15 +978,156 @@ class DockerSandboxEngine:
             bounds["mounts"] = [_workspace_volume(policy.scratch_bytes, hardened=hardened)]
         return bounds
 
-    def _execute_unlocked(self, container: Any, request: ExecuteRequest) -> dict[str, object]:
+    def _create_analytical(
+        self, operation: _AnalyticalOperation, name: str, create: Callable[[], Any]
+    ) -> Any:
+        check_deadline()
+        with self._analytical_lock:
+            if operation.stopping:
+                raise RunnerError("sandbox generation closed", status_code=409)
+            operation.creating = name
+        try:
+            return create()
+        except BaseException:
+            # The daemon may have acted even if its reply was lost. Keep this
+            # exact name fenced until a teardown sees and removes the object.
+            with self._analytical_lock:
+                if name not in operation.removed_during_create:
+                    operation.unconfirmed.add(name)
+            raise
+        finally:
+            with self._analytical_lock:
+                operation.creating = None
+
+    def _execute_analytical(
+        self, session_id: UUID, anchor: Any, request: ExecuteRequest, transfer: Transfer
+    ) -> dict[str, object]:
+        assert self._hardened is not None
+        policy = self._require_hardened_bounds(request.container)
+        image_id = self._hardened_image_id()
+        assert policy.wall_clock_seconds is not None
+        budgets: list[float] = [policy.wall_clock_seconds]
+        if request.wall_clock_seconds is not None:
+            budgets.append(request.wall_clock_seconds)
+        if request.deadline_unix is not None:
+            budgets.append(request.deadline_unix - time.time())
+        operation = _AnalyticalOperation(ExecutionDeadline(min(budgets)))
+        key = (session_id, request.generation)
+        # Register a short generation fence. Docker calls and permit cleanup
+        # run outside this lock so independent Stop requests remain runnable.
+        with self._analytical_lock:
+            if key in self._analytical_closing or (session_id, None) in self._analytical_closing:
+                raise RunnerError("sandbox generation closed", status_code=409)
+            if (
+                key in self._analytical_active
+                or len(self._analytical_active) >= _MAX_ANALYTICAL_OPERATIONS
+            ):
+                raise RunnerError("analytical sandbox cleanup pending", status_code=503)
+            self._analytical_active[key] = operation
+        token = current_deadline.set(operation.deadline)
+        cleanup = contextlib.ExitStack()
+        try:
+            check_deadline()
+            if not self._container_running(anchor):
+                raise RunnerError("sandbox generation closed", status_code=409)
+            check_deadline()
+            volume_name = f"lumen-inputs-{session_id}-{request.generation}-{request.execution_id}"
+            labels = {
+                _MANAGED_LABEL: "true",
+                _SESSION_LABEL: str(session_id),
+                _GENERATION_LABEL: str(request.generation),
+                _ANALYTICAL_LABEL: str(request.execution_id),
+                HARDENED_LABEL: self._hardened.daemon_id,
+            }
+            size = sum(file.manifest.size for file in transfer.inputs)
+            create_volume = partial(
+                self._client.volumes.create,
+                name=volume_name,
+                driver="local",
+                driver_opts={
+                    "type": "tmpfs",
+                    "device": "tmpfs",
+                    "o": f"size={size + 1024 * 1024},nosuid,nodev,noexec,mode=0755",
+                },
+                labels=labels,
+            )
+            volume = self._create_analytical(operation, volume_name, create_volume)
+            cleanup.callback(self._remove_volume, volume)
+            staging_name = f"{volume_name}-staging"
+            create_staging = partial(
+                self._client.containers.create,
+                image_id,
+                name=staging_name,
+                labels=labels,
+                command=HARDENED_IDLE_COMMAND,
+                network_mode="none",
+                read_only=True,
+                user=HARDENED_USER,
+                runtime="runsc",
+                privileged=False,
+                ipc_mode="none",
+                init=False,
+                cap_drop=["ALL"],
+                security_opt=["no-new-privileges:true"],
+                mounts=[_input_mount(volume_name, readonly=False)],
+                mem_limit=policy.memory_bytes,
+                memswap_limit=policy.memory_bytes,
+                pids_limit=policy.pids_limit,
+                environment={},
+                working_dir="/",
+            )
+            staging = self._create_analytical(operation, staging_name, create_staging)
+            cleanup.callback(self._remove, staging)
+            check_deadline()
+            staging.start()
+            self._stage_binary_files(staging, transfer, _STAGING_DIRECTORY)
+            check_deadline()
+            if not self._container_running(anchor):
+                raise RunnerError("sandbox generation closed", status_code=409)
+            check_deadline()
+            workload = self._launch(
+                session_id,
+                EnsureSessionRequest(
+                    generation=request.generation,
+                    profile=request.profile,
+                    image=self._hardened.image,
+                    container=policy,
+                ),
+                image_id,
+                execution_id=request.execution_id,
+                input_volume=volume_name,
+                cleanup=cleanup,
+                operation=operation,
+            )
+            self._exec_checked(workload, ["python3", "-I", "-S", "-c", HARDENED_INPUTS_CHECK])
+            # Keep the staging mount alive until the workload holds the tmpfs.
+            # Retire the writer before any model-authored Python starts.
+            self._remove(staging)
+            check_deadline()
+            return self._execute_unlocked(workload, request, transfer)
+        finally:
+            current_deadline.reset(token)
+            try:
+                cleanup.close()
+            finally:
+                with self._analytical_lock:
+                    operation.finished = True
+                    if not operation.unconfirmed:
+                        self._analytical_active.pop(key, None)
+
+    def _execute_unlocked(
+        self, container: Any, request: ExecuteRequest, transfer: Transfer | None = None
+    ) -> dict[str, object]:
         configured = (container.labels or {}).get(_WALL_CLOCK_LABEL)
-        budgets = [
+        budgets: list[float] = [
             value
             for value in (int(configured) if configured else None, request.wall_clock_seconds)
             if value is not None
         ]
         if request.deadline_unix is not None:
             budgets.append(request.deadline_unix - time.time())
+        if (pending := check_deadline()) is not None:
+            budgets.append(pending)
         if budgets and min(budgets) <= 0:
             self._remove(container)
             return {
@@ -844,7 +1140,9 @@ class DockerSandboxEngine:
                 "output_files": [],
                 "image_digest": self._image_digest(container),
             }
-        deadline = ExecutionDeadline(min(budgets) if budgets else None)
+        # Analytical staging and model execution share the Stop fence and
+        # wall-clock budget already registered for this generation.
+        deadline = current_deadline.get() or ExecutionDeadline(min(budgets) if budgets else None)
         token = current_deadline.set(deadline)
         timed_out = deadline.expired
         timer = None
@@ -870,7 +1168,9 @@ class DockerSandboxEngine:
         try:
             baseline = self._snapshot_processes(container)
             try:
-                result = self._execute_body(container, request, stop_processes=stop_processes)
+                result = self._execute_body(
+                    container, request, stop_processes=stop_processes, transfer=transfer
+                )
             finally:
                 try:
                     stop_processes()
@@ -899,6 +1199,8 @@ class DockerSandboxEngine:
                 timer.join()
             current_deadline.reset(token)
         if timed_out.is_set():
+            if transfer is not None:
+                transfer.clear_outputs()
             result.update(
                 status="timeout",
                 exit_code=None,
@@ -959,7 +1261,12 @@ class DockerSandboxEngine:
         )
 
     def _execute_body(
-        self, container: Any, request: ExecuteRequest, *, stop_processes: Callable[[], None]
+        self,
+        container: Any,
+        request: ExecuteRequest,
+        *,
+        stop_processes: Callable[[], None],
+        transfer: Transfer | None = None,
     ) -> dict[str, object]:
         run_root = f"/workspace/.lumen/runs/{request.execution_id}"
         output_dir = f"{run_root}/output"
@@ -999,9 +1306,11 @@ class DockerSandboxEngine:
             self._exec_checked(
                 container,
                 [
-                    "python",
+                    "python3",
+                    "-I",
                     "-m",
                     "pip",
+                    "--isolated",
                     "install",
                     "--no-cache-dir",
                     "--upgrade",
@@ -1013,6 +1322,8 @@ class DockerSandboxEngine:
                     _END_OF_OPTIONS,
                     *packages,
                 ],
+                workdir="/",
+                environment={"PIP_CONFIG_FILE": "/dev/null"},
             )
             self._exec_checked(
                 container,
@@ -1030,6 +1341,8 @@ class DockerSandboxEngine:
         # Tenant bytes are staged only after package acquisition/installation.
         code_path = f"{run_root}/main.py"
         if self._hardened is None:
+            if transfer is not None and transfer.inputs:
+                self._stage_binary_files(container, transfer, _WORKSPACE, prefix="inputs")
             for value in request.inputs:
                 check_deadline()
                 target = self._safe_input_path(value.dest_path)
@@ -1047,7 +1360,7 @@ class DockerSandboxEngine:
         try:
             exit_code, stdout, stderr = self._exec_streaming(
                 container,
-                ["python", code_path],
+                ["python3", "-I", "-B", "-u", "-c", MODEL_LAUNCH, code_path, request.profile],
                 workdir=_HARDENED_WORKDIR if self._hardened is not None else _WORKSPACE,
                 environment=env,
             )
@@ -1095,7 +1408,9 @@ class DockerSandboxEngine:
         truncated = False
         if status in ("succeeded", "failed"):
             budget = self._output_cap_of(container)
-            output_files, truncated = self._collect_outputs(container, output_dir, budget)
+            if transfer is None:
+                budget = min(budget, MAX_LEGACY_BYTES)
+            output_files, truncated = self._collect_outputs(container, output_dir, budget, transfer)
             if truncated:
                 if termination_reason == "completed":
                     termination_reason = "sandbox_limit_output"
@@ -1174,13 +1489,38 @@ class DockerSandboxEngine:
         image_id = getattr(resolved, "id", None)
         return image_id if isinstance(image_id, str) and image_id else image
 
-    def _containers(self, session_id: UUID) -> list[Any]:
-        return list(
-            self._client.containers.list(
-                all=True,
-                filters={"label": [f"{_MANAGED_LABEL}=true", f"{_SESSION_LABEL}={session_id}"]},
-            )
+    def _containers(self, session_id: UUID, *, include_analytical: bool = False) -> list[Any]:
+        containers = self._client.containers.list(
+            all=True,
+            filters={"label": [f"{_MANAGED_LABEL}=true", f"{_SESSION_LABEL}={session_id}"]},
         )
+        return [
+            container
+            for container in containers
+            if include_analytical or _ANALYTICAL_LABEL not in (container.labels or {})
+        ]
+
+    def _remove_analytical_volumes(
+        self, session_id: UUID | None = None, generation: int | None = None
+    ) -> set[str]:
+        assert self._hardened is not None
+        labels = [f"{HARDENED_LABEL}={self._hardened.daemon_id}", _ANALYTICAL_LABEL]
+        if session_id is not None:
+            labels.append(f"{_SESSION_LABEL}={session_id}")
+        if generation is not None:
+            labels.append(f"{_GENERATION_LABEL}={generation}")
+        removed = set()
+        for volume in self._client.volumes.list(filters={"label": labels}):
+            self._remove_volume(volume)
+            removed.add(volume.name)
+        return removed
+
+    @staticmethod
+    def _remove_volume(volume: Any) -> None:
+        try:
+            volume.remove()
+        except NotFound:
+            pass
 
     @staticmethod
     def _remove(container: Any) -> None:
@@ -1394,10 +1734,11 @@ class DockerSandboxEngine:
             ".lumen": 0,
             ".lumen/runs": 0,
             run_root: 0,
-            "inputs": 0,
             "work": HARDENED_UID,
             f"{run_root}/output": HARDENED_UID,
         }
+        if not request.analytical:
+            directories["inputs"] = 0
         files = {f"{run_root}/main.py": code}
         for value in request.inputs:
             target = PurePosixPath(DockerSandboxEngine._safe_input_path(value.dest_path))
@@ -1431,6 +1772,35 @@ class DockerSandboxEngine:
             raise RunnerError("could not stage hardened sandbox bytes")
 
     @staticmethod
+    def _stage_binary_files(
+        container: Any, transfer: Transfer, target: str, *, prefix: str = ""
+    ) -> None:
+        members = [
+            (PurePosixPath(prefix) / relative_input_path(file.manifest.dest_path), file)
+            for file in transfer.inputs
+        ]
+        directories = {parent for path, _ in members for parent in path.parents if parent.parts}
+        with tempfile.TemporaryFile() as archive:
+            with tarfile.open(fileobj=archive, mode="w|") as tar:
+                for path in sorted(directories):
+                    check_deadline()
+                    member = tarfile.TarInfo(str(path))
+                    member.type = tarfile.DIRTYPE
+                    member.mode = 0o755
+                    tar.addfile(member)
+                for path, file in members:
+                    check_deadline()
+                    file.body.seek(0)
+                    member = tarfile.TarInfo(str(path))
+                    member.mode = 0o444
+                    member.size = file.manifest.size
+                    tar.addfile(member, file.body)
+            archive.seek(0)
+            check_deadline()
+            if members and not container.put_archive(target, archive):
+                raise RunnerError("could not stage sandbox input bytes")
+
+    @staticmethod
     def _put_bytes(container: Any, target: str, data: bytes) -> None:
         path = PurePosixPath(target)
         archive = io.BytesIO()
@@ -1456,9 +1826,9 @@ class DockerSandboxEngine:
             raise RunnerError("could not stage package wheels")
 
     @staticmethod
-    def _exec_checked(container: Any, command: list[str]) -> None:
+    def _exec_checked(container: Any, command: list[str], **options: Any) -> None:
         check_deadline()
-        outcome = container.exec_run(command, demux=True)
+        outcome = container.exec_run(command, demux=True, **options)
         if int(outcome.exit_code) != 0:
             output = outcome.output
             detail = " ".join((part or b"").decode("utf-8", "replace") for part in output)
@@ -1583,7 +1953,7 @@ class DockerSandboxEngine:
 
     @staticmethod
     def _collect_outputs(
-        container: Any, output_dir: str, byte_budget: int
+        container: Any, output_dir: str, byte_budget: int, transfer: Transfer | None = None
     ) -> tuple[list[dict[str, object]], bool]:
         """Collect the run's output files under a hard byte budget.
 
@@ -1610,29 +1980,37 @@ class DockerSandboxEngine:
             raise TimeoutError("output collection exceeded execution deadline")
         try:
             check_deadline()
-            return DockerSandboxEngine._collect_outputs_unlocked(container, output_dir, byte_budget)
+            return DockerSandboxEngine._collect_outputs_unlocked(
+                container, output_dir, byte_budget, transfer
+            )
         finally:
             _collection_permits.release()
 
     @staticmethod
     def _collect_outputs_unlocked(
-        container: Any, output_dir: str, byte_budget: int
+        container: Any, output_dir: str, byte_budget: int, transfer: Transfer | None = None
     ) -> tuple[list[dict[str, object]], bool]:
         try:
-            stream, _ = container.get_archive(output_dir)
+            stream, _ = container.get_archive(
+                output_dir, **({"chunk_size": CHUNK} if transfer is not None else {})
+            )
         except Exception:
             # Report this as PARTIAL, not clean. Returning ``False`` here claimed a
             # successful empty collection, so a transient daemon error (or model code
             # that removed its own output dir) surfaced as "succeeded, no artifacts"
             # with nothing anywhere saying output was lost.
             return [], True
-        reader = _BudgetedReader(stream, byte_budget)
+        reader = _BudgetedReader(stream, byte_budget + (2 * 1024 * 1024 if transfer else 0))
         files: list[dict[str, object]] = []
         emitted: set[str] = set()
         truncated = False
         try:
-            with tarfile.open(fileobj=reader, mode="r|*") as tar:  # type: ignore[arg-type]
-                for member in tar:
+            with tarfile.open(fileobj=reader, mode="r|") as tar:  # type: ignore[arg-type]
+                for index, member in enumerate(tar):
+                    # Python 3.12 retains each TarInfo, even in streaming mode.
+                    if index == _MAX_ARCHIVE_ENTRIES:
+                        truncated = True
+                        break
                     path = PurePosixPath(member.name)
                     if (
                         path.is_absolute()
@@ -1659,12 +2037,24 @@ class DockerSandboxEngine:
                     # data block), so a BYTE budget alone admits tens of thousands of
                     # them — and every one becomes an object-store PUT, an artifacts
                     # row and an audit event downstream. Bound the COUNT too.
-                    if len(files) >= _MAX_OUTPUT_MEMBERS:
+                    if len(emitted) >= _MAX_OUTPUT_MEMBERS or (
+                        transfer and member.size > byte_budget
+                    ):
                         truncated = True
                         break
                     extracted = tar.extractfile(member)
                     if extracted is None:
                         truncated = True
+                        continue
+                    content_type = mimetypes.guess_type(filename)[0] or "application/octet-stream"
+                    if transfer is not None:
+                        if not DockerSandboxEngine._spool_output(
+                            transfer, extracted, filename, content_type, member.size
+                        ):
+                            truncated = True
+                            break
+                        emitted.add(filename.casefold())
+                        byte_budget -= member.size
                         continue
                     data = extracted.read()
                     if len(data) != member.size:
@@ -1674,8 +2064,7 @@ class DockerSandboxEngine:
                     files.append(
                         {
                             "filename": filename,
-                            "content_type": mimetypes.guess_type(filename)[0]
-                            or "application/octet-stream",
+                            "content_type": content_type,
                             "data_b64": base64.b64encode(data).decode("ascii"),
                         }
                     )
@@ -1684,18 +2073,38 @@ class DockerSandboxEngine:
             # the members already read whole are still good.
             truncated = True
         finally:
-            # ALWAYS release the docker stream. On the truncation path we stop pulling
-            # from it, and docker-py deliberately disables the socket read timeout on
-            # `get_archive`, so an abandoned generator leaves the daemon's tar writer
-            # blocked on a socket nobody reads and the pooled connection never
-            # reclaimed — until GC happens to collect it. The previous
-            # ``b"".join(stream)`` always drained, so this leak arrived WITH the byte
-            # budget; closing here is what makes the budget safe rather than a trade.
+            # Release an early-stopped archive socket immediately. The deadline-aware
+            # Docker client also interrupts a blocked read at the execution deadline.
             close = getattr(stream, "close", None)
             if callable(close):
                 with contextlib.suppress(Exception):
                     close()
         return files, truncated or reader.exhausted
+
+    @staticmethod
+    def _spool_output(
+        transfer: Transfer, source: Any, filename: str, content_type: str, size: int
+    ) -> bool:
+        spool = tempfile.TemporaryFile()
+        digest = hashlib.sha256()
+        remaining = size
+        try:
+            while remaining:
+                check_deadline()
+                part = source.read(min(remaining, CHUNK))
+                if not part:
+                    return False
+                digest.update(part)
+                spool.write(part)
+                remaining -= len(part)
+            spool.seek(0)
+            transfer.outputs.append(
+                OutputFile(filename, content_type, size, digest.hexdigest(), spool)
+            )
+            return True
+        finally:
+            if not transfer.outputs or transfer.outputs[-1].body is not spool:
+                spool.close()
 
 
 __all__ = ["DockerSandboxEngine", "RunnerError", "SessionLocks"]

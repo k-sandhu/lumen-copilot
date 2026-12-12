@@ -1010,3 +1010,29 @@ async def test_an_empty_completion_is_as_expensive_as_a_refusal(
             ctx.session_id
         )
         assert summary is None or summary.covers_through_message_id is None
+
+
+async def test_fork_summary_rechecks_source_access_before_a_provider_call(
+    ctx: _Ctx, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sqlalchemy import update
+
+    from app.db import models
+    from app.tasks import summarize as task_module
+
+    async with ctx.sessionmaker() as session:
+        await session.execute(
+            update(models.ChatSession)
+            .where(models.ChatSession.id == ctx.session_id)
+            .values(fork_source_document_ids=[str(uuid.uuid4())])
+        )
+        await session.commit()
+    monkeypatch.setattr(task_module, "LLMGateway", _BoomGateway)
+    monkeypatch.setattr(task_module, "get_settings", lambda: _summary_settings(keep=4, min_batch=4))
+    result = await task_module._summarize(ctx.tenant_id, ctx.session_id)  # noqa: SLF001
+    assert result == "skipped_source_unavailable"
+    async with ctx.sessionmaker() as session:
+        assert (
+            await SessionSummaryRepository(session, ctx.tenant_id).get_for_session(ctx.session_id)
+            is None
+        )

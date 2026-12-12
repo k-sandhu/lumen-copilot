@@ -15,6 +15,7 @@ from uuid import UUID
 
 import asyncpg  # type: ignore[import-untyped]
 
+from app.connectors.postgres_network import PostgresEgressDenied
 from app.connectors.postgres_sql import WIDE_FLAG, CompiledQuery, ResultColumn, identifier
 from app.core.direct_postgres_settings import DirectPostgresTarget
 from app.domain.direct_query import ColumnType, View
@@ -205,7 +206,13 @@ class PostgresConnector:
                 return await self._join_task(task, cancel_on_stop=True)
         except (TimeoutError, asyncpg.QueryCanceledError):
             raise DirectReadFailure("direct_query_timeout") from None
-        except (OSError, asyncpg.PostgresError, asyncpg.InterfaceError, ValueError):
+        except (
+            OSError,
+            asyncpg.PostgresError,
+            asyncpg.InterfaceError,
+            ValueError,
+            PostgresEgressDenied,
+        ):
             raise DirectReadFailure("direct_query_target_unavailable") from None
         finally:
             admission.count -= 1
@@ -237,6 +244,10 @@ class PostgresConnector:
     async def _open(
         self, target: DirectPostgresTarget, name: str, deadline: float
     ) -> asyncpg.Connection:
+        if target.managed_catalog is not None:
+            from app.connectors.postgres_catalog import open_catalog_connection
+
+            return await open_catalog_connection(target, name, deadline)
         ssl_context = await self._ssl(target)
         deadline_ms = max(1, int((deadline - asyncio.get_running_loop().time()) * 1000))
         return await asyncpg.connect(
@@ -375,7 +386,22 @@ class PostgresConnector:
         query: CompiledQuery,
         row_limit: int,
     ) -> RowPage:
-        if not await connection.fetchval(_ROLE_ATTESTATION):
+        boundary = target.managed_catalog
+        if boundary is not None:
+            from app.connectors.postgres_catalog import attest_catalog
+
+            try:
+                fingerprint = await attest_catalog(connection, boundary.views)
+            except (
+                DirectReadFailure,
+                asyncpg.UndefinedTableError,
+                asyncpg.UndefinedColumnError,
+                asyncpg.InsufficientPrivilegeError,
+            ):
+                raise DirectReadFailure("database_catalog_drifted") from None
+            if fingerprint != boundary.fingerprint:
+                raise DirectReadFailure("database_catalog_drifted")
+        elif not await connection.fetchval(_ROLE_ATTESTATION):
             raise DirectReadFailure("direct_query_role_denied")
         relation = f"{identifier(view.schema)}.{identifier(view.relation)}"
         await connection.execute(f"LOCK TABLE {relation} IN ACCESS SHARE MODE")

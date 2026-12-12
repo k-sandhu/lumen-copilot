@@ -139,6 +139,13 @@ class EffectiveKnowledgeScopeResponse(BaseModel):
     adjustable: EffectiveKnowledgeScopeAdjustableResponse
 
 
+class ForkOriginResponse(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    session_id: UUID
+    message_id: UUID
+
+
 class ChatSessionResponse(BaseModel):
     """``#/components/schemas/ChatSession``."""
 
@@ -151,6 +158,7 @@ class ChatSessionResponse(BaseModel):
     message_count: int
     created_at: datetime
     updated_at: datetime
+    fork_origin: ForkOriginResponse | None = None
     # The pinned version's effective scope (#581); null for ad-hoc chat.
     effective_scope: EffectiveKnowledgeScopeResponse | None = None
 
@@ -377,6 +385,11 @@ def _session_to_response(view: SessionView) -> ChatSessionResponse:
         model=s.model,
         owner_id=s.owner_id,
         message_count=view.message_count,
+        fork_origin=(
+            ForkOriginResponse(session_id=view.fork_origin[0], message_id=view.fork_origin[1])
+            if view.fork_origin is not None
+            else None
+        ),
         created_at=s.created_at,
         updated_at=s.updated_at,
         effective_scope=(
@@ -662,6 +675,38 @@ async def create_session(
     )
     await session.commit()
     return _session_to_response(view)
+
+
+@router.post(
+    "/sessions/{session_id}/messages/{message_id}/fork",
+    response_model=ChatSessionResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def fork_chat_session(
+    session_id: UUID,
+    message_id: UUID,
+    request: Request,
+    session: DbSession,
+    principal: CurrentUser,
+    tenant_id: CurrentTenant,
+    settings: SettingsDep,
+    make_audit_sink: AuditSinkFactory,
+) -> ChatSessionResponse:
+    """Fork a completed answer without starting a model or tool call."""
+    service = _build_service(
+        session=session,
+        principal=principal,
+        tenant_id=tenant_id,
+        settings=settings,
+        request=request,
+        make_audit_sink=make_audit_sink,
+    )
+    view = await service.fork_session(session_id, message_id=message_id)
+    if view is None:
+        raise NotFoundError("Chat answer not found.")
+    result = _session_to_response(view)
+    await session.commit()
+    return result
 
 
 @router.get(
