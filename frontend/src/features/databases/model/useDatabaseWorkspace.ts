@@ -10,9 +10,11 @@ import {
   type DatabaseParameters,
   type DatabaseQuery,
 } from '@/api';
+import { parseDatabaseParameters } from '@/api/databaseParameters';
 import { registerPrincipalScopedReset } from '@/lib/principalScopedState';
+import type { DatabaseScope } from '../links';
 
-type Scope = { connection: string; view: string };
+type Scope = DatabaseScope;
 type Catalog = { status: 'loading' | 'error' } | { status: 'ready'; data: DatabaseCatalog };
 type Operation = { kind: 'planning' | 'stopping' } | { kind: 'querying'; operationId: string };
 type Pending = Operation['kind'];
@@ -24,37 +26,8 @@ export interface DatabaseResult {
 }
 
 const emptyScope: Scope = { connection: '', view: '' };
-const parameterName = /^[a-z_][a-z0-9_]{0,39}$/;
 const stopResponseTimeoutMs = 5_000;
 const stopUnconfirmed = 'Could not confirm the query ended. No results were shown.';
-
-function parseParameters(text: string): DatabaseParameters {
-  const value: unknown = JSON.parse(text);
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
-    throw new Error('Enter parameters as a JSON object.');
-  }
-  const entries = Object.entries(value) as Array<[string, unknown]>;
-  if (entries.length > 8) throw new Error('Use up to eight parameters.');
-  const parameters: Array<[string, string | number | boolean]> = [];
-  for (const [name, item] of entries) {
-    if (!parameterName.test(name)) throw new Error('Use lowercase parameter names.');
-    if (
-      typeof item === 'string' &&
-      new TextEncoder().encode(item).length <= 4096 &&
-      !item.includes('\0')
-    ) {
-      parameters.push([name, item]);
-    } else if (
-      typeof item === 'boolean' ||
-      (typeof item === 'number' && Number.isSafeInteger(item))
-    ) {
-      parameters.push([name, item]);
-    } else {
-      throw new Error('Use strings, exact integers, or booleans for parameters.');
-    }
-  }
-  return Object.fromEntries(parameters);
-}
 
 function matchesScope(a: Scope, b: Scope) {
   return a.connection === b.connection && a.view === b.view;
@@ -77,7 +50,7 @@ function queryErrorMessage(cause: unknown) {
   }
 }
 
-export function useDatabaseWorkspace() {
+export function useDatabaseWorkspace(initialScope?: Scope) {
   const [catalog, setCatalog] = useState<Catalog>({ status: 'loading' });
   const [scope, setScope] = useState<Scope>(emptyScope);
   const [question, setQuestion] = useState('');
@@ -88,6 +61,7 @@ export function useDatabaseWorkspace() {
   const [notice, setNotice] = useState<string | null>(null);
   const [result, setResult] = useState<DatabaseResult | null>(null);
   const catalogJob = useRef<AbortController>();
+  const linkedScope = useRef(initialScope);
   const operation = useRef<Operation & { controller: AbortController }>();
 
   const dismissOperation = useCallback(() => {
@@ -115,12 +89,14 @@ export function useDatabaseWorkspace() {
     void listDatabaseSources(controller.signal)
       .then((data) => {
         if (controller.signal.aborted) return;
+        const requested = linkedScope.current;
+        linkedScope.current = undefined;
         setScope((current) => {
-          const source = data.sources.find((item) => item.connection === current.connection);
+          const target = requested ?? current;
+          const source = data.sources.find((item) => item.connection === target.connection);
           if (!source) return emptyScope;
-          return source.views.some((item) => item.view === current.view)
-            ? current
-            : { connection: current.connection, view: '' };
+          if (!target.view || source.views.some((item) => item.view === target.view)) return target;
+          return requested ? emptyScope : { connection: target.connection, view: '' };
         });
         setCatalog({ status: 'ready', data });
       })
@@ -165,6 +141,15 @@ export function useDatabaseWorkspace() {
   const sources = catalog.status === 'ready' ? catalog.data.sources : [];
   const selectedSource = sources.find((item) => item.connection === scope.connection);
   const selectedView = selectedSource?.views.find((item) => item.view === scope.view);
+  const linkUnavailable =
+    catalog.status === 'ready' &&
+    initialScope !== undefined &&
+    !scope.connection &&
+    !sources.some(
+      (source) =>
+        source.connection === initialScope.connection &&
+        (!initialScope.view || source.views.some((view) => view.view === initialScope.view)),
+    );
 
   function select(next: Scope) {
     if (!matchesScope(scope, next)) clearScopeData();
@@ -241,7 +226,7 @@ export function useDatabaseWorkspace() {
     if (!selectedView || !statement.trim() || operation.current) return;
     let parsed: DatabaseParameters;
     try {
-      parsed = parseParameters(parameters);
+      parsed = parseDatabaseParameters(parameters);
     } catch (cause) {
       setNotice(null);
       setError(
@@ -309,6 +294,7 @@ export function useDatabaseWorkspace() {
     sources,
     selectedSource,
     selectedView,
+    linkUnavailable,
     scope,
     select,
     question,

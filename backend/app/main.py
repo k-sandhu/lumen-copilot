@@ -13,6 +13,7 @@ import asyncio
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from http import HTTPStatus
 
 import structlog
 from fastapi import FastAPI, Request
@@ -52,6 +53,11 @@ log = get_logger(__name__)
 # Header names for inbound correlation. If absent, we mint a request id.
 _REQUEST_ID_HEADER = "x-request-id"
 _TENANT_ID_HEADER = "x-tenant-id"
+_ADMIN_DATABASE_CATALOG = "/api/v1/admin/database-catalog/"
+
+
+def _private_database_path(path: str) -> bool:
+    return path.startswith(("/api/v1/database/", _ADMIN_DATABASE_CATALOG))
 
 
 class CorrelationMiddleware:
@@ -79,7 +85,11 @@ class CorrelationMiddleware:
         structlog.contextvars.bind_contextvars(
             request_id=request_id,
             tenant_id=tenant_id,
-            path=request.url.path,
+            path=(
+                _ADMIN_DATABASE_CATALOG
+                if request.url.path.startswith(_ADMIN_DATABASE_CATALOG)
+                else request.url.path
+            ),
             method=request.method,
         )
         # Audit-producing dependencies/services need the exact correlation id
@@ -91,7 +101,7 @@ class CorrelationMiddleware:
         async def send_with_correlation(message: Message) -> None:
             if message["type"] == "http.response.start":
                 MutableHeaders(scope=message)[_REQUEST_ID_HEADER] = request_id
-                if scope["path"].startswith("/api/v1/database/"):
+                if _private_database_path(scope["path"]):
                     MutableHeaders(scope=message)["Cache-Control"] = "private, no-store"
             await send(message)
 
@@ -193,6 +203,16 @@ def _register_exception_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(AppError)
     async def _handle_app_error(request: Request, exc: AppError) -> JSONResponse:
+        if request.url.path.startswith(_ADMIN_DATABASE_CATALOG):
+            if exc.status >= 500:
+                log.error("database_catalog_unavailable", code=exc.code)
+            return JSONResponse(
+                status_code=exc.status,
+                content=Problem(
+                    title=HTTPStatus(exc.status).phrase, status=exc.status, code=exc.code
+                ).model_dump(exclude_none=True),
+                media_type=PROBLEM_CONTENT_TYPE,
+            )
         status_code, body = problem_from_exception(exc, instance=request.url.path)
         if status_code >= 500:
             log.error("app_error", code=exc.code, status=status_code, detail=exc.detail)
@@ -200,7 +220,7 @@ def _register_exception_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(RequestValidationError)
     async def _handle_validation(request: Request, exc: RequestValidationError) -> JSONResponse:
-        if request.url.path.startswith("/api/v1/database/"):
+        if _private_database_path(request.url.path):
             # Validation paths may themselves contain private parameter names.
             return JSONResponse(
                 status_code=422,
@@ -230,7 +250,7 @@ def _register_exception_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(Exception)
     async def _handle_unexpected(request: Request, exc: Exception) -> JSONResponse:
-        if request.url.path.startswith("/api/v1/database/"):
+        if _private_database_path(request.url.path):
             log.error("database_workspace_unavailable", error=type(exc).__name__)
             return JSONResponse(
                 status_code=500,

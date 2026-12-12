@@ -1318,6 +1318,44 @@ class GroupMember(TenantScopedMixin, Base):
     )
 
 
+class DatabaseCatalogSource(TenantScopedMixin, TimestampMixin, Base):
+    """Tenant-managed metadata restricted to an operator-approved PostgreSQL policy."""
+
+    __tablename__ = "database_catalog_sources"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "policy_alias", name="uq_database_catalog_policy"),
+        CheckConstraint(
+            "state IN ('ready', 'validated', 'drifted', 'disabled')",
+            name="ck_database_catalog_state",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = _pk()
+    name: Mapped[str] = mapped_column(String(100))
+    policy_alias: Mapped[str] = mapped_column(String(48))
+    policy_generation: Mapped[int] = mapped_column(BigInteger)
+    secret_ref: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("secrets.id", ondelete="SET NULL")
+    )
+    revision: Mapped[int] = mapped_column(BigInteger)
+    state: Mapped[str] = mapped_column(String(10))
+    fingerprint: Mapped[str | None] = mapped_column(String(64))
+    validated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    credential_stamp: Mapped[str | None] = mapped_column(String(64))
+    next_probe_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    catalog: Mapped[dict[str, object]] = mapped_column(_JSON)
+
+
+class DatabaseCatalogProbeGate(Base):
+    """Shared tenant probe cooldown across API replicas."""
+
+    __tablename__ = "database_catalog_probe_gates"
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("tenants.id", ondelete="CASCADE"), primary_key=True
+    )
+    next_probe_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
 class Secret(TenantScopedMixin, TimestampMixin, Base):
     """An encrypted per-tenant credential — the secrets vault row (issue #209).
 
@@ -1344,7 +1382,7 @@ class Secret(TenantScopedMixin, TimestampMixin, Base):
         UniqueConstraint("tenant_id", "owner_id", "name", name="uq_secrets_owner_name"),
         Index("ix_secrets_tenant_owner", "tenant_id", "owner_id"),
         CheckConstraint(
-            "kind in ('mcp_auth', 'search_api', 'connector_oauth', 'other')",
+            "kind in ('mcp_auth', 'search_api', 'connector_oauth', 'postgres_read', 'other')",
             name="ck_secrets_kind",
         ),
         CheckConstraint("key_version >= 1", name="ck_secrets_key_version_positive"),

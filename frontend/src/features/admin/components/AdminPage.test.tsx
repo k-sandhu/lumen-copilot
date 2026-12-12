@@ -217,13 +217,9 @@ describe('AdminPage', () => {
     ).toBeInTheDocument();
   });
 
-  it('shows no mutating controls on the read-only panels (Tool governance aside)', async () => {
+  it('shows no settings controls on the default members panel', async () => {
     renderAdmin();
     await screen.findByText('admin@acme.test');
-    expect(screen.getByText(/not available here/i)).toBeInTheDocument();
-    // The Members panel (the default) carries no mutation control — the write
-    // surfaces are the Tool governance + Sandbox governance + Branding tabs, not
-    // mounted here.
     const tabs = screen.getAllByRole('tab');
     expect(tabs).toHaveLength(10);
     expect(screen.queryAllByRole('switch')).toHaveLength(0);

@@ -33,10 +33,6 @@ export function AdminHeader() {
         </span>{' '}
         &middot; governance, models, and data controls.
       </p>
-      <p className="mt-2 text-xs text-foreground-muted">
-        Read-only for v1: viewing members, model policy, approval tiers, and data-minimization
-        policy. Editing them is gated behind read-before-write controls and is not available here.
-      </p>
     </header>
   );
 }

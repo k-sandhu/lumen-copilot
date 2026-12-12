@@ -104,6 +104,48 @@ DIRECT_RESOURCE_DENIAL_GUARDS = (
         "require_roles",
     ),
     DenialGuardRoute(
+        "GET",
+        "/api/v1/admin/database-catalog/sources/{source_id}",
+        "AdminCatalog",
+        "database_catalog.read",
+        "require_roles",
+    ),
+    DenialGuardRoute(
+        "PATCH",
+        "/api/v1/admin/database-catalog/sources/{source_id}",
+        "AdminCatalog",
+        "database_catalog.update",
+        "require_roles",
+    ),
+    DenialGuardRoute(
+        "POST",
+        "/api/v1/admin/database-catalog/sources/{source_id}/validate",
+        "AdminCatalog",
+        "database_catalog.validate",
+        "require_roles",
+    ),
+    DenialGuardRoute(
+        "POST",
+        "/api/v1/admin/database-catalog/sources/{source_id}/disable",
+        "AdminCatalog",
+        "database_catalog.disable",
+        "require_roles",
+    ),
+    DenialGuardRoute(
+        "PUT",
+        "/api/v1/admin/database-catalog/sources/{source_id}/views/{view_alias}",
+        "AdminCatalog",
+        "database_catalog.curate",
+        "require_roles",
+    ),
+    DenialGuardRoute(
+        "POST",
+        "/api/v1/admin/database-catalog/sources/{source_id}/views/{view_alias}/examples/verify",
+        "AdminCatalog",
+        "database_catalog.verify_example",
+        "require_roles",
+    ),
+    DenialGuardRoute(
         "GET", "/api/v1/assistants/{assistant_id}", "AssistantsService", "assistant.read"
     ),
     DenialGuardRoute(

@@ -1,0 +1,397 @@
+.lc-db-admin {
+  min-inline-size: 0;
+  color: var(--text);
+  font-size: 0.875rem;
+}
+
+.lc-db-admin-header,
+.lc-db-admin-directory-header,
+.lc-db-admin-source-header,
+.lc-db-admin-view-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  min-inline-size: 0;
+}
+
+.lc-db-admin-header {
+  align-items: center;
+  padding: clamp(1rem, 3vw, 1.45rem);
+  margin-block-end: 1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg, 0.85rem);
+  background: linear-gradient(115deg, var(--surface-2), var(--surface) 65%);
+}
+
+.lc-db-admin-title {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.85rem;
+}
+
+.lc-db-admin-icon {
+  display: grid;
+  inline-size: 2.65rem;
+  block-size: 2.65rem;
+  flex: none;
+  place-items: center;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md, 0.6rem);
+  background: var(--surface);
+  color: var(--accent);
+}
+
+.lc-db-admin-icon svg {
+  inline-size: 1.3rem;
+  block-size: 1.3rem;
+}
+
+.lc-db-admin h2,
+.lc-db-admin h3,
+.lc-db-admin h4,
+.lc-db-admin h5 {
+  overflow-wrap: anywhere;
+  font-weight: 650;
+  line-height: 1.2;
+}
+
+.lc-db-admin h2 {
+  font-size: clamp(1.2rem, 3vw, 1.55rem);
+}
+
+.lc-db-admin h3 {
+  font-size: 1.05rem;
+}
+
+.lc-db-admin-title p,
+.lc-db-admin-note {
+  margin-block-start: 0.3rem;
+  color: var(--text-muted);
+}
+
+.lc-db-admin-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 0.85fr) minmax(0, 2fr);
+  align-items: start;
+  gap: 1rem;
+}
+
+.lc-db-admin-detail {
+  display: grid;
+  min-inline-size: 0;
+  justify-items: start;
+  gap: 0.7rem;
+}
+
+.lc-db-admin-detail > :is(.lc-db-admin-alert, .lc-db-admin-notice, .lc-db-admin-placeholder) {
+  inline-size: 100%;
+}
+
+.lc-db-admin-card {
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg, 0.85rem);
+  background: var(--surface);
+}
+
+.lc-db-admin-card .lc-workspace-panel__tools {
+  border-start-start-radius: inherit;
+  border-start-end-radius: inherit;
+  background: var(--surface-2);
+}
+
+.lc-db-admin-card-body {
+  display: grid;
+  gap: 0.8rem;
+  min-inline-size: 0;
+  padding: clamp(0.7rem, 2.5vw, 1.05rem);
+}
+
+.lc-db-admin-directory-header {
+  align-items: center;
+}
+
+.lc-db-admin-placeholder {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  min-block-size: 6rem;
+  padding: 1rem;
+  border-style: dashed;
+  color: var(--text-muted);
+}
+
+.lc-db-admin-placeholder svg {
+  color: var(--accent);
+}
+
+.lc-db-admin-sources,
+.lc-db-admin-grant-list,
+.lc-db-admin-examples ul {
+  display: grid;
+  gap: 0.45rem;
+  list-style: none;
+}
+
+.lc-db-admin-sources button {
+  display: grid;
+  justify-items: start;
+  gap: 0.25rem;
+  min-block-size: 3.3rem;
+  inline-size: 100%;
+  padding: 0.55rem 0.7rem;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md, 0.55rem);
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.lc-db-admin-sources button[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: var(--surface-2);
+}
+
+.lc-db-admin-sources button:enabled:hover {
+  background: var(--surface-3);
+}
+
+.lc-db-admin-health {
+  font-size: 0.78rem;
+  white-space: nowrap;
+}
+
+.lc-db-admin-policy {
+  display: inline-block;
+  padding: 0.13rem 0.45rem;
+  margin-block-start: 0.3rem;
+  border: 1px solid var(--border);
+  border-radius: 0.35rem;
+  background: var(--surface-2);
+  color: var(--text-muted);
+  font-size: 0.72rem;
+  overflow-wrap: anywhere;
+}
+
+.lc-db-admin-availability,
+.lc-db-admin-alert,
+.lc-db-admin-notice {
+  padding: 0.65rem 0.8rem;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md, 0.55rem);
+  background: var(--surface-2);
+}
+
+.lc-db-admin-availability p + p {
+  margin-block-start: 0.2rem;
+  color: var(--text-muted);
+  font-size: 0.8rem;
+}
+
+.lc-db-admin-alert {
+  color: var(--danger);
+}
+
+.lc-db-admin-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  min-block-size: 2.6rem;
+  max-inline-size: 100%;
+  padding: 0.45rem 0.75rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-sm, 0.4rem);
+  background: var(--surface);
+  font-weight: 600;
+  text-align: center;
+}
+
+.lc-db-admin-button:enabled:hover {
+  background: var(--surface-3);
+}
+
+.lc-db-admin-button-primary {
+  border-color: transparent;
+  background: var(--accent);
+  color: var(--accent-contrast);
+}
+
+.lc-db-admin-button-primary:enabled:hover {
+  background: var(--accent-hover, var(--accent));
+}
+
+.lc-db-admin-button-danger {
+  color: var(--danger);
+}
+
+.lc-db-admin :is(button, input, textarea, select):disabled {
+  cursor: not-allowed;
+  opacity: 0.65;
+}
+
+.lc-db-admin :is(button, input, textarea, select, summary, h3[tabindex]):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.lc-db-admin-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.55rem;
+}
+
+.lc-db-admin-form,
+.lc-db-admin-fields,
+.lc-db-admin-field,
+.lc-db-admin-fields label:not(.lc-db-admin-check) {
+  display: grid;
+  min-inline-size: 0;
+}
+
+.lc-db-admin-form,
+.lc-db-admin-fields {
+  gap: 0.8rem;
+}
+
+.lc-db-admin-form {
+  padding-block-start: 0.25rem;
+}
+
+.lc-db-admin-field,
+.lc-db-admin-fields label:not(.lc-db-admin-check) {
+  gap: 0.32rem;
+  font-weight: 600;
+}
+
+.lc-db-admin-fields legend,
+.lc-db-admin-options legend {
+  font-weight: 650;
+  padding-block-end: 0.5rem;
+}
+
+.lc-db-admin-form :is(input:not([type='checkbox']), textarea, select),
+.lc-db-admin-view-heading select {
+  inline-size: 100%;
+  min-inline-size: 0;
+  min-block-size: 2.65rem;
+  padding: 0.52rem 0.65rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-sm, 0.4rem);
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 400;
+}
+
+.lc-db-admin-form input[name='postgres-credential-reference'] {
+  padding-inline-end: 2.5rem;
+}
+
+.lc-db-admin-form textarea {
+  resize: vertical;
+}
+
+.lc-db-admin-field .lc-db-admin-note {
+  font-weight: 400;
+}
+
+.lc-db-admin-connection-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.7rem;
+}
+
+.lc-db-admin-check {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  min-block-size: 2rem;
+}
+
+.lc-db-admin-check input {
+  inline-size: 1rem;
+  block-size: 1rem;
+  flex: none;
+  accent-color: var(--accent);
+}
+
+.lc-db-admin-view {
+  display: grid;
+  gap: 0.85rem;
+  padding-block-start: 1rem;
+  margin-block-start: 0.15rem;
+  border-block-start: 1px solid var(--border);
+}
+
+.lc-db-admin-view-status,
+.lc-db-admin-grant-list li,
+.lc-db-admin-examples li {
+  padding: 0.65rem 0.75rem;
+  border-radius: var(--r-sm, 0.4rem);
+  background: var(--surface-2);
+  overflow-wrap: anywhere;
+}
+
+.lc-db-admin-column {
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm, 0.4rem);
+}
+
+.lc-db-admin-column summary {
+  padding: 0.68rem 0.75rem;
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.lc-db-admin-column summary span {
+  float: inline-end;
+  color: var(--text-muted);
+  font-weight: 400;
+}
+
+.lc-db-admin-field-summaries li {
+  border-block-end: 1px solid var(--border);
+  padding-block-end: 0.55rem;
+}
+
+.lc-db-admin-field-summaries li:last-child {
+  border-block-end: 0;
+  padding-block-end: 0;
+}
+
+.lc-db-admin-options {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 0.85rem;
+}
+
+.lc-db-admin-grants {
+  padding-block-start: 0.75rem;
+  border-block-start: 1px solid var(--border);
+}
+
+.lc-db-admin-grant-list li,
+.lc-db-admin-examples li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.55rem;
+}
+
+.lc-db-admin-examples h5 {
+  margin-block-end: 0.4rem;
+}
+
+@media (max-width: 767px) {
+  .lc-db-admin-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 420px) {
+  .lc-db-admin-connection-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

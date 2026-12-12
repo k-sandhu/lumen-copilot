@@ -5,21 +5,28 @@ import {
   useState,
   type FormEvent,
   type KeyboardEvent,
+  type ReactNode,
 } from 'react';
 import { WorkspacePanel } from '@/components/workspacePanels/WorkspacePanel';
 import { usePrincipalScopeKey } from '@/lib/usePrincipalScopeKey';
 import { Icon } from '@/ui';
 import { useDatabaseWorkspace } from '../model/useDatabaseWorkspace';
+import type { DatabaseScope } from '../links';
 import { QueryResult } from './QueryResult';
 import './databaseWorkspace.css';
 
-export function DatabaseWorkspace() {
-  const accountKey = usePrincipalScopeKey();
-  return <AccountWorkspace key={accountKey} />;
+interface WorkspaceProps {
+  initialScope?: DatabaseScope;
+  sourcesLink?: ReactNode;
 }
 
-function AccountWorkspace() {
-  const db = useDatabaseWorkspace();
+export function DatabaseWorkspace(props: WorkspaceProps = {}) {
+  const accountKey = usePrincipalScopeKey();
+  return <AccountWorkspace key={accountKey} {...props} />;
+}
+
+function AccountWorkspace({ initialScope, sourcesLink }: WorkspaceProps) {
+  const db = useDatabaseWorkspace(initialScope);
   const { onResultVisibility } = db;
   const [resultPanelHidden, setResultPanelHidden] = useState(false);
   const sql = useRef<HTMLTextAreaElement>(null);
@@ -71,14 +78,17 @@ function AccountWorkspace() {
             <p>Ask a question or write a read-only SQL query.</p>
           </div>
         </div>
-        <button
-          type="button"
-          className="db-workspace__button"
-          disabled={db.catalog === 'loading'}
-          onClick={db.refreshCatalog}
-        >
-          Refresh sources
-        </button>
+        <div className="db-workspace__actions">
+          {sourcesLink}
+          <button
+            type="button"
+            className="db-workspace__button"
+            disabled={db.catalog === 'loading'}
+            onClick={db.refreshCatalog}
+          >
+            Refresh sources
+          </button>
+        </div>
       </header>
       {db.catalog === 'loading' && (
         <p role="status" className="db-workspace__message">
@@ -92,6 +102,11 @@ function AccountWorkspace() {
       )}
       {db.catalog === 'ready' && db.sources.length === 0 && (
         <p className="db-workspace__message">No database views are available for this account.</p>
+      )}
+      {db.linkUnavailable && (
+        <p role="status" className="db-workspace__message">
+          This live source is unavailable.
+        </p>
       )}
       <section className="db-workspace__scope" aria-label="Database source">
         <label>

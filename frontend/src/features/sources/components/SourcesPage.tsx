@@ -7,25 +7,112 @@
  *
  * The slice owns only its own files (ADR-0008 §1) — no edit to routes/.
  */
+import { lazy, Suspense } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { hasAccessToken } from '@/api';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { WorkspacePanel } from '@/components/workspacePanels/WorkspacePanel';
 import { PageChrome } from '@/components/PageChrome';
+import { useCurrentUser } from '@/features/auth';
+import { usePrincipalScopeKey } from '@/lib/usePrincipalScopeKey';
+import { RouteFallback } from '@/routes/RouteFallback';
+import { useLiveDatabaseSources } from '../model/useLiveDatabaseSources';
 import { SourcesPanel } from './SourcesPanel';
 
+const PostgresManagement = lazy(() =>
+  import('./PostgresManagement').then((module) => ({ default: module.PostgresManagement })),
+);
+
 export function SourcesPage() {
+  const account = usePrincipalScopeKey();
+  return <AccountSources key={account} account={account} />;
+}
+
+function AccountSources({ account }: { account: number }) {
+  const [params, setParams] = useSearchParams();
+  const mode = params.get('postgresql');
+
   return (
     <PageChrome title="Sources">
       <ErrorBoundary label="Sources">
-        <WorkspacePanel
-          workspace="sources"
-          panel="list"
-          label="Connected sources"
-          clampParentHeight
-          className="lc-workspace-panel--fill"
-        >
-          <SourcesPanel />
-        </WorkspacePanel>
+        {mode === 'manage' || mode === 'register' ? (
+          <PostgresAccess key={mode} register={mode === 'register'} />
+        ) : (
+          <SourceConnections
+            account={account}
+            onRegisterPostgres={() => setParams({ postgresql: 'register' })}
+          />
+        )}
       </ErrorBoundary>
     </PageChrome>
+  );
+}
+
+function PostgresAccess({ register }: { register: boolean }) {
+  const currentUser = useCurrentUser(true);
+  if (hasAccessToken() && currentUser.isSuccess && currentUser.isFetchedAfterMount) {
+    if (currentUser.data.roles?.includes('admin')) {
+      return (
+        <Suspense fallback={<RouteFallback label="PostgreSQL management" />}>
+          <PostgresManagement register={register} />
+        </Suspense>
+      );
+    }
+  } else if (hasAccessToken() && !currentUser.isError) {
+    return <RouteFallback label="Sources permissions" />;
+  }
+
+  return (
+    <div className="grid justify-items-start gap-3 p-5 text-sm">
+      {currentUser.isError ? (
+        <>
+          <p role="alert">Could not check PostgreSQL management access.</p>
+          <button
+            type="button"
+            className="rounded-md border border-border px-3 py-2"
+            onClick={() => void currentUser.refetch()}
+          >
+            Try again
+          </button>
+        </>
+      ) : (
+        <p role="status">PostgreSQL management requires an administrator.</p>
+      )}
+      <Link to="/sources" className="text-accent underline">
+        Back to Sources
+      </Link>
+    </div>
+  );
+}
+
+function SourceConnections({
+  account,
+  onRegisterPostgres,
+}: {
+  account: number;
+  onRegisterPostgres: () => void;
+}) {
+  const authorized = hasAccessToken();
+  const currentUser = useCurrentUser(true);
+  const canManage =
+    authorized &&
+    currentUser.isSuccess &&
+    currentUser.isFetchedAfterMount &&
+    currentUser.data.roles?.includes('admin') === true;
+  const live = useLiveDatabaseSources(account, authorized);
+  return (
+    <WorkspacePanel
+      workspace="sources"
+      panel="list"
+      label="Connected sources"
+      clampParentHeight
+      className="lc-workspace-panel--fill"
+    >
+      <SourcesPanel
+        live={authorized ? live : undefined}
+        onRegisterPostgres={canManage ? onRegisterPostgres : undefined}
+        focusOnMount
+      />
+    </WorkspacePanel>
   );
 }

@@ -205,6 +205,7 @@ FORBIDDEN_SETTINGS: dict[str, str] = {
     "audit_db_operation_timeout_seconds": "Lumen's independent audit database operation deadline",
     # Stateful-backend endpoints owned by Lumen.
     "database_url": "Lumen's own database URL — connectors never open a connection to it",
+    "database_catalog_policies": "approved database destinations, credential refs and grants",
     "direct_postgres_targets": "operator-owned direct database identities and credentials",
     "redis_url": "Lumen's Redis (cache / broker / WS backplane)",
     "celery_broker_url": "Lumen's task broker — a connector does not enqueue its own work",
