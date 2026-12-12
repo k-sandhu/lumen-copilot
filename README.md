@@ -20,10 +20,12 @@ docker compose exec backend python -m app.auth.seed    # creates dev@acme.test /
 Open the app at **http://localhost:47180** (API docs at **http://localhost:47181/docs**).
 
 **Optional local modes** (each enabled with one flag):
+- **Run a published release (no local app builds):** `LUMEN_VERSION=v0.1.0 docker compose -f docker-compose.yml -f docker-compose.release.yml up -d` ([releases](https://github.com/k-sandhu/lumen-copilot/releases), [release runbook](docs/runbooks/releasing.md))
 - **Faster daily Docker loop:** `docker compose -f docker-compose.yml -f docker-compose.fast.yml up -d --build` ([runbook](docs/runbooks/fast-local-docker.md))
 - **Sandboxed Python execution:** `docker compose --profile sandbox up --build` ([runbook](docs/runbooks/sandbox-code-execution.md))
 - **LLM tracing & metrics (Phoenix + Prometheus + Grafana):** set `TELEMETRY_ENABLED=true` and run `docker compose --profile observability up -d` ([runbook](docs/runbooks/observability.md))
 - **Direct OpenAI / Anthropic / Google chat models:** see the [direct chat profile](docs/specs/0050-direct-chat-providers.md#local-test-deployment)
+- **Private LAN test offload:** run heavy tests on a second local laptop via git-ignored `.env.offload.local` ([runbook](docs/runbooks/local-test-offload.md))
 
 ## What's inside
 

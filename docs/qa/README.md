@@ -83,15 +83,14 @@ the documented cases, synthetic fixtures and visible outcomes.
 
 ## CI and retention
 
-The existing backend and frontend CI gates remain authoritative (ADR-0026).
-They emit JUnit reports and sanitized suite manifests; a separate dependency-light
-QA job checks catalog/ledger integrity and runs the tracking regression tests.
-Always-run artifact steps preserve reports even after test failure. Report
-generation cannot hide a failed test command; missing JUnit is blocked.
+CI is path-filtered and intentionally light on pull requests ([ADR-0026](../architecture/0026-continuous-integration.md)):
+- The dependency-light `qa-tracking` job runs automatically whenever `docs/qa/`, `qa/`, `scripts/qa_tracking.py`, or `tests/test_qa_tracking.py` changes, validating catalog/ledger integrity and running the tracking regression tests.
+- Full offline `backend` (`pytest`) and `frontend` (`vitest`) suites run locally (or via private LAN offload using `python scripts/test_offload.py`, see [local-test-offload.md](../runbooks/local-test-offload.md)), and can be triggered on demand in GitHub Actions via `gh workflow run ci.yml -f full_suite=true`.
+- On full-suite `workflow_dispatch` runs, backend and frontend emit JUnit reports and sanitized suite manifests (skipped on cancelled runs via `!cancelled()`). Report generation cannot hide a failed test command; missing JUnit is blocked.
 
-GitHub Actions artifacts retain raw reports and manifests for **90 days**.
+GitHub Actions artifacts from full-suite runs retain raw reports and manifests for **30 days**.
 The workflow summary and artifact include exact checkout/run provenance. Artifact
-expiry is explicit: retain selected release reports separately before expiry.
+expiry is explicit: retain selected release reports separately before expiry (see [releasing.md](../runbooks/releasing.md)).
 Download artifact run JSON into a directory and pass `report --runs-dir <dir>`
 to compare history. Small reviewed manual run records remain in Git; screenshots,
 traces, full logs and JUnit outputs stay in ignored `output/qa/` or CI artifacts.
