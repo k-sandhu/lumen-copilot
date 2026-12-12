@@ -1774,3 +1774,202 @@ async def test_documents_list_with_no_rows_issues_no_chunk_count_query(
     assert resp.status_code == 200
     assert resp.json()["items"] == []
     assert queries == []
+
+
+# --- Perf: GET /documents/{id}/text counts chunks via COUNT(*), not row loads (#895) ---
+
+
+@contextmanager
+def _chunk_select_queries() -> Iterator[list[str]]:
+    """Record every SELECT statement querying ``chunks`` issued in the block."""
+    seen: list[str] = []
+
+    def _record(
+        _conn: object,
+        _cursor: object,
+        statement: str,
+        _parameters: object,
+        _context: object,
+        _executemany: bool,
+    ) -> None:
+        normalized = " ".join(statement.split()).lower()
+        if normalized.startswith("select") and "from chunks" in normalized:
+            seen.append(normalized)
+
+    event.listen(Engine, "before_cursor_execute", _record)
+    try:
+        yield seen
+    finally:
+        event.remove(Engine, "before_cursor_execute", _record)
+
+
+async def _make_ready_with_source_text_and_chunks(
+    sessionmaker: async_sessionmaker[AsyncSession],
+    *,
+    tenant_id: uuid.UUID,
+    document_id: uuid.UUID,
+    source: str,
+    chunk_size: int = 48,
+    overlap: int = 12,
+) -> int:
+    """Persist retained ``source_text`` plus overlapping chunks and mark ready."""
+    pieces = chunk_text(source, chunk_size=chunk_size, overlap=overlap)
+    async with sessionmaker() as session:
+        docs = DocumentRepository(session, tenant_id)
+        if pieces:
+            await ChunkRepository(session, tenant_id).replace_for_document(
+                document_id,
+                [
+                    ChunkInput(text=p.text, char_start=p.char_start, char_end=p.char_end)
+                    for p in pieces
+                ],
+            )
+        extracted = await docs.set_extraction(document_id, text=source, locations=[])
+        assert extracted is not None
+        updated = await docs.set_status(document_id, DocumentStatus.READY)
+        assert updated is not None
+        await session.commit()
+    return len(pieces)
+
+
+async def test_text_with_source_text_uses_count_query_instead_of_loading_chunks(
+    client: AsyncClient,
+    seeded: _Seeded,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    store: FakeObjectStore,
+) -> None:
+    """When ``source_text`` is present, ``get_text`` must issue ``SELECT count(*)``
+    against ``chunks`` instead of materialising every chunk row (#895)."""
+    coll = await _seed_collection(
+        sessionmaker, tenant_id=seeded.tenant_a, owner_email=seeded.alice_email
+    )
+    doc_id = await _seed_document(
+        sessionmaker,
+        store,
+        tenant_id=seeded.tenant_a,
+        owner_email=seeded.alice_email,
+        collection_id=coll,
+    )
+    source = "Quarterly revenue rose fourteen percent across every enterprise segment. " * 8
+    count = await _make_ready_with_source_text_and_chunks(
+        sessionmaker, tenant_id=seeded.tenant_a, document_id=doc_id, source=source
+    )
+    assert count > 1
+
+    token = await _login(client, seeded.alice_email)
+    with _chunk_select_queries() as queries:
+        resp = await client.get(f"/api/v1/documents/{doc_id}/text", headers=_auth(token))
+
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["text"] == source
+    assert body["chunk_count"] == count
+    assert body["truncated"] is False
+
+    count_queries = [q for q in queries if "count(" in q]
+    row_queries = [q for q in queries if "count(" not in q]
+    assert row_queries == [], f"Unexpected chunk row materialisation: {row_queries}"
+    assert len(count_queries) == 1
+    assert "chunks.tenant_id" in count_queries[0]
+    assert "chunks.document_id" in count_queries[0]
+
+
+async def test_text_with_empty_source_text_uses_count_query_instead_of_loading_chunks(
+    client: AsyncClient,
+    seeded: _Seeded,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    store: FakeObjectStore,
+) -> None:
+    """Empty retained ``source_text`` (``""``) still takes the COUNT(*) path (#895)."""
+    coll = await _seed_collection(
+        sessionmaker, tenant_id=seeded.tenant_a, owner_email=seeded.alice_email
+    )
+    doc_id = await _seed_document(
+        sessionmaker,
+        store,
+        tenant_id=seeded.tenant_a,
+        owner_email=seeded.alice_email,
+        collection_id=coll,
+    )
+    count = await _make_ready_with_source_text_and_chunks(
+        sessionmaker, tenant_id=seeded.tenant_a, document_id=doc_id, source=""
+    )
+    assert count == 0
+
+    token = await _login(client, seeded.alice_email)
+    with _chunk_select_queries() as queries:
+        resp = await client.get(f"/api/v1/documents/{doc_id}/text", headers=_auth(token))
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json() == {"text": "", "chunk_count": 0, "truncated": False}
+    count_queries = [q for q in queries if "count(" in q]
+    row_queries = [q for q in queries if "count(" not in q]
+    assert row_queries == []
+    assert len(count_queries) == 1
+
+
+async def test_text_legacy_without_source_text_reassembles_without_extra_count_query(
+    client: AsyncClient,
+    seeded: _Seeded,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    store: FakeObjectStore,
+) -> None:
+    """Legacy documents (``source_text IS NULL``) load chunks once for reassembly
+    and derive ``chunk_count`` from them with no redundant COUNT query."""
+    coll = await _seed_collection(
+        sessionmaker, tenant_id=seeded.tenant_a, owner_email=seeded.alice_email
+    )
+    doc_id = await _seed_document(
+        sessionmaker,
+        store,
+        tenant_id=seeded.tenant_a,
+        owner_email=seeded.alice_email,
+        collection_id=coll,
+    )
+    source = "Legacy parser output without retained source_text column. " * 6
+    count = await _make_ready_with_chunks(
+        sessionmaker, tenant_id=seeded.tenant_a, document_id=doc_id, source=source
+    )
+    assert count > 1
+
+    token = await _login(client, seeded.alice_email)
+    with _chunk_select_queries() as queries:
+        resp = await client.get(f"/api/v1/documents/{doc_id}/text", headers=_auth(token))
+
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["text"] == source
+    assert body["chunk_count"] == count
+    count_queries = [q for q in queries if "count(" in q]
+    row_queries = [q for q in queries if "count(" not in q]
+    assert len(row_queries) == 1
+    assert count_queries == []
+
+
+async def test_text_with_source_text_foreign_tenant_404_and_no_chunk_query(
+    client: AsyncClient,
+    seeded: _Seeded,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    store: FakeObjectStore,
+) -> None:
+    """INV-1: cross-tenant ``/text`` returns 404 before issuing any chunk query."""
+    coll = await _seed_collection(
+        sessionmaker, tenant_id=seeded.tenant_a, owner_email=seeded.alice_email
+    )
+    doc_id = await _seed_document(
+        sessionmaker,
+        store,
+        tenant_id=seeded.tenant_a,
+        owner_email=seeded.alice_email,
+        collection_id=coll,
+    )
+    await _make_ready_with_source_text_and_chunks(
+        sessionmaker, tenant_id=seeded.tenant_a, document_id=doc_id, source="tenant A secret"
+    )
+
+    token = await _login(client, seeded.carol_email)
+    with _chunk_select_queries() as queries:
+        resp = await client.get(f"/api/v1/documents/{doc_id}/text", headers=_auth(token))
+
+    assert resp.status_code == 404
+    assert queries == []
