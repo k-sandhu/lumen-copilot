@@ -722,6 +722,10 @@ class UserPreference(TenantScopedMixin, TimestampMixin, Base):
     __tablename__ = "user_preferences"
     __table_args__ = (
         UniqueConstraint("tenant_id", "user_id", name="uq_user_preferences_tenant_user"),
+        CheckConstraint(
+            "home_layout IN ('ask_resume', 'start_task', 'team_workspace')",
+            name="ck_user_preferences_home_layout",
+        ),
     )
 
     id: Mapped[uuid.UUID] = _pk()
@@ -737,6 +741,7 @@ class UserPreference(TenantScopedMixin, TimestampMixin, Base):
     # model (422 over-limit); composed BEFORE the grounding contract at chat time so
     # it can shape tone/scope but never remove grounding/citation rules (INV-3).
     custom_instructions: Mapped[str | None] = mapped_column(Text, nullable=True)
+    home_layout: Mapped[str | None] = mapped_column(String(20), nullable=True)
 
 
 class SavedSearch(TenantScopedMixin, TimestampMixin, Base):

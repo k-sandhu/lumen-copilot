@@ -83,6 +83,23 @@ Suggestions need **no new table**: document matches reuse `documents`/`chunks` +
 the `retrieval/` permission filter; `completion`/`saved_search` suggestions read
 `recent_searches`/`saved_searches`.
 
+### Home layout preference
+
+[#995](https://github.com/k-sandhu/lumen-copilot/issues/995) stores the chosen
+Home layout on the account so it follows the user across browsers and devices.
+The nullable `user_preferences.home_layout` override accepts `ask_resume`
+(Ask and resume), `start_task` (Start a task), or `team_workspace` (Team workspace).
+No row or a null override selects Ask and resume. Reading the preference
+creates no row and preserves existing preference values and timestamps.
+Setting one preference leaves omitted preferences unchanged. Setting
+`home_layout` to null clears the override.
+
+Apply the same tenant and user scope as other account preferences. Existing
+rows start with a null layout. Downgrade removes the layout column and
+retains each row's model, custom instructions, and timestamps.
+[#976](https://github.com/k-sandhu/lumen-copilot/issues/976) owns the REST and
+Home integration.
+
 ## 5. Security & domain invariants (spec 0004)
 
 - **INV-1 / INV-2 (tenancy & permission).** Every new table is tenant-scoped (RLS

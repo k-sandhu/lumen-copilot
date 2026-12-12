@@ -1122,6 +1122,14 @@ class ChatSession:
     assistant_bound: bool = False
 
 
+class HomeLayout(str, enum.Enum):
+    """The account's optional Home layout selection."""
+
+    ASK_RESUME = "ask_resume"
+    START_TASK = "start_task"
+    TEAM_WORKSPACE = "team_workspace"
+
+
 @dataclass(frozen=True, slots=True)
 class UserPreferences:
     """A user's account preferences (spec 0005). One row per user, created lazily
@@ -1137,6 +1145,7 @@ class UserPreferences:
     custom_instructions: str | None
     created_at: datetime
     updated_at: datetime
+    home_layout: HomeLayout | None = None
 
 
 @dataclass(frozen=True, slots=True)
