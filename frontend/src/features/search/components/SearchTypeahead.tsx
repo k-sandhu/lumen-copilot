@@ -36,6 +36,8 @@ export interface SearchTypeaheadProps {
   /** Apply a saved search — its query AND its filters. */
   onApplySaved: (saved: SavedSearch) => void;
   busy?: boolean;
+  /** The currently submitted query, if any — lets a modified draft submit while busy (#347). */
+  activeQuery?: string;
   /** Optional external ref so parent quick-actions can focus the search box. */
   inputRef?: RefObject<HTMLInputElement>;
 }
@@ -59,6 +61,7 @@ export function SearchTypeahead({
   onRunQuery,
   onApplySaved,
   busy = false,
+  activeQuery,
   inputRef: externalRef,
 }: SearchTypeaheadProps) {
   const internalRef = useRef<HTMLInputElement>(null);
@@ -243,7 +246,10 @@ export function SearchTypeahead({
         ) : null}
         <button
           type="button"
-          disabled={trimmed.length === 0 || busy}
+          disabled={
+            trimmed.length === 0 ||
+            (busy && (activeQuery === undefined || trimmed === activeQuery.trim()))
+          }
           onClick={() => {
             if (trimmed.length === 0) return;
             onRunQuery(trimmed);

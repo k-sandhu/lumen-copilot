@@ -23,6 +23,7 @@ Covers:
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from collections.abc import AsyncIterator, Iterator, Sequence
 
@@ -461,3 +462,47 @@ async def test_search_emits_audit_event(
     ]
     assert len(search_events) == 1
     assert search_events[0].actor_id == seeded.alice_id
+
+
+# --- Timeout regression (#347) ----------------------------------------------
+
+
+async def test_search_returns_503_problem_json_on_timeout(
+    sessionmaker: async_sessionmaker[AsyncSession],
+    seeded: _Seeded,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#347: GET /search bounds latency and returns 503 search_timeout instead of hanging."""
+    from app.core.config import get_settings
+
+    class _SlowRetrieval:
+        async def search(
+            self, *, principal: Principal, query: str, k: int, collection_ids: object = None
+        ) -> list[RetrievedPassage]:
+            await asyncio.sleep(5.0)
+            return []
+
+    settings = get_settings().model_copy(update={"search_timeout_seconds": 0.05})
+    monkeypatch.setattr("app.services.search_service.get_settings", lambda: settings)
+
+    application = _make_app(
+        sessionmaker,
+        passage=_alice_passage(seeded),
+        gateway=_DisabledGateway(),
+        monkeypatch=monkeypatch,
+    )
+    application.dependency_overrides[get_retrieval_service] = lambda: _SlowRetrieval()
+
+    transport = ASGITransport(app=application)
+    async with AsyncClient(transport=transport, base_url="http://test") as ac:
+        token = await _login(ac, seeded.alice_email)
+        resp = await asyncio.wait_for(
+            ac.get("/api/v1/search", headers=_auth(token), params={"q": "pgvector HNSW index"}),
+            timeout=1.0,
+        )
+
+    assert resp.status_code == 503
+    assert resp.headers["content-type"].startswith("application/problem+json")
+    body = resp.json()
+    assert body["code"] == "search_timeout"
+    application.dependency_overrides.clear()

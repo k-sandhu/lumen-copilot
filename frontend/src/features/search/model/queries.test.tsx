@@ -91,6 +91,61 @@ describe('useSearch', () => {
     await waitFor(() => expect(result.current.isError).toBe(true));
     expect(result.current.error).toMatchObject({ status: 422 });
   });
+
+  it('does not auto-retry a failed search even when QueryClient defaults retry: 1 (#347)', async () => {
+    const spy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          type: 'about:blank',
+          title: 'Service Unavailable',
+          status: 503,
+          code: 'search_timeout',
+          detail: 'Search timed out.',
+        }),
+        { status: 503, headers: { 'Content-Type': 'application/problem+json' } },
+      ),
+    );
+    const retryingClient = new QueryClient({
+      defaultOptions: { queries: { retry: 1, retryDelay: 0, gcTime: 0, staleTime: 0 } },
+    });
+    const retryingWrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={retryingClient}>{children}</QueryClientProvider>
+    );
+
+    const { result } = renderHook(() => useSearch({ q: 'pgvector HNSW index' }), {
+      wrapper: retryingWrapper,
+    });
+    await waitFor(() => expect(result.current.isError).toBe(true));
+    expect(spy).toHaveBeenCalledTimes(1);
+  });
+
+  it('aborts the in-flight search request on query change and unmount (#347)', async () => {
+    const signals: AbortSignal[] = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation((_input, init) => {
+      const sig = init?.signal;
+      if (sig) signals.push(sig);
+      return new Promise((_resolve, reject) => {
+        sig?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), {
+          once: true,
+        });
+      });
+    });
+
+    const { rerender, unmount } = renderHook(({ q }) => useSearch({ q }), {
+      initialProps: { q: 'first query' },
+      wrapper: wrapper(),
+    });
+    await waitFor(() => expect(signals).toHaveLength(1));
+    expect(signals[0]?.aborted).toBe(false);
+
+    rerender({ q: 'second query' });
+    await waitFor(() => expect(signals).toHaveLength(2));
+    expect(signals[0]?.aborted).toBe(true);
+    expect(signals[1]?.aborted).toBe(false);
+
+    unmount();
+    expect(signals[1]?.aborted).toBe(true);
+  });
 });
 
 describe('useSearchCollections', () => {

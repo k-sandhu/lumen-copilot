@@ -56,4 +56,46 @@ describe('request', () => {
     vi.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('Failed to fetch'));
     await expect(request('/health')).rejects.toMatchObject({ name: 'ApiError', status: 0 });
   });
+
+  it('aborts and throws a 408 request_timeout ApiError when timeoutMs elapses (#347)', async () => {
+    let seenSignal: AbortSignal | undefined;
+    vi.spyOn(globalThis, 'fetch').mockImplementation((_input, init) => {
+      seenSignal = init?.signal ?? undefined;
+      return new Promise((_resolve, reject) => {
+        seenSignal?.addEventListener(
+          'abort',
+          () => reject(new DOMException('The operation was aborted.', 'AbortError')),
+          { once: true },
+        );
+      });
+    });
+
+    await expect(request('/search?q=hang', { timeoutMs: 25 })).rejects.toMatchObject({
+      name: 'ApiError',
+      status: 408,
+      problem: expect.objectContaining({ code: 'request_timeout' }),
+    });
+    expect(seenSignal?.aborted).toBe(true);
+  });
+
+  it('propagates external AbortSignal cancellation while timeoutMs is active (#347)', async () => {
+    const external = new AbortController();
+    let seenSignal: AbortSignal | undefined;
+    vi.spyOn(globalThis, 'fetch').mockImplementation((_input, init) => {
+      seenSignal = init?.signal ?? undefined;
+      return new Promise((_resolve, reject) => {
+        seenSignal?.addEventListener(
+          'abort',
+          () => reject(new DOMException('The operation was aborted.', 'AbortError')),
+          { once: true },
+        );
+      });
+    });
+
+    const pending = request('/search?q=cancel', { signal: external.signal, timeoutMs: 5_000 });
+    external.abort();
+
+    await expect(pending).rejects.toMatchObject({ name: 'ApiError', status: 0 });
+    expect(seenSignal?.aborted).toBe(true);
+  });
 });
