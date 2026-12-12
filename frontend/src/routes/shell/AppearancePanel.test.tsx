@@ -50,6 +50,19 @@ describe('AppearancePanel', () => {
     expect(screen.getByRole('button', { name: 'Light' })).toHaveAttribute('aria-pressed', 'false');
   });
 
+  it('selects Pacific from the keyboard without changing the other axes (#986)', async () => {
+    const api = makeApi();
+    const user = userEvent.setup();
+    render(<AppearancePanel appearance={api} />);
+    const pacific = screen.getByRole('button', { name: 'Pacific', pressed: false });
+    pacific.focus();
+    await user.keyboard('{Enter}');
+    expect(api.setTheme).toHaveBeenCalledWith('pacific');
+    expect(api.setMode).not.toHaveBeenCalled();
+    expect(api.setDensity).not.toHaveBeenCalled();
+    expect(api.resetAccent).not.toHaveBeenCalled();
+  });
+
   it('fires the matching setter on click', async () => {
     const api = makeApi();
     const user = userEvent.setup();
