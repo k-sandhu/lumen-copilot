@@ -22,7 +22,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -39,6 +39,7 @@ from app.auth import (
 )
 from app.core.config import Settings
 from app.core.errors import ForbiddenError
+from app.db.audit_transactions import DurableAuditTransactions
 from app.db.repositories import (
     AuditEventRepository,
     RefreshTokenRepository,
@@ -47,7 +48,7 @@ from app.db.repositories import (
 )
 from app.db.tenant_context import bind_bypass, bind_tenant
 from app.domain.audit import AuditAction, AuditActor
-from app.domain.entities import AuditOutcome, Role, User
+from app.domain.entities import AuditEvent, AuditOutcome, Role, User
 from app.services.audit import AuditSink
 
 
@@ -78,9 +79,18 @@ class IssuedTokens:
 class AuthService:
     """Login / refresh / logout, plus RBAC role assertion (spec 0004 §2.3)."""
 
-    def __init__(self, session: AsyncSession, settings: Settings) -> None:
+    def __init__(
+        self,
+        session: AsyncSession,
+        settings: Settings,
+        *,
+        durable_audit: DurableAuditTransactions | None = None,
+    ) -> None:
+        if durable_audit is not None:
+            durable_audit.assert_independent_from(session)
         self._session = session
         self._settings = settings
+        self._durable_audit = durable_audit
 
     # --- internal helpers ---------------------------------------------------
 
@@ -123,6 +133,10 @@ class AuthService:
             InvalidCredentialsError: no such user OR wrong password — identical
                 401 either way (no account-existence disclosure, spec 0004 §2.3).
         """
+        if self._durable_audit is None:
+            raise RuntimeError(
+                "AuthService.login requires an independent DurableAuditTransactions provider."
+            )
         # Pre-identity: the tenant is not yet known, so the email lookup is
         # tenant-agnostic by design. Opt this transaction into the RLS bypass
         # sentinel (#17) — a no-op off Postgres — so the lookup and the
@@ -144,12 +158,13 @@ class AuthService:
         # Argon2id is CPU-hard by design — verified on a thread so a login does
         # not stall every other request in this worker (#512).
         if not await verify_password_async(user.password_hash, password):
-            # Still under the bypass GUC: the failed-login audit row is written
-            # for the resolved user's tenant; re-scope so it lands under exactly
-            # that tenant (defense in depth) before the audit write.
+            # Still under the bypass GUC: re-scope the request session away from
+            # bypass (defense in depth), then persist ``auth.login_failed`` in an
+            # independent tenant-bound audit transaction so the 401 rollback
+            # never drops the evidence (#354, INV-6).
             await bind_tenant(self._session, user.tenant_id)
             await self._record_login_failed(
-                email=email,
+                email=user.email,
                 request_id=request_id,
                 source_ip=source_ip,
                 tenant_id=user.tenant_id,
@@ -253,28 +268,44 @@ class AuthService:
         request_id: str,
         source_ip: str,
         actor_id: UUID | None = None,
+        reason: str = "invalid_credentials",
     ) -> None:
-        """Audit a failed login (spec 0004 §2.4 ``auth.login_failed``).
+        """Persist a durable failed-login audit event (spec 0004 §2.4, #354).
 
         An unknown account has no tenant to scope the event to; we skip the
         write in that case (there is no tenant boundary to attribute it to) —
         the generic 401 still fires. A wrong password for a *known* account is
-        attributed to that user's tenant.
+        attributed to that user's tenant and committed in an independent,
+        tenant-bound audit transaction so the 401 exception / request-session
+        rollback never drops the evidence (INV-6) and never commits unrelated
+        caller work (R1-001). Metadata is intentionally closed: only the
+        canonical account email and stable failure reason are recorded — never
+        passwords or raw secrets.
         """
         if tenant_id is None or actor_id is None:
             return
-        await self._audit(tenant_id).emit(
-            action=AuditAction.AUTH_LOGIN_FAILED,
-            actor=AuditActor.user(actor_id),
-            resource_type="session",
-            # The envelope requires a resource id (spec 0004 §2.4): the account
-            # the attempt targeted — the same resource ``auth.login`` records.
-            resource_id=str(actor_id),
-            outcome=AuditOutcome.DENIED,
-            request_id=request_id,
-            source_ip=source_ip,
-            metadata={"email": email},
-        )
+        if self._durable_audit is None:
+            raise RuntimeError(
+                "AuthService.login requires an independent DurableAuditTransactions provider."
+            )
+        event_id = uuid4()
+
+        async def _emit(repository: AuditEventRepository) -> AuditEvent:
+            return await AuditSink(repository).emit(
+                event_id=event_id,
+                action=AuditAction.AUTH_LOGIN_FAILED,
+                actor=AuditActor.user(actor_id),
+                resource_type="session",
+                # The envelope requires a resource id (spec 0004 §2.4): the account
+                # the attempt targeted — the same resource ``auth.login`` records.
+                resource_id=str(actor_id),
+                outcome=AuditOutcome.DENIED,
+                request_id=request_id,
+                source_ip=source_ip,
+                metadata={"email": email, "reason": reason},
+            )
+
+        await self._durable_audit.execute_idempotent(tenant_id, event_id, _emit)
 
 
 def require_role(principal: Principal, role: Role) -> None:
