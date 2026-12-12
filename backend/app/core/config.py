@@ -29,7 +29,7 @@ from pydantic import BaseModel, Field, SecretStr, StrictInt, field_validator, mo
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 from app import __version__ as _APP_VERSION
-from app.core.direct_postgres_settings import DirectPostgresTarget
+from app.core.direct_postgres_settings import DirectPostgresTarget, QueryCeiling
 from app.core.managed_model_settings import ManagedModelSetting, ManagedProvider
 from app.domain.models import ModelTier
 
@@ -443,6 +443,10 @@ class Settings(PasswordHashingSettings):
 
     # --- Datastores / infra (required: misconfig should fail fast) ---
     database_url: str = Field(alias="DATABASE_URL")
+    direct_query_actor: QueryCeiling = QueryCeiling()
+    direct_query_tenant: QueryCeiling = QueryCeiling(concurrency=8, queue=16)
+    direct_query_actor_daily: int = Field(default=500, ge=1, le=100000)
+    direct_query_tenant_daily: int = Field(default=10000, ge=1, le=100000)
     direct_postgres_targets: tuple[DirectPostgresTarget, ...] = Field(
         default=(), alias="DIRECT_POSTGRES_TARGETS", repr=False
     )

@@ -8,6 +8,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from functools import lru_cache
 from time import monotonic
+from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -28,6 +29,7 @@ from app.services.direct_postgres_service import (
     build_direct_postgres_service,
     granted_columns,
 )
+from app.services.query_governor import QueryGovernor, bounded_target
 
 
 @lru_cache(maxsize=1)
@@ -89,6 +91,11 @@ class DatabaseWorkspace:
                 durable=True,
             )
 
+    def governor(self) -> QueryGovernor:
+        return QueryGovernor(
+            self.session, self.principal, self.settings, self.request_id, self.source_ip
+        )
+
     async def _selections(self) -> list[_Selection]:
         principal = self.principal
         targets = [
@@ -106,8 +113,12 @@ class DatabaseWorkspace:
             )
         except Exception:  # noqa: BLE001 â€” never fall back to a stale grant
             raise DependencyError("Cannot check database access.") from None
+        paused = await self.governor().paused()
         selections = []
-        for target in targets:
+        for source in targets:
+            if source.alias in paused:
+                continue
+            target = bounded_target(source, self.settings)
             for view in target.views:
                 allowed = granted_columns(view, principal, groups)
                 columns = tuple(
@@ -184,8 +195,10 @@ class DatabaseWorkspace:
         parameters: dict[str, str | int | bool],
         limit: int | None,
         cursor: str | None,
+        operation_id: UUID | None = None,
     ) -> DirectQueryPage:
         service = build_direct_postgres_service(
+            principal=self.principal,
             settings=self.settings,
             session=self.session,
             connector=_connector(self.settings.database_url),
@@ -201,4 +214,5 @@ class DatabaseWorkspace:
             parameters=parameters,
             limit=limit,
             cursor=cursor,
+            operation_id=operation_id,
         )

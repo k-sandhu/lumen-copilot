@@ -57,6 +57,8 @@ _MVP_TABLES = {
 # preferences/saved-search/recent tables (0009–0011, epic #144), and
 # tool_invocations (0013, issue #207 — the governed tool platform trace).
 _ALL_TABLES = _MVP_TABLES | {
+    "query_controls",
+    "query_leases",
     "task_lists",
     "task_list_members",
     "work_tasks",
@@ -201,9 +203,11 @@ def test_migration_chain_is_linear_single_head() -> None:
     one-element list is the offline form of the ``alembic heads`` == 1 acceptance.
     """
     script = ScriptDirectory.from_config(_alembic_config())
-    assert list(script.get_heads()) == ["0061_sandbox_artifact_links"]
-    sandbox_artifacts = script.get_revision("0061_sandbox_artifact_links")
-    assert sandbox_artifacts is not None and sandbox_artifacts.down_revision == "0060_shared_tasks"
+    assert list(script.get_heads()) == ["0062_query_governor"]
+    governor = script.get_revision("0062_query_governor")
+    assert governor is not None and governor.down_revision == "0061_sandbox_artifact_links"
+    links = script.get_revision("0061_sandbox_artifact_links")
+    assert links is not None and links.down_revision == "0060_shared_tasks"
     tasks = script.get_revision("0060_shared_tasks")
     assert tasks is not None and tasks.down_revision == "0059_rls_sentinel"
     guarded = script.get_revision("0059_rls_sentinel")
@@ -1345,7 +1349,7 @@ async def test_live_upgrade_then_downgrade_round_trip() -> None:
         async with engine.connect() as conn:
             names = set(await conn.run_sync(lambda c: inspect(c).get_table_names()))
             assert await conn.scalar(text("SELECT version_num FROM alembic_version")) == (
-                "0061_sandbox_artifact_links"
+                "0062_query_governor"
             )
             historical = (
                 await conn.execute(

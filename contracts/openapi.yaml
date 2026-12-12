@@ -535,6 +535,75 @@ paths:
         "401": { $ref: "#/components/responses/DatabaseProblem" }
         "403": { $ref: "#/components/responses/DatabaseProblem" }
         "404": { $ref: "#/components/responses/DatabaseProblem" }
+        "409": { $ref: "#/components/responses/DatabaseProblem" }
+        "422": { $ref: "#/components/responses/DatabaseProblem" }
+        "503": { $ref: "#/components/responses/DatabaseProblem" }
+
+  /database/cancel:
+    post:
+      operationId: cancelDatabaseQuery
+      summary: Request cancellation of one caller-owned database operation.
+      tags: [sources]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DatabaseCancel" }
+      responses:
+        "200":
+          description: An opaque acknowledgment. Requested does not confirm termination.
+          headers:
+            Cache-Control:
+              required: true
+              schema: { type: string, const: "private, no-store" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DatabaseCancellation" }
+        "401": { $ref: "#/components/responses/DatabaseProblem" }
+        "422": { $ref: "#/components/responses/DatabaseProblem" }
+        "503": { $ref: "#/components/responses/DatabaseProblem" }
+
+  /database/controls:
+    get:
+      operationId: listDatabaseControls
+      summary: List tenant query switches and counts for administrators.
+      tags: [sources]
+      responses:
+        "200":
+          description: Operator-enabled sources in this tenant only.
+          headers:
+            Cache-Control:
+              required: true
+              schema: { type: string, const: "private, no-store" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DatabaseControls" }
+        "401": { $ref: "#/components/responses/DatabaseProblem" }
+        "403": { $ref: "#/components/responses/DatabaseProblem" }
+        "503": { $ref: "#/components/responses/DatabaseProblem" }
+    patch:
+      operationId: changeDatabaseControl
+      summary: Pause or resume a tenant database source as administrator.
+      tags: [sources]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DatabaseControlChange" }
+      responses:
+        "200":
+          description: Current state. Active counts include pending cleanup.
+          headers:
+            Cache-Control:
+              required: true
+              schema: { type: string, const: "private, no-store" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DatabaseControl" }
+        "401": { $ref: "#/components/responses/DatabaseProblem" }
+        "403": { $ref: "#/components/responses/DatabaseProblem" }
+        "404": { $ref: "#/components/responses/DatabaseProblem" }
+        "409": { $ref: "#/components/responses/DatabaseProblem" }
         "422": { $ref: "#/components/responses/DatabaseProblem" }
         "503": { $ref: "#/components/responses/DatabaseProblem" }
 
@@ -4278,11 +4347,53 @@ components:
         view: { $ref: "#/components/schemas/DatabaseAlias" }
         statement: { type: string, minLength: 1, maxLength: 2048 }
         parameters: { $ref: "#/components/schemas/DatabaseParameters" }
+    DatabaseCancel:
+      type: object
+      additionalProperties: false
+      required: [operation_id]
+      properties:
+        operation_id: { type: string, format: uuid }
+    DatabaseCancellation:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status: { type: string, enum: [requested, settled] }
+    DatabaseControlChange:
+      type: object
+      additionalProperties: false
+      required: [connection, paused, revision]
+      properties:
+        connection: { $ref: "#/components/schemas/DatabaseAlias" }
+        paused: { type: boolean }
+        revision: { type: integer, minimum: 0, maximum: 9007199254740991 }
+    DatabaseControl:
+      type: object
+      additionalProperties: false
+      required: [connection, paused, revision, active, waiting]
+      properties:
+        connection: { $ref: "#/components/schemas/DatabaseAlias" }
+        paused: { type: boolean }
+        revision: { type: integer, minimum: 0, maximum: 9007199254740991 }
+        active: { type: integer, minimum: 0 }
+        waiting: { type: integer, minimum: 0 }
+    DatabaseControls:
+      type: object
+      additionalProperties: false
+      required: [sources]
+      properties:
+        sources:
+          type: array
+          items: { $ref: "#/components/schemas/DatabaseControl" }
     DatabaseQuery:
       type: object
       additionalProperties: false
       required: [connection, view, statement, parameters]
       properties:
+        operation_id:
+          type: string
+          format: uuid
+          description: Fresh owner-scoped Stop token per request. Never grants access.
         connection: { $ref: "#/components/schemas/DatabaseAlias" }
         view: { $ref: "#/components/schemas/DatabaseAlias" }
         statement: { type: string, minLength: 1, maxLength: 2048 }
