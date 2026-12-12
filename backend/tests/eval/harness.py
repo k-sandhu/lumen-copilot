@@ -44,7 +44,9 @@ from app.ingestion import chunk_text
 from app.realtime.backplane import InMemoryBackplane
 from app.search import IndexedChunk, OpenSearchStore
 from app.services.chat_runtime import ChatRuntime
+from tests.eval.accounting import CaseStatus
 from tests.eval.golden import GOLDEN_QUESTIONS, GoldenDocument, GoldenQuestion
+from tests.eval.latency import fold_answer_text
 from tests.eval.metrics import ItemScore, ObservedAnswer, ObservedPassage
 from tests.eval.scoring import aggregate, score_item
 from tests.eval.support import RetrievalLike
@@ -281,7 +283,18 @@ async def answer_question(
     )
 
     # Reassemble the streamed answer text + reload the persisted citations.
-    answer_text = _collect_answer_text(backplane, stream_id)
+    events = backplane._replay.get(stream_id, ())  # noqa: SLF001 — test introspection
+    answer_text = fold_answer_text(events)
+    status: CaseStatus = "failed"
+    for event in events:
+        if event.get("type") == "done":
+            status = "completed"
+            break
+        if event.get("type") in {"error", "cancelled"}:
+            problem = event.get("problem")
+            if isinstance(problem, dict) and problem.get("status") == 504:
+                status = "timed_out"
+            break
     async with sessionmaker() as session:
         from app.db.repositories import MessageRepository
 
@@ -324,20 +337,12 @@ async def answer_question(
             for p in retrieved
         ),
         citations=tuple(citations),
-        answer_text=answer_text or refusal_text,
+        answer_text=answer_text,
         asked_by=principal.user_id,
+        execution_status=status
+        if answer_text.strip()
+        else ("timed_out" if status == "timed_out" else "failed"),
     )
-
-
-def _collect_answer_text(backplane: InMemoryBackplane, stream_id: str) -> str:
-    """Concatenate the ``delta`` text from a finished in-memory stream's replay."""
-    parts: list[str] = []
-    for env in backplane._replay.get(stream_id, ()):  # noqa: SLF001 — test introspection
-        if env.get("type") == "delta":
-            data = env.get("data", {})
-            if isinstance(data, dict):
-                parts.append(str(data.get("text", "")))
-    return "".join(parts)
 
 
 async def run_eval(

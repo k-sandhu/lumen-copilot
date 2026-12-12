@@ -455,6 +455,30 @@ uv run --extra dev python -m tests.eval.benchmark.run_live `
   --api http://localhost:47281 --email bench@lumen.test --password lumen-bench-local
 ```
 
+### Versioned accounting and blinded claim review (#949)
+
+New HTTP reports use `report_schema_version: 2`. The `accounting` section
+lists every case in the frozen selection, including cases omitted after setup
+failure or interruption. Success divides successful tasks by **attempted**
+tasks. Failed and timed-out requests count as attempts. Unrun tasks appear
+under coverage, and zero attempts produces a null success value. Compare only
+reports with matching manifest fingerprints, modes and attempted case IDs.
+
+The original keys continue to describe the structural checks from the
+reference run below. The new structural task-success rule requires all literal
+answer facts and a visible gold-file citation, or a heuristic refusal with
+zero citations for a no-answer prompt. The separate `retrieval_stage` section
+keeps successful search probes even if chat later fails. `--skip-chat` measures
+retrieval only. HTTP polling records usable persisted answers, invalid responses,
+transport errors and deadlines. Failures signalled exclusively on the
+WebSocket may show up as read-back timeouts.
+
+Claim support requires the passages the model actually saw. The HTTP
+`/search` probe is independent of chat, and citation read-back is a subset of
+the model context. The HTTP report therefore labels semantic grading
+`unmeasured`. See [spec 0032](../../../../docs/specs/0032-evaluation-integrity.md)
+and the [blinded review workflow](../CLAIM_REVIEW.md) for private claim grading.
+
 ### Reference run (2026-07-17, tencent/hy3:free + nemotron-embed-vl-1b-v2:free)
 
 Point-in-time numbers from the first full run (101 questions, 0 errors; all 30

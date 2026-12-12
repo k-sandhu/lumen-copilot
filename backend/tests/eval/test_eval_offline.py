@@ -34,7 +34,7 @@ from app.domain.llm import StreamEvent
 from tests._db_helpers import copy_sqlite_schema
 from tests.eval.golden import GOLDEN_DOCUMENTS, GOLDEN_QUESTIONS, GoldenQuestion
 from tests.eval.harness import answer_question, grounded_gateway, run_eval, seed_corpus
-from tests.eval.scoring import Thresholds, aggregate, assert_meets, score_item
+from tests.eval.scoring import Thresholds, aggregate, assert_meets, golden_accounting, score_item
 from tests.eval.support import DeterministicEmbedder, OfflineRetrieval
 
 import app.db.models  # noqa: F401  isort: skip
@@ -152,6 +152,30 @@ async def test_offline_eval_refusal_item_has_zero_citations(eval_ctx: _EvalCtx) 
     item = score_item(unanswerable, observed)
     assert item.grounded is True
     assert item.citation_correct is True
+
+
+async def test_runtime_failure_cannot_be_scored_as_a_correct_refusal(eval_ctx: _EvalCtx) -> None:
+    class FailedGateway:
+        async def stream_tools(self, *args: object, **kwargs: object) -> AsyncIterator[StreamEvent]:
+            yield StreamEvent()
+            raise RuntimeError("synthetic provider failure")
+
+    question = next(q for q in GOLDEN_QUESTIONS if not q.is_answerable)
+    scores = await run_eval(
+        sessionmaker=eval_ctx.sessionmaker,
+        retrieval=_retrieval(eval_ctx),
+        gateway=FailedGateway(),
+        principal=eval_ctx.principal,
+        new_session_id=_session_factory(eval_ctx),
+        model=_MODEL,
+        refusal_text=_REFUSAL,
+        questions=(question,),
+    )
+    assert not scores[0].grounded
+    assert not scores[0].citation_correct
+    accounting = golden_accounting((question,), scores)
+    assert accounting["overall"]["failed"] == 1
+    assert accounting["overall"]["success"]["value"] == 0
 
 
 async def test_offline_eval_catches_an_ungrounded_answer(eval_ctx: _EvalCtx) -> None:

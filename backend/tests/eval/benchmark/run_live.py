@@ -35,11 +35,24 @@ import json
 import sys
 import time
 from collections import defaultdict
-from dataclasses import dataclass, field
+from collections.abc import Sequence
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from typing import cast
+from uuid import uuid4
 
 import httpx
 
+from tests.eval.accounting import (
+    AccountingReport,
+    CaseResult,
+    CaseStatus,
+    ManifestCase,
+    RunManifest,
+    fingerprint,
+    rate,
+    reconcile,
+)
 from tests.eval.benchmark.bank import BenchmarkQuestion, load_questions, normalize
 from tests.eval.benchmark.client import ApiClient
 from tests.eval.benchmark.manifest import CORPUS, benchmark_corpus, corpus_dir
@@ -79,6 +92,9 @@ class QuestionOutcome:
     answer_chars: int = 0
     error: str = ""
     answer_preview: str = ""
+    status: CaseStatus = "unrun"
+    retrieval_status: CaseStatus = "unrun"
+    answer_status: CaseStatus = "unrun"
 
 
 @dataclass(slots=True)
@@ -200,7 +216,10 @@ def _score_retrieval(state: RunState, question: BenchmarkQuestion) -> int | None
     )
     response.raise_for_status()
     gold = _gold_document_ids(state, question)
-    for rank, result in enumerate(response.json().get("results", []), start=1):
+    results = response.json()["results"]
+    if not isinstance(results, list):
+        raise ValueError("invalid search results")
+    for rank, result in enumerate(results[:_SEARCH_K], start=1):
         if str(result.get("document_id")) in gold:
             return rank
     return None
@@ -217,6 +236,8 @@ def _ask_chat(
     )
     created.raise_for_status()
     session_id = created.json()["id"]
+    if not isinstance(session_id, str) or not session_id:
+        raise ValueError("missing chat session ID")
     # Same scoping for generation: `collection_ids` restricts retrieval to the
     # benchmark collection, so citations and refusals are graded against the
     # uploaded corpus rather than whatever else is in the profile.
@@ -232,19 +253,36 @@ def _ask_chat(
     sent.raise_for_status()
 
     deadline = time.monotonic() + _ANSWER_TIMEOUT_SECONDS
-    while time.monotonic() < deadline:
-        listing = state.api.request("GET", f"/api/v1/chat/sessions/{session_id}/messages")
+    path = f"/api/v1/chat/sessions/{session_id}/messages"
+    while (remaining := deadline - time.monotonic()) > 0:
+        listing = state.api.request("GET", path, timeout=min(60.0, remaining))
         listing.raise_for_status()
-        assistant = [
-            m
-            for m in listing.json().get("items", [])
-            if m["role"] == "assistant" and str(m.get("content", "")).strip()
-        ]
+        if time.monotonic() >= deadline:
+            break
+        assistant = [m for m in listing.json()["items"] if m["role"] == "assistant"]
         if assistant:
             final = assistant[-1]
-            return str(final["content"]), list(final.get("citations", []))
-        time.sleep(_POLL_SECONDS)
-    return "", []
+            text = final.get("content")
+            citations = final.get("citations")
+            if (
+                not isinstance(text, str)
+                or not text.strip()
+                or final.get("finish_reason") in {"cancelled", "ask_user", "length"}
+                or not isinstance(citations, list)
+                or any(not isinstance(citation, dict) for citation in citations)
+            ):
+                raise ValueError("chat did not persist a usable complete answer")
+            return text, citations
+        time.sleep(max(0.0, min(_POLL_SECONDS, deadline - time.monotonic())))
+    raise TimeoutError("no persisted answer before deadline")
+
+
+def _failure(exc: Exception) -> CaseStatus:
+    if isinstance(exc, TimeoutError | httpx.TimeoutException):
+        return "timed_out"
+    if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code in {408, 504}:
+        return "timed_out"
+    return "failed"
 
 
 def _score_question(
@@ -260,33 +298,69 @@ def _score_question(
     try:
         if question.answerable:
             outcome.retrieval_rank = _score_retrieval(state, question)
-    except httpx.HTTPError as exc:
-        outcome.error = f"search: {exc}"
+            outcome.retrieval_status = "completed"
+    except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        outcome.status = outcome.retrieval_status = _failure(exc)
+        outcome.error = f"search: {type(exc).__name__}"
         return outcome
     if skip_chat:
+        outcome.status = outcome.retrieval_status
         return outcome
     try:
         answer, citations = _ask_chat(state, question, model)
-    except httpx.HTTPError as exc:
-        outcome.error = f"chat: {exc}"
+    except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError, TimeoutError) as exc:
+        outcome.status = outcome.answer_status = _failure(exc)
+        outcome.error = f"chat: {type(exc).__name__}"
         return outcome
     outcome.answer_chars = len(answer)
     outcome.answer_preview = " ".join(answer.split())[:160]
     if not answer:
         outcome.error = "no answer before timeout"
+        outcome.status = outcome.answer_status = "timed_out"
         return outcome
     normalized_answer = normalize(answer)
     outcome.refused = is_refusal(answer)
+    outcome.status = outcome.answer_status = "refused" if outcome.refused else "completed"
     outcome.facts_found = sum(
         1 for fact in question.answer_facts if normalize(fact) in normalized_answer
     )
     outcome.cited_anything = bool(citations)
     gold = _gold_document_ids(state, question)
-    outcome.cited_gold_file = any(str(c.get("document_id")) in gold for c in citations)
+    outcome.cited_gold_file = any(
+        not c.get("redacted") and str(c.get("document_id")) in gold for c in citations
+    )
     return outcome
 
 
-def _aggregate(outcomes: list[QuestionOutcome]) -> dict[str, object]:
+def _make_manifest(questions: Sequence[BenchmarkQuestion], *, skip_chat: bool) -> RunManifest:
+    return RunManifest(
+        tuple(
+            ManifestCase(question.qid, question.category, fingerprint(asdict(question)))
+            for question in questions
+        ),
+        mode="retrieval_only" if skip_chat else "answer_structural",
+    )
+
+
+def _structural_success(outcome: QuestionOutcome, *, skip_chat: bool) -> bool:
+    if skip_chat:
+        return outcome.status == "completed" and outcome.retrieval_rank is not None
+    if not outcome.answerable:
+        return outcome.status == "refused" and not outcome.cited_anything
+    return (
+        outcome.status == "completed"
+        and outcome.facts_found == outcome.facts_total > 0
+        and outcome.cited_gold_file
+    )
+
+
+def _aggregate(
+    outcomes: list[QuestionOutcome],
+    questions: Sequence[BenchmarkQuestion],
+    *,
+    skip_chat: bool,
+    manifest: RunManifest | None = None,
+) -> dict[str, object]:
     answerable = [o for o in outcomes if o.answerable and not o.error]
     unanswerable = [o for o in outcomes if not o.answerable and not o.error]
 
@@ -355,6 +429,29 @@ def _aggregate(outcomes: list[QuestionOutcome]) -> dict[str, object]:
                 ),
             }
     summary["per_category"] = per_category
+    if manifest is None:
+        manifest = _make_manifest(questions, skip_chat=skip_chat)
+    summary["report_schema_version"] = 2
+    summary["semantic_grading"] = "unmeasured"
+    summary["answer_evidence"] = "structural_citation_coverage_and_literal_fact_matching"
+    summary["accounting"] = reconcile(
+        manifest,
+        (
+            CaseResult(o.qid, o.status, _structural_success(o, skip_chat=skip_chat))
+            for o in outcomes
+        ),
+    )
+    searched = [item for item in outcomes if item.retrieval_status == "completed"]
+    ranks = [item.retrieval_rank for item in searched if item.retrieval_rank is not None]
+    summary["retrieval_stage"] = {
+        "hit_at_5": rate(sum(rank <= 5 for rank in ranks), len(searched), binary_cases=True),
+        "hit_at_10": rate(len(ranks), len(searched), binary_cases=True),
+        "mrr_at_10": sum(1 / rank for rank in ranks) / len(searched) if searched else None,
+        "attempted": sum(item.retrieval_status != "unrun" for item in outcomes),
+        "completed": len(searched),
+        "timed_out": sum(item.retrieval_status == "timed_out" for item in outcomes),
+        "failed": sum(item.retrieval_status == "failed" for item in outcomes),
+    }
     return summary
 
 
@@ -383,6 +480,9 @@ def _write_reports(
                 "answer_chars",
                 "error",
                 "answer_preview",
+                "status",
+                "retrieval_status",
+                "answer_status",
             ]
         )
         for o in outcomes:
@@ -400,6 +500,9 @@ def _write_reports(
                     o.answer_chars,
                     o.error,
                     o.answer_preview,
+                    o.status,
+                    o.retrieval_status,
+                    o.answer_status,
                 ]
             )
     (run_dir / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
@@ -420,15 +523,32 @@ def _write_reports(
         counts[upload.status] += 1
     for status, count in sorted(counts.items()):
         lines.append(f"| {status} | {count} |")
+    accounting = cast(AccountingReport, summary["accounting"])
     lines += [
         "",
-        "## Aggregate",
+        f"## Attempt accounting ({accounting['mode']})",
+        "",
+        "| Task | Requested | Attempted | Unrun | Completed | Refused | Timed out | Failed"
+        " | Successful | Success on attempts |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+    ]
+    for task, stats in [("Overall", accounting["overall"]), *accounting["per_task"].items()]:
+        value = stats["success"]["value"]
+        display = f"{value:.1%}" if value is not None else "unmeasured"
+        lines.append(
+            f"| {task} | {stats['requested']} | {stats['attempted']} | {stats['unrun']}"
+            f" | {stats['completed']} | {stats['refused']} | {stats['timed_out']}"
+            f" | {stats['failed']} | {stats['successful']} | {display} |"
+        )
+    lines += [
+        "",
+        "## Structural diagnostics",
         "",
         "| metric | value |",
         "|---|---|",
     ]
     for key, value in summary.items():
-        if key != "per_category":
+        if key not in {"per_category", "accounting", "retrieval_stage"}:
             lines.append(f"| {key} | {value} |")
     lines += ["", "## Per category", ""]
     per_category = summary["per_category"]
@@ -436,6 +556,28 @@ def _write_reports(
     for category, stats in per_category.items():
         lines.append(f"- **{category}**: {json.dumps(stats)}")
     (run_dir / "summary.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def _prepare_corpus(state: RunState, *, collection: str, skip_upload: bool) -> None:
+    state.api.login()
+    state.collection_id = state.api.ensure_collection(collection)
+    print(f"collection: {state.collection_id}")
+    entries = [*benchmark_corpus(), *(e for e in CORPUS if e.expected_ingest != "ok")]
+    present = state.api.existing_documents(collection_id=state.collection_id)
+    strays = sorted(set(present) - {entry.filename for entry in entries})
+    if strays:
+        raise ValueError(f"collection holds {len(strays)} files outside the benchmark slice")
+    if skip_upload:
+        for entry in entries:
+            if entry.filename in present:
+                state.doc_ids[entry.file_id] = str(present[entry.filename]["id"])
+        return
+    _upload_corpus(state)
+    _wait_for_ingestion(state)
+    counts = defaultdict(int)
+    for upload in state.uploads:
+        counts[upload.status] += 1
+    print(f"\ningestion: {dict(counts)}")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -451,80 +593,55 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     questions = load_questions()
-    if args.only:
-        wanted = {token.strip() for token in args.only.split(",") if token.strip()}
+    if args.only is not None:
+        ids = [token.strip() for token in args.only.split(",")]
+        wanted = set(ids)
+        if "" in wanted or len(ids) != len(wanted) or wanted - {q.qid for q in questions}:
+            parser.error("--only requires a non-empty list of unique, known question IDs")
         questions = tuple(q for q in questions if q.qid in wanted)
-
+    manifest = _make_manifest(questions, skip_chat=args.skip_chat)
+    outcomes: list[QuestionOutcome] = []
+    run_status = "completed"
+    exit_code = 0
     with httpx.Client(timeout=httpx.Timeout(60.0, read=300.0)) as client:
-        api = ApiClient(client, args.api, args.email, args.password)
-        api.login()
-        state = RunState(api=api)
-        state.collection_id = api.ensure_collection(args.collection)
-        print(f"collection: {state.collection_id}")
-
-        # A scored run measures the benchmark slice and nothing else. Search and
-        # chat are scoped to this collection, so any document left in it by an
-        # earlier run — a tax-pack file, a refreshed rolling statute — is still
-        # a retrieval competitor and silently changes the result. Refuse to run
-        # against a contaminated collection rather than report a number that
-        # is not comparable to the recorded baseline.
-        allowed = {
-            e.filename
-            for e in list(benchmark_corpus()) + [e for e in CORPUS if e.expected_ingest != "ok"]
-        }
-        present = state.api.existing_documents(collection_id=state.collection_id)
-        strays = sorted(set(present) - allowed)
-        if strays:
-            shown = "\n  ".join(strays[:20]) + ("\n  …" if len(strays) > 20 else "")
-            print(
-                f"error: collection {args.collection!r} holds {len(strays)} document(s) "
-                f"outside the benchmark slice — a scored run would measure them too:\n"
-                f"  {shown}\n\n"
-                "Use a fresh --collection (recommended), or remove those documents.",
-                file=sys.stderr,
-            )
-            return 2
-
-        if args.skip_upload:
-            existing = state.api.existing_documents(collection_id=state.collection_id)
-            for entry in list(benchmark_corpus()) + [
-                e for e in CORPUS if e.expected_ingest != "ok"
-            ]:
-                row = existing.get(entry.filename)
-                if row is not None:
-                    state.doc_ids[entry.file_id] = str(row["id"])
+        state = RunState(api=ApiClient(client, args.api, args.email, args.password))
+        try:
+            _prepare_corpus(state, collection=args.collection, skip_upload=args.skip_upload)
+        except (httpx.HTTPError, OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
+            run_status, exit_code = "setup_failed", 2
+            print(f"benchmark setup failed ({type(exc).__name__})", file=sys.stderr)
+        except KeyboardInterrupt:
+            run_status, exit_code = "interrupted", 130
         else:
-            _upload_corpus(state)
-            _wait_for_ingestion(state)
+            for index, question in enumerate(questions, start=1):
+                try:
+                    outcome = _score_question(
+                        state, question, model=args.model, skip_chat=args.skip_chat
+                    )
+                except KeyboardInterrupt:
+                    outcomes.append(
+                        QuestionOutcome(
+                            question.qid,
+                            question.category,
+                            question.difficulty,
+                            question.answerable,
+                            status="failed",
+                            error="interrupted",
+                        )
+                    )
+                    run_status, exit_code = "interrupted", 130
+                    break
+                outcomes.append(outcome)
+                print(f"[{index:>3}/{len(questions)}] {question.qid} {outcome.status}")
 
-        ready = sum(1 for u in state.uploads if u.status == "ready")
-        rejected = sum(1 for u in state.uploads if u.status.startswith("rejected:"))
-        failed = [
-            u
-            for u in state.uploads
-            if u.status in {"failed", "timeout"} or u.status.startswith("unexpected:")
-        ]
-        print(f"\ningestion: {ready} ready, {rejected} correctly rejected, {len(failed)} failed")
-        for u in failed:
-            print(f"  - {u.file_id}: {u.status}")
-
-        outcomes: list[QuestionOutcome] = []
-        for index, question in enumerate(questions, start=1):
-            outcome = _score_question(state, question, model=args.model, skip_chat=args.skip_chat)
-            outcomes.append(outcome)
-            rank = outcome.retrieval_rank if outcome.answerable else "-"
-            print(
-                f"[{index:>3}/{len(questions)}] {question.qid} {question.category:<15} "
-                f"rank={rank} facts={outcome.facts_found}/{outcome.facts_total} "
-                f"refused={outcome.refused} err={outcome.error[:60]}"
-            )
-
-    summary = _aggregate(outcomes)
-    run_dir = corpus_dir() / "_results" / time.strftime("%Y%m%d-%H%M%S")
+    summary = _aggregate(outcomes, questions, skip_chat=args.skip_chat, manifest=manifest)
+    summary["run_status"] = run_status
+    run_id = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid4().hex[:8]
+    run_dir = corpus_dir() / "_results" / run_id
     _write_reports(run_dir, state.uploads, outcomes, summary, model=args.model)
     print(f"\nreports -> {run_dir}")
     print(json.dumps({k: v for k, v in summary.items() if k != "per_category"}, indent=2))
-    return 0
+    return exit_code
 
 
 if __name__ == "__main__":
