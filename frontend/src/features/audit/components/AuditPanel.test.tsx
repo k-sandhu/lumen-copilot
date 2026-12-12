@@ -58,6 +58,8 @@ describe('AuditPanel', () => {
     listAuditEvents.mockResolvedValue(page([]));
     renderWithQuery(<AuditPanel />);
     expect(await screen.findByText(/no audit events/i)).toBeInTheDocument();
+    expect(screen.queryByText('Answers cited')).toBeNull();
+    expect(screen.getAllByText(/nothing has been recorded yet/i)).toHaveLength(1);
     expect(screen.getByText(/nothing has been recorded yet/i)).toBeInTheDocument();
   });
 

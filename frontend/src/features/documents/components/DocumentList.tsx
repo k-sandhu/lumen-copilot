@@ -6,7 +6,7 @@
  * the current user), Updated (kit FreshnessPill, from `updated_at`), Status.
  *
  * Keeps every prior behavior: filter by status + filename (`q`), poll ingestion
- * while unsettled, open the viewer (row click / keyboard), delete (confirm), and
+ * while unsettled, open the ready file, confirm deletion, and show
  * a `failed` row's error inline (AC-4). Every state is handled: loading, error
  * (retry), empty vs. filtered-empty.
  *
@@ -30,12 +30,12 @@ import {
   documentStatusPresentation,
   fileKind,
   fileKindTone,
-  ingestSteps,
   isIngesting,
   ownerLabel,
   visibility,
   type FileKindTone,
 } from '../model/presentation';
+import './document-list.css';
 
 const STATUS_FILTERS: { value: DocumentStatus | 'all'; label: string }[] = [
   { value: 'all', label: 'All' },
@@ -209,8 +209,11 @@ function ListBody({
   }
 
   return (
-    <div className="overflow-x-auto rounded-lg border border-border">
-      <table className="w-full border-collapse text-left text-sm">
+    <div className="lc-document-list rounded-lg border border-border">
+      <table
+        role="table"
+        className="lc-document-table w-full table-fixed border-collapse text-left text-sm"
+      >
         <caption className="sr-only">
           {!scoped
             ? 'All documents'
@@ -243,7 +246,7 @@ function ListBody({
             </th>
           </tr>
         </thead>
-        <tbody aria-label="Documents">
+        <tbody role="rowgroup" aria-label="Documents">
           {docs.map((doc) => (
             <DocumentRow
               key={doc.id}
@@ -259,31 +262,12 @@ function ListBody({
   );
 }
 
-/**
- * The active ingest-stage label for an in-progress document (#89), e.g.
- * "Parsing…" / "Chunking…" / "Embedding…" — derived from the parse→chunk→embed
- * pipeline so the row reflects where ingestion actually is.
- */
-function ingestStageLabel(doc: Document): string {
-  const active = ingestSteps(doc).find((s) => s.state === 'active' || s.state === 'pending');
-  switch (active?.key) {
-    case 'parse':
-      return 'Parsing…';
-    case 'chunk':
-      return 'Chunking…';
-    case 'embed':
-      return 'Embedding…';
-    default:
-      return 'Processing…';
-  }
-}
-
 function StatusCell({ doc }: { doc: Document }) {
   if (isIngesting(doc.status)) {
     return (
       <StatusDot
         tone={doc.status === 'processing' ? 'sync' : 'muted'}
-        label={ingestStageLabel(doc)}
+        label={doc.status === 'pending' ? 'Waiting to process…' : 'Preparing for search…'}
       />
     );
   }
@@ -314,88 +298,73 @@ function DocumentRow({
   const kind = fileKind(doc);
   const fresh = documentFreshness(doc);
   const vis = visibility(doc, currentUserId);
+  const filename = (
+    <span className="flex min-w-0 items-center gap-2.5">
+      <span
+        aria-hidden="true"
+        className={cn(
+          'grid h-7 w-9 shrink-0 place-items-center rounded text-[10px] font-bold',
+          KIND_TONE[fileKindTone(doc)],
+        )}
+      >
+        {kind.slice(0, 4)}
+      </span>
+      <span className="min-w-0">
+        <span className="lc-document-filename block truncate font-medium" title={doc.filename}>
+          {doc.filename}
+        </span>
+        <span className="block text-[11px] text-foreground-muted">{kind}</span>
+      </span>
+    </span>
+  );
 
   return (
     <>
-      <tr
-        className={cn(
-          'border-b border-border/60 transition-colors last:border-0',
-          ready ? 'cursor-pointer hover:bg-surface-muted/60' : 'opacity-90',
-        )}
-        // Whole-row opens the viewer (the wireframe's `data-drawer-open`), but only
-        // once the document is ready (no bytes to preview before then). Keyboard
-        // users get the same affordance.
-        onClick={ready ? onOpen : undefined}
-        onKeyDown={
-          ready
-            ? (e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
-                  onOpen();
-                }
-              }
-            : undefined
-        }
-        tabIndex={ready ? 0 : undefined}
-        role={ready ? 'button' : undefined}
-        aria-label={ready ? `Open ${doc.filename}` : undefined}
-      >
-        <td className="px-3 py-2.5 align-middle">
-          <div className="flex min-w-0 items-center gap-2.5">
-            <span
-              aria-hidden="true"
-              className={cn(
-                'grid h-7 w-9 shrink-0 place-items-center rounded text-[10px] font-bold',
-                KIND_TONE[fileKindTone(doc)],
-              )}
+      <tr role="row" className="lc-document-row border-b border-border/60 last:border-0">
+        <td role="cell" className="lc-document-cell--name px-3 py-2.5 align-middle">
+          {ready ? (
+            <button
+              type="button"
+              aria-label={`Open ${doc.filename}`}
+              onClick={onOpen}
+              className="lc-document-open"
             >
-              {kind.slice(0, 4)}
-            </span>
-            <div className="min-w-0 max-w-[12rem] sm:max-w-xs">
-              <div className="truncate font-medium text-foreground" title={doc.filename}>
-                {doc.filename}
-              </div>
-              <div className="text-[11px] text-foreground-muted">
-                {kind}
-                {ready && doc.chunk_count > 0 && <span> · {doc.chunk_count} chunks</span>}
-              </div>
-            </div>
-          </div>
+              {filename}
+            </button>
+          ) : (
+            filename
+          )}
         </td>
-        <td className="px-3 py-2.5 align-middle text-foreground-muted">{collectionName ?? '—'}</td>
-        <td className="px-3 py-2.5 align-middle">
+        <td
+          role="cell"
+          className="lc-document-cell--space px-3 py-2.5 align-middle text-foreground-muted"
+        >
+          {collectionName ?? '—'}
+        </td>
+        <td role="cell" className="lc-document-cell--access px-3 py-2.5 align-middle">
           <PermissionPill level={vis.level} label={vis.label} title={vis.title} />
         </td>
-        <td className="px-3 py-2.5 align-middle text-foreground-muted">
+        <td
+          role="cell"
+          className="lc-document-cell--owner px-3 py-2.5 align-middle text-foreground-muted"
+        >
           {ownerLabel(doc, currentUserId)}
         </td>
-        <td className="px-3 py-2.5 align-middle">
+        <td role="cell" className="lc-document-cell--updated px-3 py-2.5 align-middle">
           {fresh ? (
             <FreshnessPill label={fresh.label} stale={fresh.stale} title={fresh.title} />
           ) : (
             <span className="text-foreground-muted">—</span>
           )}
         </td>
-        <td className="px-3 py-2.5 align-middle">
+        <td role="cell" className="lc-document-cell--status px-3 py-2.5 align-middle">
           <StatusCell doc={doc} />
         </td>
-        <td className="px-3 py-2.5 text-right align-middle">
+        <td role="cell" className="lc-document-cell--actions px-3 py-2.5 text-right align-middle">
           <button
             type="button"
             disabled={remove.isPending}
-            onClick={(e) => {
-              e.stopPropagation();
-              setConfirmOpen(true);
-            }}
-            // The row is itself a button (Enter/Space opens the viewer). The
-            // Delete button's own Enter/Space already fires its click, so we must
-            // also stop the keydown bubbling to the row — otherwise the row's
-            // onKeyDown would open the viewer alongside the delete.
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.stopPropagation();
-              }
-            }}
+            onClick={() => setConfirmOpen(true)}
             aria-label={`Delete ${doc.filename}`}
             className="rounded-md px-2.5 py-1 text-xs text-danger hover:bg-surface-muted disabled:opacity-60"
           >
@@ -420,11 +389,11 @@ function DocumentRow({
       </tr>
 
       {(doc.status === 'failed' || remove.isError) && (
-        <tr>
-          <td colSpan={7} className="px-3 pb-2">
+        <tr role="row" className="lc-document-error-row">
+          <td role="cell" colSpan={7} className="px-3 pb-2">
             {doc.status === 'failed' && (
               <p role="alert" className="rounded bg-danger/10 px-2 py-1 text-xs text-danger">
-                {doc.error ?? 'Ingestion failed for this document.'}
+                {doc.error ?? 'Could not prepare this file for search.'}
               </p>
             )}
             {remove.isError && (
