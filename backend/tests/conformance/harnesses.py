@@ -843,10 +843,254 @@ _CONFLUENCE = _ConfluenceHarness(
 )
 
 
+# --- notion ------------------------------------------------------------------
+
+
+_NOTION_CTX = AclMappingContext(
+    email_to_user_id={"alice@acme.test": _ALICE},
+    evaluated_at=datetime(2026, 7, 18, tzinfo=UTC),
+)
+
+
+class _FakeNotion:
+    """Minimal scriptable Notion REST API v1 double for SDK conformance."""
+
+    def __init__(self) -> None:
+        self.fail_all = False
+        self.pages: dict[str, dict[str, Any]] = {
+            "page-conformance": {
+                "object": "page",
+                "id": "page-conformance",
+                "last_edited_time": "2026-07-18T10:00:00Z",
+                "archived": False,
+                "in_trash": False,
+                "parent": {"type": "workspace", "workspace": True},
+                "url": "https://www.notion.so/pageconformance",
+                "properties": {
+                    "title": {
+                        "type": "title",
+                        "title": [{"type": "text", "plain_text": "Conformance Page"}],
+                    }
+                },
+                "permissions": [
+                    {"type": "person", "role": "can_read", "email": "alice@acme.test"},
+                    {"type": "teamspace", "role": "can_read", "name": "Engineering"},
+                ],
+            },
+            "row-nested": {
+                "object": "page",
+                "id": "row-nested",
+                "last_edited_time": "2026-07-18T09:00:00Z",
+                "archived": False,
+                "in_trash": False,
+                "parent": {"type": "database_id", "database_id": "cascade-db"},
+                "url": "https://www.notion.so/rownested",
+                "properties": {
+                    "title": {
+                        "type": "title",
+                        "title": [{"type": "text", "plain_text": "Nested Row"}],
+                    }
+                },
+                "permissions": [
+                    {"type": "person", "role": "can_read", "email": "alice@acme.test"},
+                ],
+            },
+        }
+        self.databases: dict[str, dict[str, Any]] = {
+            "cascade-db": {
+                "object": "database",
+                "id": "cascade-db",
+                "last_edited_time": "2026-07-18T11:00:00Z",
+                "archived": False,
+                "in_trash": False,
+                "parent": {"type": "workspace", "workspace": True},
+                "title": [{"type": "text", "plain_text": "Cascade DB"}],
+            }
+        }
+        self.blocks: dict[str, list[dict[str, Any]]] = {
+            "page-conformance": [
+                {
+                    "id": "b1",
+                    "type": "paragraph",
+                    "paragraph": {
+                        "rich_text": [{"type": "text", "plain_text": "conformance notion body"}]
+                    },
+                }
+            ],
+            "row-nested": [
+                {
+                    "id": "b2",
+                    "type": "paragraph",
+                    "paragraph": {"rich_text": [{"type": "text", "plain_text": "nested row body"}]},
+                }
+            ],
+        }
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        if self.fail_all:
+            return httpx.Response(500, json={"code": "internal_server_error"})
+        path = request.url.path
+        if path == "/v1/users/me":
+            return self._json({"object": "user", "id": "bot-1", "name": "Notion Bot"})
+        if path == "/v1/search" and request.method == "POST":
+            body = json.loads(request.content.decode("utf-8") or "{}")
+            cursor = body.get("start_cursor")
+            if cursor == "expired":
+                return httpx.Response(410, json={"code": "cursor_expired"})
+            if cursor == "fault":
+                return httpx.Response(500, json={"code": "internal_server_error"})
+            if cursor == "cascade":
+                return self._json(
+                    {"object": "list", "results": [self.databases["cascade-db"]], "has_more": False}
+                )
+            if cursor == "incomplete":
+                return self._json(
+                    {"object": "list", "results": [{"object": "page"}], "has_more": False}
+                )
+            archived_page = {
+                "object": "page",
+                "id": "page-archived",
+                "last_edited_time": "2026-07-18T10:30:00Z",
+                "archived": True,
+                "in_trash": False,
+                "parent": {"type": "workspace", "workspace": True},
+                "properties": {},
+            }
+            return self._json(
+                {
+                    "object": "list",
+                    "results": [archived_page, self.pages["page-conformance"]],
+                    "has_more": False,
+                }
+            )
+        if path == "/v1/databases/cascade-db/query" and request.method == "POST":
+            return self._json(
+                {"object": "list", "results": [self.pages["row-nested"]], "has_more": False}
+            )
+        if path.startswith("/v1/blocks/") and path.endswith("/children"):
+            bid = path.split("/v1/blocks/", 1)[1].rsplit("/children", 1)[0]
+            return self._json(
+                {"object": "list", "results": self.blocks.get(bid, []), "has_more": False}
+            )
+        return httpx.Response(404, json={"code": "object_not_found"})
+
+    @staticmethod
+    def _json(payload: dict[str, Any]) -> httpx.Response:
+        return httpx.Response(
+            200, content=json.dumps(payload), headers={"content-type": "application/json"}
+        )
+
+
+class _NotionHarness(ConnectorHarness):
+    """Managed Notion connector conformance harness."""
+
+    @asynccontextmanager
+    async def run(self, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[ConnectorRun]:
+        async with self._client(monkeypatch, _FakeNotion()) as http:
+            yield ConnectorRun(http=http, acl_context=_NOTION_CTX)
+
+    @asynccontextmanager
+    async def faulting_run(self, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[ConnectorRun]:
+        fake = _FakeNotion()
+        fake.fail_all = True
+        async with self._client(monkeypatch, fake) as http:
+            yield ConnectorRun(http=http, acl_context=_NOTION_CTX)
+
+    @asynccontextmanager
+    async def _client(
+        self, monkeypatch: pytest.MonkeyPatch, fake: _FakeNotion
+    ) -> AsyncIterator[httpx.AsyncClient]:
+        from app.connectors.oauth import build_authenticated_client
+        from app.connectors.registry import get_connector
+
+        monkeypatch.setattr(net_egress, "resolve_safe_ip", lambda host: "104.18.22.100")
+        monkeypatch.setattr(net_egress, "pin_url_to_ip", lambda url, ip: url)
+        spec = get_connector("notion").oauth_spec()  # type: ignore[attr-defined]
+        client = build_authenticated_client(
+            spec,
+            access_token="conformance-notion-token",
+            timeout=5.0,
+            inner_transport=httpx.MockTransport(fake.handler),
+        )
+        try:
+            yield client
+        finally:
+            await client.aclose()
+
+
+_NOTION = _NotionHarness(
+    name="notion",
+    valid_config={"mode": "workspace"},
+    invalid_configs=(
+        {},
+        {"mode": "everything"},
+        {"mode": "workspace", "root_page_id": "p1"},
+        {"mode": "page"},
+        {"mode": "database"},
+        {"mode": "database", "database_id": "d1", "root_page_id": "p1"},
+    ),
+    sync_fault_code="notion_api_error",
+    changes_fault_code="notion_api_error",
+    start_cursor="notion-v1:2026-07-18T00:00:00+00:00",
+    expired_cursor="notion-v1:2026-07-18T00:00:00+00:00@expired",
+    fault_cursor="notion-v1:2026-07-18T00:00:00+00:00@fault",
+    cascade_cursor="notion-v1:2026-07-18T00:00:00+00:00@cascade",
+    cascade_scope_id="cascade-db",
+    incomplete_cursor="notion-v1:2026-07-18T00:00:00+00:00@incomplete",
+    acl_context=_NOTION_CTX,
+    acl_cases=(
+        AclCase(
+            label="attested person maps to that user only",
+            raw={
+                "permissions": [
+                    {"type": "person", "role": "can_read", "email": "alice@acme.test"},
+                    {"type": "person", "role": "can_read", "email": "bob@acme.test"},
+                ]
+            },
+            source_allow=frozenset({f"user:{_ALICE}", "user:<bob-unattested>"}),
+            expected=frozenset({f"user:{_ALICE}"}),
+        ),
+        AclCase(
+            label="published page maps to tenant principal",
+            raw={"permissions": [{"type": "public", "role": "can_read"}]},
+            source_allow=frozenset({"tenant"}),
+            expected=frozenset({"tenant"}),
+        ),
+        AclCase(
+            label="workspace/domain share grants nobody in v1",
+            raw={
+                "permissions": [
+                    {"type": "workspace", "role": "can_read"},
+                    {"type": "domain", "role": "can_read", "domain": "acme.test"},
+                ]
+            },
+            source_allow=frozenset({"tenant"}),
+            expected=frozenset(),
+        ),
+        AclCase(
+            label="unexpanded teamspace grants nobody",
+            raw={"permissions": [{"type": "teamspace", "role": "can_read", "name": "Eng"}]},
+            source_allow=frozenset({f"user:{_ALICE}"}),
+            expected=frozenset(),
+        ),
+        AclCase(
+            label="archived page denies even when previously shared",
+            raw={
+                "archived": True,
+                "permissions": [{"type": "person", "role": "can_read", "email": "alice@acme.test"}],
+            },
+            source_allow=frozenset(),
+            expected=frozenset(),
+        ),
+    ),
+)
+
+
 _HARNESSES: dict[str, ConnectorHarness] = {
     _WEB.name: _WEB,
     _GDRIVE.name: _GDRIVE,
     _CONFLUENCE.name: _CONFLUENCE,
+    _NOTION.name: _NOTION,
 }
 
 

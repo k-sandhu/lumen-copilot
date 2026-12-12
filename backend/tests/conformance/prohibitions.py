@@ -351,6 +351,8 @@ ALLOWED_DEPLOYMENT_CONFIG: frozenset[str] = frozenset(
         "mcp_rate_window_seconds",
         "mcp_server_enabled",
         "media_max_duration_seconds",
+        "notion_oauth_client_id",
+        "notion_oauth_client_secret",
         "opensearch_timeout_seconds",
         "redbeat_key_prefix",
         "redbeat_lock_timeout_seconds",

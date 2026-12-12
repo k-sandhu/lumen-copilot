@@ -409,6 +409,11 @@ class Settings(PasswordHashingSettings):
     confluence_fetch_max_bytes: int = Field(
         default=20 * 1024 * 1024, ge=1, alias="CONFLUENCE_FETCH_MAX_BYTES"
     )
+    # --- Notion connector (ADR-0019 §4, issue #1129) ---
+    # Optional platform OAuth registration for Notion public integrations.
+    # Blank defaults let local/deployed stacks without Notion configured boot cleanly.
+    notion_oauth_client_id: str = Field(default="", alias="NOTION_OAUTH_CLIENT_ID")
+    notion_oauth_client_secret: str = Field(default="", alias="NOTION_OAUTH_CLIENT_SECRET")
     # Mirrored-ACL freshness window (ADR-0019 §2, spec 0004 §2.2): a mirrored
     # ACL older than this is DENIED at retrieval — a stalled sync progressively
     # hides connector content rather than serving stale rights. This is also the
