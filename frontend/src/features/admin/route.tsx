@@ -1,6 +1,6 @@
 /**
- * Admin feature route (ADR-0008 §3, issue #79) — `/admin`, the read-only admin
- * console (#88). Auto-discovered by `routes/discovery.ts` via import.meta.glob, so
+ * Admin feature route (ADR-0008 §3, issue #79) — `/admin`, the tenant admin
+ * console (#88, #594). Auto-discovered by `routes/discovery.ts` via import.meta.glob, so
  * adding this screen touches ONLY this feature's files — never the shared
  * `routes/router.tsx`. Lazy-loaded so the admin bundle (tables + the trust kit)
  * stays out of the main app chunk until the screen is visited.

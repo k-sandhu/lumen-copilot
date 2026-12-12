@@ -19,7 +19,9 @@ import { useRef, useState } from 'react';
 import { ApiError } from '@/api';
 import { useAccountImage } from '@/api/useAccountImage';
 import { useCurrentUser } from '@/features/auth';
+import { ADMIN_PANEL_CAPABILITIES } from '../model/panelCapabilities';
 import { useClearTenantBranding, useUpdateTenantBranding } from '../model/queries';
+import { PanelCapabilityBadge } from './PanelState';
 
 /** Content-types the branding endpoint allowlists (LOGO_ALLOWED_CONTENT_TYPES). */
 const ACCEPTED_TYPES = ['image/png', 'image/jpeg', 'image/svg+xml'];
@@ -113,12 +115,16 @@ export function BrandingPanel() {
   return (
     <section aria-labelledby="admin-branding-heading" className="lc-surface-card overflow-hidden">
       <header className="border-b border-border px-5 py-4">
-        <h2 id="admin-branding-heading" className="text-sm font-semibold text-foreground">
-          Application logo
-        </h2>
+        <div className="flex flex-wrap items-center gap-2">
+          <h2 id="admin-branding-heading" className="text-sm font-semibold text-foreground">
+            Application logo
+          </h2>
+          <PanelCapabilityBadge capability={ADMIN_PANEL_CAPABILITIES.branding} />
+        </div>
         <p className="mt-0.5 text-xs text-foreground-muted">
-          Upload a logo shown in the top-left of the app for everyone in this tenant. PNG, JPEG, or
-          SVG, up to 1 MiB. Remove it to fall back to the default mark.
+          Upload or remove the logo shown in the top-left of the app for everyone in this tenant
+          (audited T1 change). PNG, JPEG, or SVG, up to 1 MiB. Remove it to fall back to the default
+          mark.
         </p>
       </header>
 

@@ -36,10 +36,7 @@ describe('AdminTabs', () => {
     expect(active).toHaveAttribute('aria-controls', adminTabIds('admin', 'models').panel);
     // Roving tabindex: only the active tab is in the tab order.
     expect(active).toHaveAttribute('tabindex', '0');
-    expect(screen.getByRole('tab', { name: /members & roles/i })).toHaveAttribute(
-      'tabindex',
-      '-1',
-    );
+    expect(screen.getByRole('tab', { name: /members & roles/i })).toHaveAttribute('tabindex', '-1');
   });
 
   it('calls onChange when a tab is clicked', async () => {
@@ -66,5 +63,25 @@ describe('AdminTabs', () => {
     setup();
     expect(screen.queryAllByRole('switch')).toHaveLength(0);
     expect(screen.queryAllByRole('checkbox')).toHaveLength(0);
+  });
+
+  it('labels unavailable tabs without blocking keyboard/click access to the explanation (#594)', async () => {
+    const onChange = vi.fn();
+    render(
+      <AdminTabs
+        tabs={[
+          { id: 'models', label: 'Model governance', icon: 'database' },
+          { id: 'data', label: 'Data minimization', icon: 'lock', unavailable: true },
+        ]}
+        value="models"
+        onChange={onChange}
+        idPrefix="admin"
+      />,
+    );
+    const unavailableTab = screen.getByRole('tab', { name: /data minimization/i });
+    expect(unavailableTab).toHaveTextContent(/unavailable/i);
+    expect(unavailableTab).toHaveAttribute('title', 'Not available in this build');
+    await userEvent.click(unavailableTab);
+    expect(onChange).toHaveBeenCalledWith('data');
   });
 });

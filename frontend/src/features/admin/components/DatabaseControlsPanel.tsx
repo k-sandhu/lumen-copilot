@@ -10,7 +10,8 @@ import {
 } from '@/api';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { usePrincipalAbortScope } from '@/lib/usePrincipalAbortScope';
-import { PanelBody } from './PanelState';
+import { ADMIN_PANEL_CAPABILITIES } from '../model/panelCapabilities';
+import { PanelBody, PanelCapabilityBadge } from './PanelState';
 
 const controlsKey = ['admin', 'database-controls'] as const;
 const controlButton =
@@ -112,9 +113,12 @@ export function DatabaseControlsPanel() {
     <section className="lc-surface-card overflow-hidden" aria-label="Database query availability">
       <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-4">
         <div className="min-w-0">
-          <h2 className="text-sm font-semibold text-foreground">Database controls</h2>
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-sm font-semibold text-foreground">Database controls</h2>
+            <PanelCapabilityBadge capability={ADMIN_PANEL_CAPABILITIES['database-controls']} />
+          </div>
           <p className="mt-0.5 max-w-prose text-xs text-foreground-muted">
-            Pause or resume queries for each database connection.
+            Pause or resume queries for each database connection (confirmed, audited changes).
           </p>
         </div>
         <button

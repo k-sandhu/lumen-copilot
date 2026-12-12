@@ -17,6 +17,7 @@ import type {
   ProviderValidationCode,
   ProviderValidationResult,
 } from '@/api';
+import { ADMIN_PANEL_CAPABILITIES } from '../model/panelCapabilities';
 import {
   useCreateLlmProvider,
   useDeleteLlmProvider,
@@ -25,7 +26,7 @@ import {
   useTestLlmProviderConnection,
   useUpdateLlmProvider,
 } from '../model/queries';
-import { PanelBody } from './PanelState';
+import { PanelBody, PanelCapabilityBadge } from './PanelState';
 
 /** Map a validation status to a StatusDot tone + human label (spec 0029). */
 const STATUS_TONE: Record<LlmProviderStatus, StatusTone> = {
@@ -615,13 +616,17 @@ export function ProvidersPanel() {
   return (
     <section aria-labelledby="admin-providers-heading" className="lc-surface-card overflow-hidden">
       <header className="border-b border-border px-5 py-4">
-        <h2 id="admin-providers-heading" className="text-sm font-semibold text-foreground">
-          LLM providers
-        </h2>
+        <div className="flex flex-wrap items-center gap-2">
+          <h2 id="admin-providers-heading" className="text-sm font-semibold text-foreground">
+            LLM providers
+          </h2>
+          <PanelCapabilityBadge capability={ADMIN_PANEL_CAPABILITIES.providers} />
+        </div>
         <p className="mt-0.5 text-xs text-foreground-muted">
-          Register a provider and discover its models. Test connection verifies chat and acceptance
-          of the configured credentials before making the provider Ready and routable. The API key
-          is stored write-only; only its presence is shown.
+          Register, enable, validate, or remove LLM providers for this tenant (audited changes).
+          Test connection verifies chat and acceptance of the configured credentials before making
+          the provider Ready and routable. The API key is stored write-only; only its presence is
+          shown.
         </p>
       </header>
       {toast ? (

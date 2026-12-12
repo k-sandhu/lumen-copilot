@@ -1,9 +1,9 @@
 /**
- * AdminTabs — the segmented tab bar for the read-only admin console (#122,
- * admin.html). A purely navigational control: it switches which governance panel
- * is visible (Members & roles / Model governance / Approvals & risk / Data
- * minimization). It mutates NO server state (ADR-0007 §4) — selecting a tab is
- * local UI state only.
+ * AdminTabs — the segmented tab bar for the admin console (#122, #594). A purely
+ * navigational control: it switches which governance panel is visible. It mutates
+ * NO server state — selecting a tab is local UI state only. Unavailable surfaces
+ * remain selectable so admins and assistive technology can read why no controls
+ * are offered, while clearly showing their unavailable status in the tab list.
  *
  * A11y: a proper WAI-ARIA tablist. Each tab is a `role="tab"` button carrying
  * `aria-selected` and `aria-controls`; arrow keys move between tabs (roving
@@ -19,6 +19,8 @@ export interface AdminTab {
   id: string;
   label: string;
   icon: IconName;
+  /** True when the backing policy/API is not available in this build (#594). */
+  unavailable?: boolean;
 }
 
 interface AdminTabsProps {
@@ -96,6 +98,7 @@ export function AdminTabs({ tabs, value, onChange, idPrefix }: AdminTabsProps) {
             aria-selected={selected}
             aria-controls={ids.panel}
             tabIndex={selected ? 0 : -1}
+            title={tab.unavailable ? 'Not available in this build' : undefined}
             onClick={() => onChange(tab.id)}
             onKeyDown={(event) => onKeyDown(event, index)}
             className={cn(
@@ -112,6 +115,11 @@ export function AdminTabs({ tabs, value, onChange, idPrefix }: AdminTabsProps) {
               className={cn('shrink-0', selected ? 'text-accent' : 'text-foreground-muted')}
             />
             <span className="truncate">{tab.label}</span>
+            {tab.unavailable ? (
+              <span className="ml-auto shrink-0 rounded-full border border-dashed border-border px-1.5 py-0.5 text-[10px] font-medium text-foreground-muted">
+                Unavailable
+              </span>
+            ) : null}
           </button>
         );
       })}

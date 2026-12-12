@@ -30,9 +30,10 @@ import { ApiError } from '@/api';
 
 import type { SandboxPolicy, SandboxPolicyUpdate } from '@/api';
 
+import { ADMIN_PANEL_CAPABILITIES } from '../model/panelCapabilities';
 import { useSandboxPolicy, useUpdateSandboxPolicy } from '../model/queries';
 
-import { PanelBody } from './PanelState';
+import { PanelBody, PanelCapabilityBadge } from './PanelState';
 
 /** Best human-readable message for a write error (prefers the RFC-9457 Problem). */
 
@@ -399,13 +400,17 @@ export function SandboxGovernancePanel() {
   return (
     <section aria-labelledby="admin-sandbox-heading" className="lc-surface-card overflow-hidden">
       <header className="border-b border-border px-5 py-4">
-        <h2 id="admin-sandbox-heading" className="text-sm font-semibold text-foreground">
-          Sandbox governance
-        </h2>
+        <div className="flex flex-wrap items-center gap-2">
+          <h2 id="admin-sandbox-heading" className="text-sm font-semibold text-foreground">
+            Sandbox governance
+          </h2>
+          <PanelCapabilityBadge capability={ADMIN_PANEL_CAPABILITIES.sandbox} />
+        </div>
 
         <p className="mt-0.5 text-xs text-foreground-muted">
-          Enable reusable Python sessions and control which packages may be installed. Sessions are
-          fixed offline. Effective limits and tenant usage are shown below.
+          Enable reusable Python sessions, configure package lists, and narrow tenant execution
+          limits (audited T1 changes). Sessions are fixed offline. Effective limits and tenant usage
+          are shown below.
         </p>
       </header>
 

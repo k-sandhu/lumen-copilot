@@ -33,10 +33,11 @@ import { useEffect, useRef, useState } from 'react';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { StatusDot } from '@/ui';
 import type { Group } from '@/api';
+import { ADMIN_PANEL_CAPABILITIES } from '../model/panelCapabilities';
 import { useCreateGroup, useDeleteGroup, useGroups, useRenameGroup } from '../model/queries';
 import { GroupMembersSection } from './GroupMembersSection';
 import { READ_DEAD_ENDS, describeGroupWriteError, isDeadEnd, isGone } from './groupErrors';
-import { PanelBody } from './PanelState';
+import { PanelBody, PanelCapabilityBadge } from './PanelState';
 
 const MAX_NAME_LENGTH = 120;
 
@@ -360,14 +361,17 @@ export function GroupsPanel() {
   return (
     <section aria-labelledby="admin-groups-heading" className="lc-surface-card overflow-hidden">
       <header className="border-b border-border px-5 py-4">
-        <h2 id="admin-groups-heading" className="text-sm font-semibold text-foreground">
-          Groups
-        </h2>
+        <div className="flex flex-wrap items-center gap-2">
+          <h2 id="admin-groups-heading" className="text-sm font-semibold text-foreground">
+            Groups
+          </h2>
+          <PanelCapabilityBadge capability={ADMIN_PANEL_CAPABILITIES.groups} />
+        </div>
         <p className="mt-0.5 text-xs text-foreground-muted">
-          Groups are how a source is shared with a set of people. A grant to a group applies to
-          whoever is in it at the time of the request, so adding someone here grants access
-          immediately and removing them revokes it on their next request. Membership alone confers
-          nothing — roles still decide what a person may do.
+          Create, rename, delete, and manage membership for tenant groups (audited T1 changes). A
+          grant to a group applies to whoever is in it at the time of the request, so adding someone
+          here grants access immediately and removing them revokes it on their next request.
+          Membership alone confers nothing — roles still decide what a person may do.
         </p>
       </header>
 

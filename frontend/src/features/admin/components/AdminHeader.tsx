@@ -1,6 +1,5 @@
 /**
- * AdminHeader — the tenant-scoped header for the read-only admin console (#122,
- * admin.html: "Admin · <tenant> · governance, models, and data controls"). The
+ * AdminHeader — the tenant-scoped header for the admin console (#122, #594). The
  * tenant identity is the REAL principal the app already loads (GET /auth/me, via
  * useCurrentUser): we lead with the human-readable `tenant_name` (#247) and keep
  * the raw `tenant_id` in the tooltip for support — never inventing data (AGENTS.md
@@ -39,7 +38,10 @@ export function AdminHeader() {
               </span>
             </span>
           </div>
-          <p className="lc-page-header__sub">Governance, models, and data controls.</p>
+          <p className="lc-page-header__sub">
+            Governance, models, and data controls — read-only references and audited tenant
+            settings.
+          </p>
         </div>
       </div>
     </header>

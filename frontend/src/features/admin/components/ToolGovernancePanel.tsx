@@ -21,8 +21,9 @@ import { useState } from 'react';
 import { RiskTierBadge, type RiskTier as KitRiskTier } from '@/ui';
 import { ApiError } from '@/api';
 import type { RiskTierId, ToolPolicyEntry } from '@/api';
+import { ADMIN_PANEL_CAPABILITIES } from '../model/panelCapabilities';
 import { useToolPolicy, useUpdateToolPolicy } from '../model/queries';
-import { PanelBody } from './PanelState';
+import { PanelBody, PanelCapabilityBadge } from './PanelState';
 
 /** The contract's RiskTierId is a structural subset of the kit's RiskTier. */
 function toBadgeTier(id: RiskTierId): KitRiskTier {
@@ -242,12 +243,16 @@ export function ToolGovernancePanel() {
   return (
     <section aria-labelledby="admin-tools-heading" className="lc-surface-card overflow-hidden">
       <header className="border-b border-border px-5 py-4">
-        <h2 id="admin-tools-heading" className="text-sm font-semibold text-foreground">
-          Tool governance
-        </h2>
+        <div className="flex flex-wrap items-center gap-2">
+          <h2 id="admin-tools-heading" className="text-sm font-semibold text-foreground">
+            Tool governance
+          </h2>
+          <PanelCapabilityBadge capability={ADMIN_PANEL_CAPABILITIES.tools} />
+        </div>
         <p className="mt-0.5 text-xs text-foreground-muted">
-          Enable or disable each tool for this tenant, and set whether a write-tier tool still
-          requires approval. A gated tool runs only when it is enabled and pre-approved.
+          Enable or disable each tool for this tenant and configure per-tool approval overrides
+          (audited T1 changes). Execution is also governed by the tenant&rsquo;s configurable
+          approval posture (ADR-0044), assistant autonomy caps, and runtime controls.
         </p>
       </header>
       {toast ? (

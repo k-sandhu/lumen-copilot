@@ -1,22 +1,24 @@
 /**
- * `/admin` — the read-only admin console (#88/#122, ADR-0007 §4, wireframe
- * admin.html). A tenant-scoped header plus a segmented tab bar across the four
- * governance surfaces — Members & roles, Model governance, Approvals & risk, and
- * Data minimization — each a self-contained panel that owns its own loading /
- * empty / error states (frontend/AGENTS.md: every state, not just success). Only
- * one panel renders at a time; the active tab's panel is a `role="tabpanel"`
- * labelled by its tab. The page body scrolls independently of the pinned shell
- * chrome (min-h-0 + contained overflow).
+ * `/admin` — the tenant admin console (#88/#122/#594, ADR-0007 §4). A
+ * tenant-scoped header plus a segmented tab bar across the tenant's governance
+ * surfaces — each a self-contained panel that owns its own loading / empty /
+ * error states (frontend/AGENTS.md: every state, not just success) and declares
+ * its true capability posture (read-only, audited changes, or unavailable in
+ * this build) via `ADMIN_PANEL_CAPABILITIES`. Only one panel renders at a time;
+ * the active tab's panel is a `role="tabpanel"` labelled by its tab. The page
+ * body scrolls independently of the pinned shell chrome (min-h-0 + contained
+ * overflow).
  *
- * Most surfaces are read-only, but the console is no longer read-only overall:
- * Tool / Sandbox / Autonomy governance, Branding, LLM providers and Groups each
- * carry audited writes, while Members & roles, Model governance, Approvals &
- * risk and Data minimization stay read-only (no invite, no role edit, no
- * approve/deny). The screen nests inside the shell-aware PageChrome, so the top
- * bar / nav / account menu / theme are the SHELL's; this file refines CONTENT
- * only. Each panel reads admin-only, tenant-scoped data through the api/ boundary;
- * a non-admin caller (403, INV-5) or an expired session (401, INV-4) sees an
- * actionable per-panel error rather than a blank screen.
+ * Mutable surfaces (Groups, Identity & SSO, LLM providers, Tool governance,
+ * Sandbox governance, Autonomy, Branding, Database sources/controls, and Member
+ * identity attestation) perform audited tenant mutations; Model governance and
+ * Approvals & risk are read-only references; Data minimization is clearly marked
+ * unavailable in this build with no faux controls. The screen nests inside the
+ * shell-aware PageChrome, so the top bar / nav / account menu / theme are the
+ * SHELL's; this file refines CONTENT only. Each panel reads admin-only,
+ * tenant-scoped data through the api/ boundary; a non-admin caller (403, INV-5)
+ * or an expired session (401, INV-4) sees an actionable per-panel error rather
+ * than a blank screen.
  */
 import { useState, type ReactNode } from 'react';
 import { WorkspacePanel } from '@/components/workspacePanels/WorkspacePanel';
@@ -40,23 +42,11 @@ import { DataMinimizationPanel } from './DataMinimizationPanel';
 import { BrandingPanel } from './BrandingPanel';
 import { DatabaseCatalogPanel } from './DatabaseCatalogPanel';
 import { DatabaseControlsPanel } from './DatabaseControlsPanel';
+import { ADMIN_PANEL_CAPABILITIES, type AdminPanelId } from '../model/panelCapabilities';
 
 const TAB_PREFIX = 'admin';
 
-type TabId =
-  | 'members'
-  | 'groups'
-  | 'identity'
-  | 'models'
-  | 'providers'
-  | 'approvals'
-  | 'tools'
-  | 'sandbox'
-  | 'autonomy'
-  | 'data'
-  | 'branding'
-  | 'database-sources'
-  | 'database-controls';
+type TabId = AdminPanelId;
 
 const TABS: AdminTab[] = [
   { id: 'members', label: 'Members & roles', icon: 'user' },
@@ -69,7 +59,12 @@ const TABS: AdminTab[] = [
   { id: 'sandbox', label: 'Sandbox governance', icon: 'shield-check' },
   { id: 'autonomy', label: 'Autonomy', icon: 'shield-check' },
   { id: 'branding', label: 'Branding', icon: 'sparkles' },
-  { id: 'data', label: 'Data minimization', icon: 'lock' },
+  {
+    id: 'data',
+    label: 'Data minimization',
+    icon: 'lock',
+    unavailable: !ADMIN_PANEL_CAPABILITIES.data.available,
+  },
 ];
 const ALL_TABS: AdminTab[] = [
   ...TABS,

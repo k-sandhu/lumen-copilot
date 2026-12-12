@@ -1,51 +1,77 @@
 /**
- * DataMinimizationPanel — the read-only Data-minimization surface (#122,
- * admin.html). The wireframe shows interactive policy toggles (index DMs, index
- * email, exclude Confidential, …). Two hard constraints apply:
+ * DataMinimizationPanel — informational notice for Data minimization (#122, #594).
  *
- *   1. The admin console is READ-ONLY for v1 (ADR-0007 §4) — no mutating
- *      controls, so no toggles regardless.
- *   2. The frozen contract (contracts/openapi.yaml §admin) exposes NO
- *      data-minimization policy endpoint, and neither spec 0003 nor spec 0004
- *      defines or enforces tenant-level data-minimization defaults (which
- *      sources are excluded, what is audited). Per ADR-0007 decision 5, this is
- *      wireframe-implied behavior that must be confirmed before implementation.
+ * The frozen contract (`contracts/openapi.yaml` §admin) exposes no tenant
+ * data-minimization, retention, or redaction policy endpoint, and neither spec
+ * 0003 nor spec 0004 defines or enforces tenant-level data-minimization defaults.
  *
- * So this panel makes NO governance or privacy promises the backend cannot
- * prove. It does not claim sources are excluded by default or that changes are
- * audited — none of that is specified or enforced yet. It simply states that the
- * data-minimization policy surface is not yet exposed and will appear here, read
- * only, once the contract + backend behavior land. No invented data, no dead
- * toggles, no unprovable claims.
+ * Availability is derived from `ADMIN_PANEL_CAPABILITIES.data` (overridable via
+ * the `capability` prop when backend capability metadata becomes available).
+ * When unavailable in this build, the panel renders a clear, accessible
+ * "Not available in this build" status associated via `aria-describedby`, with
+ * zero interactive controls, zero invented policy defaults, and zero audit
+ * events.
  */
 import { Icon } from '@/ui';
+import { ADMIN_PANEL_CAPABILITIES, type AdminPanelCapability } from '../model/panelCapabilities';
+import { PanelCapabilityBadge } from './PanelState';
 
-export function DataMinimizationPanel() {
+export interface DataMinimizationPanelProps {
+  /** Capability metadata controlling whether this surface is available in the current build. */
+  capability?: AdminPanelCapability;
+}
+
+export function DataMinimizationPanel({
+  capability = ADMIN_PANEL_CAPABILITIES.data,
+}: DataMinimizationPanelProps) {
+  const unavailable = !capability.available;
+  const statusId = 'admin-datamin-status';
+
   return (
-    <section aria-labelledby="admin-datamin-heading" className="lc-surface-card overflow-hidden">
+    <section
+      aria-labelledby="admin-datamin-heading"
+      aria-describedby={statusId}
+      className="lc-surface-card overflow-hidden"
+    >
       <header className="border-b border-border px-5 py-4">
-        <h2 id="admin-datamin-heading" className="text-sm font-semibold text-foreground">
-          Data minimization
-        </h2>
-        <p className="mt-0.5 text-xs text-foreground-muted">
-          Tenant data-minimization policy is not yet exposed by the backend.
+        <div className="flex flex-wrap items-center gap-2">
+          <h2 id="admin-datamin-heading" className="text-sm font-semibold text-foreground">
+            Data minimization
+          </h2>
+          <PanelCapabilityBadge capability={capability} />
+        </div>
+        <p id={statusId} className="mt-0.5 text-xs text-foreground-muted">
+          {unavailable
+            ? 'Not available in this build — no tenant data-minimization, retention, or redaction policy API is exposed.'
+            : 'Tenant data-minimization policy capability is reported as available by the server.'}
         </p>
       </header>
 
       <div role="note" className="space-y-3 px-5 py-4 text-sm text-foreground-muted">
-        <p className="flex items-start gap-2.5">
-          <Icon name="lock" aria-hidden="true" className="mt-0.5 shrink-0 text-foreground" />
-          <span>
-            The data-minimization policy controls (which sources are indexed, what is excluded) are
-            a <span className="font-medium text-foreground">write</span> surface that is not yet
-            defined in the contract or served by the backend. They are coming soon.
-          </span>
-        </p>
-        <p className="pl-6">
-          When the policy API lands, this panel will display the tenant&rsquo;s current policy
-          read-only here. Until then there is nothing to fabricate — no policy data is served, so
-          none is shown.
-        </p>
+        {unavailable ? (
+          <>
+            <p className="flex items-start gap-2.5">
+              <Icon name="lock" aria-hidden="true" className="mt-0.5 shrink-0 text-foreground" />
+              <span>
+                Data-minimization controls (source exclusion, retention, and redaction policies) are{' '}
+                <span className="font-medium text-foreground">not available in this build</span>. No
+                backend policy endpoint is defined in the contract or enforced by this server.
+              </span>
+            </p>
+            <p className="pl-6">
+              No controls are offered here, no policy defaults are claimed, and viewing this notice
+              makes no changes and records no audit events.
+            </p>
+          </>
+        ) : (
+          <p className="flex items-start gap-2.5">
+            <Icon name="lock" aria-hidden="true" className="mt-0.5 shrink-0 text-foreground" />
+            <span>
+              {capability.unavailableReason ??
+                'Data-minimization policy controls are enabled by server capability metadata.'}
+            </span>
+          </p>
+        )}
       </div>
     </section>
   );

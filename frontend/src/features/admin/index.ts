@@ -1,11 +1,9 @@
 /**
- * Public surface of the admin feature slice (issue #88, #223, #540). Routes and
- * other modules import from here, never from deep paths (frontend/AGENTS.md: no
- * cross-feature deep imports). The slice is mostly read-only governance
- * (ADR-0007 §4); the write surfaces are Tool governance (#223) — an admin
- * enables / disables tools per tenant and sets the approval policy the runner's
- * approval gate consults — and Groups (#540, ADR-0022), the tenant-scoped
- * membership a source grant can name.
+ * Public surface of the admin feature slice (issue #88, #223, #540, #594). Routes
+ * and other modules import from here, never from deep paths (frontend/AGENTS.md:
+ * no cross-feature deep imports). Each panel's capability posture (read-only,
+ * audited changes, or unavailable in this build) is defined in
+ * `ADMIN_PANEL_CAPABILITIES`.
  */
 export { AdminPage } from './components/AdminPage';
 export { AdminHeader } from './components/AdminHeader';
@@ -21,6 +19,12 @@ export { SandboxGovernancePanel } from './components/SandboxGovernancePanel';
 export { DataMinimizationPanel } from './components/DataMinimizationPanel';
 export { DatabaseCatalogPanel } from './components/DatabaseCatalogPanel';
 export { DatabaseControlsPanel } from './components/DatabaseControlsPanel';
+export {
+  ADMIN_PANEL_CAPABILITIES,
+  type AdminPanelCapability,
+  type AdminPanelId,
+  type AdminPanelMode,
+} from './model/panelCapabilities';
 export {
   useMembers,
   useAttestMemberIdentity,
