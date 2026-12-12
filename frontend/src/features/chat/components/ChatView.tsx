@@ -518,7 +518,13 @@ function ActiveSession({
   // are claimed, rather than guessing an ad-hoc default.
   const sessionQuery = useChatSession(sessionId);
   const forkOrigin =
-    openFork && sessionQuery.isSuccess && !sessionQuery.isFetching
+    openFork &&
+    sessionQuery.isSuccess &&
+    sessionQuery.isFetchedAfterMount &&
+    !sessionQuery.isFetching &&
+    messages.isSuccess &&
+    !checkingHistory &&
+    !continuedHistory.lostAccess
       ? sessionQuery.data.fork_origin
       : undefined;
   const effectiveScope = sessionQuery.data ? (sessionQuery.data.effective_scope ?? null) : null;

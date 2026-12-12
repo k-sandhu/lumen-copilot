@@ -225,6 +225,21 @@ describe('Fork a completed answer', () => {
     expect(screen.getByRole('article', { name: 'Answer 1' })).not.toHaveFocus();
   });
 
+  it('withholds the origin link until the current history is authorized', async () => {
+    let resolveHistory: (response: Response) => void = () => {};
+    const delayedHistory = new Promise<Response>((resolve) => {
+      resolveHistory = resolve;
+    });
+    fixture((_, path) => {
+      if (path === `${forkApi}/messages`) return delayedHistory;
+    });
+    mount(forkPath);
+    await screen.findByRole('button', { name: 'Open conversation context' });
+    await act(async () => resolveHistory(json({ status: 404, title: 'Not found' }, 404)));
+    expect(await screen.findByText("This chat isn't available.")).toBeVisible();
+    expect(screen.queryByRole('link', { name: 'Go to original answer' })).toBeNull();
+  });
+
   it('withholds a cached original answer while checking access on return', async () => {
     let privateNow = false;
     let resolveCheck: (value: Response) => void = () => {};
