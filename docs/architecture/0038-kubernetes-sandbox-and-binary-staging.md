@@ -1,6 +1,6 @@
 # ADR-0038 — Kubernetes sandbox execution and binary staging
 
-- **Status** Proposed for independent review
+- **Status** Accepted
 - **Date** 2026-12-11
 - **Issue** [#1054](https://github.com/k-sandhu/lumen-copilot/issues/1054), part of [#1050](https://github.com/k-sandhu/lumen-copilot/issues/1050)
 - **Builds on** [ADR-0013](0013-code-execution-sandbox.md), [ADR-0020](0020-reusable-root-sandbox-sessions.md), [ADR-0029](0029-bounded-sandbox-sessions.md), [ADR-0034](0034-portable-managed-kubernetes.md), [spec 0004](../specs/0004-security-and-domain-invariants.md), and [spec 0028](../specs/0028-cancellation-lifecycle.md)
