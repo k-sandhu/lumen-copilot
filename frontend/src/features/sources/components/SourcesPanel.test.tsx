@@ -329,6 +329,21 @@ describe('SourcesPanel — actions', () => {
     expect(within(confirm).queryByRole('alert')).not.toBeInTheDocument();
   });
 
+  it('labels a Google Drive folder as external to the Spaces hierarchy', async () => {
+    installFetch({ roles: ['admin'] });
+    renderPanel();
+    expect(screen.getByText(/synced documents appear in Spaces/i)).toBeInTheDocument();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Add source' }));
+    const dialog = screen.getByRole('dialog', { name: 'Add a source' });
+    await user.click(await within(dialog).findByRole('radio', { name: /Google Drive/i }));
+    await user.click(within(dialog).getByRole('radio', { name: /^A Drive folder/i }));
+    const input = within(dialog).getByRole('textbox', { name: 'Drive folder ID' });
+    await user.click(within(dialog).getByRole('button', { name: 'Continue to Google' }));
+    expect(input).toHaveFocus();
+    expect(within(dialog).getByText('Enter the Drive folder ID to sync.')).toBeInTheDocument();
+  });
+
   it('opens the Add-source modal from the header button', async () => {
     installFetch();
     const user = userEvent.setup();

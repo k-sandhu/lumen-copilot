@@ -77,9 +77,9 @@ export function KnowledgeScopePicker({
       </fieldset>
 
       <ScopeList
-        legend="Collections"
-        emptyLabel="No collections yet — the scope isn’t narrowed by collection."
-        errorLabel="Couldn’t load collections."
+        legend="Spaces"
+        emptyLabel="No spaces yet."
+        errorLabel="Couldn’t load spaces."
         isPending={collections.isPending}
         isError={collections.isError}
         error={collections.error}

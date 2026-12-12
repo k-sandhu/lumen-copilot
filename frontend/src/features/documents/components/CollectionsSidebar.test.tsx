@@ -41,21 +41,21 @@ describe('CollectionsSidebar', () => {
       jsonResponse({ items: [collection()], next_cursor: null }),
     );
     renderWithQuery(<CollectionsSidebar selectedId={undefined} onSelect={() => {}} />);
-    expect(screen.getByText(/loading collections/i)).toBeInTheDocument();
+    expect(screen.getByText(/loading spaces/i)).toBeInTheDocument();
     expect(await screen.findByText('Acme contracts')).toBeInTheDocument();
   });
 
   it('shows an empty state when there are no collections', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse({ items: [], next_cursor: null }));
     renderWithQuery(<CollectionsSidebar selectedId={undefined} onSelect={() => {}} />);
-    expect(await screen.findByText(/no collections yet/i)).toBeInTheDocument();
+    expect(await screen.findByText(/no spaces yet/i)).toBeInTheDocument();
   });
 
   it('shows an actionable error with retry on failure', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(problem(500, 'Server Error', 'boom'));
     renderWithQuery(<CollectionsSidebar selectedId={undefined} onSelect={() => {}} />);
     const alert = await screen.findByRole('alert');
-    expect(alert).toHaveTextContent(/couldn’t load collections/i);
+    expect(alert).toHaveTextContent(/couldn’t load spaces/i);
     expect(within(alert).getByRole('button', { name: /retry/i })).toBeInTheDocument();
   });
 
@@ -101,24 +101,27 @@ describe('CollectionsSidebar', () => {
     expect(onSelect).toHaveBeenCalledWith(undefined);
   });
 
-  it('creates a collection via POST /collections (AC-1)', async () => {
+  it('creates a space through /collections and keeps the user-entered name', async () => {
+    const name = 'Collection newsletters';
+    const created = collection({ id: 'col-new', name });
     const fetchSpy = vi
       .spyOn(globalThis, 'fetch')
       .mockResolvedValueOnce(jsonResponse({ items: [], next_cursor: null }))
-      .mockResolvedValueOnce(jsonResponse(collection({ id: 'col-new', name: 'New' }), 201))
-      .mockResolvedValue(jsonResponse({ items: [collection({ id: 'col-new', name: 'New' })] }));
+      .mockResolvedValueOnce(jsonResponse(created, 201))
+      .mockResolvedValue(jsonResponse({ items: [created] }));
     const user = userEvent.setup();
     renderWithQuery(<CollectionsSidebar selectedId={undefined} onSelect={() => {}} />);
 
-    await screen.findByText(/no collections yet/i);
-    await user.type(screen.getByPlaceholderText(/new collection/i), 'New');
+    await screen.findByText(/no spaces yet/i);
+    await user.type(screen.getByLabelText(/new space name/i), name);
     await user.click(screen.getByRole('button', { name: /^add$/i }));
 
     await waitFor(() => {
       const post = fetchSpy.mock.calls.find((c) => (c[1] as RequestInit)?.method === 'POST');
-      expect(post).toBeTruthy();
-      expect(JSON.parse((post?.[1] as RequestInit).body as string)).toEqual({ name: 'New' });
+      expect(post?.[0]).toMatch(/\/collections$/);
+      expect(JSON.parse(String(post?.[1]?.body))).toEqual({ name });
     });
+    expect(await screen.findByText(name)).toBeInTheDocument();
   });
 
   it('renames a collection via PATCH (AC-1)', async () => {
@@ -146,7 +149,7 @@ describe('CollectionsSidebar', () => {
     const fetchSpy = vi
       .spyOn(globalThis, 'fetch')
       .mockResolvedValueOnce(jsonResponse({ items: [collection()], next_cursor: null }))
-      .mockResolvedValueOnce(problem(404, 'Not Found'))
+      .mockResolvedValueOnce(problem(404, 'Not Found', 'Collection not found.'))
       .mockResolvedValue(jsonResponse({ items: [collection()], next_cursor: null }));
     const user = userEvent.setup();
     renderWithQuery(<CollectionsSidebar selectedId="col-1" onSelect={() => {}} />);
@@ -154,7 +157,7 @@ describe('CollectionsSidebar', () => {
     await screen.findByText('Acme contracts');
     // Clicking the trash opens the focus-managed confirm dialog (warns the cascade).
     await user.click(screen.getByRole('button', { name: /delete acme contracts/i }));
-    const dialog = await screen.findByRole('alertdialog');
+    const dialog = await screen.findByRole('alertdialog', { name: 'Delete space?' });
     expect(within(dialog).getByText(/and all its documents/i)).toBeInTheDocument();
 
     // Confirming fires DELETE; the 404 surfaces inline.
@@ -163,7 +166,7 @@ describe('CollectionsSidebar', () => {
       const del = fetchSpy.mock.calls.find((c) => (c[1] as RequestInit)?.method === 'DELETE');
       expect(del?.[0]).toContain('/collections/col-1');
     });
-    expect(await screen.findByText(/delete failed|not found/i)).toBeInTheDocument();
+    expect(await screen.findByText('Space not found.')).toBeInTheDocument();
   });
 
   it('does not delete a collection when the dialog is cancelled', async () => {
@@ -175,7 +178,7 @@ describe('CollectionsSidebar', () => {
 
     await screen.findByText('Acme contracts');
     await user.click(screen.getByRole('button', { name: /delete acme contracts/i }));
-    const dialog = await screen.findByRole('alertdialog');
+    const dialog = await screen.findByRole('alertdialog', { name: 'Delete space?' });
     await user.click(within(dialog).getByRole('button', { name: /cancel/i }));
 
     await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());

@@ -36,7 +36,7 @@ Feature (`features/search`):
   submit. Clear search restores input focus and recent/saved options without deleting history.
 - `components/SearchFilters.tsx` (#118) — the LEFT filter sidebar of the two-column
   layout. Every facet is backed by the REAL `/search` contract + data: a
-  **collection** scope (`collection_id`), a **source** scope (the frozen
+  **Space** scope (`collection_id`), a **source** scope (the frozen
   `ResultSource` enum — uploaded docs / chat messages / connected sources), and a
   **content-type** scope (`type`) whose facet values are derived from the `type`
   strings the server actually returned. No invented connectors
@@ -75,7 +75,7 @@ Feature (`features/search`):
   saved, so a new search never inherits it.
 - `components/SavedSearchesPanel.tsx` (#385) — the discoverable home for saved
   searches, on the search screen's **initial** state. Each row shows the name, the
-  saved query and its recorded scope (collection by name, source, type) with **Run**
+  saved query and its recorded scope (space by name, source, type) with **Run**
   (the same apply path as the typeahead: query AND recorded filters) and **Delete**
   (`DELETE /saved-searches/{id}`; refreshes the list the typeahead also reads).
   Loading / error (retry) / empty (explains how to save) / success are all handled.
@@ -109,7 +109,7 @@ The `/search` contract supports exactly three narrowing params (`collection_id`,
 **all three are sent as server query params** so the response stays internally
 coherent:
 
-- **Collection**, **source** AND **content type** are sent to `/search`. The server
+- **Space**, **source** and **content type** are sent to `/search`. The server
   re-runs retrieval over the narrowed, permission-trimmed set and re-derives the
   `direct_answer` and `hidden_count` against exactly the `results` it returns.
 - **Why the type facet is server-side, not client-side (the INV-3 fix):** a client

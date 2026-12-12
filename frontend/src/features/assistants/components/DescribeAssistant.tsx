@@ -121,7 +121,7 @@ export function DescribeAssistant() {
               setDescription(e.target.value);
               if (error) setError(null);
             }}
-            placeholder="e.g. A benefits helper that answers questions from our HR handbook and always cites the policy it used. It should only read the HR collection."
+            placeholder="e.g. A benefits helper that answers questions from our HR handbook and always cites the policy it used. It should only read the HR space."
             className="w-full resize-y rounded-md border border-border bg-surface px-3 py-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-60 aria-[invalid=true]:border-danger"
           />
           {error ? (

@@ -6,7 +6,7 @@ import type { FeatureNavItem } from '@/routes/types';
 
 export const navItem: FeatureNavItem = {
   to: '/documents',
-  label: 'Documents',
+  label: 'Spaces',
   icon: '📁',
   order: 10,
 };
