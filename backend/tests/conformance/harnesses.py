@@ -71,6 +71,7 @@ from app.connectors.hubspot.connector import (
 from app.connectors.intercom.connector import _acl_hash as _intercom_acl_hash
 from app.connectors.intercom.connector import _encode_cursor as _encode_intercom_cursor
 from app.connectors.jira.connector import _acl_fingerprint as _jira_acl_fingerprint
+from app.connectors.onedrive.connector import _encode_cursor as _encode_onedrive_cursor
 from app.connectors.slack.connector import _acl_hash as _slack_acl_hash
 from app.domain.entities import Source, SourceStatus
 from tests.conformance.kit import AclCase, check_valid_config_round_trip
@@ -7565,6 +7566,311 @@ _OUTLOOK = _OutlookHarness(
 )
 
 
+# --- onedrive ----------------------------------------------------------------
+
+
+class _FakeOneDrive:
+    """Minimal scriptable Microsoft Graph OneDrive double for SDK conformance."""
+
+    def __init__(self) -> None:
+        self.fail_all = False
+        self.drive_id = "b!drive-conformance"
+        self.items: dict[str, dict[str, Any]] = {
+            "folder-eng": {
+                "id": "folder-eng",
+                "name": "Engineering",
+                "folder": {"childCount": 2},
+                "parentReference": {
+                    "driveId": self.drive_id,
+                    "id": "root-id",
+                    "path": "/drive/root:",
+                },
+                "webUrl": "https://contoso-my.sharepoint.com/personal/alice/Documents/Engineering",
+            },
+            "file-spec": {
+                "id": "file-spec",
+                "name": "Spec.md",
+                "size": 32,
+                "file": {"mimeType": "text/markdown"},
+                "lastModifiedDateTime": "2026-07-18T10:00:00Z",
+                "parentReference": {
+                    "driveId": self.drive_id,
+                    "id": "folder-eng",
+                    "path": "/drive/root:/Engineering",
+                },
+                "webUrl": "https://contoso-my.sharepoint.com/personal/alice/Documents/Engineering/Spec.md",
+            },
+            "file-guide": {
+                "id": "file-guide",
+                "name": "Guide.html",
+                "size": 48,
+                "file": {"mimeType": "text/html"},
+                "lastModifiedDateTime": "2026-07-18T10:05:00Z",
+                "parentReference": {
+                    "driveId": self.drive_id,
+                    "id": "folder-eng",
+                    "path": "/drive/root:/Engineering",
+                },
+                "webUrl": "https://contoso-my.sharepoint.com/personal/alice/Documents/Engineering/Guide.html",
+            },
+        }
+        self.permissions: dict[str, list[dict[str, Any]]] = {
+            "file-spec": [
+                {
+                    "id": "perm-alice",
+                    "roles": ["read"],
+                    "grantedToV2": {"user": {"email": "alice@acme.test"}},
+                }
+            ],
+            "file-guide": [
+                {
+                    "id": "perm-alice-2",
+                    "roles": ["write"],
+                    "grantedToV2": {"user": {"email": "alice@acme.test"}},
+                }
+            ],
+        }
+        self.contents: dict[str, bytes] = {
+            "file-spec": b"# OneDrive Spec\nDetails here.",
+            "file-guide": b"<html><body><h1>Guide</h1><p>OneDrive HTML doc.</p></body></html>",
+        }
+
+    def delta_url(self, token: str) -> str:
+        return f"https://graph.microsoft.com/v1.0/drives/{self.drive_id}/root/delta?token={token}"
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        if self.fail_all:
+            return httpx.Response(500, json={"error": {"code": "generalException"}})
+        path = request.url.path
+        params = request.url.params
+        if path == "/v1.0/me":
+            return self._json({"mail": "admin@acme.test", "userPrincipalName": "admin@acme.test"})
+        if path == "/v1.0/me/drive" or path == f"/v1.0/drives/{self.drive_id}":
+            return self._json({"id": self.drive_id, "driveType": "business"})
+        if path == f"/v1.0/drives/{self.drive_id}/root/delta":
+            token = params.get("token", "")
+            if token == "latest":
+                return self._json({"value": [], "@odata.deltaLink": self.delta_url("baseline-0")})
+            if token == "expired-tok":
+                return httpx.Response(
+                    410, json={"error": {"code": "resyncRequired", "message": "Token expired"}}
+                )
+            if token == "fault-tok":
+                return httpx.Response(500, json={"error": {"code": "generalException"}})
+            if token == "cursor-1":
+                return self._json(
+                    {
+                        "value": [
+                            self.items["file-spec"],
+                            {"id": "file-old", "@removed": {"reason": "deleted"}},
+                        ],
+                        "@odata.deltaLink": self.delta_url("cursor-2"),
+                    }
+                )
+            if token == "cascade-tok":
+                return self._json(
+                    {
+                        "value": [self.items["folder-eng"]],
+                        "@odata.deltaLink": self.delta_url("cascade-next"),
+                    }
+                )
+            if token == "incomplete-tok":
+                return self._json(
+                    {
+                        "value": [{"id": "item-missing-facets"}],
+                        "@odata.deltaLink": self.delta_url("incomplete-next"),
+                    }
+                )
+            return self._json({"value": [], "@odata.deltaLink": self.delta_url(f"{token}-next")})
+        if path == f"/v1.0/drives/{self.drive_id}/root/children":
+            return self._json({"value": [self.items["folder-eng"]]})
+        if path.endswith("/children"):
+            folder_id = path.split("/items/")[1].split("/")[0]
+            children = [
+                item
+                for item in self.items.values()
+                if item.get("parentReference", {}).get("id") == folder_id
+            ]
+            return self._json({"value": children})
+        if path.endswith("/permissions"):
+            item_id = path.split("/items/")[1].split("/")[0]
+            return self._json({"value": self.permissions.get(item_id, [])})
+        if path.endswith("/content"):
+            item_id = path.split("/items/")[1].split("/")[0]
+            return httpx.Response(200, content=self.contents.get(item_id, b""))
+        if "/items/" in path:
+            item_id = path.rsplit("/items/", 1)[1]
+            entry = self.items.get(item_id)
+            if entry is None:
+                return httpx.Response(404, json={"error": {"code": "itemNotFound"}})
+            return self._json(dict(entry))
+        return httpx.Response(404, json={"error": {"code": "itemNotFound"}})  # pragma: no cover
+
+    @staticmethod
+    def _json(payload: dict[str, Any]) -> httpx.Response:
+        return httpx.Response(
+            200, content=json.dumps(payload), headers={"content-type": "application/json"}
+        )
+
+
+class _OneDriveHarness(ConnectorHarness):
+    """Managed Microsoft OneDrive connector harness over the real guarded client."""
+
+    @asynccontextmanager
+    async def run(self, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[ConnectorRun]:
+        async with self._client(monkeypatch, _FakeOneDrive()) as http:
+            yield ConnectorRun(http=http, acl_context=_GDRIVE_CTX)
+
+    @asynccontextmanager
+    async def faulting_run(self, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[ConnectorRun]:
+        fake = _FakeOneDrive()
+        fake.fail_all = True
+        async with self._client(monkeypatch, fake) as http:
+            yield ConnectorRun(http=http, acl_context=_GDRIVE_CTX)
+
+    @asynccontextmanager
+    async def _client(
+        self, monkeypatch: pytest.MonkeyPatch, fake: _FakeOneDrive
+    ) -> AsyncIterator[httpx.AsyncClient]:
+        from app.connectors.oauth import build_authenticated_client
+        from app.connectors.registry import get_connector
+
+        monkeypatch.setattr(net_egress, "resolve_safe_ip", lambda host: "20.190.159.0")
+        monkeypatch.setattr(net_egress, "pin_url_to_ip", lambda url, ip: url)
+        spec = get_connector("onedrive").oauth_spec()  # type: ignore[attr-defined]
+        client = build_authenticated_client(
+            spec,
+            access_token="onedrive-conformance-token",
+            timeout=5.0,
+            inner_transport=httpx.MockTransport(fake.handler),
+        )
+        try:
+            yield client
+        finally:
+            await client.aclose()
+
+
+_ONEDRIVE_DRIVE_ID = "b!drive-conformance"
+_ONEDRIVE_DELTA_BASE = f"https://graph.microsoft.com/v1.0/drives/{_ONEDRIVE_DRIVE_ID}/root/delta"
+
+_ONEDRIVE = _OneDriveHarness(
+    name="onedrive",
+    valid_config={
+        "mode": "selected",
+        "drive_id": _ONEDRIVE_DRIVE_ID,
+        "folder_ids": ["folder-eng"],
+    },
+    invalid_configs=(
+        {},
+        {"mode": "unknown"},
+        {"mode": "my_drive", "folder_ids": ["folder-eng"]},
+        {"mode": "selected"},
+        {"mode": "drive"},
+        {"mode": "selected", "folder_ids": "folder-eng"},
+        {"mode": "selected", "folder_ids": ["../escape"]},
+        {"mode": "selected", "folder_paths": ["Engineering"]},
+        {"mode": "selected", "folder_paths": ["/Engineering/../Secret"]},
+        {"mode": "selected", "folder_ids": ["folder-eng"], "include_subfolders": "yes"},
+        {"mode": "selected", "folder_ids": ["folder-eng"], "unknown_option": True},
+    ),
+    sync_fault_code="onedrive_api_error",
+    changes_fault_code="onedrive_api_error",
+    start_cursor=_encode_onedrive_cursor(
+        drive_id=_ONEDRIVE_DRIVE_ID,
+        delta_link=f"{_ONEDRIVE_DELTA_BASE}?token=cursor-1",
+        selected_folder_ids=("folder-eng",),
+    ),
+    expired_cursor=_encode_onedrive_cursor(
+        drive_id=_ONEDRIVE_DRIVE_ID,
+        delta_link=f"{_ONEDRIVE_DELTA_BASE}?token=expired-tok",
+        selected_folder_ids=("folder-eng",),
+    ),
+    fault_cursor=_encode_onedrive_cursor(
+        drive_id=_ONEDRIVE_DRIVE_ID,
+        delta_link=f"{_ONEDRIVE_DELTA_BASE}?token=fault-tok",
+        selected_folder_ids=("folder-eng",),
+    ),
+    cascade_cursor=_encode_onedrive_cursor(
+        drive_id=_ONEDRIVE_DRIVE_ID,
+        delta_link=f"{_ONEDRIVE_DELTA_BASE}?token=cascade-tok",
+        selected_folder_ids=("folder-eng",),
+    ),
+    cascade_scope_id=f"folder:{_ONEDRIVE_DRIVE_ID}:folder-eng",
+    incomplete_cursor=_encode_onedrive_cursor(
+        drive_id=_ONEDRIVE_DRIVE_ID,
+        delta_link=f"{_ONEDRIVE_DELTA_BASE}?token=incomplete-tok",
+        selected_folder_ids=("folder-eng",),
+    ),
+    acl_context=_GDRIVE_CTX,
+    acl_cases=(
+        AclCase(
+            label="attested user maps to that user only",
+            raw={
+                "permissions": [
+                    {
+                        "roles": ["read"],
+                        "grantedToV2": {"user": {"email": "alice@acme.test"}},
+                    },
+                    {
+                        "roles": ["read"],
+                        "grantedToV2": {"user": {"email": "bob@acme.test"}},
+                    },
+                ]
+            },
+            source_allow=frozenset({f"user:{_ALICE}", "user:<bob-unattested>"}),
+            expected=frozenset({f"user:{_ALICE}"}),
+        ),
+        AclCase(
+            label="anonymous public link maps to tenant principal",
+            raw={
+                "permissions": [{"roles": ["read"], "link": {"type": "view", "scope": "anonymous"}}]
+            },
+            source_allow=frozenset({"tenant"}),
+            expected=frozenset({"tenant"}),
+        ),
+        AclCase(
+            label="organization-scoped link fails closed in v1 (domain equivalent)",
+            raw={
+                "permissions": [
+                    {"roles": ["read"], "link": {"type": "view", "scope": "organization"}}
+                ]
+            },
+            source_allow=frozenset({"tenant"}),
+            expected=frozenset(),
+        ),
+        AclCase(
+            label="expiring grant denies (key presence)",
+            raw={
+                "permissions": [
+                    {
+                        "roles": ["read"],
+                        "grantedToV2": {"user": {"email": "alice@acme.test"}},
+                        "expirationDateTime": "2099-01-01T00:00:00Z",
+                    }
+                ]
+            },
+            source_allow=frozenset({f"user:{_ALICE}"}),
+            expected=frozenset(),
+        ),
+        AclCase(
+            label="inherited entry ignored under inheritedPermissionsDisabled",
+            raw={
+                "inheritedPermissionsDisabled": True,
+                "permissions": [
+                    {
+                        "roles": ["read"],
+                        "grantedToV2": {"user": {"email": "alice@acme.test"}},
+                        "inheritedFrom": {"driveId": "d1", "id": "f1"},
+                    }
+                ],
+            },
+            source_allow=frozenset(),
+            expected=frozenset(),
+        ),
+    ),
+)
+
+
 _HARNESSES: dict[str, ConnectorHarness] = {
     _WEB.name: _WEB,
     _GDRIVE.name: _GDRIVE,
@@ -7576,6 +7882,7 @@ _HARNESSES: dict[str, ConnectorHarness] = {
     _LINEAR.name: _LINEAR,
     _GMAIL.name: _GMAIL,
     _MSTEAMS.name: _MSTEAMS,
+    _ONEDRIVE.name: _ONEDRIVE,
     _OUTLOOK.name: _OUTLOOK,
     _S3_BUCKET.name: _S3_BUCKET,
     _GCAL.name: _GCAL,
