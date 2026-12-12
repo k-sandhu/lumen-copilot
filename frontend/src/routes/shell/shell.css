@@ -67,25 +67,23 @@
   padding: 0 14px;
   border-bottom: 1px solid var(--border);
   border-right: 1px solid var(--border);
-  background: color-mix(in srgb, var(--surface) 78%, transparent);
-  backdrop-filter: saturate(1.4) blur(10px);
+  background: var(--surface);
   min-width: 0;
 }
 .lc-brand__logo {
-  width: 30px;
-  height: 30px;
+  width: 28px;
+  height: 28px;
   border-radius: var(--r-md);
-  background: var(--accent-grad);
+  background: var(--accent);
   display: grid;
   place-items: center;
-  color: #fff;
-  box-shadow: var(--shadow-sm);
+  color: var(--accent-contrast);
   flex: none;
 }
 .lc-brand__logo .lc-icon {
-  width: 18px;
-  height: 18px;
-  color: #fff;
+  width: 16px;
+  height: 16px;
+  color: var(--accent-contrast);
 }
 /* A per-tenant application logo (admin branding) fills the mark cell, contained so
    any aspect ratio fits without distortion. The gradient/shadow chrome is dropped
@@ -127,8 +125,7 @@
   align-items: center;
   gap: 12px;
   padding: 4px 16px 4px 8px;
-  background: color-mix(in srgb, var(--surface) 78%, transparent);
-  backdrop-filter: saturate(1.4) blur(10px);
+  background: var(--surface);
   border-bottom: 1px solid var(--border);
   min-width: 0;
   z-index: 30;
@@ -196,6 +193,7 @@
   color: var(--accent-contrast);
   font-size: 0.625rem;
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
   line-height: 1.4;
   text-align: center;
   pointer-events: none;
@@ -391,20 +389,10 @@
 .lc-navlink.is-active {
   background: var(--accent-weak);
   color: var(--accent-strong);
+  font-weight: 600;
 }
 .lc-navlink.is-active .lc-icon {
   color: var(--accent-strong);
-}
-.lc-navlink.is-active::before {
-  content: '';
-  position: absolute;
-  left: -12px;
-  top: 50%;
-  transform: translateY(-50%);
-  width: 3px;
-  height: 18px;
-  border-radius: 0 3px 3px 0;
-  background: var(--accent);
 }
 .lc-navlink.is-disabled {
   cursor: default;

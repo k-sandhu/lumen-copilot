@@ -39,20 +39,19 @@
   border: 1px solid var(--border);
   border-radius: var(--r-md, 0.5rem);
   background: var(--surface);
-  box-shadow: var(--shadow-sm);
 }
 
 .lc-workspace-panel__tools {
   display: flex;
   min-inline-size: 0;
-  min-block-size: 1.6rem;
+  min-block-size: 1.5rem;
   flex: 0 0 auto;
   align-items: center;
   justify-content: flex-end;
-  gap: 0.15rem;
-  padding: 0.15rem 0.45rem;
+  gap: 0.125rem;
+  padding: 0.1rem 0.35rem;
   background: transparent;
-  opacity: 0.76;
+  opacity: 0.72;
   transition: opacity var(--dur-1, 0.12s) var(--ease, ease);
 }
 

@@ -536,27 +536,27 @@
 }
 
 /* ============================================================================
-   KPI CARD
+   KPI CARD (single-elevation hairline, tabular numerals, sans data face)
    ============================================================================ */
 .lc-kpi {
-  padding: calc(16px * var(--space)) calc(18px * var(--space));
+  padding: calc(13px * var(--space)) calc(16px * var(--space));
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--r-lg);
-  box-shadow: var(--shadow-sm);
 }
 .lc-kpi__k {
   font-size: 0.75rem;
   color: var(--text-muted);
-  font-weight: 540;
+  font-weight: 500;
 }
 .lc-kpi__v {
-  font-size: 1.75rem;
-  font-weight: 700;
-  font-family: var(--ds-font-display);
+  font-size: 1.375rem;
+  font-weight: 660;
+  font-family: var(--ds-font-sans);
+  font-variant-numeric: tabular-nums;
   letter-spacing: -0.02em;
   margin-top: calc(4px * var(--space));
-  line-height: 1.1;
+  line-height: 1.15;
 }
 .lc-kpi__delta {
   font-size: 0.71875rem;
@@ -760,21 +760,15 @@
 }
 
 /* ============================================================================
-   PAGE LAYOUT & SURFACE PRIMITIVES (unified visual hierarchy across screens)
+   PAGE LAYOUT & SURFACE PRIMITIVES (Operate mode — restraint, single elevation)
    ============================================================================ */
 
-/* Editorial page header band — gives every screen clear title hierarchy,
-   optional eyebrow tag, subtitle, and right-aligned actions with subtle depth. */
+/* Flat hairline page header band — fixed rem type scale, zero decorative wash. */
 .lc-page-header {
   flex: none;
   border-bottom: 1px solid var(--border);
-  background: radial-gradient(
-      ellipse 46% 120% at 96% 0%,
-      color-mix(in srgb, var(--accent) 9%, transparent),
-      transparent 72%
-    ),
-    var(--surface);
-  padding: calc(18px * var(--space)) calc(24px * var(--space));
+  background: var(--surface);
+  padding: calc(14px * var(--space)) calc(24px * var(--space));
 }
 @media (max-width: 767px) {
   .lc-page-header {
@@ -784,34 +778,27 @@
 .lc-page-header__inner {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
-  gap: calc(12px * var(--space)) calc(18px * var(--space));
+  gap: calc(10px * var(--space)) calc(16px * var(--space));
 }
 .lc-page-header__eyebrow {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 0.6875rem;
-  font-weight: 650;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--accent-strong);
-  margin-bottom: calc(4px * var(--space));
+  display: none;
 }
 .lc-page-header__title {
   margin: 0;
-  font-size: clamp(1.25rem, 1.8vw, 1.55rem);
-  font-weight: 680;
-  letter-spacing: -0.025em;
-  line-height: 1.2;
+  font-size: 1.25rem;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+  text-wrap: balance;
   color: var(--text);
 }
 .lc-page-header__sub {
-  margin: calc(4px * var(--space)) 0 0;
-  font-size: 0.84375rem;
+  margin: calc(3px * var(--space)) 0 0;
+  font-size: 0.8125rem;
   color: var(--text-muted);
-  max-width: 66ch;
+  max-width: 68ch;
   line-height: 1.45;
 }
 .lc-page-header__actions {
@@ -821,152 +808,140 @@
   gap: calc(8px * var(--space));
 }
 
-/* Elevated surface card on the tinted canvas */
+/* Single-elevation hairline card on the calm canvas (border only, no stacked shadow) */
 .lc-surface-card {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--r-lg);
-  box-shadow: var(--shadow-sm);
 }
 .lc-surface-card--interactive {
   transition:
     border-color var(--dur-1) var(--ease),
-    box-shadow var(--dur-2) var(--ease),
-    transform var(--dur-2) var(--ease);
+    background var(--dur-1) var(--ease);
 }
 .lc-surface-card--interactive:hover {
   border-color: var(--border-strong);
-  box-shadow: var(--shadow-md);
+  background: var(--surface-2);
 }
 
-/* Rich empty-state hero card — turns blank canvases into purposeful,
-   actionable workspaces with an icon medallion, CTA, and capability cards. */
-.lc-empty-hero {
+/* Focused, restrained empty state — clear what-will-appear + primary action,
+   zero decorative gradient wash or brochure card clutter. */
+.lc-empty-hero,
+.lc-empty-state {
   position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
   text-align: center;
-  gap: calc(14px * var(--space));
-  padding: clamp(2rem, 4.5vw, 3.25rem) clamp(1.25rem, 3.5vw, 2.5rem);
+  gap: calc(10px * var(--space));
+  padding: calc(32px * var(--space)) calc(24px * var(--space));
   border: 1px solid var(--border);
-  border-radius: var(--r-xl);
-  background: radial-gradient(
-      ellipse 68% 58% at 50% 0%,
-      color-mix(in srgb, var(--accent) 11%, transparent),
-      transparent 72%
-    ),
-    var(--surface);
-  box-shadow: var(--shadow-sm);
-}
-.lc-empty-hero__icon {
-  width: 3.25rem;
-  height: 3.25rem;
   border-radius: var(--r-lg);
+  background: var(--surface);
+}
+.lc-empty-hero__icon,
+.lc-empty-state__icon {
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: var(--r-md);
   display: grid;
   place-items: center;
-  background: var(--accent-weak);
-  border: 1px solid var(--accent-line);
-  color: var(--accent-strong);
-  box-shadow: var(--shadow-sm);
-}
-.lc-empty-hero__icon .lc-icon {
-  width: 1.5rem;
-  height: 1.5rem;
-}
-.lc-empty-hero__title {
-  margin: 0;
-  font-size: 1.0625rem;
-  font-weight: 660;
-  letter-spacing: -0.02em;
-  color: var(--text);
-}
-.lc-empty-hero__body {
-  margin: calc(5px * var(--space)) auto 0;
-  max-width: 48ch;
-  font-size: 0.84375rem;
-  line-height: 1.55;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
   color: var(--text-muted);
 }
-.lc-empty-hero__actions {
+.lc-empty-hero__icon .lc-icon,
+.lc-empty-state__icon .lc-icon {
+  width: 1.125rem;
+  height: 1.125rem;
+}
+.lc-empty-hero__title,
+.lc-empty-state__title {
+  margin: 0;
+  font-size: 0.9375rem;
+  font-weight: 630;
+  letter-spacing: -0.015em;
+  text-wrap: balance;
+  color: var(--text);
+}
+.lc-empty-hero__body,
+.lc-empty-state__body {
+  margin: calc(4px * var(--space)) auto 0;
+  max-width: 46ch;
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+.lc-empty-hero__actions,
+.lc-empty-state__actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: center;
-  gap: calc(10px * var(--space));
-  margin-top: calc(2px * var(--space));
+  gap: calc(8px * var(--space));
+  margin-top: calc(4px * var(--space));
 }
 .lc-empty-hero__grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(13.5rem, 100%), 1fr));
-  gap: calc(12px * var(--space));
+  gap: calc(10px * var(--space));
   width: 100%;
-  max-width: 52rem;
-  margin-top: calc(14px * var(--space));
-  padding-top: calc(18px * var(--space));
+  max-width: 48rem;
+  margin-top: calc(10px * var(--space));
+  padding-top: calc(14px * var(--space));
   border-top: 1px solid var(--border);
   text-align: left;
 }
 .lc-empty-hero__tile {
   display: flex;
   flex-direction: column;
-  gap: calc(6px * var(--space));
-  padding: calc(14px * var(--space));
+  gap: calc(4px * var(--space));
+  padding: calc(12px * var(--space));
   border: 1px solid var(--border);
   border-radius: var(--r-md);
   background: var(--surface-2);
-  transition:
-    border-color var(--dur-1) var(--ease),
-    background var(--dur-1) var(--ease);
-}
-.lc-empty-hero__tile:hover {
-  border-color: var(--border-strong);
-  background: var(--surface-3);
 }
 .lc-empty-hero__tile-head {
   display: flex;
   align-items: center;
-  gap: calc(8px * var(--space));
+  gap: calc(7px * var(--space));
   font-size: 0.8125rem;
-  font-weight: 620;
+  font-weight: 600;
   color: var(--text);
 }
 .lc-empty-hero__tile-head .lc-icon {
-  color: var(--accent-strong);
+  color: var(--text-muted);
 }
 .lc-empty-hero__tile p {
   margin: 0;
   font-size: 0.75rem;
-  line-height: 1.48;
+  line-height: 1.45;
   color: var(--text-muted);
 }
 
-/* Primary & secondary button primitives */
+/* Primary & secondary button primitives — flat crisp controls */
 .lc-btn-primary {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: calc(7px * var(--space));
-  min-height: max(2.25rem, calc(36px * var(--space)));
+  min-height: max(2.125rem, calc(34px * var(--space)));
   padding: calc(4px * var(--space)) calc(14px * var(--space));
   border-radius: var(--r-md);
   border: 1px solid transparent;
   background: var(--accent);
   color: var(--accent-contrast);
   font-size: 0.8125rem;
-  font-weight: 600;
+  font-weight: 590;
   cursor: pointer;
-  box-shadow: var(--shadow-sm);
-  transition:
-    filter var(--dur-1) var(--ease),
-    box-shadow var(--dur-1) var(--ease);
+  touch-action: manipulation;
+  transition: filter var(--dur-1) var(--ease);
 }
 .lc-btn-primary:hover:not(:disabled) {
   filter: brightness(1.06);
-  box-shadow: var(--shadow-md);
 }
 .lc-btn-primary:disabled {
-  opacity: 0.65;
+  opacity: 0.55;
   cursor: default;
 }
 
@@ -975,15 +950,16 @@
   align-items: center;
   justify-content: center;
   gap: calc(7px * var(--space));
-  min-height: max(2.25rem, calc(36px * var(--space)));
-  padding: calc(4px * var(--space)) calc(13px * var(--space));
+  min-height: max(2.125rem, calc(34px * var(--space)));
+  padding: calc(4px * var(--space)) calc(12px * var(--space));
   border-radius: var(--r-md);
   border: 1px solid var(--border);
   background: var(--surface);
   color: var(--text);
   font-size: 0.8125rem;
-  font-weight: 560;
+  font-weight: 550;
   cursor: pointer;
+  touch-action: manipulation;
   transition:
     background var(--dur-1) var(--ease),
     border-color var(--dur-1) var(--ease);
