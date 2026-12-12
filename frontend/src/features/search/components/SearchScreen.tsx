@@ -68,8 +68,19 @@ function errorMessage(error: unknown): string {
   if (error instanceof ApiError) {
     if (error.status === 401) return 'Your session expired. Sign in again to search.';
     if (error.status === 403) return 'You don’t have permission to run this search.';
+    if (
+      error.status === 408 ||
+      error.status === 504 ||
+      error.problem?.code === 'request_timeout' ||
+      error.problem?.code === 'search_timeout'
+    ) {
+      return 'Search timed out before finishing. Please try again or narrow your query.';
+    }
     if (error.status === 503 && error.problem?.code === 'llm_unconfigured') {
       return 'Search is temporarily unavailable — the answer service isn’t configured yet. Try again shortly.';
+    }
+    if (error.status === 503 && error.problem?.code === 'search_unavailable') {
+      return 'The search service is temporarily unavailable. Please try again.';
     }
     if (error.status === 422) return 'That query couldn’t be understood. Try rephrasing it.';
     return error.displayMessage || 'Search failed. Please try again.';
@@ -118,6 +129,22 @@ export function SearchScreen() {
     setSubmitted(s.query.trim());
   };
 
+  const cancelSearch = () => {
+    setSubmitted('');
+    searchInputRef.current?.focus();
+  };
+
+  const runQuery = (q: string) => {
+    const next = q.trim();
+    setDraft(q);
+    if (!next) return;
+    if (next === submitted && query.isError) {
+      void query.refetch();
+    } else {
+      setSubmitted(next);
+    }
+  };
+
   const resetSearch = () => {
     setDraft('');
     setSubmitted('');
@@ -155,19 +182,19 @@ export function SearchScreen() {
   const hasQuery = submitted.trim().length > 0;
   const hasFilter = Boolean(filters.collectionId || filters.source || filters.type);
   const activeSpaceName = filters.collectionId ? collectionNames[filters.collectionId] : undefined;
+  const isLoading = hasQuery && (query.isLoading || (query.isFetching && !data));
+  const isError = hasQuery && !isLoading && query.isError;
+  const isEmpty =
+    hasQuery && query.isSuccess && (data?.results.length ?? 0) === 0 && !data?.direct_answer;
   const announcement = !hasQuery
     ? 'Ready to search.'
-    : query.isFetching
+    : isLoading
       ? 'Searching.'
-      : query.isError
-        ? 'Search failed. Try again.'
+      : isError
+        ? errorMessage(query.error)
         : query.isSuccess
           ? `${results.length} ${results.length === 1 ? 'result' : 'results'} for ${submitted}.`
           : '';
-  const isLoading = hasQuery && query.isLoading;
-  const isError = hasQuery && query.isError;
-  const isEmpty =
-    hasQuery && query.isSuccess && (data?.results.length ?? 0) === 0 && !data?.direct_answer;
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-[var(--bg)]">
@@ -196,12 +223,10 @@ export function SearchScreen() {
                   setPreview(null);
                 }
               }}
-              onRunQuery={(q) => {
-                setDraft(q);
-                setSubmitted(q.trim());
-              }}
+              onRunQuery={runQuery}
               onApplySaved={applySaved}
               busy={hasQuery && (isLoading || query.isFetching)}
+              activeQuery={submitted}
             />
             {!hasQuery && (activeSpaceName || filters.source) ? (
               <div className="mt-2.5 flex flex-wrap items-center gap-2 text-xs text-foreground-muted">
@@ -262,7 +287,7 @@ export function SearchScreen() {
               onRunSaved={applySaved}
             />
           ) : isLoading ? (
-            <LoadingState />
+            <LoadingState onCancel={cancelSearch} />
           ) : isError ? (
             <ErrorState message={errorMessage(query.error)} onRetry={() => void query.refetch()} />
           ) : isEmpty && !hasFilter ? (
@@ -670,13 +695,31 @@ function InitialState({
   );
 }
 
-function LoadingState() {
+function LoadingState({ onCancel }: { onCancel: () => void }) {
   return (
     <div
       aria-busy="true"
       aria-label="Searching"
       className="divide-y divide-border rounded-[var(--r-lg)] border border-border bg-surface"
     >
+      <div className="flex items-center justify-between gap-3 px-4 py-2.5 text-xs text-foreground-muted">
+        <span className="inline-flex items-center gap-2 font-medium">
+          <Icon
+            name="search"
+            className="h-3.5 w-3.5 motion-safe:animate-pulse"
+            aria-hidden="true"
+          />
+          Searching…
+        </span>
+        <button
+          type="button"
+          onClick={onCancel}
+          aria-label="Cancel search"
+          className="rounded-md px-2 py-1 text-xs font-medium text-foreground-muted transition-colors hover:bg-surface-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+        >
+          Cancel
+        </button>
+      </div>
       {[0, 1, 2].map((i) => (
         <div key={i} className="px-4 py-4">
           <div className="lc-skeleton" style={{ width: '38%' }} />

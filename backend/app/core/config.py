@@ -1289,6 +1289,17 @@ class Settings(PasswordHashingSettings):
     search_direct_answer_max_tokens: int = Field(
         default=300, gt=0, alias="SEARCH_DIRECT_ANSWER_MAX_TOKENS"
     )
+    # Wall-clock latency budgets for GET /api/v1/search (#347). Bounding
+    # retrieval + enrichment keeps a stalled embedding/OpenSearch call from
+    # hanging the UI indefinitely (fails closed with 503 search_timeout);
+    # bounding the optional direct answer independently ensures a slow LLM
+    # synthesis degrades gracefully to ranked results rather than blocking them.
+    search_timeout_seconds: float = Field(
+        default=15.0, gt=0, le=60.0, alias="SEARCH_TIMEOUT_SECONDS"
+    )
+    search_direct_answer_timeout_seconds: float = Field(
+        default=8.0, gt=0, le=30.0, alias="SEARCH_DIRECT_ANSWER_TIMEOUT_SECONDS"
+    )
     # How many tool-calling turns the grounded answer runtime may take before it
     # forces a final, tool-free synthesis (issue #148 — the agent loop bound; a
     # "turn" is one streamed completion that may request tools). This is the

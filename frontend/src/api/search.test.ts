@@ -109,4 +109,24 @@ describe('search api boundary', () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(problem(422, 'Unprocessable Entity'));
     await expect(search({ q: '' })).rejects.toMatchObject({ status: 422 });
   });
+
+  it('aborts a stalled GET /search request after timeoutMs with 408 request_timeout (#347)', async () => {
+    let seenSignal: AbortSignal | undefined;
+    vi.spyOn(globalThis, 'fetch').mockImplementation((_input, init) => {
+      seenSignal = init?.signal ?? undefined;
+      return new Promise((_resolve, reject) => {
+        seenSignal?.addEventListener(
+          'abort',
+          () => reject(new DOMException('Aborted', 'AbortError')),
+          { once: true },
+        );
+      });
+    });
+
+    await expect(search({ q: 'pgvector HNSW index' }, undefined, 25)).rejects.toMatchObject({
+      status: 408,
+      problem: expect.objectContaining({ code: 'request_timeout' }),
+    });
+    expect(seenSignal?.aborted).toBe(true);
+  });
 });

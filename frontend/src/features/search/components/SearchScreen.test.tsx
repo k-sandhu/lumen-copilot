@@ -623,3 +623,130 @@ describe('SearchScreen saved searches (#385)', () => {
     expect(await within(region).findByText('PTO')).toBeInTheDocument();
   });
 });
+
+describe('SearchScreen timeout and hang recovery (#347)', () => {
+  it('shows a clear timeout error with retry on 503 search_timeout and recovers on Try again', async () => {
+    let attempts = 0;
+    let resolveSecond!: (r: Response) => void;
+    const secondAttempt = new Promise<Response>((r) => {
+      resolveSecond = r;
+    });
+    mockSearch(() => {
+      attempts += 1;
+      if (attempts === 1) {
+        return problem(503, 'Service Unavailable', {
+          code: 'search_timeout',
+          detail: 'Search timed out before completing. Please try again.',
+        });
+      }
+      return secondAttempt;
+    });
+
+    renderWithQuery(<SearchScreen />);
+    const user = await runSearch('pgvector HNSW index');
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(/search timed out/i);
+
+    // Clicking Try again transitions back to Searching instead of staying on the stale error.
+    await user.click(within(alert).getByRole('button', { name: /try again/i }));
+    expect(await screen.findByLabelText('Searching')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+
+    resolveSecond(json(fullResponse));
+    expect(await screen.findByRole('article', { name: /PTO Policy 2026/i })).toBeInTheDocument();
+  });
+
+  it('re-submitting the same query via Enter retries after a timeout error', async () => {
+    let attempts = 0;
+    mockSearch(() => {
+      attempts += 1;
+      return attempts === 1
+        ? problem(503, 'Service Unavailable', { code: 'search_timeout' })
+        : json(fullResponse);
+    });
+
+    renderWithQuery(<SearchScreen />);
+    const user = await runSearch('pgvector HNSW index');
+
+    await screen.findByRole('alert');
+    await user.click(screen.getByRole('combobox'));
+    await user.keyboard('{Enter}');
+
+    expect(await screen.findByRole('article', { name: /PTO Policy 2026/i })).toBeInTheDocument();
+    expect(attempts).toBe(2);
+  });
+
+  it('cancels an in-flight search from the Searching state, aborts fetch, and preserves draft text', async () => {
+    let searchSignal: AbortSignal | undefined;
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+      const url = urlOf(input);
+      if (url.includes('/auth/me'))
+        return Promise.resolve(
+          json({ id: 'u1', email: 'user@acme.test', tenant_id: 't1', roles: ['member'] }),
+        );
+      if (url.includes('/search/suggest')) return Promise.resolve(json({ suggestions: [] }));
+      if (url.includes('/search/recent')) return Promise.resolve(json({ items: [] }));
+      if (url.includes('/saved-searches')) return Promise.resolve(json({ items: [] }));
+      if (url.includes('/collections')) return Promise.resolve(json(emptyCollections));
+      searchSignal = init?.signal ?? undefined;
+      return new Promise<Response>((_resolve, reject) => {
+        searchSignal?.addEventListener(
+          'abort',
+          () => reject(new DOMException('Aborted', 'AbortError')),
+          { once: true },
+        );
+      });
+    });
+
+    renderWithQuery(<SearchScreen />);
+    const user = await runSearch('pgvector HNSW index');
+
+    const loading = await screen.findByLabelText('Searching');
+    await user.click(within(loading).getByRole('button', { name: /cancel search/i }));
+
+    expect(searchSignal?.aborted).toBe(true);
+    expect(screen.queryByLabelText('Searching')).not.toBeInTheDocument();
+    expect(screen.getByRole('combobox')).toHaveValue('pgvector HNSW index');
+  });
+
+  it('allows submitting a replacement query while a slow search is in flight and aborts the stale one', async () => {
+    let firstSignal: AbortSignal | undefined;
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+      const url = urlOf(input);
+      if (url.includes('/auth/me'))
+        return Promise.resolve(
+          json({ id: 'u1', email: 'user@acme.test', tenant_id: 't1', roles: ['member'] }),
+        );
+      if (url.includes('/search/suggest')) return Promise.resolve(json({ suggestions: [] }));
+      if (url.includes('/search/recent')) return Promise.resolve(json({ items: [] }));
+      if (url.includes('/saved-searches')) return Promise.resolve(json({ items: [] }));
+      if (url.includes('/collections')) return Promise.resolve(json(emptyCollections));
+      if (url.includes('q=slow+query')) {
+        firstSignal = init?.signal ?? undefined;
+        return new Promise<Response>((_resolve, reject) => {
+          firstSignal?.addEventListener(
+            'abort',
+            () => reject(new DOMException('Aborted', 'AbortError')),
+            { once: true },
+          );
+        });
+      }
+      return Promise.resolve(json(fullResponse));
+    });
+
+    renderWithQuery(<SearchScreen />);
+    const user = await runSearch('slow query');
+    await screen.findByLabelText('Searching');
+
+    const box = screen.getByRole('combobox');
+    await user.clear(box);
+    await user.type(box, 'pto policy');
+    const searchBtn = screen.getByRole('button', { name: /^Search$/ });
+    expect(searchBtn).toBeEnabled();
+    await user.click(searchBtn);
+
+    expect(firstSignal?.aborted).toBe(true);
+    expect(await screen.findByRole('article', { name: /PTO Policy 2026/i })).toBeInTheDocument();
+  });
+});

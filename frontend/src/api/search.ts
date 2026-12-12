@@ -30,11 +30,23 @@ function buildQuery(params: Record<string, string | number | undefined>): string
 }
 
 /**
+ * Client-side safety timeout for GET /search (#347). Sits slightly above the
+ * backend's default 15s search budget so structured backend 503 search_timeout
+ * responses win when reachable, while strictly preventing an indefinite
+ * Searching spinner if the network or upstream stalls.
+ */
+export const SEARCH_TIMEOUT_MS = 20_000;
+
+/**
  * Permission-trimmed ranked search, with an optional cited direct answer.
  * `q` is required; `collection_id` / `source` / `type` narrow the result set;
  * `cursor` / `limit` page through it.
  */
-export function search(query: SearchQuery, signal?: AbortSignal): Promise<SearchResponse> {
+export function search(
+  query: SearchQuery,
+  signal?: AbortSignal,
+  timeoutMs = SEARCH_TIMEOUT_MS,
+): Promise<SearchResponse> {
   const qs = buildQuery({
     q: query.q,
     collection_id: query.collection_id,
@@ -43,5 +55,5 @@ export function search(query: SearchQuery, signal?: AbortSignal): Promise<Search
     cursor: query.cursor,
     limit: query.limit,
   });
-  return request<SearchResponse>(`/search${qs}`, { signal });
+  return request<SearchResponse>(`/search${qs}`, { signal, timeoutMs });
 }

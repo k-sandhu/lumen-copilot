@@ -47,6 +47,7 @@ The service over-fetches one extra result to decide whether a next page exists.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import binascii
 import hashlib
@@ -59,7 +60,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.principal import Principal
 from app.core.config import get_settings
-from app.core.errors import AppError, ValidationError
+from app.core.errors import AppError, DependencyError, ValidationError
 from app.core.logging import get_logger
 from app.db.repositories import DocumentRepository, RecentSearchRepository
 from app.domain.audit import AuditAction, AuditActor
@@ -264,7 +265,13 @@ class SearchService:
         request_id: str,
         source_ip: str,
         retrieval: RetrievalService | None = None,
+        timeout_seconds: float | None = None,
+        direct_answer_timeout_seconds: float | None = None,
     ) -> None:
+        if timeout_seconds is not None and timeout_seconds <= 0:
+            raise ValueError("timeout_seconds must be positive")
+        if direct_answer_timeout_seconds is not None and direct_answer_timeout_seconds <= 0:
+            raise ValueError("direct_answer_timeout_seconds must be positive")
         self._session = session
         self._principal = principal
         self._gateway = gateway
@@ -277,6 +284,8 @@ class SearchService:
         self._retrieval = retrieval or RetrievalService(session, gateway=gateway)
         self._documents = DocumentRepository(session, principal.tenant_id)
         self._recent = RecentSearchRepository(session, principal.tenant_id)
+        self._timeout_seconds = timeout_seconds
+        self._direct_answer_timeout_seconds = direct_answer_timeout_seconds
 
     async def search(
         self,
@@ -332,35 +341,70 @@ class SearchService:
             content_type is not None and content_type != _TYPE_DOCUMENT
         )
 
-        passages: list[RetrievedPassage] = []
-        if not corpus_excluded and offset < MAX_K:
-            # Over-fetch the page window + 1 so we can tell whether a next page
-            # exists; retrieval ranks at most ``MAX_K`` results, so cap the ask
-            # there (retrieval clamps anyway) — the reachable band is [0, MAX_K).
-            wanted = min(offset + page_size + 1, MAX_K)
-            collection_ids = [collection_id] if collection_id is not None else None
-            passages = await self._retrieval.search(
-                principal=self._principal,
-                query=query,
-                k=wanted,
-                collection_ids=collection_ids,
-            )
-
-        window_end = offset + page_size
-        window = passages[offset:window_end]
-        # A next page exists only if retrieval returned more than this window AND
-        # the next window would still start inside the reachable band. Without
-        # the ``< MAX_K`` guard the service could hand back a next_cursor whose
-        # offset sits at the retrieval ceiling, yielding a silently-empty page
-        # (#270). Results past rank MAX_K are unreachable by design; the cap is
-        # explicit here rather than a silent truncation.
-        has_next = len(passages) > window_end and window_end < MAX_K
-        next_cursor = _encode_cursor(window_end) if has_next else None
-
-        results = await self._to_results(query, window)
-        direct_answer = (
-            await self._direct_answer(query, results) if with_direct_answer and results else None
+        settings = get_settings()
+        search_timeout = (
+            self._timeout_seconds
+            if self._timeout_seconds is not None
+            else settings.search_timeout_seconds
         )
+        direct_answer_timeout = (
+            self._direct_answer_timeout_seconds
+            if self._direct_answer_timeout_seconds is not None
+            else settings.search_direct_answer_timeout_seconds
+        )
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + search_timeout
+
+        passages: list[RetrievedPassage] = []
+        try:
+            async with asyncio.timeout_at(deadline):
+                if not corpus_excluded and offset < MAX_K:
+                    # Over-fetch the page window + 1 so we can tell whether a next page
+                    # exists; retrieval ranks at most ``MAX_K`` results, so cap the ask
+                    # there (retrieval clamps anyway) — the reachable band is [0, MAX_K).
+                    wanted = min(offset + page_size + 1, MAX_K)
+                    collection_ids = [collection_id] if collection_id is not None else None
+                    passages = await self._retrieval.search(
+                        principal=self._principal,
+                        query=query,
+                        k=wanted,
+                        collection_ids=collection_ids,
+                    )
+
+                window_end = offset + page_size
+                window = passages[offset:window_end]
+                # A next page exists only if retrieval returned more than this window AND
+                # the next window would still start inside the reachable band. Without
+                # the ``< MAX_K`` guard the service could hand back a next_cursor whose
+                # offset sits at the retrieval ceiling, yielding a silently-empty page
+                # (#270). Results past rank MAX_K are unreachable by design; the cap is
+                # explicit here rather than a silent truncation.
+                has_next = len(passages) > window_end and window_end < MAX_K
+                next_cursor = _encode_cursor(window_end) if has_next else None
+
+                results = await self._to_results(query, window)
+        except TimeoutError as exc:
+            log.warning(
+                "search.timed_out",
+                query_hash=_hash_query(query),
+                timeout_seconds=search_timeout,
+            )
+            raise DependencyError(
+                "Search timed out before completing. Please try again.",
+                code="search_timeout",
+            ) from exc
+
+        direct_answer: DirectAnswerData | None = None
+        if with_direct_answer and results:
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                log.info("search.direct_answer_skipped", code="timeout")
+            else:
+                direct_answer = await self._direct_answer(
+                    query,
+                    results,
+                    timeout_seconds=min(direct_answer_timeout, remaining),
+                )
 
         await self._audit_search(
             query=query,
@@ -455,29 +499,43 @@ class SearchService:
     # --- optional cited direct answer (INV-3) -------------------------------
 
     async def _direct_answer(
-        self, query: str, results: list[SearchResultData]
+        self,
+        query: str,
+        results: list[SearchResultData],
+        *,
+        timeout_seconds: float | None = None,
     ) -> DirectAnswerData | None:
         """Optionally ground a short cited answer on the top permitted results.
 
         Only attempted when a model provider is configured (the gateway is
-        otherwise no-op'd); a model/dependency error is swallowed to a ``None``
-        answer rather than failing the whole search — the results are the contract
-        guarantee; the answer is optional (mission filter #2). The citations
-        reference result ids present in ``results`` (INV-3): the answer can never
-        cite a passage the caller could not retrieve. When the model produces no
-        usable text, the answer is omitted (prefer "no answer" over an unsourced
-        claim).
+        otherwise no-op'd); a model/dependency error or timeout is swallowed to a
+        ``None`` answer rather than failing or hanging the whole search — the
+        results are the contract guarantee; the answer is optional (mission
+        filter #2). The citations reference result ids present in ``results``
+        (INV-3): the answer can never cite a passage the caller could not
+        retrieve. When the model produces no usable text, the answer is omitted
+        (prefer "no answer" over an unsourced claim).
         """
         if not self._gateway.enabled:
             return None
         top = results[:_DIRECT_ANSWER_TOP_K]
         if not top:
             return None
+        settings = get_settings()
+        budget = (
+            timeout_seconds
+            if timeout_seconds is not None
+            else settings.search_direct_answer_timeout_seconds
+        )
         try:
-            completion = await self._gateway.chat(
-                self._grounding_messages(query, top),
-                max_tokens=get_settings().search_direct_answer_max_tokens,
-            )
+            async with asyncio.timeout(budget):
+                completion = await self._gateway.chat(
+                    self._grounding_messages(query, top),
+                    max_tokens=settings.search_direct_answer_max_tokens,
+                )
+        except TimeoutError:
+            log.info("search.direct_answer_skipped", code="timeout")
+            return None
         except AppError as exc:
             # Never fail the search on the optional answer; log the *type* only.
             log.info("search.direct_answer_skipped", code=exc.code)

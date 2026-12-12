@@ -86,6 +86,8 @@ export interface RequestOptions extends Omit<RequestInit, 'body'> {
   skipAuth?: boolean;
   /** Internal: `path` is already rooted at a derived API-version base. */
   absoluteApiPath?: boolean;
+  /** Optional wall-clock timeout in ms; aborts fetch and throws a 408 request_timeout ApiError. */
+  timeoutMs?: number;
 }
 
 /**
@@ -148,6 +150,8 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
     headers,
     skipAuth = false,
     absoluteApiPath = false,
+    timeoutMs,
+    signal,
     ...init
   } = options;
 
@@ -182,18 +186,53 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
         body = JSON.stringify(json);
       }
 
+      let fetchSignal: AbortSignal | undefined = signal ?? undefined;
+      let timedOut = false;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let onExternalAbort: (() => void) | undefined;
+
+      if (timeoutMs !== undefined && timeoutMs > 0) {
+        const controller = new AbortController();
+        if (signal) {
+          if (signal.aborted) {
+            controller.abort(signal.reason);
+          } else {
+            onExternalAbort = () => controller.abort(signal.reason);
+            signal.addEventListener('abort', onExternalAbort, { once: true });
+          }
+        }
+        timer = setTimeout(() => {
+          timedOut = true;
+          controller.abort(new DOMException('Request timed out', 'TimeoutError'));
+        }, timeoutMs);
+        fetchSignal = controller.signal;
+      }
+
       let response: Response;
       try {
         // credentials:'include' carries the httpOnly refresh cookie (spec 0004).
         response = await fetch(url, {
           credentials: 'include',
           ...init,
+          signal: fetchSignal,
           headers: finalHeaders,
           body,
         });
       } catch (cause) {
+        if (timedOut) {
+          throw new ApiError('Request timed out', 408, {
+            type: 'about:blank',
+            title: 'Request Timeout',
+            status: 408,
+            code: 'request_timeout',
+            detail: 'The request timed out before completing.',
+          });
+        }
         // Network/CORS/abort: no HTTP status to speak of.
         throw new ApiError(cause instanceof Error ? cause.message : 'Network request failed', 0);
+      } finally {
+        if (timer !== undefined) clearTimeout(timer);
+        if (signal && onExternalAbort) signal.removeEventListener('abort', onExternalAbort);
       }
 
       const accepted = response.ok || okStatuses.includes(response.status);

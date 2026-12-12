@@ -21,6 +21,7 @@ Two layers, both honouring the offline-safe pattern of the retrieval tests (#45)
 
 from __future__ import annotations
 
+import asyncio
 import os
 import socket
 import uuid
@@ -864,6 +865,140 @@ async def test_batched_enrichment_still_drops_unreadable_documents(
     assert [r.document_id for r in page.results] == [pairs[0][0], pairs[1][0]]
     assert missing_doc not in {r.document_id for r in page.results}
     assert len(statements) == 1
+
+
+# --- Latency bounds / timeout regression (#347) -----------------------------
+
+
+class _HangingRetrieval:
+    """Simulates a stalled embedding or OpenSearch call that blocks past budget."""
+
+    def __init__(self, delay_seconds: float) -> None:
+        self._delay_seconds = delay_seconds
+        self.cancelled = False
+
+    async def search(
+        self,
+        *,
+        principal: Principal,
+        query: str,
+        k: int,
+        collection_ids: list[uuid.UUID] | None = None,
+    ) -> list[RetrievedPassage]:
+        try:
+            await asyncio.sleep(self._delay_seconds)
+        except asyncio.CancelledError:
+            self.cancelled = True
+            raise
+        return []
+
+
+class _HangingDirectAnswerGateway:
+    """Simulates a stalled LLM direct-answer completion after retrieval succeeds."""
+
+    enabled = True
+
+    def __init__(self, delay_seconds: float) -> None:
+        self._delay_seconds = delay_seconds
+        self.cancelled = False
+
+    async def chat(
+        self,
+        messages: Sequence[ChatMessage],
+        *,
+        model: str | None = None,
+        max_tokens: int | None = None,
+    ) -> Completion:
+        try:
+            await asyncio.sleep(self._delay_seconds)
+        except asyncio.CancelledError:
+            self.cancelled = True
+            raise
+        return Completion(content="too late", model="fake", usage=TokenUsage())
+
+    async def embed(
+        self,
+        inputs: list[str],
+        *,
+        cache_namespace: str | None = None,
+    ) -> list[Embedding]:  # pragma: no cover
+        return [Embedding(vector=[0.0] * _EMBED_DIM, model="fake") for _ in inputs]
+
+
+async def test_search_times_out_when_retrieval_hangs(session: AsyncSession) -> None:
+    """#347: a stalled retrieval must cancel cleanly and raise DependencyError(search_timeout)."""
+    from app.core.errors import DependencyError
+
+    tenant = (await TenantRepository(session).create(name="T")).id
+    user, _doc, _ = await _seed_document(
+        session, tenant_id=tenant, email="a@x.test", filename="f.txt", chunk_texts=["pgvector"]
+    )
+    retrieval = _HangingRetrieval(delay_seconds=5.0)
+    audit = AuditSink(AuditEventRepository(session, tenant))
+    svc = SearchService(
+        session,
+        principal=_principal(user, tenant),
+        gateway=_DisabledGateway(),  # type: ignore[arg-type]
+        audit=audit,
+        retrieval=retrieval,  # type: ignore[arg-type]
+        request_id="req-timeout",
+        source_ip="127.0.0.1",
+        timeout_seconds=0.05,
+    )
+
+    with pytest.raises(DependencyError) as exc_info:
+        await asyncio.wait_for(svc.search(query="pgvector HNSW index"), timeout=1.0)
+
+    assert exc_info.value.status == 503
+    assert exc_info.value.code == "search_timeout"
+    assert retrieval.cancelled is True
+
+
+async def test_search_skips_direct_answer_when_llm_hangs(session: AsyncSession) -> None:
+    """#347: a stalled optional direct-answer LLM call must not hang ranked results."""
+    tenant = (await TenantRepository(session).create(name="T")).id
+    user, doc, chunk_ids = await _seed_document(
+        session,
+        tenant_id=tenant,
+        email="a@x.test",
+        filename="pgvector.txt",
+        chunk_texts=["pgvector HNSW index speeds up vector search"],
+    )
+    retrieval = _FakeRetrieval(
+        [
+            _passage(
+                chunk_id=chunk_ids[0],
+                document_id=doc,
+                name="pgvector.txt",
+                text="pgvector HNSW index speeds up vector search",
+            )
+        ]
+    )
+    gateway = _HangingDirectAnswerGateway(delay_seconds=5.0)
+    audit = AuditSink(AuditEventRepository(session, tenant))
+    svc = SearchService(
+        session,
+        principal=_principal(user, tenant),
+        gateway=gateway,  # type: ignore[arg-type]
+        audit=audit,
+        retrieval=retrieval,  # type: ignore[arg-type]
+        request_id="req-answer-timeout",
+        source_ip="127.0.0.1",
+        timeout_seconds=1.0,
+        direct_answer_timeout_seconds=0.05,
+    )
+
+    page = await asyncio.wait_for(svc.search(query="pgvector HNSW index"), timeout=1.0)
+    await session.commit()
+
+    assert len(page.results) == 1
+    assert page.results[0].title == "pgvector.txt"
+    assert page.direct_answer is None
+    assert gateway.cancelled is True
+    events = await AuditEventRepository(session, tenant).list_recent()
+    search_events = [e for e in events if e.action == "retrieval.query"]
+    assert len(search_events) == 1
+    assert search_events[0].metadata["direct_answer"] is False
 
 
 # --- Live INV-1/INV-2 through the real chokepoint (Postgres-gated) ----------

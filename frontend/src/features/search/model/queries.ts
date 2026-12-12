@@ -62,6 +62,9 @@ export function useSearch(query: SearchQuery): UseQueryResult<SearchResponse> {
     queryKey: searchKey(query),
     queryFn: ({ signal }) => search({ ...query, q: trimmed }, signal),
     enabled: trimmed.length > 0,
+    // Fail fast to the actionable ErrorState + Try again button rather than
+    // silently retrying a slow/timed-out search and doubling perceived hang time (#347).
+    retry: false,
     // Retain data only for refinements of the same nonempty query; a cleared or
     // different query must never inherit another query's terminal presentation.
     placeholderData: (previous) =>
