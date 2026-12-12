@@ -4615,6 +4615,433 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "422": { $ref: "#/components/responses/ValidationError" }
 
+  # --- Knowledge Factory (ADR-0046, #1099) ----------------------------------
+  /knowledge/policy:
+    get:
+      operationId: getKnowledgeFactoryPolicy
+      summary: Read the tenant's Knowledge Factory approval posture and governance policy.
+      tags: [knowledge-factory]
+      responses:
+        "200":
+          description: Current tenant Knowledge Factory policy and deployment floor.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/KnowledgeFactoryPolicyResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    patch:
+      operationId: updateKnowledgeFactoryPolicy
+      summary: Update the tenant's Knowledge Factory approval posture, overrides, or kill-switch (admin only).
+      tags: [knowledge-factory]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/KnowledgeFactoryPolicyUpdateRequest" }
+      responses:
+        "200":
+          description: Policy updated and audited (`knowledge.policy.updated`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/KnowledgeFactoryPolicyResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
+  /knowledge/flags:
+    get:
+      operationId: listKnowledgeFlags
+      summary: List audience-permitted Knowledge Factory signals (`knowledge_flags`).
+      tags: [knowledge-factory]
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema: { $ref: "#/components/schemas/KnowledgeFlagStatus" }
+        - name: category
+          in: query
+          required: false
+          schema: { $ref: "#/components/schemas/KnowledgeFlagCategory" }
+        - name: audience_scope
+          in: query
+          required: false
+          schema: { $ref: "#/components/schemas/KnowledgeAudienceScope" }
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+        - name: offset
+          in: query
+          required: false
+          schema: { type: integer, minimum: 0, default: 0 }
+      responses:
+        "200":
+          description: Audience-filtered signal ledger rows.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/KnowledgeFlagListResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    post:
+      operationId: createKnowledgeFlag
+      summary: Create a bounded, validated knowledge gap signal (`knowledge_flags`).
+      tags: [knowledge-factory]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/KnowledgeFlagCreateRequest" }
+      responses:
+        "201":
+          description: Signal recorded and audited (`knowledge.flag.created`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/KnowledgeFlag" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
+  /knowledge/flags/{flag_id}:
+    parameters:
+      - name: flag_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      operationId: getKnowledgeFlag
+      summary: Fetch one audience-permitted knowledge flag by ID.
+      tags: [knowledge-factory]
+      responses:
+        "200":
+          description: Knowledge flag detail.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/KnowledgeFlag" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      operationId: triageKnowledgeFlag
+      summary: Triage, assign, link to a proposal, resolve, or dismiss a knowledge flag.
+      tags: [knowledge-factory]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/KnowledgeFlagTriageRequest" }
+      responses:
+        "200":
+          description: Flag updated and audited (`knowledge.flag.triaged`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/KnowledgeFlag" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
+  /knowledge/proposals:
+    get:
+      operationId: listKnowledgeProposals
+      summary: List Knowledge Factory proposals visible to the caller.
+      tags: [knowledge-factory]
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema: { $ref: "#/components/schemas/KnowledgeProposalStatus" }
+        - name: target_kind
+          in: query
+          required: false
+          schema: { $ref: "#/components/schemas/KnowledgeProposalTargetKind" }
+        - name: audience_scope
+          in: query
+          required: false
+          schema: { $ref: "#/components/schemas/KnowledgeAudienceScope" }
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+        - name: offset
+          in: query
+          required: false
+          schema: { type: integer, minimum: 0, default: 0 }
+      responses:
+        "200":
+          description: Proposal list.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/KnowledgeProposalListResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    post:
+      operationId: createKnowledgeProposal
+      summary: Create a draft Knowledge Factory proposal with typed provenance roots and canonical payload hash.
+      tags: [knowledge-factory]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/KnowledgeProposalCreateRequest" }
+      responses:
+        "201":
+          description: Draft proposal persisted and audited (`knowledge.proposal.created`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/KnowledgeProposalDetail" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
+  /knowledge/proposals/{proposal_id}:
+    parameters:
+      - name: proposal_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      operationId: getKnowledgeProposal
+      summary: Inspect one proposal including diff, canonical payload hash, provenance roots, and decisions.
+      tags: [knowledge-factory]
+      responses:
+        "200":
+          description: Proposal detail.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/KnowledgeProposalDetail" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /knowledge/proposals/{proposal_id}/stage:
+    parameters:
+      - name: proposal_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      operationId: stageKnowledgeProposal
+      summary: Run staging validation/eval gate and bind `eval_gate_digest` into the canonical payload hash.
+      tags: [knowledge-factory]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/KnowledgeProposalStageRequest" }
+      responses:
+        "200":
+          description: Proposal staged and audited (`knowledge.proposal.staged`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/KnowledgeProposalDetail" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
+  /knowledge/proposals/{proposal_id}/submit:
+    parameters:
+      - name: proposal_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      operationId: submitKnowledgeProposal
+      summary: Submit a draft or staged proposal for human review (`pending_approval`).
+      tags: [knowledge-factory]
+      responses:
+        "200":
+          description: Proposal transitioned to `pending_approval`.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/KnowledgeProposalDetail" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /knowledge/proposals/{proposal_id}/decisions:
+    parameters:
+      - name: proposal_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      operationId: decideKnowledgeProposal
+      summary: Record a human approval or rejection bound to the canonical `payload_hash`.
+      tags: [knowledge-factory]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/KnowledgeProposalDecisionRequest" }
+      responses:
+        "200":
+          description: Decision recorded and audited (`knowledge.proposal.decided`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/KnowledgeProposalDetail" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
+  /knowledge/proposals/{proposal_id}/promote:
+    parameters:
+      - name: proposal_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      operationId: promoteKnowledgeProposal
+      summary: Atomically consume a single-use approval (human or eligible `auto_approve` policy) and promote a new immutable version.
+      tags: [knowledge-factory]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/KnowledgeProposalPromoteRequest" }
+      responses:
+        "200":
+          description: Proposal promoted and audited (`knowledge.proposal.promoted`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/KnowledgeProposalPromoteResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
+  /knowledge/proposals/{proposal_id}/rollback:
+    parameters:
+      - name: proposal_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      operationId: rollbackKnowledgeProposal
+      summary: One-click rollback of a promoted proposal to a prior immutable version.
+      tags: [knowledge-factory]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/KnowledgeRollbackRequest" }
+      responses:
+        "200":
+          description: Target rolled back and audited (`knowledge.proposal.rolled_back`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/KnowledgeRollbackResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
+  /knowledge/versions:
+    get:
+      operationId: listKnowledgeVersions
+      summary: List immutable promoted knowledge versions for a target kind and target ID.
+      tags: [knowledge-factory]
+      parameters:
+        - name: target_kind
+          in: query
+          required: false
+          schema: { $ref: "#/components/schemas/KnowledgeProposalTargetKind" }
+        - name: target_id
+          in: query
+          required: false
+          schema: { type: string, minLength: 1, maxLength: 128 }
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+      responses:
+        "200":
+          description: Immutable version snapshots.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/KnowledgeVersionListResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /skills:
+    get:
+      operationId: listTenantSkills
+      summary: List tenant-versioned skills and their environment pointers (`draft`, `staged`, `active`).
+      tags: [knowledge-factory]
+      responses:
+        "200":
+          description: Tenant skill catalog summary.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantSkillListResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /skills/{skill_id}:
+    parameters:
+      - name: skill_id
+        in: path
+        required: true
+        schema: { type: string, minLength: 1, maxLength: 64 }
+    get:
+      operationId: getTenantSkill
+      summary: Read one tenant skill's environment pointers and versions.
+      tags: [knowledge-factory]
+      responses:
+        "200":
+          description: Tenant skill detail.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantSkillDetail" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /skills/{skill_id}/versions:
+    parameters:
+      - name: skill_id
+        in: path
+        required: true
+        schema: { type: string, minLength: 1, maxLength: 64 }
+    get:
+      operationId: listTenantSkillVersions
+      summary: List immutable versions of a tenant skill.
+      tags: [knowledge-factory]
+      responses:
+        "200":
+          description: Immutable tenant skill versions.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantSkillVersionListResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /skills/{skill_id}/rollback:
+    parameters:
+      - name: skill_id
+        in: path
+        required: true
+        schema: { type: string, minLength: 1, maxLength: 64 }
+    post:
+      operationId: rollbackTenantSkill
+      summary: Atomically repoint a tenant skill's `active` pointer to a prior immutable version.
+      tags: [knowledge-factory]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TenantSkillRollbackRequest" }
+      responses:
+        "200":
+          description: Active skill pointer rolled back and audited (`knowledge.proposal.rolled_back`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/KnowledgeRollbackResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
 components:
   parameters:
     Cursor:
@@ -7099,6 +7526,17 @@ components:
         - group.member_added
         - group.member_removed
         - group.updated
+        - knowledge.curator.finished
+        - knowledge.curator.started
+        - knowledge.flag.created
+        - knowledge.flag.triaged
+        - knowledge.policy.updated
+        - knowledge.proposal.created
+        - knowledge.proposal.decided
+        - knowledge.proposal.invalidated
+        - knowledge.proposal.promoted
+        - knowledge.proposal.rolled_back
+        - knowledge.proposal.staged
         - llm_provider.created
         - llm_provider.deleted
         - llm_provider.discovered
@@ -10382,6 +10820,571 @@ components:
         member_id: { type: string, format: uuid }
         is_break_glass: { type: boolean }
 
+    # --- Knowledge Factory (ADR-0046, #1099) --------------------------------
+    KnowledgeAudienceScope:
+      type: string
+      enum: [personal, collection, space, org]
+
+    KnowledgeFlagCategory:
+      type: string
+      enum:
+        - missing_definition
+        - stale_source
+        - conflicting_sources
+        - unclear_procedure
+        - sql_catalog_gap
+        - skill_gap
+
+    KnowledgeFlagSeverity:
+      type: string
+      enum: [low, medium, high, critical]
+
+    KnowledgeFlagStatus:
+      type: string
+      enum: [open, triaged, assigned, linked_to_proposal, resolved, dismissed]
+
+    KnowledgeFlagSource:
+      type: string
+      enum: [tool, manual]
+
+    KnowledgeResourceRefKind:
+      type: string
+      enum: [document, collection, sql_view, skill, knowledge_hub, process_hub, source]
+
+    KnowledgeResourceRef:
+      type: object
+      additionalProperties: false
+      required: [kind, id]
+      properties:
+        kind: { $ref: "#/components/schemas/KnowledgeResourceRefKind" }
+        id: { type: string, minLength: 1, maxLength: 128 }
+
+    KnowledgeProvenanceRoot:
+      type: object
+      additionalProperties: false
+      required: [root_kind, root_id, root_revision]
+      properties:
+        root_kind: { $ref: "#/components/schemas/KnowledgeResourceRefKind" }
+        root_id: { type: string, minLength: 1, maxLength: 128 }
+        root_revision: { type: string, minLength: 1, maxLength: 128 }
+        revoked_at: { type: [string, "null"], format: date-time }
+
+    KnowledgeAuthorConsentRef:
+      type: object
+      additionalProperties: false
+      required: [consent_id, generation]
+      properties:
+        consent_id: { type: string, minLength: 1, maxLength: 128 }
+        generation: { type: integer, minimum: 1 }
+
+    KnowledgeProposalTargetKind:
+      type: string
+      enum: [tenant_skill, knowledge_hub, process_hub, sql_catalog_entry, org_memory]
+
+    KnowledgeProposalOperation:
+      type: string
+      enum: [create, update, deprecate, reverify]
+
+    KnowledgeProposalStatus:
+      type: string
+      enum:
+        - draft
+        - staged
+        - pending_approval
+        - approved
+        - promoted
+        - rejected
+        - expired
+        - invalidated
+        - withdrawn
+        - rolled_back
+        - superseded
+
+    KnowledgeProposalSource:
+      type: string
+      enum: [curator, manual]
+
+    KnowledgeProposalDecisionKind:
+      type: string
+      enum: [approved, rejected]
+
+    KnowledgeProposalApprovalScope:
+      type: string
+      enum: [human_review, tenant_auto_approve_policy]
+
+    TenantSkillEnv:
+      type: string
+      enum: [draft, staged, active]
+
+    KnowledgeFactoryPolicyResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - tenant_id
+        - enabled
+        - approval_posture
+        - deployment_min_posture
+        - effective_posture
+        - target_overrides
+        - scope_overrides
+        - require_approval_for_rollback
+        - disable_skill_on_root_revocation
+        - k_anonymity_min_users
+        - curator_max_proposals_per_run
+        - updated_at
+      properties:
+        id: { type: [string, "null"], format: uuid }
+        tenant_id: { type: string, format: uuid }
+        enabled: { type: boolean }
+        approval_posture: { $ref: "#/components/schemas/ApprovalMode" }
+        deployment_min_posture: { $ref: "#/components/schemas/ApprovalMode" }
+        effective_posture: { $ref: "#/components/schemas/ApprovalMode" }
+        target_overrides:
+          type: object
+          additionalProperties: { $ref: "#/components/schemas/ApprovalMode" }
+        scope_overrides:
+          type: object
+          additionalProperties: { $ref: "#/components/schemas/ApprovalMode" }
+        require_approval_for_rollback: { type: boolean }
+        disable_skill_on_root_revocation: { type: boolean }
+        k_anonymity_min_users: { type: integer, minimum: 2 }
+        curator_max_proposals_per_run: { type: integer, minimum: 1, maximum: 100 }
+        updated_by: { type: [string, "null"], format: uuid }
+        updated_at: { type: string, format: date-time }
+
+    KnowledgeFactoryPolicyUpdateRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        enabled: { type: boolean }
+        approval_posture: { $ref: "#/components/schemas/ApprovalMode" }
+        target_overrides:
+          type: object
+          additionalProperties: { $ref: "#/components/schemas/ApprovalMode" }
+        scope_overrides:
+          type: object
+          additionalProperties: { $ref: "#/components/schemas/ApprovalMode" }
+        require_approval_for_rollback: { type: boolean }
+        disable_skill_on_root_revocation: { type: boolean }
+        k_anonymity_min_users: { type: integer, minimum: 2, maximum: 100 }
+        curator_max_proposals_per_run: { type: integer, minimum: 1, maximum: 100 }
+
+    KnowledgeFlagCreateRequest:
+      type: object
+      additionalProperties: false
+      required: [category, summary]
+      properties:
+        category: { $ref: "#/components/schemas/KnowledgeFlagCategory" }
+        severity: { $ref: "#/components/schemas/KnowledgeFlagSeverity" }
+        summary: { type: string, minLength: 10, maxLength: 280 }
+        subject_key: { type: [string, "null"], maxLength: 64 }
+        resource_refs:
+          type: array
+          maxItems: 5
+          items: { $ref: "#/components/schemas/KnowledgeResourceRef" }
+        audience_scope: { $ref: "#/components/schemas/KnowledgeAudienceScope" }
+        collection_scope_id: { type: [string, "null"], format: uuid }
+        space_scope_id: { type: [string, "null"], format: uuid }
+        session_id: { type: [string, "null"], format: uuid }
+        message_id: { type: [string, "null"], format: uuid }
+        run_id: { type: [string, "null"], format: uuid }
+        assistant_id: { type: [string, "null"], format: uuid }
+
+    KnowledgeFlagTriageRequest:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status: { $ref: "#/components/schemas/KnowledgeFlagStatus" }
+        assigned_to_user_id: { type: [string, "null"], format: uuid }
+        linked_proposal_id: { type: [string, "null"], format: uuid }
+        triage_note: { type: [string, "null"], maxLength: 500 }
+
+    KnowledgeFlag:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - tenant_id
+        - category
+        - severity
+        - summary
+        - resource_refs
+        - source
+        - audience_scope
+        - status
+        - created_at
+        - updated_at
+      properties:
+        id: { type: string, format: uuid }
+        tenant_id: { type: string, format: uuid }
+        category: { $ref: "#/components/schemas/KnowledgeFlagCategory" }
+        severity: { $ref: "#/components/schemas/KnowledgeFlagSeverity" }
+        summary: { type: string }
+        subject_key: { type: [string, "null"] }
+        resource_refs:
+          type: array
+          items: { $ref: "#/components/schemas/KnowledgeResourceRef" }
+        source: { $ref: "#/components/schemas/KnowledgeFlagSource" }
+        audience_scope: { $ref: "#/components/schemas/KnowledgeAudienceScope" }
+        collection_scope_id: { type: [string, "null"], format: uuid }
+        space_scope_id: { type: [string, "null"], format: uuid }
+        group_scope_id: { type: [string, "null"], format: uuid }
+        raised_by_user_id: { type: [string, "null"], format: uuid }
+        assigned_to_user_id: { type: [string, "null"], format: uuid }
+        session_id: { type: [string, "null"], format: uuid }
+        message_id: { type: [string, "null"], format: uuid }
+        run_id: { type: [string, "null"], format: uuid }
+        assistant_id: { type: [string, "null"], format: uuid }
+        status: { $ref: "#/components/schemas/KnowledgeFlagStatus" }
+        linked_proposal_id: { type: [string, "null"], format: uuid }
+        triage_note: { type: [string, "null"] }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    KnowledgeFlagListResponse:
+      type: object
+      additionalProperties: false
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/KnowledgeFlag" }
+        total: { type: integer, minimum: 0 }
+
+    KnowledgeProposalCreateRequest:
+      type: object
+      additionalProperties: false
+      required: [target_kind, target_id, operation, audience_scope, title, exact_diff]
+      properties:
+        target_kind: { $ref: "#/components/schemas/KnowledgeProposalTargetKind" }
+        target_id: { type: string, minLength: 1, maxLength: 128 }
+        base_revision: { type: [integer, "null"], minimum: 1 }
+        operation: { $ref: "#/components/schemas/KnowledgeProposalOperation" }
+        audience_scope: { $ref: "#/components/schemas/KnowledgeAudienceScope" }
+        scope_ref: { type: [string, "null"], maxLength: 128 }
+        title: { type: string, minLength: 1, maxLength: 200 }
+        summary: { type: string, maxLength: 1000 }
+        exact_diff: { type: object }
+        provenance_roots:
+          type: array
+          maxItems: 64
+          items: { $ref: "#/components/schemas/KnowledgeProvenanceRoot" }
+        author_consent_refs:
+          type: array
+          items: { $ref: "#/components/schemas/KnowledgeAuthorConsentRef" }
+        requires_human_resolution: { type: boolean }
+        conflict_markers:
+          type: array
+          items: { type: string, maxLength: 280 }
+        flag_ids:
+          type: array
+          maxItems: 20
+          items: { type: string, format: uuid }
+
+    KnowledgeProposalStageRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        eval_passed: { type: boolean }
+        eval_summary: { type: [string, "null"], maxLength: 500 }
+
+    KnowledgeProposalDecisionRequest:
+      type: object
+      additionalProperties: false
+      required: [decision, payload_hash]
+      properties:
+        decision: { $ref: "#/components/schemas/KnowledgeProposalDecisionKind" }
+        payload_hash: { type: string, pattern: "^[0-9a-f]{64}$" }
+        reason: { type: [string, "null"], maxLength: 500 }
+
+    KnowledgeProposalPromoteRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        payload_hash: { type: [string, "null"], pattern: "^[0-9a-f]{64}$" }
+
+    KnowledgeRollbackRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        to_version: { type: [integer, "null"], minimum: 1 }
+        reason: { type: [string, "null"], maxLength: 500 }
+
+    TenantSkillRollbackRequest:
+      type: object
+      additionalProperties: false
+      required: [to_version]
+      properties:
+        to_version: { type: integer, minimum: 1 }
+        reason: { type: [string, "null"], maxLength: 500 }
+
+    KnowledgeProposalDecision:
+      type: object
+      additionalProperties: false
+      required: [id, proposal_id, decision, approval_scope, payload_hash, expires_at, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        proposal_id: { type: string, format: uuid }
+        decision: { $ref: "#/components/schemas/KnowledgeProposalDecisionKind" }
+        approval_scope: { $ref: "#/components/schemas/KnowledgeProposalApprovalScope" }
+        decider_id: { type: [string, "null"], format: uuid }
+        policy_id: { type: [string, "null"], format: uuid }
+        authorizing_admin_id: { type: [string, "null"], format: uuid }
+        payload_hash: { type: string }
+        reason: { type: [string, "null"] }
+        expires_at: { type: string, format: date-time }
+        consumed_at: { type: [string, "null"], format: date-time }
+        created_at: { type: string, format: date-time }
+
+    KnowledgeProposalSummary:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - tenant_id
+        - target_kind
+        - target_id
+        - operation
+        - status
+        - audience_scope
+        - audience_revision
+        - title
+        - summary
+        - requires_human_resolution
+        - source
+        - payload_hash
+        - expires_at
+        - created_at
+        - updated_at
+      properties:
+        id: { type: string, format: uuid }
+        tenant_id: { type: string, format: uuid }
+        target_kind: { $ref: "#/components/schemas/KnowledgeProposalTargetKind" }
+        target_id: { type: string }
+        base_revision: { type: [integer, "null"] }
+        operation: { $ref: "#/components/schemas/KnowledgeProposalOperation" }
+        status: { $ref: "#/components/schemas/KnowledgeProposalStatus" }
+        audience_scope: { $ref: "#/components/schemas/KnowledgeAudienceScope" }
+        scope_ref: { type: [string, "null"] }
+        audience_revision: { type: integer }
+        title: { type: string }
+        summary: { type: string }
+        eval_gate_digest: { type: [string, "null"] }
+        eval_passed: { type: [boolean, "null"] }
+        requires_human_resolution: { type: boolean }
+        source: { $ref: "#/components/schemas/KnowledgeProposalSource" }
+        payload_hash: { type: string }
+        requester_id: { type: [string, "null"], format: uuid }
+        promoted_version_id: { type: [string, "null"], format: uuid }
+        promoted_revision: { type: [integer, "null"] }
+        invalidation_reason: { type: [string, "null"] }
+        expires_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    KnowledgeProposalDetail:
+      allOf:
+        - $ref: "#/components/schemas/KnowledgeProposalSummary"
+        - type: object
+          required: [exact_diff, provenance_roots, author_consent_refs, conflict_markers, decisions]
+          properties:
+            exact_diff: { type: object }
+            provenance_roots:
+              type: array
+              items: { $ref: "#/components/schemas/KnowledgeProvenanceRoot" }
+            author_consent_refs:
+              type: array
+              items: { $ref: "#/components/schemas/KnowledgeAuthorConsentRef" }
+            conflict_markers:
+              type: array
+              items: { type: string }
+            decisions:
+              type: array
+              items: { $ref: "#/components/schemas/KnowledgeProposalDecision" }
+
+    KnowledgeProposalListResponse:
+      type: object
+      additionalProperties: false
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/KnowledgeProposalSummary" }
+        total: { type: integer, minimum: 0 }
+
+    KnowledgeVersion:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - tenant_id
+        - target_kind
+        - target_id
+        - version
+        - audience_scope
+        - payload
+        - payload_hash
+        - provenance_roots
+        - is_active
+        - stale_provenance
+        - withheld
+        - created_at
+      properties:
+        id: { type: string, format: uuid }
+        tenant_id: { type: string, format: uuid }
+        target_kind: { $ref: "#/components/schemas/KnowledgeProposalTargetKind" }
+        target_id: { type: string }
+        version: { type: integer, minimum: 1 }
+        audience_scope: { $ref: "#/components/schemas/KnowledgeAudienceScope" }
+        scope_ref: { type: [string, "null"] }
+        payload: { type: object }
+        payload_hash: { type: string }
+        provenance_roots:
+          type: array
+          items: { $ref: "#/components/schemas/KnowledgeProvenanceRoot" }
+        proposal_id: { type: [string, "null"], format: uuid }
+        rolled_back_from_version: { type: [integer, "null"] }
+        is_active: { type: boolean }
+        stale_provenance: { type: boolean }
+        withheld: { type: boolean }
+        created_by: { type: [string, "null"], format: uuid }
+        created_at: { type: string, format: date-time }
+
+    KnowledgeVersionListResponse:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/KnowledgeVersion" }
+
+    KnowledgeProposalPromoteResponse:
+      type: object
+      additionalProperties: false
+      required: [proposal, version, approval_scope]
+      properties:
+        proposal: { $ref: "#/components/schemas/KnowledgeProposalDetail" }
+        version: { $ref: "#/components/schemas/KnowledgeVersion" }
+        approval_scope: { $ref: "#/components/schemas/KnowledgeProposalApprovalScope" }
+
+    KnowledgeRollbackResponse:
+      type: object
+      additionalProperties: false
+      required: [target_kind, target_id, from_version, to_version, version]
+      properties:
+        target_kind: { $ref: "#/components/schemas/KnowledgeProposalTargetKind" }
+        target_id: { type: string }
+        from_version: { type: integer, minimum: 1 }
+        to_version: { type: integer, minimum: 1 }
+        version: { $ref: "#/components/schemas/KnowledgeVersion" }
+
+    TenantSkillPointer:
+      type: object
+      additionalProperties: false
+      required: [skill_id, env, version, stale_provenance, disabled, updated_at]
+      properties:
+        skill_id: { type: string }
+        env: { $ref: "#/components/schemas/TenantSkillEnv" }
+        version: { type: integer, minimum: 1 }
+        stale_provenance: { type: boolean }
+        disabled: { type: boolean }
+        proposal_id: { type: [string, "null"], format: uuid }
+        updated_by: { type: [string, "null"], format: uuid }
+        updated_at: { type: string, format: date-time }
+
+    TenantSkillVersion:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - tenant_id
+        - skill_id
+        - version
+        - audience_scope
+        - title
+        - family
+        - triggers
+        - input
+        - output
+        - example
+        - required_tools
+        - evidence
+        - instructions
+        - test_fixtures
+        - provenance_roots
+        - created_at
+      properties:
+        id: { type: string, format: uuid }
+        tenant_id: { type: string, format: uuid }
+        skill_id: { type: string }
+        version: { type: integer, minimum: 1 }
+        audience_scope: { $ref: "#/components/schemas/KnowledgeAudienceScope" }
+        scope_ref: { type: [string, "null"] }
+        title: { type: string }
+        family: { type: string }
+        triggers:
+          type: array
+          items: { type: string }
+        input:
+          type: array
+          items: { type: string }
+        output:
+          type: array
+          items: { type: string }
+        example: { type: string }
+        required_tools:
+          type: array
+          items: { type: string }
+        evidence:
+          type: array
+          items: { type: string }
+        instructions:
+          type: array
+          items: { type: string }
+        test_fixtures:
+          type: array
+          items: { type: object }
+        provenance_roots:
+          type: array
+          items: { $ref: "#/components/schemas/KnowledgeProvenanceRoot" }
+        proposal_id: { type: [string, "null"], format: uuid }
+        created_by: { type: [string, "null"], format: uuid }
+        created_at: { type: string, format: date-time }
+
+    TenantSkillDetail:
+      type: object
+      additionalProperties: false
+      required: [skill_id, pointers, versions]
+      properties:
+        skill_id: { type: string }
+        pointers:
+          type: array
+          items: { $ref: "#/components/schemas/TenantSkillPointer" }
+        versions:
+          type: array
+          items: { $ref: "#/components/schemas/TenantSkillVersion" }
+
+    TenantSkillListResponse:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/TenantSkillDetail" }
+
+    TenantSkillVersionListResponse:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/TenantSkillVersion" }
+
   responses:
     AdminDatabaseProblem:
       description: |
@@ -10534,3 +11537,9 @@ tags:
       the caller's tenant's effective governance flags, so the assistant builder can
       offer a truthful allow-list picker (issue #505). Granting/ungranting a tool for
       a tenant stays an admin write on `/admin/tool-policy`.
+  - name: knowledge-factory
+    description: >-
+      Knowledge Factory signal ledger (`knowledge_flags`), configurable approval
+      policy, canonical-hash proposal state machine, immutable versions, and
+      tenant-versioned skills with environment pointers and one-click rollback
+      (ADR-0046, #1099).

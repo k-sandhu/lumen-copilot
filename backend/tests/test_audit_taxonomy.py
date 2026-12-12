@@ -245,6 +245,18 @@ def test_taxonomy_is_exactly_spec_0004_set() -> None:
         "scim.user_deprovisioned",
         "scim.group_synced",
         "scim.group_deleted",
+        # Knowledge Factory (ADR-0046 §7, #1099).
+        "knowledge.policy.updated",
+        "knowledge.flag.created",
+        "knowledge.flag.triaged",
+        "knowledge.curator.started",
+        "knowledge.curator.finished",
+        "knowledge.proposal.created",
+        "knowledge.proposal.staged",
+        "knowledge.proposal.decided",
+        "knowledge.proposal.promoted",
+        "knowledge.proposal.invalidated",
+        "knowledge.proposal.rolled_back",
         # Reserved for the write tiers (T2+) — present but unused at MVP.
         "action.requested",
         "action.approved",
