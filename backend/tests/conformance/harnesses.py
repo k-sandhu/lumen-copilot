@@ -42,6 +42,7 @@ import pytest
 import app.net.egress as net_egress
 from app.connectors.base import AclMappingContext, ConnectorRun
 from app.connectors.gdrive.connector import _MY_DRIVE_CURSOR_TAG
+from app.connectors.jira.connector import _acl_fingerprint as _jira_acl_fingerprint
 from app.domain.entities import Source, SourceStatus
 from tests.conformance.kit import AclCase, check_valid_config_round_trip
 
@@ -1086,11 +1087,276 @@ _NOTION = _NotionHarness(
 )
 
 
+# --- jira --------------------------------------------------------------------
+
+_JIRA_CLOUD_ID = "cloud-conformance-1"
+_JIRA_FINGERPRINT = _jira_acl_fingerprint(
+    (
+        {
+            "permission": "BROWSE_PROJECTS",
+            "type": "user",
+            "emailAddress": "alice@acme.test",
+            "active": True,
+        },
+    ),
+    {},
+)
+
+
+def _jira_cursor(*, updated_at: str, fingerprint: str, issue_ids: list[str]) -> str:
+    return json.dumps(
+        {
+            "v": 1,
+            "projects": {
+                "ENG": {
+                    "updated_at": updated_at,
+                    "issue_ids": issue_ids,
+                    "acl_fingerprint": fingerprint,
+                }
+            },
+        },
+        separators=(",", ":"),
+        sort_keys=True,
+    )
+
+
+class _FakeJiraConformance:
+    """Minimal offline Jira Cloud REST v3 double for the SDK conformance kit."""
+
+    def __init__(self) -> None:
+        self.fail_all = False
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        if self.fail_all:
+            return httpx.Response(500, json={"errorMessages": ["jira is unwell"]})
+        path = request.url.path
+        params = request.url.params
+        if path == "/me":
+            return self._json({"account_id": "acc-admin", "email": "admin@acme.test"})
+        prefix = f"/ex/jira/{_JIRA_CLOUD_ID}/rest/api/3"
+        if not path.startswith(prefix):
+            return httpx.Response(404, json={"errorMessages": ["unknown cloud"]})
+        rel = path[len(prefix) :]
+        if rel == "/myself":
+            return self._json({"accountId": "acc-admin", "emailAddress": "admin@acme.test"})
+        if rel == "/project/search":
+            return self._json(
+                {
+                    "values": [{"id": "10000", "key": "ENG", "name": "Engineering"}],
+                    "isLast": True,
+                    "startAt": 0,
+                    "maxResults": 50,
+                    "total": 1,
+                }
+            )
+        if rel == "/project/ENG/permissionscheme":
+            return self._json(
+                {
+                    "id": 100,
+                    "permissions": [
+                        {
+                            "permission": "BROWSE_PROJECTS",
+                            "holder": {
+                                "type": "user",
+                                "user": {"emailAddress": "alice@acme.test", "active": True},
+                            },
+                        }
+                    ],
+                }
+            )
+        if rel == "/project/ENG/issuesecuritylevelscheme":
+            return httpx.Response(404, json={"errorMessages": ["no security scheme"]})
+        if rel == "/search/jql":
+            jql = params.get("jql", "")
+            if 'updated >= "2026-01-01 00:00"' in jql:
+                return httpx.Response(500, json={"errorMessages": ["transient fault"]})
+            if 'updated >= "2026-02-02 00:00"' in jql:
+                # Missing issue id ⇒ unprovable page ⇒ PageIntegrity.INCOMPLETE.
+                return self._json({"issues": [{"key": "ENG-999", "fields": {}}], "isLast": True})
+            issue = {
+                "id": "101",
+                "key": "ENG-1",
+                "fields": {
+                    "project": {"key": "ENG"},
+                    "summary": "Conformance Ticket",
+                    "description": "Ticket body for conformance.",
+                    "status": {"name": "Open"},
+                    "priority": {"name": "Medium"},
+                    "issuetype": {"name": "Task"},
+                    "updated": "2026-07-18T10:30:00Z",
+                    "security": None,
+                    "comment": {"total": 0, "comments": []},
+                },
+            }
+            if params.get("fields") == "id":
+                return self._json({"issues": [{"id": "101"}], "isLast": True})
+            return self._json({"issues": [issue], "isLast": True})
+        return httpx.Response(404, json={"errorMessages": ["unrouted"]})  # pragma: no cover
+
+    @staticmethod
+    def _json(payload: dict[str, Any]) -> httpx.Response:
+        return httpx.Response(
+            200, content=json.dumps(payload), headers={"content-type": "application/json"}
+        )
+
+
+class _JiraHarness(ConnectorHarness):
+    """Managed Jira Cloud harness behind the real guarded OAuth client."""
+
+    @asynccontextmanager
+    async def run(self, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[ConnectorRun]:
+        async with self._client(monkeypatch, _FakeJiraConformance()) as http:
+            yield ConnectorRun(http=http, acl_context=_GDRIVE_CTX)
+
+    @asynccontextmanager
+    async def faulting_run(self, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[ConnectorRun]:
+        fake = _FakeJiraConformance()
+        fake.fail_all = True
+        async with self._client(monkeypatch, fake) as http:
+            yield ConnectorRun(http=http, acl_context=_GDRIVE_CTX)
+
+    @asynccontextmanager
+    async def _client(
+        self, monkeypatch: pytest.MonkeyPatch, fake: _FakeJiraConformance
+    ) -> AsyncIterator[httpx.AsyncClient]:
+        from app.connectors.oauth import build_authenticated_client
+        from app.connectors.registry import get_connector
+
+        monkeypatch.setattr(net_egress, "resolve_safe_ip", lambda _host: "104.192.141.1")
+        monkeypatch.setattr(net_egress, "pin_url_to_ip", lambda url, _ip: url)
+        spec = get_connector("jira").oauth_spec()  # type: ignore[attr-defined]
+        client = build_authenticated_client(
+            spec,
+            access_token="jira-conformance-token",
+            timeout=5.0,
+            inner_transport=httpx.MockTransport(fake.handler),
+        )
+        try:
+            yield client
+        finally:
+            await client.aclose()
+
+
+_JIRA = _JiraHarness(
+    name="jira",
+    valid_config={
+        "cloud_id": _JIRA_CLOUD_ID,
+        "site_url": "https://acme.atlassian.net",
+        "project_keys": ["ENG"],
+    },
+    invalid_configs=(
+        {},
+        {"cloud_id": ""},
+        {"cloud_id": "../bad"},
+        {"cloud_id": _JIRA_CLOUD_ID, "site_url": "http://acme.atlassian.net"},
+        {"cloud_id": _JIRA_CLOUD_ID, "project_keys": []},
+        {"cloud_id": _JIRA_CLOUD_ID, "project_keys": ["123INVALID"]},
+    ),
+    sync_fault_code="jira_api_error",
+    changes_fault_code="jira_api_error",
+    start_cursor=_jira_cursor(
+        updated_at="2026-07-18T10:00:00Z",
+        fingerprint=_JIRA_FINGERPRINT,
+        issue_ids=["101", "102"],
+    ),
+    expired_cursor="corrupt-jira-cursor",
+    fault_cursor=_jira_cursor(
+        updated_at="2026-01-01T00:00:00Z",
+        fingerprint=_JIRA_FINGERPRINT,
+        issue_ids=["101"],
+    ),
+    cascade_cursor=_jira_cursor(
+        updated_at="2026-07-18T10:00:00Z",
+        fingerprint="stale-fingerprint-cascade",
+        issue_ids=["101"],
+    ),
+    cascade_scope_id="project:ENG",
+    incomplete_cursor=_jira_cursor(
+        updated_at="2026-02-02T00:00:00Z",
+        fingerprint=_JIRA_FINGERPRINT,
+        issue_ids=["101"],
+    ),
+    acl_context=_GDRIVE_CTX,
+    acl_cases=(
+        AclCase(
+            label="attested browse user maps to that user only",
+            raw={
+                "grants": [
+                    {
+                        "permission": "BROWSE_PROJECTS",
+                        "type": "user",
+                        "emailAddress": "alice@acme.test",
+                    },
+                    {
+                        "permission": "BROWSE_PROJECTS",
+                        "type": "user",
+                        "emailAddress": "bob@acme.test",
+                    },
+                ]
+            },
+            source_allow=frozenset({f"user:{_ALICE}", "user:<bob-unattested>"}),
+            expected=frozenset({f"user:{_ALICE}"}),
+        ),
+        AclCase(
+            label="public project browse maps to tenant principal",
+            raw={"grants": [{"permission": "BROWSE_PROJECTS", "type": "anyone"}]},
+            source_allow=frozenset({"tenant"}),
+            expected=frozenset({"tenant"}),
+        ),
+        AclCase(
+            label="restricted issue security narrows public project to attested user",
+            raw={
+                "grants": [{"permission": "BROWSE_PROJECTS", "type": "anyone"}],
+                "issue_security": {
+                    "level_id": "10001",
+                    "members": [{"type": "user", "emailAddress": "alice@acme.test"}],
+                },
+            },
+            source_allow=frozenset({f"user:{_ALICE}"}),
+            expected=frozenset({f"user:{_ALICE}"}),
+        ),
+        AclCase(
+            label="restricted issue security with group-only fails closed",
+            raw={
+                "grants": [
+                    {
+                        "permission": "BROWSE_PROJECTS",
+                        "type": "user",
+                        "emailAddress": "alice@acme.test",
+                    }
+                ],
+                "issue_security": {
+                    "level_id": "10002",
+                    "members": [{"type": "group", "name": "secops"}],
+                },
+            },
+            source_allow=frozenset({f"user:{_ALICE}"}),
+            expected=frozenset(),
+        ),
+        AclCase(
+            label="non-browse permission grants nobody",
+            raw={
+                "grants": [
+                    {
+                        "permission": "ADMINISTER_PROJECTS",
+                        "type": "user",
+                        "emailAddress": "alice@acme.test",
+                    }
+                ]
+            },
+            source_allow=frozenset({f"user:{_ALICE}"}),
+            expected=frozenset(),
+        ),
+    ),
+)
+
+
 _HARNESSES: dict[str, ConnectorHarness] = {
     _WEB.name: _WEB,
     _GDRIVE.name: _GDRIVE,
     _CONFLUENCE.name: _CONFLUENCE,
     _NOTION.name: _NOTION,
+    _JIRA.name: _JIRA,
 }
 
 
