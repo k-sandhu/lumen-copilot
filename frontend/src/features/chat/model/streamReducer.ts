@@ -16,23 +16,27 @@
  * envelope whose seq we've already applied (duplicate / out-of-order on
  * reconnect) so a redelivered token never double-appends.
  */
-import type {
-  ChatAskUser,
-  ChatCancelledData,
-  ChatCitation,
-  ChatDoneData,
-  ChatStartData,
-  ChatStep,
-  ChatSuggestions,
-  ChatToolCall,
-  ChatToolResult,
-  ChatWebCitation,
-  CodeOutput,
-  CodeResult,
-  SandboxOutputCaptureStatus,
-  CodeRunStatus,
-  WsEnvelope,
-  WsProblem,
+import {
+  dedupeUiBlocks,
+  parseChatUiBlockEventData,
+  uiBlockFromWsEvent,
+  type ChatAskUser,
+  type ChatCancelledData,
+  type ChatCitation,
+  type ChatDoneData,
+  type ChatStartData,
+  type ChatStep,
+  type ChatSuggestions,
+  type ChatToolCall,
+  type ChatToolResult,
+  type ChatWebCitation,
+  type CodeOutput,
+  type CodeResult,
+  type SandboxOutputCaptureStatus,
+  type CodeRunStatus,
+  type UiBlock,
+  type WsEnvelope,
+  type WsProblem,
 } from '@/api';
 import { isSafeHttpUrl } from './citation';
 
@@ -100,6 +104,8 @@ export interface StreamState {
   tools: ToolActivity[];
   /** Sandbox code runs on this stream, in first-seen order (the inspector, #232). */
   codeRuns: CodeRunActivity[];
+  /** Evidence-bound presentation blocks committed on this stream (ADR-0041, #1069). */
+  uiBlocks: UiBlock[];
   /**
    * Live run-phase steps (spec 0006 #429), upserted by `key` in first-seen
    * order — a re-`started` key (think, once per turn) updates its row in place.
@@ -135,6 +141,7 @@ export const initialStreamState: StreamState = {
   webCitations: [],
   tools: [],
   codeRuns: [],
+  uiBlocks: [],
   steps: [],
   narration: null,
   askUser: null,
@@ -503,6 +510,17 @@ export function reduceStream(state: StreamState, envelope: WsEnvelope): StreamSt
         if (!suggestions) return base;
         return { ...base, suggestions };
       }
+      if (envelope.name === 'ui_block') {
+        try {
+          const validated = parseChatUiBlockEventData(envelope.data);
+          const block = uiBlockFromWsEvent(validated);
+          return { ...base, uiBlocks: dedupeUiBlocks([...base.uiBlocks, block]) };
+        } catch {
+          // Malformed or unverified ui_block payloads are dropped (INV-3/INV-8)
+          // while consuming seq so a replay cannot re-apply.
+          return base;
+        }
+      }
       // Unknown side-band event — ignore but keep the stream healthy.
       return base;
     }
@@ -525,6 +543,7 @@ export function reduceStream(state: StreamState, envelope: WsEnvelope): StreamSt
         text: '',
         citations: [],
         webCitations: [],
+        uiBlocks: [],
         cancelled: (envelope.data ?? null) as unknown as ChatCancelledData | null,
       };
 

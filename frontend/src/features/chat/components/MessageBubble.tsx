@@ -19,16 +19,24 @@
  * trust-signal derivation are owned by the hook/parent; this component renders
  * what it is given.
  */
-import { memo } from 'react';
+import { memo, useCallback } from 'react';
 import { MarkdownView } from '@/lib/markdown';
 import { FreshnessPill, Icon, PermissionPill, RetrievalTrace, type TraceStep } from '@/ui';
-import type { AnswerLimit, AskUserQuestion, ChatStep, MessageRole } from '@/api';
+import type {
+  AnswerLimit,
+  AskUserQuestion,
+  ChatStep,
+  MessageRole,
+  UiBlock,
+  UiBlockCitationRef,
+} from '@/api';
 import { hostOf, isSafeHttpUrl, type UiCitation } from '../model/citation';
 import { groupCitationsByDocument, partitionCitations } from '../model/presentation';
 import { ToolActivity } from './ToolActivity';
 import { AnswerFooter } from './AnswerFooter';
 import { AskUserOptions } from './AskUserOptions';
 import { StepTimeline } from './StepTimeline';
+import { UiBlockList } from './uiBlocks';
 import { CodeRunPanel } from '@/features/codeRuns';
 import { artifactHref } from '@/features/artifacts';
 import { formatMediaTimestamp } from '@/lib/mediaTime';
@@ -71,6 +79,8 @@ export interface MessageBubbleProps {
   codeRuns?: CodeRunActivity[];
   /** Execution IDs supplied by matching persisted tool invocations. */
   codeRunIds?: string[];
+  /** Evidence-bound presentation blocks (tables, charts, KPIs, redacted shells). */
+  uiBlocks?: UiBlock[];
   /** True while this assistant turn is still streaming (shows a caret). */
   streaming?: boolean;
   /** The server's complete, code-built research limitation, when a ceiling ended the turn. */
@@ -107,6 +117,8 @@ export interface MessageBubbleProps {
   onOpenCitation: (citation: UiCitation, meta?: SourceMeta) => void;
 }
 
+const EMPTY_UI_BLOCKS: UiBlock[] = [];
+
 function MessageBubbleComponent({
   role,
   content,
@@ -124,6 +136,7 @@ function MessageBubbleComponent({
   tools = [],
   codeRuns = [],
   codeRunIds = [],
+  uiBlocks = EMPTY_UI_BLOCKS,
   streaming = false,
   limit,
   steps = [],
@@ -142,6 +155,27 @@ function MessageBubbleComponent({
   const badge = !isUser ? (modelLabel ?? model) : undefined;
   // Web citations render distinctly from corpus-document citations (#221 AC-2).
   const { web: webCitations, documents: docCitations } = partitionCitations(citations);
+
+  const handleUiBlockCitation = useCallback(
+    (ref: UiBlockCitationRef): boolean => {
+      const matched = citations.find(
+        (c) =>
+          (c.handle && c.handle === ref.handle) ||
+          (c.kind === 'document' &&
+            ((ref.document_id !== undefined && c.documentId === ref.document_id) ||
+              (ref.chunk_id !== undefined && c.chunkId === ref.chunk_id))),
+      );
+      if (matched) {
+        onOpenCitation(
+          matched,
+          matched.kind === 'document' ? sourceMeta?.[matched.documentId] : undefined,
+        );
+        return true;
+      }
+      return false;
+    },
+    [citations, onOpenCitation, sourceMeta],
+  );
 
   return (
     <article
@@ -237,6 +271,10 @@ function MessageBubbleComponent({
               <p role="note" className="mt-3 text-sm text-foreground-muted">
                 {limit.message}
               </p>
+            )}
+
+            {uiBlocks.length > 0 && (
+              <UiBlockList blocks={uiBlocks} onSelectCitation={handleUiBlockCitation} />
             )}
 
             {/* Clarifying-question options (spec 0006 #429): clickable while this
