@@ -1,0 +1,67 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: lumen-migrate-release-id
+  labels:
+    app.kubernetes.io/part-of: lumen
+    lumen.dev/phase: migrate
+spec:
+  parallelism: 1
+  completions: 1
+  backoffLimit: 0
+  activeDeadlineSeconds: 900
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: lumen-migrate
+        app.kubernetes.io/part-of: lumen
+    spec:
+      serviceAccountName: lumen-app
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      enableServiceLinks: false
+      restartPolicy: Never
+      terminationGracePeriodSeconds: 30
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 1Gi
+        - name: release
+          configMap:
+            name: lumen-release
+      containers:
+        - name: migrate
+          image: "registry.example.invalid/lumen/backend:v1"
+          imagePullPolicy: IfNotPresent
+          command: [python, /release/release.py, migrate]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: 250m
+              memory: 256Mi
+            limits:
+              memory: 768Mi
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: release
+              mountPath: /release
+              readOnly: true
+          env:
+            - name: MIGRATION_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: lumen-migrations
+                  key: MIGRATION_DATABASE_URL
+                  optional: false
