@@ -1,0 +1,25 @@
+{
+  "name": "@lumen-copilot/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Tauri v2 Windows & macOS native desktop shell for Lumen Copilot (ADR-0045)",
+  "license": "MIT",
+  "lumenDesktop": {
+    "frontendDist": "../frontend/dist",
+    "devUrl": "http://localhost:47180"
+  },
+  "scripts": {
+    "tauri": "tauri",
+    "dev": "tauri dev",
+    "build": "tauri build",
+    "frontend:dev": "pnpm --dir ../frontend dev --port 47180",
+    "frontend:build": "pnpm --dir ../frontend build",
+    "rust:check": "cargo check --manifest-path src-tauri/Cargo.toml",
+    "rust:test": "cargo test --manifest-path src-tauri/Cargo.toml",
+    "rust:fmt": "cargo fmt --manifest-path src-tauri/Cargo.toml --check",
+    "rust:clippy": "cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.2.0"
+  }
+}
