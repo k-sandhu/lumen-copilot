@@ -522,6 +522,10 @@ class Settings(PasswordHashingSettings):
     # Optional deployment-level Atlassian OAuth 2.0 (3LO) app registration.
     jira_oauth_client_id: str = Field(default="", alias="JIRA_OAUTH_CLIENT_ID")
     jira_oauth_client_secret: str = Field(default="", alias="JIRA_OAUTH_CLIENT_SECRET")
+    # --- HubSpot connector (issue #1154, ADR-0019) ---
+    # Optional deployment-level HubSpot OAuth 2.0 app registration.
+    hubspot_oauth_client_id: str = Field(default="", alias="HUBSPOT_OAUTH_CLIENT_ID")
+    hubspot_oauth_client_secret: str = Field(default="", alias="HUBSPOT_OAUTH_CLIENT_SECRET")
     # --- GitHub connector (issue #1126, ADR-0019) ---
     # Optional deployment-level GitHub OAuth app registration. Blank defaults
     # allow deployments without GitHub enabled to boot cleanly.

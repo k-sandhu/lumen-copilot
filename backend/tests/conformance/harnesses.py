@@ -45,6 +45,12 @@ from app.connectors.base import AclMappingContext, ConnectorRun
 from app.connectors.gdrive.connector import _MY_DRIVE_CURSOR_TAG
 from app.connectors.github.connector import _encode_cursor as _encode_github_cursor
 from app.connectors.github.connector import _hash_acl as _hash_github_acl
+from app.connectors.hubspot.connector import (
+    _owner_fingerprint as _hubspot_owner_fingerprint,
+)
+from app.connectors.hubspot.connector import (
+    _team_fingerprint as _hubspot_team_fingerprint,
+)
 from app.connectors.jira.connector import _acl_fingerprint as _jira_acl_fingerprint
 from app.connectors.slack.connector import _acl_hash as _slack_acl_hash
 from app.domain.entities import Source, SourceStatus
@@ -4418,6 +4424,300 @@ _ZENDESK = _ZendeskHarness(
 )
 
 
+# --- hubspot -----------------------------------------------------------------
+
+_HUBSPOT_PORTAL_ID = "12345678"
+_HUBSPOT_TEAM_FP = _hubspot_team_fingerprint(["alice@acme.test"])
+_HUBSPOT_OWNER_FP = _hubspot_owner_fingerprint("alice@acme.test", False, ["team-sales"])
+
+
+def _hubspot_cursor(
+    *,
+    modified_at: str,
+    team_fp: str = _HUBSPOT_TEAM_FP,
+    owner_fp: str = _HUBSPOT_OWNER_FP,
+    known_ids: list[str] | None = None,
+) -> str:
+    return json.dumps(
+        {
+            "v": 1,
+            "portal_id": _HUBSPOT_PORTAL_ID,
+            "objects": {
+                "companies": {
+                    "modified_at": modified_at,
+                    "known_ids": known_ids if known_ids is not None else ["101"],
+                },
+                "knowledge_base": {
+                    "modified_at": modified_at,
+                    "known_ids": ["kb-1"],
+                },
+            },
+            "team_fingerprints": {"team-sales": team_fp},
+            "owner_fingerprints": {"o-alice": owner_fp},
+        },
+        separators=(",", ":"),
+        sort_keys=True,
+    )
+
+
+class _FakeHubSpotConformance:
+    """Minimal offline HubSpot CRM v3 & CMS KB double for the SDK conformance kit."""
+
+    def __init__(self) -> None:
+        self.fail_all = False
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        if self.fail_all:
+            return httpx.Response(500, json={"message": "hubspot is unwell"})
+        path = request.url.path
+        params = request.url.params
+        if path == "/settings/v3/users/me":
+            return self._json({"email": "admin@acme.test"})
+        if path == "/crm/v3/owners":
+            return self._json(
+                {
+                    "results": [
+                        {
+                            "id": "o-alice",
+                            "email": "alice@acme.test",
+                            "userId": "u-alice",
+                            "archived": False,
+                            "teams": [{"id": "team-sales", "name": "Sales"}],
+                        }
+                    ]
+                }
+            )
+        if path == "/settings/v3/users":
+            return self._json(
+                {
+                    "results": [
+                        {
+                            "id": "u-alice",
+                            "email": "alice@acme.test",
+                            "primaryTeamId": "team-sales",
+                        }
+                    ]
+                }
+            )
+        if path == "/settings/v3/users/teams":
+            return self._json(
+                {
+                    "results": [
+                        {
+                            "id": "team-sales",
+                            "name": "Sales",
+                            "userIds": ["u-alice"],
+                        }
+                    ]
+                }
+            )
+        company = {
+            "id": "101",
+            "properties": {
+                "name": "Conformance Acme Co",
+                "domain": "acme.test",
+                "hubspot_owner_id": "o-alice",
+                "hubspot_team_id": "team-sales",
+                "hs_lastmodifieddate": "2026-07-18T10:30:00Z",
+            },
+        }
+        if path == "/crm/v3/objects/companies":
+            if params.get("archived") == "true":
+                return self._json({"results": [{"id": "102", "archived": True}]})
+            return self._json({"results": [company]})
+        if path == "/crm/v3/objects/companies/search":
+            body = json.loads(request.content.decode("utf-8") or "{}")
+            val = ""
+            for grp in body.get("filterGroups", []):
+                for flt in grp.get("filters", []):
+                    val = str(flt.get("value", ""))
+            # 2026-01-01T00:00:00Z -> 1767225600000 (transient fault)
+            if val == "1767225600000":
+                return httpx.Response(500, json={"message": "transient fault"})
+            # 2026-02-02T00:00:00Z -> 1769990400000 (unprovable metadata -> INCOMPLETE)
+            if val == "1769990400000":
+                return self._json({"results": [{"id": "999"}]})
+            return self._json({"results": [company]})
+        if path == "/cms/v3/knowledge-base/articles":
+            return self._json(
+                {
+                    "results": [
+                        {
+                            "id": "kb-1",
+                            "name": "Public KB Guide",
+                            "articleBody": "<p>Help center guide.</p>",
+                            "state": "PUBLISHED",
+                            "access": "PUBLIC",
+                            "updatedAt": "2026-07-18T10:30:00Z",
+                        }
+                    ]
+                }
+            )
+        return httpx.Response(404, json={"message": "unrouted"})  # pragma: no cover
+
+    @staticmethod
+    def _json(payload: dict[str, Any]) -> httpx.Response:
+        return httpx.Response(
+            200, content=json.dumps(payload), headers={"content-type": "application/json"}
+        )
+
+
+class _HubSpotHarness(ConnectorHarness):
+    """Managed HubSpot harness behind the real guarded OAuth client."""
+
+    @asynccontextmanager
+    async def run(self, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[ConnectorRun]:
+        async with self._client(monkeypatch, _FakeHubSpotConformance()) as http:
+            yield ConnectorRun(http=http, acl_context=_GDRIVE_CTX)
+
+    @asynccontextmanager
+    async def faulting_run(self, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[ConnectorRun]:
+        fake = _FakeHubSpotConformance()
+        fake.fail_all = True
+        async with self._client(monkeypatch, fake) as http:
+            yield ConnectorRun(http=http, acl_context=_GDRIVE_CTX)
+
+    @asynccontextmanager
+    async def _client(
+        self, monkeypatch: pytest.MonkeyPatch, fake: _FakeHubSpotConformance
+    ) -> AsyncIterator[httpx.AsyncClient]:
+        from app.connectors.oauth import build_authenticated_client
+        from app.connectors.registry import get_connector
+
+        monkeypatch.setattr(net_egress, "resolve_safe_ip", lambda _host: "104.16.250.5")
+        monkeypatch.setattr(net_egress, "pin_url_to_ip", lambda url, _ip: url)
+        spec = get_connector("hubspot").oauth_spec()  # type: ignore[attr-defined]
+        client = build_authenticated_client(
+            spec,
+            access_token="hubspot-conformance-token",
+            timeout=5.0,
+            inner_transport=httpx.MockTransport(fake.handler),
+        )
+        try:
+            yield client
+        finally:
+            await client.aclose()
+
+
+_HUBSPOT = _HubSpotHarness(
+    name="hubspot",
+    valid_config={
+        "portal_id": _HUBSPOT_PORTAL_ID,
+        "object_types": ["companies", "knowledge_base"],
+    },
+    invalid_configs=(
+        {},
+        {"portal_id": ""},
+        {"portal_id": "not-numeric"},
+        {"portal_id": _HUBSPOT_PORTAL_ID, "object_types": []},
+        {"portal_id": _HUBSPOT_PORTAL_ID, "object_types": ["unknown_obj"]},
+        {"portal_id": _HUBSPOT_PORTAL_ID, "kb_base_url": "http://kb.acme.test"},
+        {"portal_id": _HUBSPOT_PORTAL_ID, "team_ids": []},
+    ),
+    sync_fault_code="hubspot_api_error",
+    changes_fault_code="hubspot_api_error",
+    start_cursor=_hubspot_cursor(modified_at="2026-07-18T10:00:00Z", known_ids=["101", "102"]),
+    expired_cursor="corrupt-hubspot-cursor",
+    fault_cursor=_hubspot_cursor(modified_at="2026-01-01T00:00:00Z"),
+    cascade_cursor=_hubspot_cursor(
+        modified_at="2026-07-18T10:00:00Z",
+        team_fp="stale-team-fingerprint",
+    ),
+    cascade_scope_id="team:team-sales",
+    incomplete_cursor=_hubspot_cursor(modified_at="2026-02-02T00:00:00Z"),
+    acl_context=_GDRIVE_CTX,
+    acl_cases=(
+        AclCase(
+            label="attested CRM owner maps to that user only",
+            raw={
+                "grants": [
+                    {
+                        "type": "owner",
+                        "role": "owner",
+                        "email": "alice@acme.test",
+                        "inherited": False,
+                    },
+                    {
+                        "type": "owner",
+                        "role": "owner",
+                        "email": "bob@acme.test",
+                        "inherited": False,
+                    },
+                ]
+            },
+            source_allow=frozenset({f"user:{_ALICE}", "user:<bob-unattested>"}),
+            expected=frozenset({f"user:{_ALICE}"}),
+        ),
+        AclCase(
+            label="public KB article maps to tenant principal",
+            raw={"grants": [{"type": "public", "role": "read", "inherited": False}]},
+            source_allow=frozenset({"tenant"}),
+            expected=frozenset({"tenant"}),
+        ),
+        AclCase(
+            label="resolved team expands attested member",
+            raw={
+                "grants": [
+                    {
+                        "type": "team",
+                        "role": "team_member",
+                        "team_id": "team-sales",
+                        "resolved": True,
+                        "members": [{"email": "alice@acme.test"}],
+                        "inherited": True,
+                    }
+                ]
+            },
+            source_allow=frozenset({f"user:{_ALICE}"}),
+            expected=frozenset({f"user:{_ALICE}"}),
+        ),
+        AclCase(
+            label="unmapped team fails closed",
+            raw={
+                "grants": [
+                    {
+                        "type": "team",
+                        "role": "team_member",
+                        "team_id": "team-missing",
+                        "resolved": False,
+                        "inherited": True,
+                    }
+                ]
+            },
+            source_allow=frozenset({f"user:{_ALICE}"}),
+            expected=frozenset(),
+        ),
+        AclCase(
+            label="owner_only suppresses inherited team access",
+            raw={
+                "owner_only": True,
+                "grants": [
+                    {
+                        "type": "team",
+                        "role": "team_member",
+                        "team_id": "team-sales",
+                        "resolved": True,
+                        "members": [{"email": "alice@acme.test"}],
+                        "inherited": True,
+                    }
+                ],
+            },
+            source_allow=frozenset(),
+            expected=frozenset(),
+        ),
+        AclCase(
+            label="archived object denies everyone",
+            raw={
+                "archived": True,
+                "grants": [{"type": "owner", "role": "owner", "email": "alice@acme.test"}],
+            },
+            source_allow=frozenset(),
+            expected=frozenset(),
+        ),
+    ),
+)
+
+
 _HARNESSES: dict[str, ConnectorHarness] = {
     _WEB.name: _WEB,
     _GDRIVE.name: _GDRIVE,
@@ -4434,6 +4734,7 @@ _HARNESSES: dict[str, ConnectorHarness] = {
     _SALESFORCE.name: _SALESFORCE,
     _GITLAB.name: _GITLAB,
     _ZENDESK.name: _ZENDESK,
+    _HUBSPOT.name: _HUBSPOT,
 }
 
 

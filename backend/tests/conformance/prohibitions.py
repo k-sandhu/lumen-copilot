@@ -334,6 +334,8 @@ ALLOWED_DEPLOYMENT_CONFIG: frozenset[str] = frozenset(
         "gmail_fetch_max_bytes",
         "gmail_oauth_client_id",
         "gmail_oauth_client_secret",
+        "hubspot_oauth_client_id",
+        "hubspot_oauth_client_secret",
         "slack_fetch_max_bytes",
         "slack_oauth_client_id",
         "slack_oauth_client_secret",
