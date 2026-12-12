@@ -54,6 +54,8 @@ from app.connectors.hubspot.connector import (
 from app.connectors.hubspot.connector import (
     _team_fingerprint as _hubspot_team_fingerprint,
 )
+from app.connectors.intercom.connector import _acl_hash as _intercom_acl_hash
+from app.connectors.intercom.connector import _encode_cursor as _encode_intercom_cursor
 from app.connectors.jira.connector import _acl_fingerprint as _jira_acl_fingerprint
 from app.connectors.slack.connector import _acl_hash as _slack_acl_hash
 from app.domain.entities import Source, SourceStatus
@@ -5950,6 +5952,395 @@ _SERVICENOW = _ServiceNowHarness(
 )
 
 
+# --- intercom ----------------------------------------------------------------
+
+
+class _FakeIntercom:
+    """Minimal scriptable Intercom REST v2.11 double for SDK conformance."""
+
+    def __init__(self) -> None:
+        self.fail_all = False
+        self.fault_since = 1752800000
+        self.incomplete_since = 1752810000
+        self.normal_since = 1752832800
+        self.admins: list[dict[str, Any]] = [
+            {
+                "id": "admin-alice",
+                "type": "admin",
+                "name": "Alice Support",
+                "email": "alice@acme.test",
+                "has_inbox_seat": True,
+            },
+            {
+                "id": "admin-bob",
+                "type": "admin",
+                "name": "Bob Billing",
+                "email": "bob@acme.test",
+                "has_inbox_seat": True,
+            },
+        ]
+        self.teams: list[dict[str, Any]] = [
+            {
+                "id": "team-support",
+                "type": "team",
+                "name": "Support",
+                "admin_ids": ["admin-alice", "admin-bob"],
+            },
+            {
+                "id": "team-billing",
+                "type": "team",
+                "name": "Billing",
+                "admin_ids": ["admin-bob"],
+            },
+        ]
+        self.conversations: dict[str, dict[str, Any]] = {
+            "conv-1": {
+                "id": "conv-1",
+                "title": "SSO login troubleshooting",
+                "state": "open",
+                "created_at": 1752830000,
+                "updated_at": 1752834000,
+                "team_assignee_id": "team-support",
+                "admin_assignee_id": "admin-alice",
+                "source": {
+                    "type": "conversation",
+                    "subject": "Cannot sign in",
+                    "body": "<p>Our team cannot log in via SSO.</p>",
+                    "author": {"type": "user", "name": "Customer"},
+                },
+                "conversation_parts": {
+                    "conversation_parts": [
+                        {
+                            "id": "part-1",
+                            "part_type": "note",
+                            "body": "<p>Internal check: Okta cert expired.</p>",
+                            "author": {"type": "admin", "id": "admin-alice", "name": "Alice"},
+                        }
+                    ]
+                },
+            }
+        }
+        self.tickets: dict[str, dict[str, Any]] = {
+            "tick-1": {
+                "id": "tick-1",
+                "ticket_state": "in_progress",
+                "open": True,
+                "category": "Customer",
+                "created_at": 1752831000,
+                "updated_at": 1752834100,
+                "team_assignee_id": "team-support",
+                "admin_assignee_id": "admin-alice",
+                "ticket_attributes": {
+                    "_default_title_": "Enterprise SCIM provisioning",
+                    "_default_description_": "<p>Enable SCIM group sync.</p>",
+                },
+                "ticket_parts": {"ticket_parts": []},
+            }
+        }
+        self.articles: list[dict[str, Any]] = [
+            {
+                "id": "art-1",
+                "type": "article",
+                "title": "Resetting your password",
+                "description": "Self-service password reset guide",
+                "body": "<h1>Reset Password</h1><p>Click Forgot Password on login.</p>",
+                "state": "published",
+                "url": "https://help.acme.test/en/articles/art-1-reset-password",
+                "parent_id": "col-auth",
+                "created_at": 1752820000,
+                "updated_at": 1752834200,
+            }
+        ]
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        if self.fail_all:
+            return httpx.Response(500, json={"type": "error.list", "errors": [{"code": "server"}]})
+        path = request.url.path
+        if path == "/me":
+            return httpx.Response(
+                200,
+                json={
+                    "id": "admin-alice",
+                    "email": "admin@acme.test",
+                    "app": {"id_code": "acme123", "name": "Acme"},
+                },
+            )
+        if path == "/admins":
+            return httpx.Response(200, json={"type": "admin.list", "admins": self.admins})
+        if path == "/teams":
+            return httpx.Response(200, json={"type": "team.list", "teams": self.teams})
+        if path == "/conversations":
+            return httpx.Response(
+                200,
+                json={
+                    "type": "conversation.list",
+                    "conversations": list(self.conversations.values()),
+                    "pages": {},
+                },
+            )
+        if path == "/conversations/search":
+            body = json.loads(request.content.decode("utf-8"))
+            query = body.get("query") if isinstance(body.get("query"), dict) else {}
+            field = query.get("field")
+            value = query.get("value")
+            if field == "updated_at":
+                if value == self.fault_since:
+                    return httpx.Response(500, json={"errors": [{"code": "transient"}]})
+                if value == self.incomplete_since:
+                    return httpx.Response(
+                        200,
+                        json={
+                            "conversations": [{"id": "conv-mystery"}],
+                            "pages": {},
+                        },
+                    )
+                if value == self.normal_since:
+                    return httpx.Response(
+                        200,
+                        json={
+                            "conversations": [
+                                dict(self.conversations["conv-1"]),
+                                {
+                                    "id": "conv-removed",
+                                    "state": "deleted",
+                                    "updated_at": 1752834500,
+                                },
+                            ],
+                            "pages": {},
+                        },
+                    )
+                matching = [
+                    c
+                    for c in self.conversations.values()
+                    if int(c.get("updated_at", 0)) >= int(value or 0)
+                ]
+                return httpx.Response(200, json={"conversations": matching, "pages": {}})
+            if field == "team_assignee_id":
+                matching = [
+                    c for c in self.conversations.values() if c.get("team_assignee_id") == value
+                ]
+                return httpx.Response(200, json={"conversations": matching, "pages": {}})
+            return httpx.Response(200, json={"conversations": [], "pages": {}})
+        if path.startswith("/conversations/"):
+            conv_id = path.rsplit("/", 1)[1]
+            conv = self.conversations.get(conv_id)
+            if conv is None:
+                return httpx.Response(404, json={"errors": [{"code": "not_found"}]})
+            return httpx.Response(200, json=dict(conv))
+        if path == "/tickets/search":
+            body = json.loads(request.content.decode("utf-8"))
+            query = body.get("query") if isinstance(body.get("query"), dict) else {}
+            field = query.get("field")
+            value = query.get("value")
+            if field == "created_at":
+                return httpx.Response(
+                    200, json={"tickets": list(self.tickets.values()), "pages": {}}
+                )
+            if field == "team_assignee_id":
+                matching = [t for t in self.tickets.values() if t.get("team_assignee_id") == value]
+                return httpx.Response(200, json={"tickets": matching, "pages": {}})
+            if field == "updated_at":
+                matching = [
+                    t
+                    for t in self.tickets.values()
+                    if int(t.get("updated_at", 0)) >= int(value or 0)
+                ]
+                return httpx.Response(200, json={"tickets": matching, "pages": {}})
+            return httpx.Response(200, json={"tickets": [], "pages": {}})
+        if path.startswith("/tickets/"):
+            ticket_id = path.rsplit("/", 1)[1]
+            ticket = self.tickets.get(ticket_id)
+            if ticket is None:
+                return httpx.Response(404, json={"errors": [{"code": "not_found"}]})
+            return httpx.Response(200, json=dict(ticket))
+        if path == "/articles":
+            return httpx.Response(
+                200,
+                json={
+                    "type": "list",
+                    "data": self.articles,
+                    "pages": {"page": 1, "total_pages": 1},
+                },
+            )
+        return httpx.Response(404, json={"error": "unrouted"})  # pragma: no cover
+
+
+_INTERCOM_CTX = AclMappingContext(
+    email_to_user_id={"alice@acme.test": _ALICE},
+    evaluated_at=datetime(2026, 7, 18, tzinfo=UTC),
+)
+_INTERCOM_SUPPORT_HASH = _intercom_acl_hash(frozenset({f"user:{_ALICE}"}))
+_INTERCOM_BILLING_HASH = _intercom_acl_hash(frozenset())
+
+
+class _IntercomHarness(ConnectorHarness):
+    """Managed Intercom connector: OAuth + updated_at cursor + team inbox ACL mirror."""
+
+    @asynccontextmanager
+    async def run(self, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[ConnectorRun]:
+        async with self._client(monkeypatch, _FakeIntercom()) as http:
+            yield ConnectorRun(http=http, acl_context=_INTERCOM_CTX)
+
+    @asynccontextmanager
+    async def faulting_run(self, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[ConnectorRun]:
+        fake = _FakeIntercom()
+        fake.fail_all = True
+        async with self._client(monkeypatch, fake) as http:
+            yield ConnectorRun(http=http, acl_context=_INTERCOM_CTX)
+
+    @asynccontextmanager
+    async def _client(
+        self, monkeypatch: pytest.MonkeyPatch, fake: _FakeIntercom
+    ) -> AsyncIterator[httpx.AsyncClient]:
+        from app.connectors.oauth import build_authenticated_client
+        from app.connectors.registry import get_connector
+
+        monkeypatch.setattr(net_egress, "resolve_safe_ip", lambda host: "34.197.76.213")
+        monkeypatch.setattr(net_egress, "pin_url_to_ip", lambda url, ip: url)
+        spec = get_connector("intercom").oauth_spec()  # type: ignore[attr-defined]
+        client = build_authenticated_client(
+            spec,
+            access_token="conformance-intercom-token",
+            timeout=5.0,
+            inner_transport=httpx.MockTransport(fake.handler),
+        )
+        try:
+            yield client
+        finally:
+            await client.aclose()
+
+
+_INTERCOM = _IntercomHarness(
+    name="intercom",
+    valid_config={"app_id": "acme123", "team_ids": ["team-support"]},
+    invalid_configs=(
+        {"unknown_key": True},
+        {"app_id": ""},
+        {"app_id": "../evil"},
+        {"team_ids": []},
+        {"team_ids": [""]},
+        {"team_ids": "team-support"},
+        {"include_conversations": "yes"},
+        {"include_notes": 1},
+        {
+            "include_conversations": False,
+            "include_tickets": False,
+            "include_articles": False,
+        },
+    ),
+    sync_fault_code="intercom_api_error",
+    changes_fault_code="intercom_api_error",
+    start_cursor=_encode_intercom_cursor(
+        updated_at=1752832800,
+        team_hashes={
+            "team-support": _INTERCOM_SUPPORT_HASH,
+            "team-billing": _INTERCOM_BILLING_HASH,
+        },
+        article_ids=("art-1",),
+    ),
+    expired_cursor="not-an-intercom-cursor",
+    fault_cursor=_encode_intercom_cursor(
+        updated_at=1752800000,
+        team_hashes={
+            "team-support": _INTERCOM_SUPPORT_HASH,
+            "team-billing": _INTERCOM_BILLING_HASH,
+        },
+        article_ids=("art-1",),
+    ),
+    cascade_cursor=_encode_intercom_cursor(
+        updated_at=1752835000,
+        team_hashes={
+            "team-support": "stale-team-hash",
+            "team-billing": _INTERCOM_BILLING_HASH,
+        },
+        article_ids=("art-1",),
+    ),
+    cascade_scope_id="team:team-support",
+    incomplete_cursor=_encode_intercom_cursor(
+        updated_at=1752810000,
+        team_hashes={
+            "team-support": _INTERCOM_SUPPORT_HASH,
+            "team-billing": _INTERCOM_BILLING_HASH,
+        },
+        article_ids=("art-1",),
+    ),
+    acl_context=_INTERCOM_CTX,
+    acl_cases=(
+        AclCase(
+            label="team inbox conversation admits only attested active teammates",
+            raw={
+                "visibility": "restricted",
+                "resource_type": "conversation",
+                "archived": False,
+                "grants": [
+                    {
+                        "type": "user",
+                        "role": "teammate",
+                        "email": "alice@acme.test",
+                        "active": True,
+                        "origin": "direct",
+                    },
+                    {
+                        "type": "user",
+                        "role": "teammate",
+                        "email": "bob@acme.test",
+                        "active": True,
+                        "origin": "direct",
+                    },
+                ],
+            },
+            source_allow=frozenset({f"user:{_ALICE}", "user:<bob-unattested>"}),
+            expected=frozenset({f"user:{_ALICE}"}),
+        ),
+        AclCase(
+            label="published public Help Center article maps to tenant principal",
+            raw={
+                "visibility": "public",
+                "resource_type": "article",
+                "archived": False,
+                "grants": [
+                    {"type": "public", "role": "viewer", "active": True, "origin": "direct"}
+                ],
+            },
+            source_allow=frozenset({"tenant"}),
+            expected=frozenset({"tenant"}),
+        ),
+        AclCase(
+            label="conversation rejects public grant (fail closed)",
+            raw={
+                "visibility": "public",
+                "resource_type": "conversation",
+                "archived": False,
+                "grants": [
+                    {"type": "public", "role": "viewer", "active": True, "origin": "direct"}
+                ],
+            },
+            source_allow=frozenset(),
+            expected=frozenset(),
+        ),
+        AclCase(
+            label="unexpanded team inbox fails closed",
+            raw={
+                "visibility": "restricted",
+                "resource_type": "conversation",
+                "unexpanded": True,
+                "grants": [
+                    {
+                        "type": "team",
+                        "role": "teammate",
+                        "team_id": "team-unknown",
+                        "active": True,
+                        "origin": "direct",
+                    }
+                ],
+            },
+            source_allow=frozenset({f"user:{_ALICE}"}),
+            expected=frozenset(),
+        ),
+    ),
+)
+
+
 _HARNESSES: dict[str, ConnectorHarness] = {
     _WEB.name: _WEB,
     _GDRIVE.name: _GDRIVE,
@@ -5971,6 +6362,7 @@ _HARNESSES: dict[str, ConnectorHarness] = {
     _BOX.name: _BOX,
     _ASANA.name: _ASANA,
     _SERVICENOW.name: _SERVICENOW,
+    _INTERCOM.name: _INTERCOM,
 }
 
 

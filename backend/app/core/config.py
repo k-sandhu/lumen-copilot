@@ -428,6 +428,11 @@ class Settings(PasswordHashingSettings):
     # allow deployments that do not enable Linear to boot cleanly.
     linear_oauth_client_id: str = Field(default="", alias="LINEAR_OAUTH_CLIENT_ID")
     linear_oauth_client_secret: str = Field(default="", alias="LINEAR_OAUTH_CLIENT_SECRET")
+    # --- Intercom connector (ADR-0019, issue #1159) ---
+    # Optional deployment-level Intercom OAuth 2.0 app registration. Blank defaults
+    # allow deployments that do not enable Intercom to boot cleanly.
+    intercom_oauth_client_id: str = Field(default="", alias="INTERCOM_OAUTH_CLIENT_ID")
+    intercom_oauth_client_secret: str = Field(default="", alias="INTERCOM_OAUTH_CLIENT_SECRET")
     # Per-file download/export size cap for the Drive connector (bytes). Files
     # over the cap are skipped and counted in sync health, never truncated.
     gdrive_fetch_max_bytes: int = Field(
