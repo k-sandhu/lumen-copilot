@@ -11,17 +11,36 @@
  */
 /* eslint-disable react-refresh/only-export-components */
 import { lazy, Suspense } from 'react';
+import { RequireCapability } from '@/features/auth';
 import { RouteFallback } from '@/routes/RouteFallback';
 import type { FeatureRoute } from '@/routes/types';
 
 const AdminPage = lazy(() => import('./index').then((m) => ({ default: m.AdminPage })));
 
-export const route: FeatureRoute = {
-  path: '/admin',
-  element: (
+const element = (
+  <RequireCapability
+    capability="admin.access"
+    resourceLabel="the admin console"
+    allowedLabel="tenant admins"
+  >
     <Suspense fallback={<RouteFallback label="admin console" />}>
       <AdminPage />
     </Suspense>
-  ),
+  </RequireCapability>
+);
+
+export const route: FeatureRoute = {
+  path: '/admin',
+  element,
   order: 30,
+  requiredCapability: 'admin.access',
 };
+
+export const routes: FeatureRoute[] = [
+  {
+    path: '/admin/*',
+    element,
+    order: 30,
+    requiredCapability: 'admin.access',
+  },
+];

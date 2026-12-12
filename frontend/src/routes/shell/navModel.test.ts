@@ -129,6 +129,20 @@ describe('capability-gated rail items (#363)', () => {
   it.each([['admin'], ['security']])('shows Audit log for %s', (role) => {
     expect(targets([role])).toContain('/audit');
   });
+
+  it.each([['member'], ['security']])('omits Admin for %s (#356)', (role) => {
+    expect(targets([role])).not.toContain('/admin');
+  });
+
+  it('omits Admin while the principal is unknown (least privilege, no flash, #356)', () => {
+    expect(targets(null)).not.toContain('/admin');
+    expect(targets(undefined)).not.toContain('/admin');
+  });
+
+  it('shows Admin for admin and multi-role admin principals (#356)', () => {
+    expect(targets(['admin'])).toContain('/admin');
+    expect(targets(['member', 'admin'])).toContain('/admin');
+  });
 });
 
 /**

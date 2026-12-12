@@ -1,18 +1,15 @@
 /**
- * AdminPage integration (#88/#122/#223): the console wraps the governance surfaces
- * in a segmented tab bar (Members & roles / Model governance / Approvals & risk /
- * Tool governance / Data minimization) under a tenant-scoped header. Only the active
- * tab's panel renders; switching tabs swaps the panel. Wrapped in a Router
- * (PageChrome renders a back-to-app Link) + a fresh QueryClient. Each panel resolves
- * its own data through the mocked api/ boundary.
- *
- * No access token is seeded, so `useCurrentUser` stays disabled (no /auth/me
- * call) and the header shows the honest "tenant unavailable" fallback — never a
- * fabricated tenant name.
+ * AdminPage integration (#88/#122/#223/#356): the console is auth-gated by
+ * RouteGuard and role-gated by RequireCapability('admin.access'). A non-admin
+ * (member or security) sees ONE accessible forbidden screen — no admin header,
+ * no governance tabs, no branding/write controls, and zero admin API calls.
+ * While `/auth/me` is pending or errors, the screen fails closed (least
+ * privilege). An authenticated admin gets the full segmented tab bar and every
+ * governance panel.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { ApiError, clearAccessToken, setAccessToken } from '@/api';
@@ -25,6 +22,7 @@ import type {
   SandboxPolicy,
   ToolPolicy,
 } from '@/api';
+import { PrincipalLifecycle, useAuthStore } from '@/features/auth';
 import { AdminPage } from './AdminPage';
 
 const listMembers = vi.hoisted(() => vi.fn());
@@ -38,6 +36,13 @@ const updateSandboxPolicy = vi.hoisted(() => vi.fn());
 const getAutonomyPolicy = vi.hoisted(() => vi.fn());
 const updateAutonomyPolicy = vi.hoisted(() => vi.fn());
 const getCurrentUser = vi.hoisted(() => vi.fn());
+const refresh = vi.hoisted(() =>
+  vi.fn().mockResolvedValue({
+    access_token: 'synthetic-user-token',
+    token_type: 'bearer',
+    expires_in: 900,
+  }),
+);
 const listDatabaseControls = vi.hoisted(() => vi.fn());
 const changeDatabaseControl = vi.hoisted(() => vi.fn());
 vi.mock('@/api', async (importOriginal) => {
@@ -55,6 +60,7 @@ vi.mock('@/api', async (importOriginal) => {
     getAutonomyPolicy,
     updateAutonomyPolicy,
     getCurrentUser,
+    refresh,
     listDatabaseControls,
     changeDatabaseControl,
   };
@@ -129,34 +135,70 @@ const AUTONOMY_POLICY: AutonomyPolicy = {
 
 const control = { connection: 'warehouse', paused: false, revision: 1, active: 2, waiting: 1 };
 
-function signIn(role: 'admin' | 'member' | 'security') {
-  getCurrentUser.mockResolvedValue({ id: 'u1', roles: [role], tenant_name: 'Fixture tenant' });
+function signIn(roles: ('admin' | 'member' | 'security') | ('admin' | 'member' | 'security')[]) {
+  const roleList = Array.isArray(roles) ? roles : [roles];
+  getCurrentUser.mockResolvedValue({
+    id: 'u1',
+    email: 'user@acme.test',
+    tenant_id: 't1',
+    tenant_name: 'Fixture tenant',
+    roles: roleList,
+    created_at: '2026-06-18T00:00:00Z',
+  });
   setAccessToken('synthetic-user-token', 'login');
+  useAuthStore.setState({ status: 'authenticated' });
 }
 
-function renderAdmin() {
+function renderAdmin(initialPath = '/admin') {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0, staleTime: 0 } },
   });
   return render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={[initialPath]}>
       <QueryClientProvider client={queryClient}>
-        <AdminPage />
+        <PrincipalLifecycle>
+          <AdminPage />
+        </PrincipalLifecycle>
       </QueryClientProvider>
     </MemoryRouter>,
   );
 }
 
+function expectNoAdminChromeOrCalls() {
+  expect(screen.queryByRole('tablist', { name: /admin sections/i })).toBeNull();
+  expect(screen.queryByRole('tab')).toBeNull();
+  expect(screen.queryByText(/governance, models, and data controls/i)).toBeNull();
+  expect(screen.queryByRole('button', { name: /upload logo/i })).toBeNull();
+  expect(listMembers).not.toHaveBeenCalled();
+  expect(listGroups).not.toHaveBeenCalled();
+  expect(getModelGovernance).not.toHaveBeenCalled();
+  expect(getRiskTiers).not.toHaveBeenCalled();
+  expect(getToolPolicy).not.toHaveBeenCalled();
+  expect(getSandboxPolicy).not.toHaveBeenCalled();
+  expect(getAutonomyPolicy).not.toHaveBeenCalled();
+  expect(listDatabaseControls).not.toHaveBeenCalled();
+}
+
 beforeEach(() => {
+  listMembers.mockReset();
   listMembers.mockResolvedValue(MEMBERS);
+  listGroups.mockReset();
   listGroups.mockResolvedValue(GROUPS);
+  getModelGovernance.mockReset();
   getModelGovernance.mockResolvedValue(GOVERNANCE);
+  getRiskTiers.mockReset();
   getRiskTiers.mockResolvedValue(TIERS);
+  getToolPolicy.mockReset();
   getToolPolicy.mockResolvedValue(TOOL_POLICY);
+  updateToolPolicy.mockReset();
   updateToolPolicy.mockResolvedValue(TOOL_POLICY);
+  getSandboxPolicy.mockReset();
   getSandboxPolicy.mockResolvedValue(SANDBOX_POLICY);
+  updateSandboxPolicy.mockReset();
   updateSandboxPolicy.mockResolvedValue(SANDBOX_POLICY);
+  getAutonomyPolicy.mockReset();
   getAutonomyPolicy.mockResolvedValue(AUTONOMY_POLICY);
+  updateAutonomyPolicy.mockReset();
   updateAutonomyPolicy.mockResolvedValue(AUTONOMY_POLICY);
   getCurrentUser.mockReset();
   listDatabaseControls.mockReset();
@@ -164,22 +206,121 @@ beforeEach(() => {
   changeDatabaseControl.mockReset();
 });
 
-afterEach(() => clearAccessToken());
+afterEach(() => {
+  clearAccessToken();
+  useAuthStore.setState({ status: 'unknown' });
+});
 
-describe('AdminPage', () => {
-  it('renders a tenant-scoped header (honest tenant, no fabricated name)', () => {
+describe('AdminPage role gate (#356, INV-5)', () => {
+  it.each(['member', 'security'] as const)(
+    'renders one accessible forbidden state for %s and sends zero admin requests',
+    async (role) => {
+      signIn(role);
+      renderAdmin('/admin?tab=branding&leak=internal-flag');
+
+      const heading = await screen.findByRole('heading', {
+        level: 1,
+        name: /you don.t have access to the admin console/i,
+      });
+      expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
+      await waitFor(() => expect(heading).toHaveFocus());
+      expect(screen.getByRole('link', { name: /back to assistant/i })).toHaveAttribute(
+        'href',
+        '/chat',
+      );
+      expect(screen.queryByText(/internal-flag/i)).toBeNull();
+      expectNoAdminChromeOrCalls();
+    },
+  );
+
+  it('shows no admin chrome and sends no admin requests while identity loads', async () => {
+    let resolveMe: (value: unknown) => void = () => {};
+    getCurrentUser.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveMe = resolve;
+        }),
+    );
+    setAccessToken('synthetic-user-token', 'login');
+    useAuthStore.setState({ status: 'authenticated' });
+
     renderAdmin();
-    // The content header carries the tenant-scoped subtitle (the PageChrome bar
-    // also titles the page "Admin" when rendered standalone — that's the shell's).
-    expect(screen.getByText(/governance, models, and data controls/i)).toBeInTheDocument();
-    // No token seeded → the header falls back honestly, never inventing a company.
-    expect(screen.getByText(/tenant unavailable/i)).toBeInTheDocument();
+    expect(await screen.findByRole('status')).toHaveTextContent(/checking access/i);
+    expectNoAdminChromeOrCalls();
+
+    resolveMe({
+      id: 'u1',
+      email: 'member@acme.test',
+      tenant_id: 't1',
+      tenant_name: 'Fixture tenant',
+      roles: ['member'],
+      created_at: '2026-06-18T00:00:00Z',
+    });
+    await screen.findByRole('heading', {
+      level: 1,
+      name: /you don.t have access to the admin console/i,
+    });
+    expectNoAdminChromeOrCalls();
+  });
+
+  it('fails closed with Retry when the principal cannot be loaded', async () => {
+    getCurrentUser.mockRejectedValue(new ApiError('Server error', 500));
+    setAccessToken('synthetic-user-token', 'login');
+    useAuthStore.setState({ status: 'authenticated' });
+
+    renderAdmin();
+    expect(await screen.findByRole('alert')).toHaveTextContent(/couldn.t verify your access/i);
+    expect(screen.getByRole('button', { name: /retry/i })).toBeInTheDocument();
+    expectNoAdminChromeOrCalls();
+  });
+
+  it('unmounts admin chrome synchronously on principal switch from admin to member', async () => {
+    signIn('admin');
+    renderAdmin();
+    expect(await screen.findByText('admin@acme.test')).toBeInTheDocument();
+    const memberCallsBeforeSwitch = listMembers.mock.calls.length;
+
+    let resolveNextMe: (value: unknown) => void = () => {};
+    getCurrentUser.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveNextMe = resolve;
+        }),
+    );
+
+    act(() => setAccessToken('member-token', 'login'));
+    expect(screen.queryByRole('tablist')).toBeNull();
+    expect(screen.getByRole('status')).toHaveTextContent(/checking access/i);
+
+    resolveNextMe({
+      id: 'u2',
+      email: 'member@acme.test',
+      tenant_id: 't2',
+      tenant_name: 'Other tenant',
+      roles: ['member'],
+      created_at: '2026-06-18T00:00:00Z',
+    });
+    await screen.findByRole('heading', {
+      level: 1,
+      name: /you don.t have access to the admin console/i,
+    });
+    expect(listMembers.mock.calls.length).toBe(memberCallsBeforeSwitch);
+  });
+});
+
+describe('AdminPage (admin role)', () => {
+  it('renders a tenant-scoped header with the real tenant name (no fabricated name)', async () => {
+    signIn('admin');
+    renderAdmin();
+    expect(await screen.findByText(/governance, models, and data controls/i)).toBeInTheDocument();
+    expect(screen.getByText('Fixture tenant')).toBeInTheDocument();
     expect(screen.queryByText(/northwind/i)).not.toBeInTheDocument();
   });
 
-  it('exposes the governance tabs (including Tool governance, #223)', () => {
+  it('exposes all governance tabs for an admin (including Tool governance, #223)', async () => {
+    signIn('admin');
     renderAdmin();
-    const tablist = screen.getByRole('tablist', { name: /admin sections/i });
+    const tablist = await screen.findByRole('tablist', { name: /admin sections/i });
     expect(tablist).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: /members & roles/i })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: /^groups$/i })).toBeInTheDocument();
@@ -191,11 +332,14 @@ describe('AdminPage', () => {
     expect(screen.getByRole('tab', { name: /^autonomy$/i })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: /data minimization/i })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: /branding/i })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /database sources/i })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /database controls/i })).toBeInTheDocument();
   });
 
   it('shows the Members panel first and resolves its content', async () => {
+    signIn('admin');
     renderAdmin();
-    expect(screen.getByRole('tab', { name: /members & roles/i })).toHaveAttribute(
+    expect(await screen.findByRole('tab', { name: /members & roles/i })).toHaveAttribute(
       'aria-selected',
       'true',
     );
@@ -203,6 +347,7 @@ describe('AdminPage', () => {
   });
 
   it('switches panels when a tab is selected', async () => {
+    signIn('admin');
     renderAdmin();
     await screen.findByText('admin@acme.test');
 
@@ -219,15 +364,17 @@ describe('AdminPage', () => {
   });
 
   it('shows no settings controls on the default members panel', async () => {
+    signIn(['member', 'admin']);
     renderAdmin();
     await screen.findByText('admin@acme.test');
     const tabs = screen.getAllByRole('tab');
-    expect(tabs).toHaveLength(11);
+    expect(tabs).toHaveLength(13);
     expect(screen.queryAllByRole('switch')).toHaveLength(0);
     expect(screen.queryAllByRole('checkbox')).toHaveLength(0);
   });
 
   it('surfaces the Tool governance write controls when that tab is active (#223)', async () => {
+    signIn('admin');
     renderAdmin();
     await screen.findByText('admin@acme.test');
     await userEvent.click(screen.getByRole('tab', { name: /tool governance/i }));
@@ -237,6 +384,7 @@ describe('AdminPage', () => {
   });
 
   it('surfaces the Sandbox governance write controls when that tab is active (#233)', async () => {
+    signIn('admin');
     renderAdmin();
     await screen.findByText('admin@acme.test');
     await userEvent.click(screen.getByRole('tab', { name: /sandbox governance/i }));
@@ -248,23 +396,13 @@ describe('AdminPage', () => {
   });
 
   it('surfaces the Autonomy cap write control when that tab is active (#218)', async () => {
+    signIn('admin');
     renderAdmin();
     await screen.findByText('admin@acme.test');
     await userEvent.click(screen.getByRole('tab', { name: /^autonomy$/i }));
     // The autonomy cap form renders with its level select (the write surface).
     expect(await screen.findByLabelText(/maximum autonomy/i)).toBeInTheDocument();
   });
-
-  it.each(['member', 'security'] as const)(
-    'withholds database controls and requests for %s',
-    async (role) => {
-      signIn(role);
-      renderAdmin();
-      await screen.findByText('Fixture tenant');
-      expect(screen.queryByRole('tab', { name: 'Database controls' })).not.toBeInTheDocument();
-      expect(listDatabaseControls).not.toHaveBeenCalled();
-    },
-  );
 
   it('pauses and resumes with confirmation and the latest revision', async () => {
     const paused = { ...control, paused: true, revision: 2, active: 1, waiting: 0 };

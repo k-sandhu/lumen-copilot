@@ -10,4 +10,5 @@ export const navItem: FeatureNavItem = {
   label: 'Admin',
   icon: '🛡️',
   order: 40,
+  requiredCapability: 'admin.access',
 };

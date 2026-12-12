@@ -20,7 +20,7 @@
  */
 import { useState, type ReactNode } from 'react';
 import { WorkspacePanel } from '@/components/workspacePanels/WorkspacePanel';
-import { useCurrentUser } from '@/features/auth';
+import { hasCapability, RequireCapability, useCurrentUser } from '@/features/auth';
 import { PageChrome } from '@/components/PageChrome';
 import { ScrollArea } from '@/components/ScrollArea';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
@@ -94,9 +94,21 @@ const PANELS: Record<TabId, { label: string; render: () => ReactNode }> = {
 };
 
 export function AdminPage() {
+  return (
+    <RequireCapability
+      capability="admin.access"
+      resourceLabel="the admin console"
+      allowedLabel="tenant admins"
+    >
+      <AdminConsole />
+    </RequireCapability>
+  );
+}
+
+function AdminConsole() {
   const [section, setActive] = useState<TabId>('members');
   const me = useCurrentUser();
-  const canArrange = me.isSuccess && (me.data?.roles.includes('admin') ?? false);
+  const canArrange = me.isSuccess && hasCapability(me.data?.roles, 'admin.access');
   const databaseSection = section === 'database-sources' || section === 'database-controls';
   const active = databaseSection && !canArrange ? 'members' : section;
   const panel = PANELS[active];

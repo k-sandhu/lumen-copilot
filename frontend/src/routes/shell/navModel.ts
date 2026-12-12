@@ -81,7 +81,14 @@ export const RAIL_ITEMS: readonly RailItemSpec[] = [
     order: 2,
     capability: 'audit.view',
   },
-  { to: '/admin', group: 'Administration', icon: 'sliders', fallbackLabel: 'Admin', order: 3 },
+  {
+    to: '/admin',
+    group: 'Administration',
+    icon: 'sliders',
+    fallbackLabel: 'Admin',
+    order: 3,
+    capability: 'admin.access',
+  },
 ] as const;
 
 /** One resolved rail link ready to render. */

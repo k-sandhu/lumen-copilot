@@ -48,11 +48,12 @@ Feature (`features/auth`):
   logout, principal switches, and unauthenticated loads so the next user on the
   same tab never lands on the previous user's conversation (#903).
 - `components/CurrentUserMenu.tsx` — current user + sign out, in the shell header.
-- `model/capabilities.ts` — the typed frontend capability policy (#363): each
-  `Capability` (today `audit.view` → `admin`/`security`, mirroring the backend
-  `require_roles` gate) maps to the roles that may *discover* a surface. Unknown,
-  missing, or malformed roles hold no capability (least privilege, no flash).
-  Progressive disclosure only — the backend 403 (INV-5) stays the enforcement.
+- `model/capabilities.ts` — the typed frontend capability policy (#356, #363): each
+  `Capability` (`admin.access` → `admin`, `audit.view` → `admin`/`security`,
+  `members.read` → `admin`, mirroring the backend `require_roles` gates) maps to
+  the roles that may *discover* a surface. Unknown, missing, or malformed roles
+  hold no capability (least privilege, no flash). Progressive disclosure only —
+  the backend 403 (INV-5) stays the enforcement.
 - `components/RequireCapability.tsx` — route-level gate: principal loading →
   neutral "Checking access…"; `/auth/me` error → fail-closed alert + Retry; wrong
   role → one forbidden page (single focused `h1`, safe copy, link home, nothing

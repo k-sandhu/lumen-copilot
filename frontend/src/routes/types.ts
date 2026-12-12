@@ -7,6 +7,7 @@
  * adding a screen touches ONLY that feature's files, never this shared seam.
  */
 import type { ReactElement } from 'react';
+import type { Capability } from '@/features/auth';
 
 /** One route a feature contributes to the router. Mirrors a React Router object. */
 export interface FeatureRoute {
@@ -19,6 +20,8 @@ export interface FeatureRoute {
    * to 0; ties break on `path` so the manifest is stable across machines/builds.
    */
   order?: number;
+  /** Optional frontend capability required to discover/enter this route (#356). */
+  requiredCapability?: Capability;
 }
 
 /** One entry a feature contributes to the floating nav overlay. */
@@ -31,4 +34,6 @@ export interface FeatureNavItem {
   icon?: string;
   /** Sort key for nav order (lower first); ties break on `to`. */
   order?: number;
+  /** Optional frontend capability required to display this nav item (#356). */
+  requiredCapability?: Capability;
 }
