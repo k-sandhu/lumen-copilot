@@ -1,0 +1,26 @@
+changelog:
+  exclude:
+    labels:
+      - ignore-for-release
+  categories:
+    - title: Features
+      labels:
+        - type:feature
+        - enhancement
+    - title: Security & Reliability Fixes
+      labels:
+        - risk:security
+        - type:bug
+        - bug
+    - title: Architecture & Specs
+      labels:
+        - type:adr
+        - type:spike
+        - type:docs
+    - title: Maintenance & Infrastructure
+      labels:
+        - type:chore
+        - type:cross-cutting
+    - title: Other Changes
+      labels:
+        - "*"

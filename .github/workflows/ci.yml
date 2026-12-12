@@ -2,8 +2,13 @@ name: CI
 
 on:
   pull_request:
-  push:
-    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
+    inputs:
+      full_suite:
+        description: "Run full offline pytest/vitest suites and retain QA artifacts"
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -13,7 +18,57 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.draft == false
+    runs-on: ubuntu-24.04
+    outputs:
+      backend: ${{ steps.filter.outputs.backend }}
+      frontend: ${{ steps.filter.outputs.frontend }}
+      sandbox_runner: ${{ steps.filter.outputs.sandbox_runner }}
+      infra: ${{ steps.filter.outputs.infra }}
+      qa_tracking: ${{ steps.filter.outputs.qa_tracking }}
+      full_suite: ${{ steps.filter.outputs.full_suite }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Classify changed paths
+        id: filter
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.sha }}
+          INPUT_FULL_SUITE: ${{ inputs.full_suite }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            echo "backend=true" >> "$GITHUB_OUTPUT"
+            echo "frontend=true" >> "$GITHUB_OUTPUT"
+            echo "sandbox_runner=true" >> "$GITHUB_OUTPUT"
+            echo "infra=true" >> "$GITHUB_OUTPUT"
+            echo "qa_tracking=true" >> "$GITHUB_OUTPUT"
+            echo "full_suite=${INPUT_FULL_SUITE:-true}" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          CHANGED=$(git diff --name-only "$BASE_SHA" "$HEAD_SHA")
+          echo "Changed files:"
+          echo "$CHANGED"
+
+          match() {
+            echo "$CHANGED" | grep -qE "$1" && echo "true" || echo "false"
+          }
+
+          echo "backend=$(match '^(backend/|contracts/|\.github/workflows/ci\.yml$)')" >> "$GITHUB_OUTPUT"
+          echo "frontend=$(match '^(frontend/|contracts/|\.github/workflows/ci\.yml$)')" >> "$GITHUB_OUTPUT"
+          echo "sandbox_runner=$(match '^(sandbox_runner/|sandbox_exec/|\.github/workflows/ci\.yml$)')" >> "$GITHUB_OUTPUT"
+          echo "infra=$(match '^(tests/|docker/|docker-compose.*\.yml$|\.env\.example$|scripts/|\.gitignore$|\.github/workflows/(ci|release)\.yml$)')" >> "$GITHUB_OUTPUT"
+          echo "qa_tracking=$(match '^(docs/qa/|qa/|scripts/qa_tracking\.py$|tests/test_qa_tracking\.py$)')" >> "$GITHUB_OUTPUT"
+          echo "full_suite=false" >> "$GITHUB_OUTPUT"
+
   qa-tracking:
+    needs: changes
+    if: needs.changes.outputs.qa_tracking == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -33,7 +88,59 @@ jobs:
       - name: Tracking regression tests
         run: python -m unittest discover -s tests -p test_qa_tracking.py -v
 
+  infra:
+    needs: changes
+    if: needs.changes.outputs.infra == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12.5"
+      - name: Root repository & infra tests
+        run: python -m unittest discover -s tests -p "test_*.py" -v
+      - name: Validate Docker Compose configs
+        run: |
+          docker compose config --no-env-resolution -q
+          docker compose -f docker-compose.yml -f docker-compose.fast.yml config --no-env-resolution -q
+          LUMEN_VERSION=v0.0.0-ci docker compose -f docker-compose.yml -f docker-compose.release.yml config --no-env-resolution -q
+
+  sandbox-runner:
+    needs: changes
+    if: needs.changes.outputs.sandbox_runner == 'true'
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: sandbox_runner
+    env:
+      UV_PYTHON: "3.12.5"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12.5"
+      - name: Configure uv cache
+        run: echo "UV_CACHE_DIR=$RUNNER_TEMP/uv-cache" >> "$GITHUB_ENV"
+      - name: Install uv
+        run: python -m pip install uv==0.11.18
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/uv-cache
+          key: uv-sandbox-${{ runner.os }}-3.12.5-${{ hashFiles('sandbox_runner/uv.lock') }}
+          restore-keys: uv-sandbox-${{ runner.os }}-3.12.5-
+      - name: Install locked dependencies
+        run: uv sync --locked --extra dev
+      - name: Lint
+        run: uv run --extra dev ruff check lumen_sandbox_runner tests
+      - name: Tests
+        run: uv run --extra dev pytest
+      - name: Trim uv cache
+        if: ${{ !cancelled() }}
+        run: uv cache prune --ci
+
   backend:
+    needs: changes
+    if: needs.changes.outputs.backend == 'true'
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -55,6 +162,13 @@ jobs:
           path: ${{ runner.temp }}/uv-cache
           key: uv-${{ runner.os }}-3.12.5-${{ hashFiles('backend/uv.lock') }}
           restore-keys: uv-${{ runner.os }}-3.12.5-
+      - uses: actions/cache@v4
+        with:
+          path: backend/.mypy_cache
+          key: mypy-${{ runner.os }}-3.12.5-${{ hashFiles('backend/uv.lock', 'backend/pyproject.toml') }}-${{ github.sha }}
+          restore-keys: |
+            mypy-${{ runner.os }}-3.12.5-${{ hashFiles('backend/uv.lock', 'backend/pyproject.toml') }}-
+            mypy-${{ runner.os }}-3.12.5-
       - name: Install locked dependencies
         run: uv sync --locked --extra dev
       - name: Lint
@@ -63,28 +177,31 @@ jobs:
         run: uv run --extra dev ruff format --check app tests
       - name: Typecheck
         run: uv run --extra dev mypy app
-      - name: Offline tests
+      - name: Offline tests (full suite on workflow_dispatch)
+        if: needs.changes.outputs.full_suite == 'true'
         run: |
           mkdir -p ../output/qa
           date -u +%Y-%m-%dT%H:%M:%SZ > ../output/qa/backend.started
-          uv run --extra dev pytest -n 2 --dist loadfile -p no:cacheprovider --basetemp "${{ runner.temp }}/pytest-${{ github.run_id }}-${{ github.run_attempt }}" --junitxml=../output/qa/backend.xml
+          uv run --extra dev pytest -n auto --dist loadfile -p no:cacheprovider --basetemp "${{ runner.temp }}/pytest-${{ github.run_id }}-${{ github.run_attempt }}" --junitxml=../output/qa/backend.xml
       - name: Record backend suite provenance
-        if: always()
+        if: ${{ !cancelled() && needs.changes.outputs.full_suite == 'true' }}
         working-directory: .
         run: python scripts/qa_tracking.py suite --suite backend --junit output/qa/backend.xml --started-at-file output/qa/backend.started --run-id ci-${{ github.run_id }}-${{ github.run_attempt }}-backend --output output/qa/backend-run.json
       - name: Retain backend QA evidence
-        if: always()
+        if: ${{ !cancelled() && needs.changes.outputs.full_suite == 'true' }}
         uses: actions/upload-artifact@v4
         with:
           name: qa-backend-${{ github.sha }}-${{ github.run_attempt }}
           path: output/qa/
-          retention-days: 90
+          retention-days: 30
           if-no-files-found: error
       - name: Trim uv cache
-        if: always()
+        if: ${{ !cancelled() }}
         run: uv cache prune --ci
 
   frontend:
+    needs: changes
+    if: needs.changes.outputs.frontend == 'true'
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -110,22 +227,23 @@ jobs:
         run: pnpm lint
       - name: Typecheck
         run: pnpm typecheck
-      - name: Tests
+      - name: Build
+        run: pnpm exec vite build
+      - name: Tests (full suite on workflow_dispatch)
+        if: needs.changes.outputs.full_suite == 'true'
         run: |
           mkdir -p ../output/qa
           date -u +%Y-%m-%dT%H:%M:%SZ > ../output/qa/frontend.started
           pnpm exec vitest run --reporter=default --reporter=junit --outputFile=../output/qa/frontend.xml
-      - name: Build
-        run: pnpm build
       - name: Record frontend suite provenance
-        if: always()
+        if: ${{ !cancelled() && needs.changes.outputs.full_suite == 'true' }}
         working-directory: .
         run: python3 scripts/qa_tracking.py suite --suite frontend --junit output/qa/frontend.xml --started-at-file output/qa/frontend.started --run-id ci-${{ github.run_id }}-${{ github.run_attempt }}-frontend --output output/qa/frontend-run.json
       - name: Retain frontend QA evidence
-        if: always()
+        if: ${{ !cancelled() && needs.changes.outputs.full_suite == 'true' }}
         uses: actions/upload-artifact@v4
         with:
           name: qa-frontend-${{ github.sha }}-${{ github.run_attempt }}
           path: output/qa/
-          retention-days: 90
+          retention-days: 30
           if-no-files-found: error

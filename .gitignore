@@ -1,7 +1,8 @@
-# Secrets / env (real env files never committed; .env.example is the placeholder)
+# Secrets / env (real env files never committed; *.example are safe placeholders)
 .env
 .env.*
 !.env.example
+!.env.offload.example
 
 # Logs
 *.log
