@@ -31,23 +31,27 @@ class EvidenceHandles:
     ) -> None:
         self.entries = deepcopy(existing or {})
         self.created: dict[str, dict[str, object]] = {}
+        self.ephemeral_entries: dict[str, dict[str, object]] = {}
         self._next = first
         self._capacity = capacity
 
-    def _issue(self, prefix: str, entry: dict[str, object]) -> str:
+    def _issue(self, prefix: str, entry: dict[str, object], *, ephemeral: bool = False) -> str:
         for handle, value in self.entries.items():
             if value == entry:
                 return handle
-        if len(self.created) >= self._capacity:
+        if len(self.created) + len(self.ephemeral_entries) >= self._capacity:
             raise ValidationError(
                 "Evidence handle budget exhausted.", code="handle_budget_exhausted"
             )
-        while any(f"{kind}{self._next}" in self.entries for kind in "SDW"):
+        while any(f"{kind}{self._next}" in self.entries for kind in "SDWL"):
             self._next += 1
         handle = f"{prefix}{self._next}"
         self._next += 1
         self.entries[handle] = entry
-        self.created[handle] = entry
+        if ephemeral:
+            self.ephemeral_entries[handle] = entry
+        else:
+            self.created[handle] = entry
         return handle
 
     def passage(self, passage: RetrievedPassage) -> str:
@@ -82,6 +86,34 @@ class EvidenceHandles:
     def web(self, url: str, title: str, text: str) -> str:
         return self._issue("W", {"kind": "web", "url": url, "title": title, "text": text})
 
+    def local(
+        self,
+        *,
+        workspace_root_label: str,
+        relative_path: str,
+        line_start: int,
+        line_end: int,
+        content_sha256: str,
+        snippet: str,
+        device_id: str | None = None,
+    ) -> str:
+        """Mint an ephemeral owner-only ``L#`` handle (ADR-0045 §7.1, ADR-0042).
+
+        Marked ``ephemeral=True`` so it stays strictly out of ``self.created`` and
+        is never persisted to shared conversation handle/corpus/memory tables.
+        """
+        entry: dict[str, object] = {
+            "kind": "local",
+            "workspace_root_label": workspace_root_label,
+            "relative_path": relative_path,
+            "line_start": line_start,
+            "line_end": line_end,
+            "content_sha256": content_sha256,
+            "snippet": snippet,
+            **({"device_id": device_id} if device_id else {}),
+        }
+        return self._issue("L", entry, ephemeral=True)
+
     def resolve(self, handle: str) -> dict[str, object] | None:
         entry = self.entries.get(handle)
         return deepcopy(entry) if entry is not None else None
@@ -101,7 +133,7 @@ class EvidenceHandles:
             return None
 
 
-_HANDLE = re.compile(r"\[([SDW][0-9]+)\]")
+_HANDLE = re.compile(r"\[([SDWL][0-9]+)\]")
 
 
 def _citation_marker(state: StateInline, silent: bool) -> bool:
@@ -120,7 +152,7 @@ def _citation_marker(state: StateInline, silent: bool) -> bool:
 
 
 def select_cited_handles(answer: str, available: set[str]) -> tuple[str, list[str]]:
-    """Strip invalid markers and select only visible S/W claims in first-use order."""
+    """Strip invalid markers and select only visible S/W/L claims in first-use order."""
     if _HANDLE.search(answer) is None:
         return answer, []
     selected: list[str] = []

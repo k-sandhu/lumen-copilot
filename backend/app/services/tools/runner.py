@@ -62,6 +62,8 @@ from app.domain.llm import ToolCall
 from app.domain.tool_schema import legacy_arguments, validate_arguments
 from app.domain.tools import (
     APPROVAL_REASON_RECORD_INVALID,
+    APPROVAL_SCOPE_CLIENT_AUTO_APPROVE,
+    APPROVAL_SCOPE_CLIENT_USER_CONFIRMED,
     APPROVAL_SCOPE_TENANT_PREAPPROVAL,
     ERROR_APPROVAL_DENIED,
     ERROR_AUTONOMY_DENIED,
@@ -298,7 +300,9 @@ class ToolRunner:
         if name in self._extra_tools:
             return False
         definition = self._resolve(name)
-        return definition is None or definition.read_only
+        return definition is None or (
+            definition.read_only and definition.execution_target == "server"
+        )
 
     def requires_call_scope(self, name: str) -> bool:
         """Whether a concurrent call actually needs an isolated call scope (#412).
@@ -313,7 +317,12 @@ class ToolRunner:
         if name in self._extra_tools:
             return False
         definition = self._resolve(name)
-        return definition is not None and definition.read_only and name in self._allowed
+        return (
+            definition is not None
+            and definition.read_only
+            and definition.execution_target == "server"
+            and name in self._allowed
+        )
 
     async def refuse_budget(
         self,
@@ -517,6 +526,7 @@ class ToolRunner:
         # Provider nulls omitted for legacy defaults cannot leave a raw-wire hash
         # on the approval record for different handler arguments.
         args_hash = hash_args(arguments)
+        context = replace(context, call_id=call.id, args_hash=args_hash)
 
         # (3) Autonomy gate (issue #218 / ADR-0011 §3). A side-effecting **T1** tool
         # (write_file, run_python's file effects) is gated by the run's EFFECTIVE
@@ -581,17 +591,23 @@ class ToolRunner:
                 )
             )
             granted = approval.approval
-            if (
-                approval.approved
-                and definition.risk_tier.is_write_tier
-                and not (
-                    definition.risk_tier is RiskTier.T2
-                    and granted is not None
-                    and granted.scope == APPROVAL_SCOPE_TENANT_PREAPPROVAL
+            valid_t2_grant = False
+            if definition.risk_tier is RiskTier.T2 and granted is not None:
+                if (
+                    granted.scope == APPROVAL_SCOPE_TENANT_PREAPPROVAL
                     and isinstance(granted.policy_id, UUID)
                     and granted.arguments_hash == args_hash
-                )
-            ):
+                ):
+                    valid_t2_grant = True
+                elif (
+                    definition.execution_target == "client"
+                    and granted.scope
+                    in (APPROVAL_SCOPE_CLIENT_AUTO_APPROVE, APPROVAL_SCOPE_CLIENT_USER_CONFIRMED)
+                    and isinstance(granted.approved_by, UUID)
+                    and granted.arguments_hash == args_hash
+                ):
+                    valid_t2_grant = True
+            if approval.approved and definition.risk_tier.is_write_tier and not valid_t2_grant:
                 # The amendment admits only recorded T2 tenant pre-approvals.
                 # Null admin attribution is deliberate after deprovisioning; a
                 # missing policy or a hash for another call is never a grant.
@@ -754,7 +770,12 @@ class ToolRunner:
         """Run the handler under its timeout, mapping any failure to an ok=False result."""
         # Advice must match the same allow-list enforced above, including when an
         # isolated call scope supplied a fresh or stale context (R1-001 / #610).
-        context = replace(context, allowed_tools=self._allowed)
+        context = replace(
+            context,
+            allowed_tools=self._allowed,
+            call_id=call.id,
+            args_hash=context.args_hash or hash_args(call.arguments),
+        )
         timer = asyncio.timeout(definition.timeout_seconds)
         try:
             if definition.timeout_seconds is not None and definition.timeout_seconds <= 0:

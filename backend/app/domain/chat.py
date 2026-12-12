@@ -14,11 +14,15 @@ allow-set — there is no constructor that takes a raw chunk id from the model.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 from uuid import UUID
 
 from app.domain.retrieval import RetrievedPassage
+
+_LOCAL_HANDLE_RE = re.compile(r"^L[1-9][0-9]*$")
+_WINDOWS_DRIVE_RE = re.compile(r"^[A-Za-z]:[\\/]")
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,6 +90,63 @@ class WebCitation:
         parsed = urlsplit(self.url)
         if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username:
             raise ValueError("Web evidence requires a safe public HTTP URL.")
+
+
+@dataclass(frozen=True, slots=True)
+class LocalCitation:
+    """Ephemeral owner-only local workstation file excerpt (ADR-0045 §7.1, ADR-0042).
+
+    Server-minted exclusively from verified ``local.fs.read`` / ``local.fs.search``
+    callbacks on the same turn. Never ingested into enterprise documents/chunks,
+    OpenSearch, or shared org/assistant memory — carries no synthetic document or
+    chunk UUID.
+    """
+
+    id: UUID
+    handle: str
+    workspace_root_label: str
+    relative_path: str
+    line_start: int
+    line_end: int
+    content_sha256: str
+    snippet: str
+    device_id: str | None = None
+
+    def __post_init__(self) -> None:
+        if not _LOCAL_HANDLE_RE.fullmatch(self.handle):
+            raise ValueError("Local citation handle must match L[1-9][0-9]*.")
+        if not self.workspace_root_label or not self.workspace_root_label.strip():
+            raise ValueError("Local citation requires a non-empty workspace_root_label.")
+        if not self.relative_path or not self.relative_path.strip():
+            raise ValueError("Local citation requires a non-empty relative_path.")
+        if (
+            self.relative_path.startswith(("/", "\\"))
+            or _WINDOWS_DRIVE_RE.match(self.relative_path)
+            or ".." in self.relative_path.replace("\\", "/").split("/")
+        ):
+            raise ValueError("Local citation relative_path must stay workspace-relative.")
+        if self.line_start < 1 or self.line_end < self.line_start:
+            raise ValueError(
+                "Local citation line range must be valid (1 <= line_start <= line_end)."
+            )
+        if not self.content_sha256 or not self.content_sha256.strip():
+            raise ValueError("Local citation requires a non-empty content_sha256.")
+
+    def to_event_payload(self) -> dict[str, object]:
+        """Wire payload for ``event:local_citation`` (ADR-0045 §7.1)."""
+        payload: dict[str, object] = {
+            "id": str(self.id),
+            "handle": self.handle,
+            "workspaceRootLabel": self.workspace_root_label,
+            "relativePath": self.relative_path,
+            "lineStart": self.line_start,
+            "lineEnd": self.line_end,
+            "contentSha256": self.content_sha256,
+            "snippet": self.snippet,
+        }
+        if self.device_id:
+            payload["deviceId"] = self.device_id
+        return payload
 
 
 @dataclass(frozen=True, slots=True)

@@ -189,6 +189,18 @@ DIRECT_RESOURCE_DENIAL_GUARDS = (
         "chat.stream.cancel",
     ),
     DenialGuardRoute(
+        "POST",
+        "/api/v1/chat/streams/{stream_id}/tool-results/{call_id}",
+        "ClientToolCallbackService",
+        "chat.stream.client_tool_result",
+    ),
+    DenialGuardRoute(
+        "POST",
+        "/api/v1/chat/streams/{stream_id}/tool-results/{call_id}/output",
+        "ClientToolCallbackService",
+        "chat.stream.client_tool_output",
+    ),
+    DenialGuardRoute(
         "GET", "/api/v1/chat/sessions/{session_id}", "ChatService", "chat.session.read"
     ),
     DenialGuardRoute(

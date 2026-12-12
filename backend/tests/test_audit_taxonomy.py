@@ -111,6 +111,12 @@ def test_taxonomy_is_exactly_spec_0004_set() -> None:
         # invocation emits both the intent and the outcome (INV-6).
         "tool.invoked",
         "tool.result",
+        # Remote-to-local desktop client tool execution (ADR-0045 §7.2 / #1118).
+        "local_tool.invoked",
+        "local_tool.approved",
+        "local_tool.denied",
+        "local_tool.result",
+        "local_tool.cancelled",
         # Admin per-tenant tool governance (issue #223) — additive; setting a
         # tenant's per-tool enabled/requires_approval override (a T1 governance
         # write) is audited (INV-6). This is the switch the approval gate consults.

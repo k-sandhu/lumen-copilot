@@ -24,7 +24,7 @@ from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Query, Request, Response, status
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.api.deps import (
     AuditSinkFactory,
@@ -44,6 +44,14 @@ from app.db.repositories import CitationView
 from app.db.session import get_sessionmaker
 from app.domain.answer_limits import AnswerLimitKind, limit_disclosure
 from app.domain.chat import AskUserQuestion
+from app.domain.client_tools import (
+    ClientCapabilities,
+    ClientPlatform,
+    LocalApprovalMode,
+    LocalSandboxMode,
+    WorkspaceRootInfo,
+    is_safe_workspace_label,
+)
 from app.domain.entities import KnowledgeMode, Message, MessageRole, SandboxSession, ToolInvocation
 from app.domain.llm import ChatMessage, Role
 from app.realtime.backplane import Backplane
@@ -339,6 +347,65 @@ class SessionUsageResponse(BaseModel):
     tool_counts: list[ToolCountResponse] = Field(default_factory=list)
 
 
+class WorkspaceRootCapability(BaseModel):
+    """One mounted desktop workspace root advertised on a turn (never an OS path)."""
+
+    model_config = {"extra": "forbid"}
+
+    id: str = Field(min_length=1, max_length=128)
+    label: str = Field(min_length=1, max_length=200)
+    read_only: bool = False
+
+    @field_validator("label")
+    @classmethod
+    def _validate_label(cls, value: str) -> str:
+        if not is_safe_workspace_label(value):
+            raise ValueError("Workspace root label must be a display basename, not an OS path.")
+        return value
+
+
+class ClientCapabilitiesRequest(BaseModel):
+    """Desktop client tool capabilities advertised for an interactive turn (ADR-0045 §4.3)."""
+
+    model_config = {"extra": "forbid"}
+
+    device_id: str = Field(min_length=1, max_length=128)
+    platform: ClientPlatform | None = None
+    client_surface: Literal["desktop"] = "desktop"
+    protocol_version: int = Field(default=1, ge=1, le=1)
+    advertised_tools: list[str] = Field(default_factory=list, max_length=100)
+    mounted_workspace_labels: list[str] = Field(default_factory=list, max_length=50)
+    workspace_roots: list[WorkspaceRootCapability] = Field(default_factory=list, max_length=50)
+    local_approval_mode: LocalApprovalMode = "auto_approve"
+    local_sandbox_mode: LocalSandboxMode = "workspace_scoped"
+
+    @field_validator("mounted_workspace_labels")
+    @classmethod
+    def _validate_labels(cls, values: list[str]) -> list[str]:
+        for label in values:
+            if not is_safe_workspace_label(label):
+                raise ValueError(
+                    "mounted_workspace_labels must contain display basenames, not OS paths."
+                )
+        return values
+
+    def to_domain(self) -> ClientCapabilities:
+        return ClientCapabilities(
+            device_id=self.device_id,
+            platform=self.platform,
+            client_surface=self.client_surface,
+            protocol_version=self.protocol_version,
+            advertised_tools=frozenset(self.advertised_tools),
+            mounted_workspace_labels=tuple(self.mounted_workspace_labels),
+            workspace_roots=tuple(
+                WorkspaceRootInfo(id=r.id, label=r.label, read_only=r.read_only)
+                for r in self.workspace_roots
+            ),
+            local_approval_mode=self.local_approval_mode,
+            local_sandbox_mode=self.local_sandbox_mode,
+        )
+
+
 class SendMessageRequest(BaseModel):
     """``#/components/schemas/SendMessageRequest``."""
 
@@ -352,6 +419,9 @@ class SendMessageRequest(BaseModel):
     # applies inside retrieval/; an id the caller can't access contributes
     # nothing and discloses nothing). Additive; None/[] ⇒ unchanged behavior.
     document_ids: list[UUID] | None = Field(default=None, max_length=20)
+    # Interactive desktop client capabilities (ADR-0045 §4.3, #1118).
+    # Omitted for web browser chat ⇒ zero client-executed tools offered.
+    client_capabilities: ClientCapabilitiesRequest | None = None
 
 
 class SendMessageResponse(BaseModel):
@@ -1046,6 +1116,9 @@ async def send_message(
         result=result,
         collection_ids=body.collection_ids,
         document_ids=body.document_ids,
+        client_capabilities=(
+            body.client_capabilities.to_domain() if body.client_capabilities is not None else None
+        ),
         settings=settings,
     )
     return SendMessageResponse(
@@ -1097,6 +1170,7 @@ def _schedule_answer(
     result: SendResult,
     collection_ids: list[UUID] | None,
     document_ids: list[UUID] | None = None,
+    client_capabilities: ClientCapabilities | None = None,
     settings: Settings,
 ) -> None:
     """Launch the answer runtime as a tracked task detached from the response.
@@ -1154,6 +1228,7 @@ def _schedule_answer(
             evidence=result.evidence,
             mentioned_documents=result.mentioned_documents,
             compaction_cursor=result.compaction_cursor,
+            client_capabilities=client_capabilities,
         )
         # Rolling-summary refresh (#416, ADR-0016 §3.2): enqueued AFTER a
         # successful answer, off the event loop (the #401 lesson — a Celery

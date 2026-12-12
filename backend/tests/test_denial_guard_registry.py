@@ -31,6 +31,7 @@ from app.services.assistants_service import AssistantsService
 from app.services.audit import PermissionDeniedContext, PermissionDeniedRecorder
 from app.services.chat_service import ChatService
 from app.services.chat_stream_access import ChatStreamAccessService
+from app.services.client_tool_callbacks import ClientToolCallbackService
 from app.services.collections_service import CollectionsService
 from app.services.connector_oauth_service import ConnectorOAuthService
 from app.services.document_service import DocumentService
@@ -52,6 +53,7 @@ _OWNER_SEAMS = {
     "AssistantTestService": AssistantTestService,
     "ChatService": ChatService,
     "ChatStreamAccessService": ChatStreamAccessService,
+    "ClientToolCallbackService": ClientToolCallbackService,
     "StreamCancellationService": StreamCancellationService,
     "CollectionsService": CollectionsService,
     "RunsReadService": RunsReadService,

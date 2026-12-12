@@ -204,6 +204,51 @@
         "snippet": { "type": "string" }
       }
     },
+    "ChatLocalCitation": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "event:local_citation after final inline resolution and before terminal (ADR-0045 §7.1). Ephemeral owner-only local workstation file excerpt; never enters enterprise corpus or shared org/assistant memory (ADR-0042).",
+      "required": ["id", "handle", "workspaceRootLabel", "relativePath", "lineStart", "lineEnd", "contentSha256", "snippet"],
+      "properties": {
+        "id": { "type": "string", "format": "uuid" },
+        "handle": { "type": "string", "pattern": "^L[1-9][0-9]*$" },
+        "workspaceRootLabel": { "type": "string", "minLength": 1 },
+        "relativePath": { "type": "string", "minLength": 1 },
+        "lineStart": { "type": "integer", "minimum": 1 },
+        "lineEnd": { "type": "integer", "minimum": 1 },
+        "contentSha256": { "type": "string", "minLength": 1 },
+        "snippet": { "type": "string" },
+        "deviceId": { "type": "string", "minLength": 1 }
+      }
+    },
+    "ClientToolRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "event:client_tool_request (ADR-0045 §4.5) — dispatched to the desktop host after server allow-list, schema validation, and pre-dispatch local_tool.invoked audit commit.",
+      "required": ["callId", "runId", "tool", "args", "argsHash", "approvalModeEffective", "sandboxModeEffective", "timeoutMs", "streamOutput"],
+      "properties": {
+        "callId": { "type": "string", "minLength": 1 },
+        "runId": { "type": "string", "format": "uuid" },
+        "tool": { "type": "string", "minLength": 1 },
+        "args": { "type": "object" },
+        "argsHash": { "type": "string", "minLength": 64, "maxLength": 64 },
+        "workspaceRootId": { "type": ["string", "null"] },
+        "approvalModeEffective": { "type": "string", "enum": ["auto_approve", "confirm_writes", "confirm_all"] },
+        "sandboxModeEffective": { "type": "string", "enum": ["workspace_scoped", "os_sandboxed", "container"] },
+        "timeoutMs": { "type": "integer", "minimum": 1 },
+        "streamOutput": { "type": "boolean" }
+      }
+    },
+    "ClientToolCancel": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "event:client_tool_cancel (ADR-0045 §4.5) — emitted on user Stop, timeout, or stream abort so the desktop host immediately kills the local process tree.",
+      "required": ["callId", "reason"],
+      "properties": {
+        "callId": { "type": "string", "minLength": 1 },
+        "reason": { "type": "string", "enum": ["user_cancelled", "timeout", "stream_aborted"] }
+      }
+    },
     "ChatToolCall": {
       "type": "object",
       "additionalProperties": false,
@@ -457,6 +502,9 @@
       "delta.data": "#/$defs/ChatTokenDelta",
       "event.data[name=citation]": "#/$defs/ChatCitation",
       "event.data[name=web_citation]": "#/$defs/ChatWebCitation",
+      "event.data[name=local_citation]": "#/$defs/ChatLocalCitation",
+      "event.data[name=client_tool_request]": "#/$defs/ClientToolRequest",
+      "event.data[name=client_tool_cancel]": "#/$defs/ClientToolCancel",
       "event.data[name=tool_call]": "#/$defs/ChatToolCall",
       "event.data[name=tool_result]": "#/$defs/ChatToolResult",
       "event.data[name=code_output]": "#/$defs/CodeOutput",

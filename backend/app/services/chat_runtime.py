@@ -81,7 +81,14 @@ from app.db.repositories import (
 from app.db.tenant_context import bind_tenant
 from app.domain.answer_limits import AnswerLimitKind, limit_disclosure
 from app.domain.audit import AuditAction, AuditActor
-from app.domain.chat import AskUserQuestion, AskUserValidationError, GroundedCitation, WebCitation
+from app.domain.chat import (
+    AskUserQuestion,
+    AskUserValidationError,
+    GroundedCitation,
+    LocalCitation,
+    WebCitation,
+)
+from app.domain.client_tools import ClientCapabilities, SingleLaneKind
 from app.domain.entities import AuditOutcome, AutonomyLevel, MessageRole
 from app.domain.llm import ChatMessage, Role, StreamEvent, TokenUsage, ToolCall, ToolSpec
 from app.domain.retrieval import RetrievedPassage
@@ -101,7 +108,7 @@ from app.llm.context import (
 from app.llm.direct_replay import direct_answer_scope
 from app.observability import observe_turn, without_content_capture
 from app.realtime import envelopes
-from app.realtime.backplane import Backplane
+from app.realtime.backplane import Backplane, ClientToolBackplane
 from app.retrieval import RetrievalService
 from app.services.answer_budgets import AnswerBudgets, is_external_tool
 from app.services.assistant_runtime import AssistantRunConfig, prepend_user_instructions
@@ -120,6 +127,11 @@ from app.services.provider_models import (
 )
 from app.services.skills.catalog import SkillCatalog, SkillSelection, configured_catalog
 from app.services.tool_policy_service import effective_tool_decision
+from app.services.tools.client_bridge import (
+    ClientAwareApprovalGate,
+    ClientToolBridge,
+    strip_client_tools,
+)
 from app.services.tools.compatibility import LEGACY, permitted_names
 from app.services.tools.context_audit import ContextAuditSink
 from app.services.tools.gate import PolicyApprovalGate
@@ -507,6 +519,10 @@ class _StreamState:
         s = self.seq
         self.seq += 1
         return s
+
+    def advance_seq(self, min_next: int) -> None:
+        if min_next > self.seq:
+            self.seq = min_next
 
 
 class _AnswerLimitReached(Exception):
@@ -1012,6 +1028,8 @@ class ChatRuntime:
         evidence: Sequence[tuple[UUID, UUID]] = (),
         mentioned_documents: Sequence[tuple[UUID, str]] = (),
         compaction_cursor: tuple[datetime, UUID] | None = None,
+        client_capabilities: ClientCapabilities | None = None,
+        lane: SingleLaneKind | None = None,
     ) -> bool:
         """Produce the grounded answer for ``stream_id`` end-to-end.
 
@@ -1215,6 +1233,8 @@ class ChatRuntime:
                                     evidence=evidence,
                                     mentioned_documents=mentioned_documents,
                                     compaction_cursor=compaction_cursor,
+                                    client_capabilities=client_capabilities,
+                                    lane=lane,
                                 )
                         except AppError as exc:
                             if (
@@ -1398,6 +1418,8 @@ class ChatRuntime:
         evidence: Sequence[tuple[UUID, UUID]] = (),
         mentioned_documents: Sequence[tuple[UUID, str]] = (),
         compaction_cursor: tuple[datetime, UUID] | None = None,
+        client_capabilities: ClientCapabilities | None = None,
+        lane: SingleLaneKind | None = None,
     ) -> _RunResult:
         """The tool-calling loop: search → ground → stream → persist."""
         tenant_id = self._principal.tenant_id
@@ -1467,6 +1489,40 @@ class ChatRuntime:
         executable = (
             permitted_names(allowed | LEGACY, blocked) if assistant_config is None else allowed
         )
+        # Hard invariant (ADR-0045 §4.2): client-executed tools are NEVER offered
+        # or executable outside an interactive desktop turn (never in headless runs,
+        # Assistant Test previews, web chats, or corpus/web/sql single-lane subagents).
+        client_tools: dict[str, ToolDefinition] = {}
+        if (
+            self._interactive
+            and lane is None
+            and client_capabilities is not None
+            and isinstance(self._backplane, ClientToolBackplane)
+        ):
+            client_bridge = ClientToolBridge(
+                backplane=self._backplane,
+                stream_id=state.stream_id,
+                principal=self._principal,
+                capabilities=client_capabilities,
+                audit=audit,
+                actor=AuditActor.user(self._principal.user_id),
+                request_id=self._request_id,
+                source_ip=self._source_ip,
+                next_seq=lambda: self._next_seq(state),
+                sync_seq=state.advance_seq,
+                session_id=session_id,
+                tenant_overrides=overrides,
+            )
+            client_tools = client_bridge.build_tools(
+                interactive=self._interactive,
+                blocked=blocked,
+                assistant_allowed=(
+                    assistant_config.allowed if assistant_config is not None else None
+                ),
+                lane=lane,
+            )
+        allowed = strip_client_tools(allowed) | frozenset(client_tools)
+        executable = strip_client_tools(executable) | frozenset(client_tools)
         # The tenant's registered+enabled MCP tools (issue #227), resolved per-run
         # (never a global registration — they are tenant-scoped and dynamic, so a
         # cross-tenant leak is impossible; INV-1). Resolved ONLY when the allow-list
@@ -1476,6 +1532,7 @@ class ChatRuntime:
         # auth-resolving adapter; the runner then governs it on the SAME allow-list /
         # approval / audit path as a native tool.
         mcp_tools = await self._resolve_mcp_tools(session, allowed)
+        all_extra_tools: dict[str, ToolDefinition] = {**mcp_tools, **client_tools}
         # The assistant's knowledge scope is an ADDITIONAL narrowing filter over
         # any send-time collection_ids — it can only intersect (narrow), never widen
         # (INV-2). The per-user permission predicate still runs inside retrieval/,
@@ -1505,6 +1562,17 @@ class ChatRuntime:
         effective_autonomy = await self._resolve_effective_autonomy(
             session, tenant_id, assistant_config
         )
+        base_gate = PolicyApprovalGate(session, tenant_id=tenant_id)
+        effective_gate = (
+            ClientAwareApprovalGate(
+                inner=base_gate,
+                session=session,
+                tenant_id=tenant_id,
+                capabilities=client_capabilities,
+            )
+            if client_tools and client_capabilities is not None
+            else base_gate
+        )
         runner = ToolRunner(
             allowed=executable,
             invocations=ToolInvocationRepository(session, tenant_id),
@@ -1520,8 +1588,8 @@ class ChatRuntime:
             # if the policy can't be read. This is what lets an admin turn on
             # run_python for their tenant. Tenant-scoped: keyed off the running
             # principal's tenant, never request input (INV-1).
-            gate=PolicyApprovalGate(session, tenant_id=tenant_id),
-            extra_tools=mcp_tools,
+            gate=effective_gate,
+            extra_tools=all_extra_tools,
             autonomy=effective_autonomy,
             approval_required_tools=approval_required_tools,
         )
@@ -1538,7 +1606,13 @@ class ChatRuntime:
         if skill is not None:
             base_prompt = f"{skill.prompt}\n\n{base_prompt}"
         system_prompt = prepend_user_instructions(custom_instructions, base_prompt)
-        advertised = native_tools + _mcp_tool_specs(mcp_tools, allowed)
+        native_names = {spec.name for spec in native_tools}
+        extra_client_specs = tuple(
+            ToolSpec(name=defn.name, description=defn.description, parameters=defn.json_schema)
+            for name, defn in sorted(client_tools.items())
+            if name in allowed and name not in native_names
+        )
+        advertised = native_tools + _mcp_tool_specs(mcp_tools, allowed) + extra_client_specs
         # The loop bound: this tenant's ``max_tool_turns`` override if set, else
         # the configured system default (issue #148).
         # One tenant fetch for both per-tenant knobs: the tool-turn budget
@@ -1739,6 +1813,9 @@ class ChatRuntime:
         available_handles: set[str] = set()
         web_evidence: dict[str, WebCitation] = {}
         web_snippets: dict[str, tuple[str, ...]] = {}
+        # Ephemeral owner-only L# local file evidence (ADR-0045 §7.1, ADR-0042):
+        # never persisted to corpus/OpenSearch/shared memory.
+        local_evidence: dict[str, LocalCitation] = {}
         # Set iff a turn ended with a valid ``ask_user`` call (spec 0006 #429):
         # the loop breaks and the turn persists as a clarifying question.
         # (Named ask_question: ``question`` is this method's user-question param.)
@@ -2069,6 +2146,65 @@ class ChatRuntime:
                         blocks.append(f"[{handle}] {title}\n{url}\n{visible}{marker}")
                     web_snippets[call.id] = tuple(blocks)
                     content = "\n\n".join(blocks) or "No usable web evidence. Try another query."
+                elif result.ok and result.payload.get("sourceType") == "local":
+                    # Ephemeral owner-only L# handles (ADR-0045 §7.1, ADR-0042):
+                    # server-minted exclusively from verified local.fs.read /
+                    # local.fs.search results; never written to corpus or memory.
+                    raw_local_items = result.payload.get("localEvidence", [])
+                    device_id = (
+                        str(result.payload["deviceId"])
+                        if isinstance(result.payload.get("deviceId"), str)
+                        else None
+                    )
+                    if (
+                        call.name in {"local.fs.read", "local.fs.search"}
+                        and isinstance(raw_local_items, list)
+                        and raw_local_items
+                    ):
+                        local_blocks: list[str] = []
+                        for item in raw_local_items:
+                            if not isinstance(item, dict):
+                                continue
+                            snippet_raw = str(item.get("snippet") or "").strip()
+                            visible = snippet_raw[:1200]
+                            if not visible:
+                                continue
+                            ws_label = str(item.get("workspaceRootLabel") or "workspace")
+                            rel_path = str(item.get("relativePath") or "")
+                            line_start = int(item.get("lineStart") or 1)
+                            line_end = int(item.get("lineEnd") or line_start)
+                            sha256 = str(item.get("contentSha256") or "")
+                            handle = handles.local(
+                                workspace_root_label=ws_label,
+                                relative_path=rel_path,
+                                line_start=line_start,
+                                line_end=line_end,
+                                content_sha256=sha256,
+                                snippet=visible,
+                                device_id=device_id,
+                            )
+                            try:
+                                local_evidence[handle] = LocalCitation(
+                                    id=uuid.uuid4(),
+                                    handle=handle,
+                                    workspace_root_label=ws_label,
+                                    relative_path=rel_path,
+                                    line_start=line_start,
+                                    line_end=line_end,
+                                    content_sha256=sha256,
+                                    snippet=visible,
+                                    device_id=device_id,
+                                )
+                            except ValueError:
+                                continue
+                            available_handles.add(handle)
+                            local_blocks.append(
+                                f"[{handle}] {ws_label}/{rel_path}:{line_start}-{line_end}\n"
+                                f"{visible}"
+                            )
+                        if local_blocks:
+                            local_section = "\n\n".join(local_blocks)
+                            content = f"{content}\n\n{local_section}" if content else local_section
                 for document_id in result.document_ids:
                     handle = handles.document(document_id)
                     content = content.replace(str(document_id), handle)
@@ -2310,7 +2446,9 @@ class ChatRuntime:
         # One rejected marker cannot establish which prose relied on it.
         # Publish the complete answer only after every marker resolves.
         answer_text = "".join(answer_chunks)
-        resolvable = available_handles & (corpus_evidence.keys() | web_evidence.keys())
+        resolvable = available_handles & (
+            corpus_evidence.keys() | web_evidence.keys() | local_evidence.keys()
+        )
         cleaned_answer, selected_handles = select_cited_handles(answer_text, resolvable)
         evidence_withheld = evidence_withheld or cleaned_answer != answer_text
         if evidence_withheld:
@@ -2369,6 +2507,9 @@ class ChatRuntime:
         selected_web = [
             web_evidence[handle] for handle in selected_handles if handle in web_evidence
         ]
+        selected_local = [
+            local_evidence[handle] for handle in selected_handles if handle in local_evidence
+        ]
 
         # The published deltas and stored answer are byte-identical (#148).
         await self._check_cancelled(state)
@@ -2418,6 +2559,16 @@ class ChatRuntime:
                     },
                 ),
             )
+        for local_citation in selected_local:
+            await self._publish(
+                state,
+                envelopes.event(
+                    state.stream_id,
+                    await self._next_seq(state),
+                    name="local_citation",
+                    data=local_citation.to_event_payload(),
+                ),
+            )
 
         await self._audit_answer(
             audit=audit,
@@ -2425,7 +2576,7 @@ class ChatRuntime:
             assistant_message_id=assistant_message_id,
             question=question,
             model=route_state.model,
-            citation_count=len(stored_citations) + len(selected_web),
+            citation_count=len(stored_citations) + len(selected_web) + len(selected_local),
             retrieved_hits=total_hits,
             # Distinct cited documents, first-appearance order — the provenance
             # the Audit "Answers cited" KPI reads (#249).
@@ -2458,7 +2609,7 @@ class ChatRuntime:
             answer_text=answer_text,
             finish_reason=finish_reason,
             model_used=route_state.model,
-            citation_count=len(stored_citations) + len(selected_web),
+            citation_count=len(stored_citations) + len(selected_web) + len(selected_local),
             citations=tuple(stored_citations),
             prompt_tokens=answer_usage.prompt_tokens,
             completion_tokens=answer_usage.completion_tokens,
