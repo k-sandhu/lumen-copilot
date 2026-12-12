@@ -610,9 +610,11 @@ class DockerSandboxEngine:
                 for key, operation in self._analytical_active.items()
                 if key[0] == session_id and (generation is None or key[1] == generation)
             )
+            # A create can return after a Docker list snapshot. Keep this Stop
+            # pending even if the RPC settles during this sweep.
+            pending = any(operation.creating is not None for _, operation in operations)
             for _, operation in operations:
                 operation.stopping = True
-        pending = False
         try:
             for _, operation in operations:
                 operation.deadline.expire()

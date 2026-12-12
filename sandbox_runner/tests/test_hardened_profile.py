@@ -360,6 +360,60 @@ def test_stop_reports_pending_when_analytical_create_can_finish_later(
     engine.close(analytical, 1)
 
 
+def test_stop_keeps_pending_if_create_finishes_after_its_sweep_snapshot(
+    daemon: Daemon,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    engine = DockerSandboxEngine(daemon)
+    sandbox_id = uuid4()
+    engine.ensure(sandbox_id, session_request())
+    create_entered, finish_create = threading.Event(), threading.Event()
+    cleanup_entered, finish_cleanup = threading.Event(), threading.Event()
+    create_volume, list_volumes = daemon.volumes.create, daemon.volumes.list
+
+    def delayed_create(**kwargs):
+        create_entered.set()
+        assert finish_create.wait(5)
+        volume = create_volume(**kwargs)
+        remove = volume.remove
+
+        def delayed_cleanup():
+            cleanup_entered.set()
+            assert finish_cleanup.wait(5)
+            remove()
+
+        volume.remove = delayed_cleanup
+        return volume
+
+    def snapshot_then_allow_creation(**kwargs):
+        snapshot = list_volumes(**kwargs)
+        finish_create.set()
+        assert cleanup_entered.wait(5)
+        return snapshot
+
+    monkeypatch.setattr(daemon.volumes, "create", delayed_create)
+    monkeypatch.setattr(daemon.volumes, "list", snapshot_then_allow_creation)
+    with ThreadPoolExecutor(2) as pool:
+        running = pool.submit(
+            engine.execute_existing,
+            sandbox_id,
+            execute_request(analytical=True),
+            Transfer(),
+        )
+        try:
+            assert create_entered.wait(2)
+            with pytest.raises(RunnerError, match="cleanup pending"):
+                pool.submit(engine.close, sandbox_id, 1).result(timeout=2)
+            assert not daemon.named_volumes[0].removed
+        finally:
+            finish_create.set()
+            finish_cleanup.set()
+        with pytest.raises((TimeoutError, RunnerError)):
+            running.result(timeout=2)
+    engine.close(sandbox_id, 1)
+    assert daemon.named_volumes[0].removed
+
+
 @pytest.mark.parametrize("kind", ["volume", "container"])
 def test_stop_requires_positive_reconciliation_after_lost_create_reply(
     daemon: Daemon,
