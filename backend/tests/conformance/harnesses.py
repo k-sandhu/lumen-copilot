@@ -2516,6 +2516,355 @@ _GMAIL = _GmailHarness(
 )
 
 
+# --- msteams -----------------------------------------------------------------
+
+
+_MSTEAMS_CHANNEL_ID = "19:general@thread.tacv2"
+_MSTEAMS_DELTA_BASE = (
+    "https://graph.microsoft.com/v1.0/teams/team-1/channels/"
+    "19%3Ageneral%40thread.tacv2/messages/delta"
+)
+
+
+class _FakeMsTeams:
+    """Minimal scriptable Microsoft Graph v1.0 Teams double for SDK conformance."""
+
+    def __init__(self) -> None:
+        self.fail_all = False
+        self.team_members: list[dict[str, Any]] = [
+            {
+                "@odata.type": "#microsoft.graph.aadUserConversationMember",
+                "id": "mem-alice",
+                "email": "alice@acme.test",
+                "roles": ["owner"],
+            },
+            {
+                "@odata.type": "#microsoft.graph.aadUserConversationMember",
+                "id": "mem-bob",
+                "email": "bob@acme.test",
+                "roles": [],
+            },
+        ]
+        self.messages: dict[str, dict[str, Any]] = {
+            "msg-1": {
+                "id": "msg-1",
+                "subject": "Release Readiness",
+                "messageType": "message",
+                "createdDateTime": "2026-07-18T10:00:00Z",
+                "lastModifiedDateTime": "2026-07-18T10:05:00Z",
+                "from": {"user": {"displayName": "Alice"}},
+                "body": {"contentType": "html", "content": "<p>Ready to ship v2.1.</p>"},
+                "webUrl": (
+                    "https://teams.microsoft.com/l/message/"
+                    "19%3Ageneral%40thread.tacv2/msg-1?groupId=team-1"
+                ),
+            }
+        }
+        self.replies: dict[str, list[dict[str, Any]]] = {
+            "msg-1": [
+                {
+                    "id": "reply-1",
+                    "replyToId": "msg-1",
+                    "messageType": "message",
+                    "createdDateTime": "2026-07-18T10:06:00Z",
+                    "lastModifiedDateTime": "2026-07-18T10:06:00Z",
+                    "from": {"user": {"displayName": "Bob"}},
+                    "body": {"contentType": "text", "content": "Confirmed, QA is green."},
+                }
+            ]
+        }
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        if self.fail_all:
+            return httpx.Response(500, json={"error": {"code": "InternalServerError"}})
+        path = request.url.path
+        params = request.url.params
+        if path == "/v1.0/me":
+            return self._json({"mail": "admin@acme.test", "userPrincipalName": "admin@acme.test"})
+        if path == "/v1.0/teams/team-1":
+            return self._json({"id": "team-1", "displayName": "Engineering"})
+        if path == "/v1.0/teams/team-1/members":
+            return self._json({"value": self.team_members})
+        if path == "/v1.0/teams/team-1/channels":
+            return self._json(
+                {
+                    "value": [
+                        {
+                            "id": _MSTEAMS_CHANNEL_ID,
+                            "displayName": "General",
+                            "membershipType": "standard",
+                            "webUrl": (
+                                "https://teams.microsoft.com/l/channel/"
+                                "19%3Ageneral%40thread.tacv2/General?groupId=team-1"
+                            ),
+                        }
+                    ]
+                }
+            )
+        if path.endswith("/messages/delta"):
+            token = params.get("$deltatoken", "")
+            if token == "delta-expired":
+                return httpx.Response(410, json={"error": {"code": "syncStateNotFound"}})
+            if token == "delta-fault":
+                return httpx.Response(500, json={"error": {"code": "InternalServerError"}})
+            if token == "delta-1":
+                return self._json(
+                    {
+                        "value": [
+                            dict(self.messages["msg-1"]),
+                            {"id": "msg-removed", "@removed": {"reason": "deleted"}},
+                        ],
+                        "@odata.deltaLink": f"{_MSTEAMS_DELTA_BASE}?$deltatoken=delta-2",
+                    }
+                )
+            if token == "delta-cascade":
+                return self._json(
+                    {
+                        "value": [],
+                        "@odata.deltaLink": f"{_MSTEAMS_DELTA_BASE}?$deltatoken=delta-cascade-next",
+                    }
+                )
+            if token == "delta-incomplete":
+                return self._json(
+                    {
+                        "value": [{"id": "msg-mystery"}],
+                        "@odata.deltaLink": (
+                            f"{_MSTEAMS_DELTA_BASE}?$deltatoken=delta-incomplete-next"
+                        ),
+                    }
+                )
+            if token:
+                return self._json(
+                    {
+                        "value": [],
+                        "@odata.deltaLink": f"{_MSTEAMS_DELTA_BASE}?$deltatoken={token}-next",
+                    }
+                )
+            return self._json(
+                {
+                    "value": list(self.messages.values()),
+                    "@odata.deltaLink": f"{_MSTEAMS_DELTA_BASE}?$deltatoken=delta-baseline",
+                }
+            )
+        if path.endswith("/messages"):
+            return self._json({"value": list(self.messages.values())})
+        if path.endswith("/replies"):
+            msg_id = path.split("/messages/")[1].split("/")[0]
+            return self._json({"value": self.replies.get(msg_id, [])})
+        if path.endswith("/filesFolder"):
+            return httpx.Response(404, json={"error": {"code": "itemNotFound"}})
+        return httpx.Response(404, json={"error": "unrouted"})  # pragma: no cover
+
+    @staticmethod
+    def _json(payload: dict[str, Any]) -> httpx.Response:
+        return httpx.Response(
+            200, content=json.dumps(payload), headers={"content-type": "application/json"}
+        )
+
+
+def _msteams_cursor(delta_token: str, *, membership_hash: str) -> str:
+    return json.dumps(
+        {
+            "v": 1,
+            "teams": ["team-1"],
+            "channels": {
+                f"team-1:{_MSTEAMS_CHANNEL_ID}": {
+                    "delta_link": f"{_MSTEAMS_DELTA_BASE}?$deltatoken={delta_token}",
+                    "last_modified": "2026-07-18T10:00:00Z",
+                    "membership_hash": membership_hash,
+                }
+            },
+        },
+        separators=(",", ":"),
+        sort_keys=True,
+    )
+
+
+def _msteams_matching_hash() -> str:
+    from app.connectors.msteams.connector import _compute_membership_hash
+
+    fake = _FakeMsTeams()
+    return _compute_membership_hash(
+        membership_type="standard",
+        team_members=fake.team_members,
+        channel_members=[],
+    )
+
+
+_MSTEAMS_ALICE = uuid.uuid4()
+_MSTEAMS_BOB = uuid.uuid4()
+_MSTEAMS_CTX = AclMappingContext(
+    email_to_user_id={
+        "alice@acme.test": _MSTEAMS_ALICE,
+        "bob@acme.test": _MSTEAMS_BOB,
+    },
+    evaluated_at=datetime(2026, 7, 18, tzinfo=UTC),
+)
+
+
+class _MsTeamsHarness(ConnectorHarness):
+    """Managed Microsoft Teams connector harness over the real guarded client."""
+
+    @asynccontextmanager
+    async def run(self, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[ConnectorRun]:
+        async with self._client(monkeypatch, _FakeMsTeams()) as http:
+            yield ConnectorRun(http=http, acl_context=_MSTEAMS_CTX)
+
+    @asynccontextmanager
+    async def faulting_run(self, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[ConnectorRun]:
+        fake = _FakeMsTeams()
+        fake.fail_all = True
+        async with self._client(monkeypatch, fake) as http:
+            yield ConnectorRun(http=http, acl_context=_MSTEAMS_CTX)
+
+    @asynccontextmanager
+    async def _client(
+        self, monkeypatch: pytest.MonkeyPatch, fake: _FakeMsTeams
+    ) -> AsyncIterator[httpx.AsyncClient]:
+        from app.connectors.oauth import build_authenticated_client
+        from app.connectors.registry import get_connector
+
+        monkeypatch.setattr(net_egress, "resolve_safe_ip", lambda host: "20.190.159.0")
+        monkeypatch.setattr(net_egress, "pin_url_to_ip", lambda url, ip: url)
+        spec = get_connector("msteams").oauth_spec()  # type: ignore[attr-defined]
+        client = build_authenticated_client(
+            spec,
+            access_token="msteams-conformance-token",
+            timeout=5.0,
+            inner_transport=httpx.MockTransport(fake.handler),
+        )
+        try:
+            yield client
+        finally:
+            await client.aclose()
+
+
+_MSTEAMS_HASH = _msteams_matching_hash()
+_MSTEAMS = _MsTeamsHarness(
+    name="msteams",
+    valid_config={
+        "team_ids": ["team-1"],
+        "channel_ids": [_MSTEAMS_CHANNEL_ID],
+    },
+    invalid_configs=(
+        {},
+        {"team_ids": []},
+        {"team_ids": ["../evil"]},
+        {"team_ids": ["team-1"], "channel_ids": []},
+        {"team_ids": ["team-1"], "channel_ids": ["bad/channel"]},
+        {"team_ids": ["team-1"], "include_private_channels": "yes"},
+        {"team_ids": ["team-1"], "unknown_key": True},
+    ),
+    sync_fault_code="msteams_api_error",
+    changes_fault_code="msteams_api_error",
+    start_cursor=_msteams_cursor("delta-1", membership_hash=_MSTEAMS_HASH),
+    expired_cursor=_msteams_cursor("delta-expired", membership_hash=_MSTEAMS_HASH),
+    fault_cursor=_msteams_cursor("delta-fault", membership_hash=_MSTEAMS_HASH),
+    cascade_cursor=_msteams_cursor("delta-cascade", membership_hash="stale-membership-hash"),
+    cascade_scope_id=f"channel:team-1:{_MSTEAMS_CHANNEL_ID}",
+    incomplete_cursor=_msteams_cursor("delta-incomplete", membership_hash=_MSTEAMS_HASH),
+    acl_context=_MSTEAMS_CTX,
+    acl_cases=(
+        AclCase(
+            label="standard channel maps attested team members only",
+            raw={
+                "membership_type": "standard",
+                "team_members": [
+                    {
+                        "@odata.type": "#microsoft.graph.aadUserConversationMember",
+                        "email": "alice@acme.test",
+                        "roles": ["owner"],
+                    },
+                    {
+                        "@odata.type": "#microsoft.graph.aadUserConversationMember",
+                        "email": "unattested@acme.test",
+                        "roles": [],
+                    },
+                ],
+                "channel_members": [],
+            },
+            source_allow=frozenset({f"user:{_MSTEAMS_ALICE}", "user:<unattested>"}),
+            expected=frozenset({f"user:{_MSTEAMS_ALICE}"}),
+        ),
+        AclCase(
+            label="org-wide public standard channel maps to tenant",
+            raw={
+                "membership_type": "standard",
+                "team_members": [{"type": "anyone", "roles": []}],
+                "channel_members": [],
+            },
+            source_allow=frozenset({"tenant"}),
+            expected=frozenset({"tenant"}),
+        ),
+        AclCase(
+            label="private channel restricts strictly to direct channel members (never leaks team)",
+            raw={
+                "membership_type": "private",
+                "team_members": [
+                    {"type": "anyone", "roles": []},
+                    {
+                        "@odata.type": "#microsoft.graph.aadUserConversationMember",
+                        "email": "bob@acme.test",
+                        "roles": ["owner"],
+                    },
+                ],
+                "channel_members": [
+                    {
+                        "@odata.type": "#microsoft.graph.aadUserConversationMember",
+                        "email": "alice@acme.test",
+                        "roles": ["owner"],
+                    }
+                ],
+            },
+            source_allow=frozenset({f"user:{_MSTEAMS_ALICE}"}),
+            expected=frozenset({f"user:{_MSTEAMS_ALICE}"}),
+        ),
+        AclCase(
+            label="shared channel restricts strictly to direct channel members",
+            raw={
+                "membership_type": "shared",
+                "team_members": [
+                    {
+                        "@odata.type": "#microsoft.graph.aadUserConversationMember",
+                        "email": "bob@acme.test",
+                        "roles": [],
+                    }
+                ],
+                "channel_members": [
+                    {
+                        "@odata.type": "#microsoft.graph.aadUserConversationMember",
+                        "email": "alice@acme.test",
+                        "roles": [],
+                    }
+                ],
+            },
+            source_allow=frozenset({f"user:{_MSTEAMS_ALICE}"}),
+            expected=frozenset({f"user:{_MSTEAMS_ALICE}"}),
+        ),
+        AclCase(
+            label="group-only team membership grants nobody in v1",
+            raw={
+                "membership_type": "standard",
+                "team_members": [{"type": "group", "id": "grp-eng", "roles": []}],
+                "channel_members": [],
+            },
+            source_allow=frozenset({f"user:{_MSTEAMS_ALICE}"}),
+            expected=frozenset(),
+        ),
+        AclCase(
+            label="domain-only team membership grants nobody in v1",
+            raw={
+                "membership_type": "standard",
+                "team_members": [{"type": "domain", "domain": "acme.test", "roles": []}],
+                "channel_members": [],
+            },
+            source_allow=frozenset({"tenant"}),
+            expected=frozenset(),
+        ),
+    ),
+)
+
+
 _HARNESSES: dict[str, ConnectorHarness] = {
     _WEB.name: _WEB,
     _GDRIVE.name: _GDRIVE,
@@ -2526,6 +2875,7 @@ _HARNESSES: dict[str, ConnectorHarness] = {
     _SLACK.name: _SLACK,
     _LINEAR.name: _LINEAR,
     _GMAIL.name: _GMAIL,
+    _MSTEAMS.name: _MSTEAMS,
 }
 
 
