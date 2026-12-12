@@ -352,7 +352,7 @@ paths:
         transition (409). Audited (`document.upload_aborted`).
       tags: [document-uploads]
       responses:
-        "204": { description: Aborted, or already aborted. }
+        "204": { description: "Aborted, or already aborted." }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
