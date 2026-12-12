@@ -9,11 +9,18 @@
  * scrollable panes". The previous bare header, theme toggle, and floating
  * NavOverlay are gone: the shell supersedes them.
  */
-import { useCallback, useMemo } from 'react';
+import { lazy, useCallback, useMemo } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { ChatView, chatSessionPath, type SessionRoute } from '@/features/chat';
 import { CHAT_WORKSPACE_PATH } from '@/features/chat/launch';
+import { AssistantWorkspaceLayout } from './AssistantWorkspaceLayout';
+
+const TaskPane = lazy(() =>
+  import('@/features/tasks/EmbeddedTasks').then(({ EmbeddedTasks }) => ({
+    default: EmbeddedTasks,
+  })),
+);
 
 /**
  * Route element for `/chat` and `/c/:sessionId` — the chat workspace inside the app
@@ -32,10 +39,10 @@ export function App() {
     [sessionId, goToSession],
   );
   return (
-    <div className="flex h-full min-h-0 flex-1 bg-surface text-foreground">
+    <AssistantWorkspaceLayout Tasks={TaskPane}>
       <ErrorBoundary label="Chat">
         <ChatView sessionRoute={sessionRoute} />
       </ErrorBoundary>
-    </div>
+    </AssistantWorkspaceLayout>
   );
 }

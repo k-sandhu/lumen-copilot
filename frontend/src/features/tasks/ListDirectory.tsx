@@ -1,15 +1,23 @@
 import { useRef, useState, type FormEvent } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { NavLink, useNavigate } from 'react-router-dom';
+import { TaskLink, useTaskNavigate } from './TaskNavigation';
 import { createTaskList, listTaskLists, type TaskListCreate } from '@/api';
 import { Icon } from '@/ui';
 import { listHref, listIndexKey, usePage, useTaskAction, useTaskRead } from './taskState';
 import { TaskPager, TaskReadStatus } from './TaskReadStatus';
 
-export function ListDirectory({ excludedLists }: { excludedLists: ReadonlySet<string> }) {
+export function ListDirectory({
+  excludedLists,
+  active,
+}: {
+  excludedLists: ReadonlySet<string>;
+  active: boolean;
+}) {
   const page = usePage();
-  const lists = useTaskRead([...listIndexKey, page.cursor], (signal) =>
-    listTaskLists(page.cursor, signal),
+  const lists = useTaskRead(
+    [...listIndexKey, page.cursor],
+    (signal) => listTaskLists(page.cursor, signal),
+    active,
   );
   const [creating, setCreating] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -52,7 +60,7 @@ export function ListDirectory({ excludedLists }: { excludedLists: ReadonlySet<st
             <ul className="tasks-rows">
               {visibleLists.map((list) => (
                 <li key={list.id}>
-                  <NavLink className="tasks-row" to={listHref(list.id)}>
+                  <TaskLink className="tasks-row" to={listHref(list.id)} activeForChildren>
                     <span className="tasks-row-icon">
                       <Icon name={list.kind === 'team' ? 'user' : 'lock'} />
                     </span>
@@ -60,7 +68,7 @@ export function ListDirectory({ excludedLists }: { excludedLists: ReadonlySet<st
                       <strong>{list.name}</strong>
                       <small>{list.kind === 'team' ? 'Team' : 'Personal'}</small>
                     </span>
-                  </NavLink>
+                  </TaskLink>
                 </li>
               ))}
             </ul>
@@ -81,7 +89,7 @@ function CreateListForm({ close }: { close: () => void }) {
   const [kind, setKind] = useState<TaskListCreate['kind']>('personal');
   const [error, setError] = useState(false);
   const action = useTaskAction();
-  const navigate = useNavigate();
+  const navigate = useTaskNavigate();
   const client = useQueryClient();
 
   function submit(event: FormEvent<HTMLFormElement>) {

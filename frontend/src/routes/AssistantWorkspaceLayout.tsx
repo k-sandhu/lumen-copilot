@@ -45,7 +45,7 @@ export function AssistantWorkspaceLayout({
     setOpen(false);
     opener.current?.focus();
   }, []);
-  useFocusTrap(modal, panel, dismiss, { initialFocus: close });
+  useFocusTrap(modal, panel, dismiss, { initialFocus: close, restoreFocus: opener });
   useEffect(() => {
     if (open && !narrow) close.current?.focus();
   }, [open, narrow]);

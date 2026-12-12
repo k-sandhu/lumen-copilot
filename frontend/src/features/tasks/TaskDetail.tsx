@@ -37,11 +37,13 @@ export function TaskDetail({
   list,
   viewer,
   recheckList,
+  panelEnabled,
 }: {
   task: UseQueryResult<WorkTask>;
   list: TaskListDetail;
   viewer?: string;
   recheckList: () => void;
+  panelEnabled: boolean;
 }) {
   const visible = !task.isFetching && !task.isError;
   if (isDenied(task.error)) {
@@ -54,18 +56,8 @@ export function TaskDetail({
     );
   }
 
-  return (
-    <WorkspacePanel
-      workspace="tasks"
-      panel="detail"
-      label="Task details"
-      aria-label="Task details"
-      className="tasks-detail tasks-card tasks-detail--panel lc-workspace-panel--fill"
-      widthEdge="start"
-      maxWideWidth={0.6}
-      clampParentHeight
-      reveal
-    >
+  const content = (
+    <>
       <TaskReadStatus
         waiting={task.isFetching}
         failed={task.isError}
@@ -96,6 +88,29 @@ export function TaskDetail({
           )}
         </div>
       )}
+    </>
+  );
+  if (!panelEnabled) {
+    return (
+      <section className="tasks-detail tasks-card" aria-label="Task details">
+        {content}
+      </section>
+    );
+  }
+
+  return (
+    <WorkspacePanel
+      workspace="tasks"
+      panel="detail"
+      label="Task details"
+      aria-label="Task details"
+      className="tasks-detail tasks-card tasks-detail--panel lc-workspace-panel--fill"
+      widthEdge="start"
+      maxWideWidth={0.6}
+      clampParentHeight
+      reveal
+    >
+      {content}
     </WorkspacePanel>
   );
 }

@@ -4,6 +4,7 @@ import { getTaskList, getWorkTask } from '@/api';
 import { useCurrentUser } from '@/features/auth';
 import { usePrincipalScopeKey } from '@/lib/usePrincipalScopeKey';
 import { Icon } from '@/ui';
+import { TaskLink } from './TaskNavigation';
 import { ListDirectory } from './ListDirectory';
 import { TaskDetail } from './TaskDetail';
 import { TaskListPane } from './TaskListPane';
@@ -13,11 +14,22 @@ import './tasks.css';
 
 export function TaskWorkspace() {
   const { listId, taskId } = useParams();
-  const scope = usePrincipalScopeKey();
-  return <AccountTasks listId={listId} taskId={taskId} key={scope} />;
+  return <TaskWorkspaceView listId={listId} taskId={taskId} />;
 }
 
-function AccountTasks({ listId, taskId }: { listId?: string; taskId?: string }) {
+interface WorkspaceView {
+  listId?: string;
+  taskId?: string;
+  active?: boolean;
+  embedded?: boolean;
+}
+
+export function TaskWorkspaceView(props: WorkspaceView) {
+  const scope = usePrincipalScopeKey();
+  return <AccountTasks {...props} key={scope} />;
+}
+
+function AccountTasks({ listId, taskId, active = true, embedded = false }: WorkspaceView) {
   const heading = useRef<HTMLHeadingElement>(null);
   const [excludedLists, setExcludedLists] = useState(() => new Set<string>());
   const excludeList = useCallback((id: string, excluded: boolean) => {
@@ -37,26 +49,39 @@ function AccountTasks({ listId, taskId }: { listId?: string; taskId?: string }) 
   }, [listId, taskId]);
 
   return (
-    <div className="tasks-workspace" data-view={taskId ? 'task' : listId ? 'list' : 'directory'}>
+    <div
+      className="tasks-workspace"
+      data-embedded={embedded || undefined}
+      data-view={taskId ? 'task' : listId ? 'list' : 'directory'}
+    >
       <header className="tasks-top">
         <div>
           {listId && (
-            <Link className="tasks-back" to={taskId ? listHref(listId) : '/tasks'}>
+            <TaskLink className="tasks-back" to={taskId ? listHref(listId) : '/tasks'}>
               ← {taskId ? 'Back to list' : 'All lists'}
-            </Link>
+            </TaskLink>
           )}
           <h1 ref={heading} tabIndex={-1}>
             Tasks
           </h1>
         </div>
-        <Link className="tasks-runs" to="/runs">
-          <Icon name="play" /> Run history
-        </Link>
+        {!embedded && (
+          <Link className="tasks-runs" to="/runs">
+            <Icon name="play" /> Run history
+          </Link>
+        )}
       </header>
       <div className="tasks-grid">
-        <ListDirectory excludedLists={excludedLists} />
+        <ListDirectory excludedLists={excludedLists} active={active && (!embedded || !listId)} />
         {listId ? (
-          <SelectedList key={listId} listId={listId} taskId={taskId} excludeList={excludeList} />
+          <SelectedList
+            key={listId}
+            listId={listId}
+            taskId={taskId}
+            excludeList={excludeList}
+            active={active}
+            embedded={embedded}
+          />
         ) : (
           <section className="tasks-card tasks-welcome" aria-label="Get started">
             <Icon name="list" />
@@ -73,23 +98,29 @@ function SelectedList({
   listId,
   taskId,
   excludeList,
+  active,
+  embedded,
 }: {
   listId: string;
   taskId?: string;
   excludeList: (id: string, excluded: boolean) => void;
+  active: boolean;
+  embedded: boolean;
 }) {
-  const list = useTaskRead(listKey(listId), (signal) => getTaskList(listId, signal));
+  const list = useTaskRead(listKey(listId), (signal) => getTaskList(listId, signal), active);
   const viewer = useCurrentUser();
   const [pageDenied, setPageDenied] = useState(false);
   const denied = pageDenied || isDenied(list.error);
   const task = useTaskRead(
     taskKey(listId, taskId ?? ''),
     (signal) => getWorkTask(listId, taskId ?? '', signal),
-    Boolean(taskId && list.data && !denied),
+    Boolean(active && taskId && list.data && !denied),
   );
   const taskDenial = isDenied(task.error) ? task.error : null;
   const [checkedTaskDenial, setCheckedTaskDenial] = useState<Error | null>(null);
-  const recheckParent = Boolean(taskDenial && taskDenial !== checkedTaskDenial && !denied);
+  const recheckParent = Boolean(
+    active && taskDenial && taskDenial !== checkedTaskDenial && !denied,
+  );
   const refetchList = list.refetch;
   const visible = !recheckParent && !list.isFetching && !list.isError;
 
@@ -137,11 +168,13 @@ function SelectedList({
             ownsList={viewer.data?.id === list.data.owner_id}
             recheckList={recheck}
             onUnavailable={() => setPageDenied(true)}
+            active={active && (!embedded || !taskId)}
           />
           {taskId && (
             <TaskDetail
               key={taskId}
               task={task}
+              panelEnabled={!embedded}
               list={list.data}
               viewer={viewer.data?.id}
               recheckList={recheck}

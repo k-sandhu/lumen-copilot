@@ -384,3 +384,17 @@
     display: none;
   }
 }
+
+.tasks-workspace[data-embedded='true'] .tasks-grid {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.tasks-workspace[data-embedded='true']:not([data-view='directory']) .tasks-directory,
+.tasks-workspace[data-embedded='true'][data-view='task'] .tasks-list,
+.tasks-workspace[data-embedded='true'] .tasks-welcome {
+  display: none;
+}
+
+.tasks-workspace[data-embedded='true'] .tasks-detail {
+  flex: 1;
+}
