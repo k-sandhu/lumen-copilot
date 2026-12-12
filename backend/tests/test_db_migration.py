@@ -113,6 +113,8 @@ _ALL_TABLES = _MVP_TABLES | {
     "user_identities",
     # 0067, #1112 (ADR-0043) — per-tenant SCIM 2.0 bearer tokens.
     "scim_tokens",
+    # 0068, #1117 — single-use OAuth2 PKCE (S256) native desktop auth codes.
+    "native_auth_codes",
 }
 
 
@@ -212,7 +214,9 @@ def test_migration_chain_is_linear_single_head() -> None:
     one-element list is the offline form of the ``alembic heads`` == 1 acceptance.
     """
     script = ScriptDirectory.from_config(_alembic_config())
-    assert list(script.get_heads()) == ["0067_scim_provisioning"]
+    assert list(script.get_heads()) == ["0068_native_desktop_auth"]
+    native_auth = script.get_revision("0068_native_desktop_auth")
+    assert native_auth is not None and native_auth.down_revision == "0067_scim_provisioning"
     scim = script.get_revision("0067_scim_provisioning")
     assert scim is not None and scim.down_revision == "0066_oidc_sso_identity"
     oidc = script.get_revision("0066_oidc_sso_identity")
@@ -483,6 +487,29 @@ def test_offline_refresh_tokens_migration_round_trips(
     command.downgrade(cfg, "0003_refresh_tokens:0002_mvp_schema", sql=True)
     down = capsys.readouterr().out.lower()
     assert "drop table refresh_tokens" in down
+
+
+def test_offline_native_desktop_auth_migration_round_trips(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """0066 extends refresh_tokens and adds RLS-protected native_auth_codes (#1117)."""
+    from alembic import command
+
+    cfg = _alembic_config("postgresql+asyncpg://u:p@localhost/db")
+    command.upgrade(cfg, "0067_scim_provisioning:0068_native_desktop_auth", sql=True)
+    up = capsys.readouterr().out.lower()
+    assert "add column client_kind" in up
+    assert "add column device_id" in up
+    assert "add column token_family_id" in up
+    assert "create table native_auth_codes" in up
+    assert "alter table native_auth_codes enable row level security" in up
+
+    command.downgrade(cfg, "0068_native_desktop_auth:0067_scim_provisioning", sql=True)
+    down = capsys.readouterr().out.lower()
+    assert "drop table native_auth_codes" in down
+    assert "drop column token_family_id" in down
+    assert "drop column device_id" in down
+    assert "drop column client_kind" in down
 
 
 def test_offline_retrieval_indexes_migration_round_trips(

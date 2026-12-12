@@ -67,13 +67,53 @@ log = get_logger(__name__)
 _WS_POLICY_VIOLATION = 1008
 
 
+def _extract_bearer_header(websocket: WebSocket) -> tuple[bool, str | None]:
+    """Parse an optional ``Authorization: Bearer <jwt>`` upgrade header.
+
+    Returns ``(header_present, token_or_none)``. When ``header_present`` is
+    ``True`` and ``token_or_none`` is ``None``, the header was malformed (e.g.
+    wrong scheme or empty/whitespace token) and MUST be rejected fail-closed
+    rather than falling back to ``?access_token=`` (INV-4).
+    """
+    raw = websocket.headers.get("authorization")
+    if raw is None:
+        return False, None
+    parts = raw.strip().split()
+    if len(parts) != 2 or parts[0].lower() != "bearer" or not parts[1]:
+        return True, None
+    return True, parts[1]
+
+
 async def verified_stream_principal(
     websocket: WebSocket,
     access_token: str = Query(default=""),
 ) -> Principal | None:
-    """Authenticate through auth/ before accepting or creating actor attribution."""
+    """Authenticate through auth/ before accepting or creating actor attribution.
+
+    Precedence (ADR-0045 §3.4 / #1117, INV-4):
+      1. ``Authorization: Bearer <jwt>`` header (preferred; used by native desktop).
+      2. ``?access_token=<jwt>`` query parameter (browser fallback).
+      3. A malformed ``Authorization`` header or conflicting dual credentials
+         (both header and query param supplied with different values) are
+         rejected fail-closed before ``accept()`` (HTTP 403 handshake failure).
+    """
+    header_present, header_token = _extract_bearer_header(websocket)
+    if header_present and header_token is None:
+        await websocket.close(code=_WS_POLICY_VIOLATION)
+        return None
+
+    query_token = access_token.strip()
+    if header_token is not None and query_token and header_token != query_token:
+        await websocket.close(code=_WS_POLICY_VIOLATION)
+        return None
+
+    token = header_token if header_token is not None else query_token
+    if not token:
+        await websocket.close(code=_WS_POLICY_VIOLATION)
+        return None
+
     try:
-        return verify_access_token(access_token, get_settings_dep())
+        return verify_access_token(token, get_settings_dep())
     except InvalidTokenError:
         await websocket.close(code=_WS_POLICY_VIOLATION)
         return None

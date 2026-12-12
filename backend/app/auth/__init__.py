@@ -65,10 +65,15 @@ from app.auth.state import (
 )
 from app.auth.tokens import (
     MintedAccessToken,
+    generate_auth_code,
     generate_refresh_token,
+    hash_auth_code,
     hash_refresh_token,
+    is_valid_native_redirect_uri,
+    is_valid_pkce_challenge,
     mint_access_token,
     verify_access_token,
+    verify_pkce_s256,
 )
 
 __all__ = [
@@ -101,14 +106,18 @@ __all__ = [
     "dummy_verify_async",
     "exchange_authorization_code",
     "fetch_discovery_document",
+    "generate_auth_code",
     "generate_nonce",
     "generate_pkce",
     "generate_refresh_token",
     "generate_scim_token",
+    "hash_auth_code",
     "hash_password",
     "hash_refresh_token",
     "hash_scim_token",
     "is_scim_token_format",
+    "is_valid_native_redirect_uri",
+    "is_valid_pkce_challenge",
     "mint_access_token",
     "validate_oidc_provider_policy",
     "validate_oidc_url",
@@ -117,5 +126,6 @@ __all__ = [
     "verify_id_token",
     "verify_password",
     "verify_password_async",
+    "verify_pkce_s256",
     "verify_scim_bearer_token",
 ]

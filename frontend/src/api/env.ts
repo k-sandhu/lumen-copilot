@@ -3,7 +3,12 @@
  * vars reach the client (Vite contract). Values come from `.env` (see
  * `.env.example`): VITE_API_BASE_URL=/api, VITE_WS_BASE_URL=/ws — same-origin
  * paths the Vite dev proxy forwards to the backend.
+ *
+ * On desktop runtimes (ADR-0045 §3.1, #1117), `getApiBaseUrl()`, `getWsBaseUrl()`,
+ * and `getHealthBaseUrl()` resolve dynamically through `src/platform/` while web
+ * builds always return the build-time constants unchanged.
  */
+import { getServerConfig } from '../platform';
 
 function readEnv(key: string, fallback: string): string {
   const value = import.meta.env[key as keyof ImportMetaEnv];
@@ -25,11 +30,38 @@ export function parseBoolFlag(value: unknown, fallback: boolean): boolean {
   return fallback;
 }
 
-/** REST base — the versioned API mount "/api/v1". Same-origin in dev via the Vite proxy. */
+/** Build-time REST base — the versioned API mount "/api/v1". Same-origin in dev via the Vite proxy. */
 export const API_BASE_URL: string = readEnv('VITE_API_BASE_URL', '/api/v1');
 
-/** WebSocket base, e.g. "/ws". Same-origin in dev via the Vite proxy. */
+/** Build-time WebSocket base, e.g. "/ws". Same-origin in dev via the Vite proxy. */
 export const WS_BASE_URL: string = readEnv('VITE_WS_BASE_URL', '/ws');
+
+/** Runtime REST API v1 base URL (desktop-overridable via `src/platform/`, build-time on web). */
+export function getApiBaseUrl(): string {
+  return getServerConfig().apiBaseUrl;
+}
+
+/** Runtime WebSocket base URL (desktop-overridable via `src/platform/`, build-time on web). */
+export function getWsBaseUrl(): string {
+  return getServerConfig().wsBaseUrl;
+}
+
+/**
+ * Optional remote origin prefix for root-mounted endpoints like `/health`.
+ * Empty string on web (same-origin `/health`); remote origin on desktop when configured.
+ */
+export function getHealthBaseUrl(): string {
+  const config = getServerConfig();
+  if (config.serverOrigin) return config.serverOrigin;
+  if (config.apiBaseUrl.startsWith('http://') || config.apiBaseUrl.startsWith('https://')) {
+    try {
+      return new URL(config.apiBaseUrl).origin;
+    } catch {
+      return '';
+    }
+  }
+  return '';
+}
 
 /**
  * Developer-only pages (`/docs`, `/features`) gate (issue #40). OFF by default —

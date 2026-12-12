@@ -453,6 +453,107 @@ paths:
               schema: { $ref: "#/components/schemas/TokenResponse" }
         "401": { $ref: "#/components/responses/Unauthorized" }
 
+  /auth/native/login:
+    post:
+      operationId: nativeLogin
+      summary: Authenticate a native desktop client and return access + rotating refresh tokens in JSON body.
+      description: >
+        Native desktop auth (ADR-0045 §3.2, #1117). Never sets or reads cookies;
+        rejects requests carrying a browser `Origin` header with 403.
+      tags: [auth]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NativeLoginRequest" }
+      responses:
+        "200":
+          description: Native desktop token pair.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NativeTokenResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
+  /auth/native/authorize:
+    post:
+      operationId: nativeAuthorize
+      summary: Mint a single-use 60s OAuth2 PKCE (S256) authorization code for a signed-in user.
+      tags: [auth]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NativeAuthorizeRequest" }
+      responses:
+        "200":
+          description: Single-use PKCE authorization code.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NativeAuthorizeResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
+  /auth/native/token:
+    post:
+      operationId: nativeToken
+      summary: Exchange an OAuth2 PKCE authorization code or password grant for native desktop tokens.
+      tags: [auth]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NativeTokenRequest" }
+      responses:
+        "200":
+          description: Native desktop token pair.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NativeTokenResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
+  /auth/native/refresh:
+    post:
+      operationId: nativeRefresh
+      summary: Rotate a device-bound native desktop refresh token (replay revokes the token family).
+      tags: [auth]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NativeRefreshRequest" }
+      responses:
+        "200":
+          description: Rotated native desktop token pair.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NativeTokenResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
+  /auth/native/logout:
+    post:
+      operationId: nativeLogout
+      summary: Revoke native desktop refresh token(s) for a device without modifying web cookies.
+      tags: [auth]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NativeLogoutRequest" }
+      responses:
+        "204": { description: Logged out. }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
   /admin/identity/providers:
     get:
       operationId: listIdentityProviders
@@ -4520,6 +4621,88 @@ components:
         token_type: { type: string, enum: [bearer] }
         expires_in: { type: integer, description: Access-token lifetime in seconds. }
 
+    NativeLoginRequest:
+      type: object
+      additionalProperties: false
+      required: [email, password, device_id]
+      properties:
+        email: { type: string, format: email }
+        password: { type: string, minLength: 1, writeOnly: true }
+        device_id: { type: string, minLength: 1, maxLength: 128 }
+        client_kind: { type: string, enum: [desktop], default: desktop }
+
+    NativeAuthorizeRequest:
+      type: object
+      additionalProperties: false
+      required: [code_challenge, redirect_uri, device_id]
+      properties:
+        code_challenge: { type: string, minLength: 43, maxLength: 128 }
+        code_challenge_method: { type: string, enum: [S256], default: S256 }
+        redirect_uri: { type: string, minLength: 1, maxLength: 512 }
+        device_id: { type: string, minLength: 1, maxLength: 128 }
+        state: { type: string, nullable: true, maxLength: 256 }
+
+    NativeAuthorizeResponse:
+      type: object
+      additionalProperties: false
+      required: [code, expires_in]
+      properties:
+        code: { type: string }
+        expires_in: { type: integer }
+        state: { type: string, nullable: true }
+
+    NativeTokenRequest:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [grant_type, code, code_verifier, redirect_uri, device_id]
+          properties:
+            grant_type: { type: string, enum: [authorization_code] }
+            code: { type: string, minLength: 1 }
+            code_verifier: { type: string, minLength: 43, maxLength: 128, writeOnly: true }
+            redirect_uri: { type: string, minLength: 1, maxLength: 512 }
+            device_id: { type: string, minLength: 1, maxLength: 128 }
+            client_kind: { type: string, enum: [desktop], default: desktop }
+        - type: object
+          additionalProperties: false
+          required: [grant_type, email, password, device_id]
+          properties:
+            grant_type: { type: string, enum: [password] }
+            email: { type: string, format: email }
+            password: { type: string, minLength: 1, writeOnly: true }
+            device_id: { type: string, minLength: 1, maxLength: 128 }
+            client_kind: { type: string, enum: [desktop], default: desktop }
+
+    NativeRefreshRequest:
+      type: object
+      additionalProperties: false
+      required: [refresh_token, device_id]
+      properties:
+        refresh_token: { type: string, minLength: 1, writeOnly: true }
+        device_id: { type: string, minLength: 1, maxLength: 128 }
+        client_kind: { type: string, enum: [desktop], default: desktop }
+
+    NativeLogoutRequest:
+      type: object
+      additionalProperties: false
+      required: [device_id]
+      properties:
+        refresh_token: { type: string, nullable: true, writeOnly: true }
+        device_id: { type: string, minLength: 1, maxLength: 128 }
+        client_kind: { type: string, enum: [desktop], default: desktop }
+        revoke_all_device_tokens: { type: boolean, default: false }
+
+    NativeTokenResponse:
+      type: object
+      additionalProperties: false
+      required: [access_token, refresh_token, token_type, expires_in, device_id]
+      properties:
+        access_token: { type: string, description: Short-lived JWT bearer token. }
+        refresh_token: { type: string, description: Opaque rotating desktop refresh token. }
+        token_type: { type: string, enum: [bearer] }
+        expires_in: { type: integer, description: Access-token lifetime in seconds. }
+        device_id: { type: string, description: Device identifier bound to the token family. }
+
     CurrentUser:
       type: object
       additionalProperties: false
@@ -6172,6 +6355,9 @@ components:
         - auth.login
         - auth.login_failed
         - auth.logout
+        - auth.native_login
+        - auth.native_refresh
+        - auth.native_refresh_replayed
         - auth.session_revoked
         - idp.created
         - idp.deleted

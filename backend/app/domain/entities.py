@@ -810,12 +810,17 @@ class GroupMember:
 
 @dataclass(frozen=True, slots=True)
 class RefreshToken:
-    """A rotating, revocable refresh-token record (spec 0004 §2.3).
+    """A rotating, revocable refresh-token record (spec 0004 §2.3, ADR-0045 §3.2).
 
     The opaque token itself is never stored — only its hash (``token_hash``), so
     a DB leak does not yield usable tokens. ``revoked_at`` set ⇒ unusable
     (logout or rotation); ``expires_at`` caps its lifetime. One row per issued
     token; refresh rotates by revoking the presented row and issuing a new one.
+
+    ``client_kind`` separates web cookie sessions (``"web"``) from native
+    desktop sessions (``"desktop"``) so cross-surface token presentation fails
+    closed. Native tokens also carry ``device_id`` and ``token_family_id`` for
+    per-device binding and rotation replay family revocation.
     """
 
     id: UUID
@@ -825,6 +830,31 @@ class RefreshToken:
     expires_at: datetime
     created_at: datetime
     revoked_at: datetime | None = None
+    client_kind: str = "web"
+    device_id: str | None = None
+    token_family_id: UUID | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class NativeAuthCode:
+    """A single-use, short-lived OAuth2 PKCE (S256) authorization code (ADR-0045 §3.2).
+
+    Only the SHA-256 hash of the raw code is persisted. Codes are bound to
+    ``(tenant_id, user_id, device_id, redirect_uri, code_challenge)`` and expire
+    within 60 seconds.
+    """
+
+    id: UUID
+    tenant_id: UUID
+    user_id: UUID
+    code_hash: str
+    code_challenge: str
+    code_challenge_method: str
+    redirect_uri: str
+    device_id: str
+    expires_at: datetime
+    created_at: datetime
+    consumed_at: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)

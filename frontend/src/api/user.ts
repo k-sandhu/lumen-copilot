@@ -12,7 +12,7 @@
  * invalidate that query rather than needing a separate GET here.
  */
 import { ApiError, request, withRefreshRetry } from './client';
-import { API_BASE_URL } from './env';
+import { getApiBaseUrl } from './env';
 import { getAccessToken } from './token';
 import type { Problem, UserAvatar } from './types';
 
@@ -65,7 +65,8 @@ export function clearAvatar(): Promise<void> {
 }
 
 function joinApi(path: string): string {
-  const b = API_BASE_URL.endsWith('/') ? API_BASE_URL.slice(0, -1) : API_BASE_URL;
+  const base = getApiBaseUrl();
+  const b = base.endsWith('/') ? base.slice(0, -1) : base;
   const p = path.startsWith('/') ? path : `/${path}`;
   return `${b}${p}`;
 }
