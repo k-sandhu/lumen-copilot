@@ -603,8 +603,11 @@ async def test_get_tool_policy_lists_every_registered_tool_with_defaults(
     assert set(body) == {"items"}
 
     names = {e["tool_name"] for e in body["items"]}
-    # Every registered tool appears (the registry is the source of truth).
-    assert names == set(registered_names())
+    # Database planning has an Admin policy without registering a chat capability.
+    assert names == {*registered_names(), "draft_database_query"}
+    draft = _entry(body, "draft_database_query")
+    assert draft["risk_tier"] == "T0" and draft["read_only"] is True
+    assert draft["enabled"] is True and draft["requires_approval"] is False
     for entry in body["items"]:
         assert set(entry) == {
             "tool_name",
@@ -650,6 +653,24 @@ async def test_patch_tool_policy_enables_and_preapproves_run_python(
     # The override reads back via GET (round-trip).
     got = await client.get("/api/v1/admin/tool-policy", headers=_auth(token))
     assert _entry(got.json(), "run_python")["requires_approval"] is False
+
+
+async def test_database_draft_policy_is_configurable_and_not_in_the_member_catalog(
+    client: AsyncClient, seeded: _Seeded
+) -> None:
+    token = await _login(client, seeded.admin_a_email)
+    resp = await client.patch(
+        "/api/v1/admin/tool-policy",
+        headers=_auth(token),
+        json={"tool_name": "draft_database_query", "enabled": False, "requires_approval": True},
+    )
+    assert resp.status_code == 200, resp.text
+    draft = _entry(resp.json(), "draft_database_query")
+    assert draft["enabled"] is False and draft["requires_approval"] is True
+    member = await _login(client, seeded.member_a_email)
+    tools = await client.get("/api/v1/tools", headers=_auth(member))
+    assert tools.status_code == 200, tools.text
+    assert "draft_database_query" not in {entry["tool_name"] for entry in tools.json()["items"]}
 
 
 async def test_patch_tool_policy_unknown_tool_is_422(client: AsyncClient, seeded: _Seeded) -> None:

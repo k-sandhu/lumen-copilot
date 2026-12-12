@@ -15,6 +15,7 @@ const DISCOVERED_NAV = [
   { to: '/runs', label: 'Run history' },
   { to: '/tasks', label: 'Tasks' },
   { to: '/artifacts', label: 'Artifacts' },
+  { to: '/databases', label: 'Databases' },
   { to: '/mcp-servers', label: 'MCP servers' },
   { to: '/audit', label: 'Audit log' },
   { to: '/admin', label: 'Admin' },
@@ -33,6 +34,7 @@ const DISCOVERED_ROUTES = [
   { path: '/runs' },
   { path: '/tasks' },
   { path: '/artifacts' },
+  { path: '/databases' },
   { path: '/mcp-servers' },
   { path: '/audit' },
   { path: '/admin' },
@@ -49,7 +51,7 @@ describe('buildRailGroups', () => {
     expect(groups.map((g) => g.label)).toEqual([...RAIL_GROUPS]);
   });
 
-  it('groups every shipped screen: Workspace (chat→artifacts) and Administration (sources→admin) (#374)', () => {
+  it('groups every shipped screen: Workspace (chat→databases) and Administration (sources→admin) (#374)', () => {
     const groups = buildRailGroups(DISCOVERED_NAV, DISCOVERED_ROUTES, ADMIN);
     const workspace = groups.find((g) => g.label === 'Workspace');
     const admin = groups.find((g) => g.label === 'Administration');
@@ -63,6 +65,7 @@ describe('buildRailGroups', () => {
       '/runs',
       '/tasks',
       '/artifacts',
+      '/databases',
     ]);
     expect(admin?.links.map((l) => l.to)).toEqual(['/sources', '/mcp-servers', '/audit', '/admin']);
   });

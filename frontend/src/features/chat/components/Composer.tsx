@@ -332,6 +332,9 @@ function ComposerComponent({
           disabled={disabled || streaming}
           readOnly={modesReadOnly}
         />
+        <a className="lc-chat__database" href="/databases">
+          <Icon name="database" /> Ask a database
+        </a>
         {/* Pinned-document pills (spec 0007 #432): sticky retrieval scope for
             subsequent sends; each × unpins. */}
         {pinnedDocuments.length > 0 && (
