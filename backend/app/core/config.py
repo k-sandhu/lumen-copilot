@@ -440,6 +440,14 @@ class Settings(PasswordHashingSettings):
     confluence_fetch_max_bytes: int = Field(
         default=20 * 1024 * 1024, ge=1, alias="CONFLUENCE_FETCH_MAX_BYTES"
     )
+    # --- Gmail connector (Issue #1147, ADR-0019) ---
+    # Optional deployment-level Google OAuth 2.0 app registration for Gmail.
+    gmail_oauth_client_id: str = Field(default="", alias="GMAIL_OAUTH_CLIENT_ID")
+    gmail_oauth_client_secret: str = Field(default="", alias="GMAIL_OAUTH_CLIENT_SECRET")
+    # Per-attachment download size cap for the Gmail connector (bytes).
+    gmail_fetch_max_bytes: int = Field(
+        default=20 * 1024 * 1024, ge=1, alias="GMAIL_FETCH_MAX_BYTES"
+    )
     # --- Notion connector (ADR-0019 §4, issue #1129) ---
     # Optional platform OAuth registration for Notion public integrations.
     # Blank defaults let local/deployed stacks without Notion configured boot cleanly.
