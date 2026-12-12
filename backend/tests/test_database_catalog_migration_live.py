@@ -48,7 +48,9 @@ async def test_catalog_migration_rls_and_encrypted_secret_downgrade() -> None:
             a = (await TenantRepository(session).create(name="Fixture A")).id
             b = (await TenantRepository(session).create(name="Fixture B")).id
             user = await UserRepository(session, a).create(
-                email="catalog-rls@example.test", password_hash="unused", roles=[Role.ADMIN]
+                email=f"catalog-rls-{uuid4().hex}@example.test",
+                password_hash="unused",
+                roles=[Role.ADMIN],
             )
             session.add(
                 Secret(

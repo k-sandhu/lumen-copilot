@@ -32,6 +32,7 @@ from app.core.errors import (
 )
 from app.db.database_catalog import DatabaseCatalogRepository
 from app.db.models import DatabaseCatalogSource
+from app.db.query_leases import LeaseStore
 from app.db.repositories import GroupRepository, SecretRepository, UserRepository
 from app.db.tenant_context import bind_tenant
 from app.domain.audit import AuditAction, AuditActor
@@ -167,6 +168,7 @@ class AdminCatalog:
     async def _save(
         self, identifier: UUID, revision: int, **updates: object
     ) -> DatabaseCatalogSource:
+        await LeaseStore(self._db, self._tenant).lock_tenant()
         row = await self._source.compare_and_swap(identifier, revision, **updates)
         if row is None:
             raise _stale()
@@ -228,7 +230,9 @@ class AdminCatalog:
             "revision": row.revision,
             "validated_at": row.validated_at,
             "query_available": bool(
-                policy and policy.activate_queries and state == "validated"
+                policy
+                and policy.activate_queries
+                and state == "validated"
                 and any(view.grants for view in self._contents(row).views.values())
             ),
         }
@@ -450,8 +454,12 @@ class AdminCatalog:
 
     async def disable_source(self, source_id: UUID, revision: int) -> dict[str, Any]:
         async with self._operation("disable", source_id):
-            await self._get(source_id, revision)
-            return await self._detail(await self._save(source_id, revision, state="disabled"))
+            current = await self._get(source_id, revision)
+            row = await self._save(source_id, revision, state="disabled")
+            await LeaseStore(self._db, self._tenant).pause(
+                current.policy_alias, include_waiting=True
+            )
+            return await self._detail(row)
 
     def _approved_view(self, row: DatabaseCatalogSource, alias: str) -> CatalogOperatorView:
         policy = self._policy(row.policy_alias)

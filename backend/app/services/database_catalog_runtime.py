@@ -14,6 +14,7 @@ from app.core.direct_postgres_settings import DirectPostgresTarget
 from app.core.errors import NotFoundError
 from app.db.database_catalog import DatabaseCatalogRepository
 from app.db.models import DatabaseCatalogSource
+from app.db.query_leases import LeaseStore
 from app.db.repositories import SecretRepository
 from app.db.tenant_context import bind_tenant
 from app.domain.audit import AuditActor
@@ -25,6 +26,7 @@ from app.services.database_catalog_policy import (
     credential_stamp,
     effective_view,
 )
+from app.services.query_governor import bounded_target
 from app.services.secrets_service import build_secrets_service
 
 
@@ -90,7 +92,7 @@ class CatalogRuntime:
             )
         except (InvalidModel, KeyError):
             return None
-        return target, secret
+        return bounded_target(target, self._settings), secret
 
     async def visible(self) -> list[DirectPostgresTarget]:
         if not self._policies:
@@ -140,4 +142,10 @@ class CatalogRuntime:
 
     async def mark_drift(self, source: UUID, revision: int) -> None:
         await bind_tenant(self._db, self._principal.tenant_id)
-        await self._repository.compare_and_swap(source, revision, state="drifted", fingerprint=None)
+        store = LeaseStore(self._db, self._principal.tenant_id)
+        await store.lock_tenant()
+        changed = await self._repository.compare_and_swap(
+            source, revision, state="drifted", fingerprint=None
+        )
+        if changed is not None:
+            await store.pause(changed.policy_alias, include_waiting=True)

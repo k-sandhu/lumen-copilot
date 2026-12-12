@@ -9,7 +9,12 @@ from app.auth.principal import Principal
 from app.connectors.postgres_sql import compile_query
 from app.core.config import get_settings
 from app.core.errors import AppError
-from app.db.repositories import AuditEventRepository, TenantRepository, UserRepository
+from app.db.repositories import (
+    AuditEventRepository,
+    GroupRepository,
+    TenantRepository,
+    UserRepository,
+)
 from app.domain.direct_query import QueryRejected, parse_query
 from app.domain.entities import Role, SecretKind
 from app.services.audit import AuditSink
@@ -85,6 +90,9 @@ async def test_catalog_uses_fresh_actor_and_exact_credential_then_curates(
         foreign = await UserRepository(db, other).create(
             email="outside@example.test", password_hash="unused", roles=[Role.ADMIN]
         )
+        groups = GroupRepository(db, tenant)
+        group = await groups.create(name="Catalog readers", created_by=owner.id)
+        await groups.add_member(group_id=group.id, user_id=reader.id, added_by=owner.id)
         audit = AuditSink(AuditEventRepository(db, tenant))
         vault = build_secrets_service(
             db,
@@ -221,7 +229,7 @@ async def test_catalog_uses_fresh_actor_and_exact_credential_then_curates(
                     "policy": FIELDS,
                 }
             ],
-            [{"kind": "user", "subject_id": reader.id, "columns": [alias]}],
+            [{"kind": "group", "subject_id": group.id, "columns": [alias]}],
         )
         example = await admin.verify_example(
             source,
@@ -297,6 +305,15 @@ async def test_catalog_uses_fresh_actor_and_exact_credential_then_curates(
         with pytest.raises(AppError) as prior_page:
             await workspace.query(**request, cursor=page.next_cursor)
         assert prior_page.value.code == "direct_query_invalid_cursor"
+        assert await groups.remove_member(group_id=group.id, user_id=reader.id)
+        await db.commit()
+        assert await workspace.catalog() == ()
+        with pytest.raises(AppError) as revoked:
+            await workspace.query(**request, cursor=None)
+        assert revoked.value.status == 404
+        await groups.add_member(group_id=group.id, user_id=reader.id, added_by=owner.id)
+        await db.commit()
+        assert await workspace.catalog()
 
         await vault.rotate_secret_value(secret.id, plaintext="synthetic-rotated-password")
         await db.commit()

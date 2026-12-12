@@ -51,7 +51,7 @@ class CatalogOperatorColumn(DirectColumnSetting):
 
 class CatalogOperatorView(DirectViewSetting):
     columns: tuple[CatalogOperatorColumn, ...] = Field(min_length=1, max_length=32)
-    grants: tuple[DirectViewGrant, ...] = Field(default=(), max_length=100)
+    grants: tuple[DirectViewGrant, ...] = Field(default=(), max_length=0)
 
 
 class DatabaseCatalogPolicy(BaseModel):

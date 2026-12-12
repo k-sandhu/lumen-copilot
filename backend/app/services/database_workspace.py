@@ -23,6 +23,7 @@ from app.domain.audit import AuditAction, AuditActor
 from app.domain.direct_query import Column, QueryRejected, parse_query
 from app.domain.entities import AuditOutcome
 from app.services.audit import AuditSink
+from app.services.database_catalog_runtime import CatalogRuntime
 from app.services.database_planner import plan_database_query
 from app.services.direct_postgres_service import (
     DirectQueryPage,
@@ -105,6 +106,15 @@ class DatabaseWorkspace:
             and t.tenant_id == principal.tenant_id
             and principal.user_id in t.source_principals
         ]
+        managed = CatalogRuntime(
+            principal=principal,
+            settings=self.settings,
+            session=self.session,
+            audit=self.audit,
+            request_id=self.request_id,
+            source_ip=self.source_ip,
+        )
+        targets.extend(await managed.visible())
         if not targets:
             return []
         try:
@@ -124,7 +134,7 @@ class DatabaseWorkspace:
                 columns = tuple(
                     replace(c.column(), physical=c.alias)
                     for c in view.columns
-                    if c.alias in allowed
+                    if c.alias in allowed and c.discoverable
                 )
                 if columns:
                     selections.append(_Selection(target, view, AvailableView(view.alias, columns)))
@@ -163,13 +173,13 @@ class DatabaseWorkspace:
                         question=question,
                         connection=connection,
                         view=view,
-                        columns=selection.visible.columns,
+                        columns=tuple(c for c in selection.visible.columns if c.selectable),
                     )
             except TimeoutError:
                 raise DependencyError("The query draft timed out.") from None
             # Validate the tool arguments against a fresh grant before disclosure.
             current = await self._resolve(connection, view)
-            if current.visible != selection.visible:
+            if current.visible != selection.visible or current.target != selection.target:
                 raise NotFoundError("Direct data source is unavailable.")
             try:
                 compile_query(

@@ -10,10 +10,12 @@ from uuid import uuid4
 import asyncpg
 import pytest
 
-from app.connectors.postgres import DirectReadFailure
+from app.connectors.postgres import DirectReadFailure, PostgresConnector
 from app.connectors.postgres_catalog import inspect_catalog
 from app.connectors.postgres_network import PinnedDestination, PostgresNetwork
+from app.connectors.postgres_sql import compile_query
 from app.core.database_catalog_settings import DatabaseCatalogPolicy
+from app.domain.direct_query import parse_query
 
 pytestmark = [
     pytest.mark.live,
@@ -96,6 +98,36 @@ async def test_actual_tls_role_and_schema_checks(monkeypatch: pytest.MonkeyPatch
         credential = "catalog_reader_fixture_only"
         stamp = await inspect_catalog(cfg, credential)
         assert len(stamp) == 64
+        await admin.execute(
+            "INSERT INTO verified.raw_sales VALUES "
+            "(1,$1,'demo','approved synthetic row'),(2,$1,'foreign','foreign synthetic row')",
+            str(cfg.tenant_id),
+        )
+        selected = cfg.target(credential, fingerprint=stamp, source_id=uuid4(), revision=1)
+        view = cfg.views[0].view()
+        compiled = compile_query(
+            parse_query("SELECT label FROM sales"),
+            view,
+            allowed_columns=frozenset({"label"}),
+            parameters={},
+            tenant_value=str(cfg.tenant_id),
+            principal_value="demo",
+            limit=2,
+            offset=0,
+        )
+        connector = PostgresConnector("postgresql://app.invalid:5432/app")
+
+        async def page():
+            return await connector.rows(
+                target=selected,
+                view=view,
+                query=compiled,
+                deadline=asyncio.get_running_loop().time() + 4,
+                execution_id=uuid4(),
+            )
+
+        result = await page()
+        assert result.rows == (("approved synthetic row",),)
         with pytest.raises(DirectReadFailure) as invalid_cert:
             await inspect_catalog(
                 cfg.model_copy(update={"host": "incorrect.example.test"}), credential
@@ -124,6 +156,9 @@ async def test_actual_tls_role_and_schema_checks(monkeypatch: pytest.MonkeyPatch
             "SELECT id, tenant, actor, upper(label) AS label FROM verified.raw_sales"
         )
         assert await inspect_catalog(cfg, credential) != stamp
+        with pytest.raises(DirectReadFailure) as drift:
+            await page()
+        assert drift.value.reason == "database_catalog_drifted"
         await admin.execute("ALTER VIEW verified.sales RESET (security_barrier)")
         with pytest.raises(DirectReadFailure):
             await inspect_catalog(cfg, credential)
@@ -133,7 +168,7 @@ async def test_actual_tls_role_and_schema_checks(monkeypatch: pytest.MonkeyPatch
         async with asyncio.timeout(2):
             while await admin.fetchval(  # noqa: ASYNC110 — observe server session disappearance
                 "SELECT EXISTS (SELECT 1 FROM pg_stat_activity "
-                "WHERE application_name='lumen-catalog')"
+                "WHERE application_name='lumen-catalog' OR application_name LIKE 'lumen-direct-%')"
             ):
                 await asyncio.sleep(0.025)
     finally:
