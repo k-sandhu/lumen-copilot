@@ -18,8 +18,17 @@ mis-cited answers in aggregate.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Sequence
+from dataclasses import asdict, dataclass
 
+from tests.eval.accounting import (
+    AccountingReport,
+    CaseResult,
+    ManifestCase,
+    RunManifest,
+    fingerprint,
+    reconcile,
+)
 from tests.eval.golden import GoldenQuestion
 from tests.eval.metrics import (
     AggregateScore,
@@ -72,9 +81,13 @@ def score_item(question: GoldenQuestion, observed: ObservedAnswer) -> ItemScore:
       as ``True`` so it never drags the (separately answerable-only) recall.
     """
     grounded = groundedness(observed)
+    status = observed.execution_status
+    if status == "completed" and is_refusal(observed.answer_text):
+        status = "refused"
+    usable = status in {"completed", "refused"}
     if question.is_answerable:
         assert question.supporting_document is not None  # narrows for the type checker
-        correct = citation_correctness(
+        correct = usable and citation_correctness(
             observed,
             expected_passage=question.supporting_passage,
             expected_document_name=_expected_document_name(question),
@@ -86,21 +99,63 @@ def score_item(question: GoldenQuestion, observed: ObservedAnswer) -> ItemScore:
             grounded=grounded,
             citation_correct=correct,
             retrieved=retrieved,
+            execution_status=status,
+            retrieval_status=observed.retrieval_status,
         )
     # Unanswerable: a correct refusal cites nothing and reads as a refusal.
-    correct_refusal = len(observed.citations) == 0 and is_refusal(observed.answer_text)
+    correct_refusal = len(observed.citations) == 0 and status == "refused"
     return ItemScore(
         qid=question.qid,
         answerable=False,
         grounded=grounded,
         citation_correct=correct_refusal,
         retrieved=True,
+        execution_status=status,
+        retrieval_status=observed.retrieval_status,
     )
 
 
-def aggregate(scores: list[ItemScore]) -> AggregateScore:
+def aggregate(scores: list[ItemScore], *, manifest: RunManifest | None = None) -> AggregateScore:
     """Roll per-item scores into the aggregate the thresholds compare against."""
-    return AggregateScore(items=tuple(scores))
+    return AggregateScore(
+        items=tuple(scores),
+        accounting=golden_accounting(manifest, scores) if manifest is not None else None,
+    )
+
+
+def golden_manifest(questions: Sequence[GoldenQuestion]) -> RunManifest:
+    """Freeze the requested golden items before opening any sessions."""
+    return RunManifest(
+        cases=tuple(
+            ManifestCase(
+                question.qid,
+                "answerable" if question.is_answerable else "no_answer",
+                fingerprint(asdict(question)),
+            )
+            for question in questions
+        ),
+        mode="golden_structural",
+    )
+
+
+def golden_accounting(manifest: RunManifest, scores: Sequence[ItemScore]) -> AccountingReport:
+    """Separate the golden harness's structural results from claim-level grades."""
+    return reconcile(
+        manifest,
+        (
+            CaseResult(
+                item.qid,
+                item.execution_status,
+                item.grounded
+                and item.citation_correct
+                and (
+                    (item.answerable and item.execution_status == "completed")
+                    or (not item.answerable and item.execution_status == "refused")
+                ),
+            )
+            for item in scores
+        ),
+    )
 
 
 def assert_meets(score: AggregateScore, thresholds: Thresholds) -> None:
@@ -110,6 +165,10 @@ def assert_meets(score: AggregateScore, thresholds: Thresholds) -> None:
     its threshold fails here with the offending number, the failing item ids, and
     the full aggregate summary so the failure is actionable, not opaque.
     """
+    if not score.items:
+        raise AssertionError("an empty golden evaluation cannot meet thresholds")
+    if score.accounting is not None and not score.accounting["overall"]["complete_coverage"]:
+        raise AssertionError("an incomplete golden evaluation cannot meet thresholds")
     failures: list[str] = []
     if score.groundedness < thresholds.groundedness:
         ungrounded = [s.qid for s in score.items if not s.grounded]

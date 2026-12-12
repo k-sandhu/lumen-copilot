@@ -136,8 +136,8 @@ class RetrievalLike(Protocol):
         principal: Principal,
         query: str,
         k: int,
-        collection_ids: Sequence[UUID] | None = ...,
-        document_ids: Sequence[UUID] | None = ...,
+        collection_ids: list[UUID] | None = ...,
+        document_ids: list[UUID] | None = ...,
     ) -> list[RetrievedPassage]: ...
 
     async def search_documents(
