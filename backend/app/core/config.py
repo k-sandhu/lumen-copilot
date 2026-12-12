@@ -572,6 +572,13 @@ class Settings(PasswordHashingSettings):
     slack_fetch_max_bytes: int = Field(
         default=20 * 1024 * 1024, ge=1, alias="SLACK_FETCH_MAX_BYTES"
     )
+    # --- ServiceNow connector (issue #1158, ADR-0019) ---
+    # Optional deployment-level ServiceNow instance host (<instance>.service-now.com)
+    # and OAuth 2.0 app registration. Blank defaults allow deployments without
+    # ServiceNow enabled to boot cleanly.
+    servicenow_instance_host: str = Field(default="", alias="SERVICENOW_INSTANCE_HOST")
+    servicenow_oauth_client_id: str = Field(default="", alias="SERVICENOW_OAUTH_CLIENT_ID")
+    servicenow_oauth_client_secret: str = Field(default="", alias="SERVICENOW_OAUTH_CLIENT_SECRET")
     # Mirrored-ACL freshness window (ADR-0019 §2, spec 0004 §2.2): a mirrored
     # ACL older than this is DENIED at retrieval — a stalled sync progressively
     # hides connector content rather than serving stale rights. This is also the
@@ -2355,6 +2362,21 @@ class Settings(PasswordHashingSettings):
                 "(issue #209)"
             )
         return self
+
+    @field_validator("servicenow_instance_host")
+    @classmethod
+    def _validate_servicenow_instance_host(cls, value: str) -> str:
+        cleaned = value.strip().casefold()
+        if not cleaned:
+            return ""
+        if not re.fullmatch(
+            r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.service-now\.com",
+            cleaned,
+        ):
+            raise ValueError(
+                "SERVICENOW_INSTANCE_HOST must be a bare <instance>.service-now.com hostname"
+            )
+        return cleaned
 
     @model_validator(mode="after")
     def _require_gdrive_oauth_client_in_prod(self) -> Settings:
