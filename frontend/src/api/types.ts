@@ -839,6 +839,7 @@ export const AUDIT_EVENT_TYPES = [
   'code_run.finished',
   'code_run.started',
   'collection.created',
+  'collection.ingestion_diagnostics_viewed',
   'collection.deleted',
   'document.deleted',
   'document.downloaded',
