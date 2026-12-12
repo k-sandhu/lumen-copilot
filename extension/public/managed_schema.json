@@ -1,0 +1,20 @@
+{
+  "type": "object",
+  "properties": {
+    "ServerUrl": {
+      "type": "string",
+      "title": "Locked Lumen Copilot Server URL",
+      "description": "HTTPS origin of the organization's Lumen Copilot deployment. When set, users cannot redirect the extension to another server."
+    },
+    "DisablePageContextCapture": {
+      "type": "boolean",
+      "title": "Disable active-page context capture",
+      "description": "When true, the browser extension disables all active-tab text extraction (INV-4 / INV-6)."
+    },
+    "AllowLocalDev": {
+      "type": "boolean",
+      "title": "Permit loopback HTTP server origins",
+      "description": "When false (default), plaintext http://localhost server origins are disallowed."
+    }
+  }
+}
