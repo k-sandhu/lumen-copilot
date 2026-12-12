@@ -31,6 +31,8 @@ def test_home_request_is_bounded_authenticated_and_read_only(spec: dict[str, Any
     assert set(params) == {"feed", "cursor", "limit"}
     assert all(p["in"] == "query" for p in params.values())
     assert params["feed"]["required"]
+    cursor = params["cursor"]["schema"]
+    assert cursor == {"type": "string", "minLength": 1, "maxLength": 512}
     assert set(params["feed"]["schema"]["enum"]) == {"uploads", "additions"}
     bound = params["limit"]["schema"]
     assert bound["default"] == 8
@@ -40,6 +42,7 @@ def test_home_request_is_bounded_authenticated_and_read_only(spec: dict[str, Any
     for code, problem in (("401", "Unauthorized"), ("422", "ValidationError")):
         assert responses[code]["$ref"] == f"#/components/responses/{problem}"
     ok = responses["200"]
+    assert ok["headers"]["Cache-Control"]["required"] is True
     assert ok["headers"]["Cache-Control"]["schema"]["const"] == "private, no-store"
     assert ok["content"]["application/json"]["schema"]["$ref"] == (
         "#/components/schemas/HomeDocumentPage"

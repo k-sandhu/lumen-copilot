@@ -24,7 +24,9 @@ Return the first eight results by default, with a limit of 1–20. Sort by origi
 creation time descending, then document UUID descending. This is the time the
 file entered Lumen. A new grant does not change that time. Read up to one extra
 eligible row to determine whether another page exists. The opaque continuation
-binds the caller, tenant, feed and last returned sort key. A removed boundary
+binds the caller, tenant, feed and last returned sort key. Verify integrity
+before using a cursor. Reject tampered values without identifying the invalid
+field. Tokens must contain 1–512 characters. A removed boundary
 row must not prevent the next read. Return 422 for malformed or mismatched
 cursors and 401 for missing or expired credentials.
 

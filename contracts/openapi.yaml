@@ -270,7 +270,11 @@ paths:
           description: |
             uploads contains the caller's own direct uploads. additions contains
             all other permitted ready files, including eligible connector items.
-        - { $ref: "#/components/parameters/Cursor" }
+        - name: cursor
+          in: query
+          required: false
+          description: Opaque, integrity-checked continuation. Tampering returns 422.
+          schema: { type: string, minLength: 1, maxLength: 512 }
         - name: limit
           in: query
           required: false
@@ -3835,6 +3839,7 @@ components:
         next_cursor:
           type: [string, "null"]
           minLength: 1
+          maxLength: 512
           description: Opaque continuation, null when no more visible rows remain.
 
     DocumentList:
