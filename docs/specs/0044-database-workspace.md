@@ -6,8 +6,11 @@ operator-configured read-only views are supported. Default to an empty catalog.
 
 ## Working with a source
 
-Open Databases from the workspace or enter the dedicated database mode from
-chat. Choose a connection and view explicitly. List readable logical aliases
+Open a [live PostgreSQL connector](0051-admin-database-catalog.md) from
+Sources or enter the query editor from chat. Choose a connection and view
+explicitly. A selection made in Sources carries through only after the editor
+rechecks current access. If that check fails, withhold the previous results
+and never substitute a different connection. List readable logical aliases
 alongside humanized labels, types, units and available operations. Never send
 credentials, deployment details, internal tables, policy columns, grants or
 physical identifiers to the browser or model. Recompute discovery from current

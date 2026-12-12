@@ -57,6 +57,8 @@ _MVP_TABLES = {
 # preferences/saved-search/recent tables (0009–0011, epic #144), and
 # tool_invocations (0013, issue #207 — the governed tool platform trace).
 _ALL_TABLES = _MVP_TABLES | {
+    "database_catalog_sources",
+    "database_catalog_probe_gates",
     "query_controls",
     "query_leases",
     "task_lists",
@@ -206,8 +208,10 @@ def test_migration_chain_is_linear_single_head() -> None:
     assert list(script.get_heads()) == ["0065_chat_forks"]
     forks = script.get_revision("0065_chat_forks")
     assert forks is not None and forks.down_revision == "0064_sandbox_staged_lineage"
-    staged = script.get_revision("0064_sandbox_staged_lineage")
-    assert staged is not None and staged.down_revision == "0063_database_catalog"
+    staged_lineage = script.get_revision("0064_sandbox_staged_lineage")
+    assert staged_lineage is not None and staged_lineage.down_revision == "0063_database_catalog"
+    catalog = script.get_revision("0063_database_catalog")
+    assert catalog is not None and catalog.down_revision == "0062_query_governor"
     governor = script.get_revision("0062_query_governor")
     assert governor is not None and governor.down_revision == "0061_sandbox_artifact_links"
     links = script.get_revision("0061_sandbox_artifact_links")
@@ -1353,7 +1357,7 @@ async def test_live_upgrade_then_downgrade_round_trip() -> None:
         async with engine.connect() as conn:
             names = set(await conn.run_sync(lambda c: inspect(c).get_table_names()))
             assert await conn.scalar(text("SELECT version_num FROM alembic_version")) == (
-                "0062_query_governor"
+                "0064_sandbox_staged_lineage"
             )
             historical = (
                 await conn.execute(

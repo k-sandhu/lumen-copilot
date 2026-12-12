@@ -51,9 +51,11 @@ describe('AdminHeader', () => {
     expect(screen.getByText(/tenant unavailable/i)).toBeInTheDocument();
   });
 
-  it('states the read-only scope', () => {
+  it('announces the tenant when its identity resolves', () => {
+    useCurrentUser.mockReturnValue({ data: undefined, isLoading: true, isError: false });
+    const view = render(<AdminHeader />);
     useCurrentUser.mockReturnValue({ data: PRINCIPAL, isLoading: false, isError: false });
-    render(<AdminHeader />);
-    expect(screen.getByText(/not available here/i)).toBeInTheDocument();
+    view.rerender(<AdminHeader />);
+    expect(screen.getByText('Acme').closest('[aria-live]')).toHaveAttribute('aria-live', 'polite');
   });
 });

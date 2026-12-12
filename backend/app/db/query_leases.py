@@ -52,6 +52,15 @@ class LeaseStore:
         self.tenant = tenant
         self.now = datetime.now(UTC)
 
+    async def lock_tenant(self) -> None:
+        if self.db.get_bind().dialect.name != "postgresql":
+            return
+        await self.db.execute(text("SET LOCAL lock_timeout = '1000ms'"))
+        await self.db.execute(
+            text("SELECT pg_advisory_xact_lock(hashtextextended(:key,0))"),
+            {"key": f"query-lease:{self.tenant}"},
+        )
+
     @asynccontextmanager
     async def transaction(self) -> AsyncIterator[None]:
         sqlite = self.db.get_bind().dialect.name == "sqlite"
@@ -63,11 +72,7 @@ class LeaseStore:
         try:
             await bind_tenant(self.db, self.tenant)
             if not sqlite:
-                await self.db.execute(text("SET LOCAL lock_timeout = '1000ms'"))
-                await self.db.execute(
-                    text("SELECT pg_advisory_xact_lock(hashtextextended(:key,0))"),
-                    {"key": f"query-lease:{self.tenant}"},
-                )
+                await self.lock_tenant()
                 self.now = (
                     (await self.db.execute(select(func.clock_timestamp())))
                     .scalar_one()
@@ -131,13 +136,14 @@ class LeaseStore:
         )
         return {s: (a, w) for s, a, w in rows}
 
-    async def pause(self, source: str) -> None:
+    async def pause(self, source: str, *, include_waiting: bool = False) -> None:
+        states = ("active", "waiting") if include_waiting else ("active",)
         await self.db.execute(
             update(QueryLease)
             .where(
                 QueryLease.tenant_id == self.tenant,
                 QueryLease.source == source,
-                QueryLease.state == "active",
+                QueryLease.state.in_(states),
             )
             .values(state="stopping")
         )

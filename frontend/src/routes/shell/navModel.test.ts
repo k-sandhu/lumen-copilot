@@ -51,7 +51,7 @@ describe('buildRailGroups', () => {
     expect(groups.map((g) => g.label)).toEqual([...RAIL_GROUPS]);
   });
 
-  it('groups every shipped screen: Workspace (chat→databases) and Administration (sources→admin) (#374)', () => {
+  it('groups the workspace and administration navigation, leaving the database editor as a deep link', () => {
     const groups = buildRailGroups(DISCOVERED_NAV, DISCOVERED_ROUTES, ADMIN);
     const workspace = groups.find((g) => g.label === 'Workspace');
     const admin = groups.find((g) => g.label === 'Administration');
@@ -65,9 +65,9 @@ describe('buildRailGroups', () => {
       '/runs',
       '/tasks',
       '/artifacts',
-      '/databases',
     ]);
     expect(admin?.links.map((l) => l.to)).toEqual(['/sources', '/mcp-servers', '/audit', '/admin']);
+    expect(RAIL_PATHS.has('/databases')).toBe(false);
   });
 
   it('excludes the developer pages (/docs, /features) from the rail', () => {

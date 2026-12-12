@@ -34,6 +34,7 @@ from decimal import Decimal
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
+    Select,
     and_,
     case,
     cast,
@@ -7953,6 +7954,11 @@ class RunDeliveryReconcileRepository:
         return list(rows)
 
 
+@dataclass(frozen=True, slots=True)
+class SandboxStagedLineage:
+    roots: tuple[UUID, ...] | None
+
+
 class SandboxSessionRepository(_TenantScopedRepository):
     """Tenant-scoped durable identities for reusable chat sandboxes (ADR-0020)."""
 
@@ -8010,6 +8016,7 @@ class SandboxSessionRepository(_TenantScopedRepository):
             owner_id=owner_id,
             chat_session_id=chat_session_id,
             generation=1,
+            staged_lineage_roots=[],
             status=SandboxSessionStatus.ACTIVE.value,
             image_digest=image_digest,
         )
@@ -8036,6 +8043,7 @@ class SandboxSessionRepository(_TenantScopedRepository):
         """Atomically replace one generation; an expected-generation mismatch loses."""
         values: dict[str, object] = {
             "generation": models.SandboxSession.generation + 1,
+            "staged_lineage_roots": [],
             "status": SandboxSessionStatus.ACTIVE.value,
             "closed_at": None,
             "last_used_at": datetime.now(UTC),
@@ -8056,6 +8064,54 @@ class SandboxSessionRepository(_TenantScopedRepository):
         )
         row = (await self._session.execute(stmt)).scalar_one_or_none()
         return _to_sandbox_session(row) if row is not None else None
+
+    def _lineage_scope(
+        self, sandbox_session_id: UUID, owner_id: UUID, generation: int
+    ) -> Select[tuple[models.SandboxSession]]:
+        return select(models.SandboxSession).where(
+            models.SandboxSession.tenant_id == self._tenant_id,
+            models.SandboxSession.id == sandbox_session_id,
+            models.SandboxSession.owner_id == owner_id,
+            models.SandboxSession.generation == generation,
+            models.SandboxSession.status == SandboxSessionStatus.ACTIVE.value,
+        )
+
+    async def staged_lineage(
+        self, sandbox_session_id: UUID, owner_id: UUID, generation: int
+    ) -> SandboxStagedLineage | None:
+        row = (
+            await self._session.execute(
+                self._lineage_scope(sandbox_session_id, owner_id, generation).execution_options(
+                    populate_existing=True
+                )
+            )
+        ).scalar_one_or_none()
+        if row is None:
+            return None
+        roots = row.staged_lineage_roots
+        return SandboxStagedLineage(
+            tuple(UUID(root) for root in roots) if roots is not None else None
+        )
+
+    async def merge_staged_lineage(
+        self, sandbox_session_id: UUID, owner_id: UUID, generation: int, roots: tuple[UUID, ...]
+    ) -> tuple[UUID, ...] | None:
+        """Bind already authorized roots before staging. Unknown generations cannot adopt inputs."""
+        row = (
+            await self._session.execute(
+                self._lineage_scope(sandbox_session_id, owner_id, generation)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        ).scalar_one_or_none()
+        if row is None or row.staged_lineage_roots is None:
+            return None
+        merged = tuple(sorted({*(UUID(root) for root in row.staged_lineage_roots), *roots}))
+        if len(merged) > 64:
+            raise ValueError("sandbox lineage limit exceeded")
+        row.staged_lineage_roots = [str(root) for root in merged]
+        await self._session.flush()
+        return merged
 
     async def touch(self, sandbox_session_id: UUID) -> SandboxSession | None:
         row = await self._get_row(sandbox_session_id)

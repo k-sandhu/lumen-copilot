@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import binascii
+import threading
 import time
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Protocol
 from uuid import UUID
 
@@ -21,6 +23,15 @@ from app.domain.code_execution import (
     SANDBOX_REASON_RUNNER_UNAVAILABLE,
 )
 from app.domain.entities import CodeRunStatus, ResourceUsage
+from app.sandbox.binary_transfer import (
+    CHUNK,
+    MAX_OUTPUT,
+    MEDIA_TYPE,
+    InvalidTransfer,
+    read_result,
+    request_bytes,
+    request_header,
+)
 from app.sandbox.spec import OutputFile, RunResult, RunSpec, SandboxSessionSpec
 
 #: Mirrors `lumen_sandbox_runner.auth.TOKEN_HEADER`. Deliberately not
@@ -29,6 +40,9 @@ from app.sandbox.spec import OutputFile, RunResult, RunSpec, SandboxSessionSpec
 #: token to helpfully forward elsewhere.
 RUNNER_TOKEN_HEADER = "X-Lumen-Runner-Token"
 _MAX_OUTPUT_FILES = 64
+_MAX_LEGACY_FILE_BYTES = 2 * 1024 * 1024
+_MAX_CONTROL_RESPONSE = 4 * 1024 * 1024
+_transfer_slots = threading.BoundedSemaphore(4)
 
 log = get_logger(__name__)
 
@@ -186,11 +200,13 @@ class HttpSandboxRunner:
         token: str = "",
         connect_timeout_seconds: float = 5.0,
         transport: httpx.AsyncBaseTransport | None = None,
+        legacy_wire: bool = False,
     ) -> None:
         self._base_url = base_url.rstrip("/")
         self._token = token
         self._connect_timeout = connect_timeout_seconds
         self._transport = transport
+        self._legacy_wire = legacy_wire
 
     def _client(self, *, read_timeout: float = 60.0) -> httpx.AsyncClient:
         # Bounded (#589): lifecycle calls get a short read timeout; an
@@ -208,10 +224,15 @@ class HttpSandboxRunner:
             base_url=self._base_url,
             timeout=timeout,
             transport=self._transport,
+            trust_env=False,
+            follow_redirects=False,
             # The runner holds the Docker socket and authenticates every capability
             # endpoint (#508). Set on the CLIENT rather than per call site so a new
             # request cannot forget it.
-            headers={RUNNER_TOKEN_HEADER: self._token} if self._token else {},
+            headers={
+                "Accept-Encoding": "identity",
+                **({RUNNER_TOKEN_HEADER: self._token} if self._token else {}),
+            },
         )
 
     async def ensure_session(self, session: SandboxSessionSpec) -> None:
@@ -220,54 +241,131 @@ class HttpSandboxRunner:
         )
 
     async def execute(self, session: SandboxSessionSpec, run: RunSpec) -> RunResult:
+        if run.analytical and (self._legacy_wire or session.profile != "hardened"):
+            raise SandboxRunnerRejected("analytical sandbox requires hardened binary execution")
+        wall_clock = run.wall_clock_seconds or session.wall_clock_seconds or 30
+        wire: dict[str, object] = {
+            "generation": session.generation,
+            **(
+                {"profile": session.profile, "container": self._session_wire(session)["container"]}
+                if session.profile == "hardened"
+                else {}
+            ),
+            "execution_id": str(run.execution_id),
+            "code": run.code,
+            "wall_clock_seconds": run.wall_clock_seconds,
+            "deadline_unix": time.time() + wall_clock,
+            "packages": list(run.packages),
+            "denied_packages": list(run.denied_packages),
+            "env": dict(run.env),
+        }
+        if not self._legacy_wire:
+            if run.analytical:
+                wire["analytical"] = True
+            return await self._execute_binary(session, run, wire, wall_clock)
+        if sum(len(value.data) for value in run.inputs) > _MAX_LEGACY_FILE_BYTES:
+            raise SandboxRunnerRejected("legacy sandbox inputs exceed the transfer budget")
+        legacy_inputs = []
+        for value in run.inputs:
+            if not isinstance(value.data, bytes):
+                raise SandboxRunnerRejected("file-backed sandbox inputs require binary transfer")
+            legacy_inputs.append(
+                {
+                    "ref_id": str(value.ref_id),
+                    "dest_path": value.dest_path,
+                    "data_b64": _b64(value.data),
+                    "read_only": value.read_only,
+                }
+            )
         await self.ensure_session(session)
-        read_timeout = float(run.wall_clock_seconds or session.wall_clock_seconds or 30) + (
-            _EXECUTE_READ_GRACE_SECONDS
-        )
         response = await self._request(
             "POST",
             f"/sessions/{session.sandbox_session_id}/executions",
-            read_timeout=read_timeout,
-            json={
-                "generation": session.generation,
-                **(
-                    {
-                        "profile": session.profile,
-                        "container": self._session_wire(session)["container"],
-                    }
-                    if session.profile == "hardened"
-                    else {}
-                ),
-                "execution_id": str(run.execution_id),
-                "code": run.code,
-                "wall_clock_seconds": run.wall_clock_seconds,
-                "deadline_unix": time.time()
-                + (run.wall_clock_seconds or session.wall_clock_seconds or 30),
-                "packages": list(run.packages),
-                # Forwarded so the runner can refuse a denied TRANSITIVE dependency
-                # (#509) — the check here only ever saw the top-level request.
-                "denied_packages": list(run.denied_packages),
-                "env": dict(run.env),
-                # Packages are acquired/installed by the runner before these tenant
-                # bytes are staged, so package resolution never sees tenant data.
-                "inputs": [
-                    {
-                        "ref_id": str(value.ref_id),
-                        "dest_path": value.dest_path,
-                        "data_b64": _b64(value.data),
-                        "read_only": value.read_only,
-                    }
-                    for value in run.inputs
-                ],
-            },
+            read_timeout=float(wall_clock) + _EXECUTE_READ_GRACE_SECONDS,
+            json={**wire, "inputs": legacy_inputs},
         )
-        body = response.json()
+        try:
+            body = response.json()
+        except ValueError as exc:
+            raise SandboxRunnerFailed("sandbox runner returned an invalid result") from exc
         if not isinstance(body, dict):
             raise DependencyError(
                 "sandbox runner returned an invalid result",
                 code="sandbox_runner_invalid_response",
             )
         return self._from_wire(body, _map_status(body.get("status")))
+
+    async def _execute_binary(
+        self, session: SandboxSessionSpec, run: RunSpec, wire: dict[str, object], wall_clock: int
+    ) -> RunResult:
+        try:
+            header = request_header(wire, run.inputs)
+        except (ValueError, TypeError) as exc:
+            raise SandboxRunnerRejected("sandbox input transfer was rejected") from exc
+        if not _transfer_slots.acquire(blocking=False):
+            raise SandboxRunnerUnavailable("sandbox transfer capacity unavailable")
+        released = False
+
+        def release() -> None:
+            nonlocal released
+            if not released:
+                released = True
+                _transfer_slots.release()
+
+        retained = False
+        outputs: tuple[OutputFile, ...] = ()
+        try:
+            async with asyncio.timeout(wall_clock + 5):
+                await self.ensure_session(session)
+                async with (
+                    self._client(read_timeout=wall_clock + 5) as client,
+                    client.stream(
+                        "POST",
+                        f"/sessions/{session.sandbox_session_id}/binary-executions",
+                        headers={"Content-Type": MEDIA_TYPE, "Accept": MEDIA_TYPE},
+                        content=request_bytes(header, run.inputs),
+                    ) as response,
+                ):
+                    if not response.is_success:
+                        if response.status_code == 401:
+                            raise SandboxRunnerUnauthorized(
+                                "the sandbox runner rejected our credential"
+                            )
+                        if response.is_client_error:
+                            raise SandboxRunnerRejected(
+                                "the sandbox runner refused the binary execution"
+                            )
+                        raise SandboxRunnerFailed("the sandbox runner failed the binary execution")
+                    if (
+                        response.headers.get("content-type") != MEDIA_TYPE
+                        or response.headers.get("content-encoding", "identity") != "identity"
+                    ):
+                        raise InvalidTransfer("invalid sandbox transfer media")
+                    result, outputs = await read_result(
+                        response.aiter_bytes(CHUNK),
+                        session_id=session.sandbox_session_id,
+                        generation=session.generation,
+                        execution_id=run.execution_id,
+                        output_limit=session.output_bytes_cap or MAX_OUTPUT,
+                    )
+                parsed = self._from_wire(
+                    {**result, "output_files": []}, _map_status(result.get("status"))
+                )
+                value = replace(
+                    parsed, output_files=outputs, release_output_slot=release if outputs else None
+                )
+                retained = bool(outputs)
+                return value
+        except (TimeoutError, httpx.HTTPError) as exc:
+            raise SandboxRunnerUnavailable("sandbox runner binary transfer unavailable") from exc
+        except (ValueError, OSError) as exc:
+            raise SandboxRunnerFailed("sandbox runner returned an invalid binary transfer") from exc
+        finally:
+            if not retained:
+                for output in outputs:
+                    if not isinstance(output.data, bytes):
+                        output.data.body.close()
+                release()
 
     async def reset_session(
         self, previous: SandboxSessionSpec, replacement: SandboxSessionSpec
@@ -299,8 +397,18 @@ class HttpSandboxRunner:
         read_timeout: float = 60.0,
     ) -> httpx.Response:
         try:
-            async with self._client(read_timeout=read_timeout) as client:
-                response = await client.request(method, path, json=json, params=params)
+            async with (
+                self._client(read_timeout=read_timeout) as client,
+                client.stream(method, path, json=json, params=params) as streamed,
+            ):
+                if streamed.headers.get("content-encoding", "identity") != "identity":
+                    raise SandboxRunnerFailed("sandbox runner response encoding was invalid")
+                content = bytearray()
+                async for chunk in streamed.aiter_bytes(CHUNK):
+                    if len(content) + len(chunk) > _MAX_CONTROL_RESPONSE:
+                        raise SandboxRunnerFailed("sandbox runner response exceeded its budget")
+                    content.extend(chunk)
+                response = httpx.Response(streamed.status_code, content=bytes(content))
         except (httpx.HTTPError, KeyError, ValueError) as exc:
             # Nothing answered. This — and only this — is "unreachable" (#502).
             raise SandboxRunnerUnavailable("sandbox runner unavailable") from exc
@@ -370,6 +478,7 @@ class HttpSandboxRunner:
         if isinstance(raw_files, list):
             if len(raw_files) > _MAX_OUTPUT_FILES:
                 incomplete = True
+            budget = _MAX_LEGACY_FILE_BYTES
             for value in raw_files[:_MAX_OUTPUT_FILES]:
                 if not isinstance(value, dict):
                     incomplete = True
@@ -381,11 +490,12 @@ class HttpSandboxRunner:
                     incomplete = True
                     continue
                 try:
-                    output_files.append(
-                        OutputFile(
-                            str(filename), str(media), base64.b64decode(str(data), validate=True)
-                        )
-                    )
+                    payload = base64.b64decode(str(data), validate=True)
+                    if len(payload) > budget:
+                        incomplete = True
+                        break
+                    output_files.append(OutputFile(str(filename), str(media), payload))
+                    budget -= len(payload)
                 except (ValueError, binascii.Error):
                     incomplete = True
         elif incomplete is not None or "output_files" in body:

@@ -1443,6 +1443,267 @@ paths:
         "422": { $ref: "#/components/responses/ValidationError" }
 
   # --- Admin (M2 governance reads #80 + per-tenant settings write #148, admin only) ---
+  /admin/database-catalog/policies:
+    get:
+      tags: [admin]
+      operationId: listAdminDatabasePolicies
+      summary: List operator-approved policies for this tenant administrator.
+      responses:
+        "200":
+          description: Current admin catalog metadata.
+          headers:
+            Cache-Control:
+              required: true
+              schema: { type: string, const: "private, no-store" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminDatabasePolicies" }
+        "401": { $ref: "#/components/responses/AdminDatabaseProblem" }
+        "403": { $ref: "#/components/responses/AdminDatabaseProblem" }
+        "500": { $ref: "#/components/responses/AdminDatabaseProblem" }
+        "503": { $ref: "#/components/responses/AdminDatabaseProblem" }
+  /admin/database-catalog/sources:
+    get:
+      tags: [admin]
+      operationId: listAdminDatabaseSources
+      summary: List this tenant’s database sources with bounded opaque pagination.
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 25 }
+        - name: cursor
+          in: query
+          schema: { type: string, minLength: 1, maxLength: 512 }
+      responses:
+        "200":
+          description: Current admin catalog metadata.
+          headers:
+            Cache-Control:
+              required: true
+              schema: { type: string, const: "private, no-store" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminDatabaseSourcePage" }
+        "401": { $ref: "#/components/responses/AdminDatabaseProblem" }
+        "403": { $ref: "#/components/responses/AdminDatabaseProblem" }
+        "422": { $ref: "#/components/responses/AdminDatabaseProblem" }
+        "500": { $ref: "#/components/responses/AdminDatabaseProblem" }
+        "503": { $ref: "#/components/responses/AdminDatabaseProblem" }
+    post:
+      tags: [admin]
+      operationId: createAdminDatabaseSource
+      summary: Register a ready source under an operator-approved connection policy.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AdminDatabaseSourceCreate" }
+      responses:
+        "201":
+          description: Current admin catalog metadata.
+          headers:
+            Cache-Control:
+              required: true
+              schema: { type: string, const: "private, no-store" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminDatabaseSourceDetail" }
+        "401": { $ref: "#/components/responses/AdminDatabaseProblem" }
+        "403": { $ref: "#/components/responses/AdminDatabaseProblem" }
+        "409": { $ref: "#/components/responses/AdminDatabaseProblem" }
+        "422": { $ref: "#/components/responses/AdminDatabaseProblem" }
+        "500": { $ref: "#/components/responses/AdminDatabaseProblem" }
+        "503": { $ref: "#/components/responses/AdminDatabaseProblem" }
+  /admin/database-catalog/sources/{source_id}:
+    parameters:
+      - name: source_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [admin]
+      operationId: getAdminDatabaseSource
+      summary: Read safe catalog and health metadata for one source.
+      responses:
+        "200":
+          description: Current admin catalog metadata.
+          headers:
+            Cache-Control:
+              required: true
+              schema: { type: string, const: "private, no-store" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminDatabaseSourceDetail" }
+        "401": { $ref: "#/components/responses/AdminDatabaseProblem" }
+        "403": { $ref: "#/components/responses/AdminDatabaseProblem" }
+        "404": { $ref: "#/components/responses/AdminDatabaseProblem" }
+        "422": { $ref: "#/components/responses/AdminDatabaseProblem" }
+        "500": { $ref: "#/components/responses/AdminDatabaseProblem" }
+        "503": { $ref: "#/components/responses/AdminDatabaseProblem" }
+    patch:
+      tags: [admin]
+      operationId: updateAdminDatabaseSource
+      summary: Update the name or replace the exact policy-bound connection and credential.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AdminDatabaseSourceUpdate" }
+      responses:
+        "200":
+          description: Current admin catalog metadata.
+          headers:
+            Cache-Control:
+              required: true
+              schema: { type: string, const: "private, no-store" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminDatabaseSourceDetail" }
+        "401": { $ref: "#/components/responses/AdminDatabaseProblem" }
+        "403": { $ref: "#/components/responses/AdminDatabaseProblem" }
+        "404": { $ref: "#/components/responses/AdminDatabaseProblem" }
+        "409": { $ref: "#/components/responses/AdminDatabaseProblem" }
+        "422": { $ref: "#/components/responses/AdminDatabaseProblem" }
+        "500": { $ref: "#/components/responses/AdminDatabaseProblem" }
+        "503": { $ref: "#/components/responses/AdminDatabaseProblem" }
+  /admin/database-catalog/sources/{source_id}/validate:
+    parameters:
+      - name: source_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      tags: [admin]
+      operationId: validateAdminDatabaseSource
+      summary: Check the operator envelope, read-only privileges and allowlisted schema.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AdminDatabaseRevisionInput" }
+      responses:
+        "200":
+          description: Current admin catalog metadata.
+          headers:
+            Cache-Control:
+              required: true
+              schema: { type: string, const: "private, no-store" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminDatabaseSourceDetail" }
+        "401": { $ref: "#/components/responses/AdminDatabaseProblem" }
+        "403": { $ref: "#/components/responses/AdminDatabaseProblem" }
+        "404": { $ref: "#/components/responses/AdminDatabaseProblem" }
+        "409": { $ref: "#/components/responses/AdminDatabaseProblem" }
+        "422": { $ref: "#/components/responses/AdminDatabaseProblem" }
+        "429": { $ref: "#/components/responses/AdminDatabaseProblem" }
+        "500": { $ref: "#/components/responses/AdminDatabaseProblem" }
+        "503": { $ref: "#/components/responses/AdminDatabaseProblem" }
+  /admin/database-catalog/sources/{source_id}/disable:
+    parameters:
+      - name: source_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      tags: [admin]
+      operationId: disableAdminDatabaseSource
+      summary: Disable queries against this source.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AdminDatabaseRevisionInput" }
+      responses:
+        "200":
+          description: Current admin catalog metadata.
+          headers:
+            Cache-Control:
+              required: true
+              schema: { type: string, const: "private, no-store" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminDatabaseSourceDetail" }
+        "401": { $ref: "#/components/responses/AdminDatabaseProblem" }
+        "403": { $ref: "#/components/responses/AdminDatabaseProblem" }
+        "404": { $ref: "#/components/responses/AdminDatabaseProblem" }
+        "409": { $ref: "#/components/responses/AdminDatabaseProblem" }
+        "422": { $ref: "#/components/responses/AdminDatabaseProblem" }
+        "500": { $ref: "#/components/responses/AdminDatabaseProblem" }
+        "503": { $ref: "#/components/responses/AdminDatabaseProblem" }
+  /admin/database-catalog/sources/{source_id}/views/{view_alias}:
+    parameters:
+      - name: source_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+      - name: view_alias
+        in: path
+        required: true
+        schema: { $ref: "#/components/schemas/DatabaseAlias" }
+    put:
+      tags: [admin]
+      operationId: curateAdminDatabaseView
+      summary: Replace logical field metadata and grants within operator policy.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AdminDatabaseViewInput" }
+      responses:
+        "200":
+          description: Current admin catalog metadata.
+          headers:
+            Cache-Control:
+              required: true
+              schema: { type: string, const: "private, no-store" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminDatabaseSourceDetail" }
+        "401": { $ref: "#/components/responses/AdminDatabaseProblem" }
+        "403": { $ref: "#/components/responses/AdminDatabaseProblem" }
+        "404": { $ref: "#/components/responses/AdminDatabaseProblem" }
+        "409": { $ref: "#/components/responses/AdminDatabaseProblem" }
+        "422": { $ref: "#/components/responses/AdminDatabaseProblem" }
+        "500": { $ref: "#/components/responses/AdminDatabaseProblem" }
+        "503": { $ref: "#/components/responses/AdminDatabaseProblem" }
+  /admin/database-catalog/sources/{source_id}/views/{view_alias}/examples/verify:
+    parameters:
+      - name: source_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+      - name: view_alias
+        in: path
+        required: true
+        schema: { $ref: "#/components/schemas/DatabaseAlias" }
+    post:
+      tags: [admin]
+      operationId: verifyAdminDatabaseExample
+      summary: Verify a logical example with the bounded compiler without executing it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AdminDatabaseExampleInput" }
+      responses:
+        "200":
+          description: Current admin catalog metadata.
+          headers:
+            Cache-Control:
+              required: true
+              schema: { type: string, const: "private, no-store" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminDatabaseSourceDetail" }
+        "401": { $ref: "#/components/responses/AdminDatabaseProblem" }
+        "403": { $ref: "#/components/responses/AdminDatabaseProblem" }
+        "404": { $ref: "#/components/responses/AdminDatabaseProblem" }
+        "409": { $ref: "#/components/responses/AdminDatabaseProblem" }
+        "422": { $ref: "#/components/responses/AdminDatabaseProblem" }
+        "500": { $ref: "#/components/responses/AdminDatabaseProblem" }
+        "503": { $ref: "#/components/responses/AdminDatabaseProblem" }
+
   /admin/members:
     get:
       operationId: listMembers
@@ -4316,6 +4577,189 @@ components:
           - { type: string, maxLength: 4096 }
           - { type: integer, minimum: -9007199254740991, maximum: 9007199254740991 }
           - { type: boolean }
+    AdminDatabasePolicy:
+      type: object
+      additionalProperties: false
+      required: [policy_alias, label]
+      properties:
+        policy_alias: { $ref: "#/components/schemas/DatabaseAlias" }
+        label: { type: string }
+    AdminDatabasePolicies:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/AdminDatabasePolicy" } }
+    AdminDatabaseRevision:
+      type: integer
+      minimum: 1
+      maximum: 9007199254740991
+    AdminDatabaseRevisionInput:
+      type: object
+      additionalProperties: false
+      required: [revision]
+      properties:
+        revision: { $ref: "#/components/schemas/AdminDatabaseRevision" }
+    AdminDatabaseConnectionInput:
+      type: object
+      additionalProperties: false
+      writeOnly: true
+      required: [host, port, database, tls_mode]
+      properties:
+        host:
+          type: string
+          minLength: 1
+          maxLength: 253
+          pattern: "^[A-Za-z0-9.-]+$"
+          description: Operator-approved hostname, supplied without a scheme, port or path.
+        port: { type: integer, minimum: 1, maximum: 65535 }
+        database: { type: string, minLength: 1, maxLength: 63 }
+        tls_mode: { type: string, const: verify-full }
+    AdminDatabaseSourceCreate:
+      type: object
+      additionalProperties: false
+      required: [name, policy_alias, connection, secret_ref]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 100 }
+        policy_alias: { $ref: "#/components/schemas/DatabaseAlias" }
+        connection: { $ref: "#/components/schemas/AdminDatabaseConnectionInput" }
+        secret_ref:
+          type: string
+          format: uuid
+          writeOnly: true
+          description: Exact tenant vault credential bound to the operator policy.
+    AdminDatabaseSourceUpdate:
+      type: object
+      additionalProperties: false
+      required: [revision]
+      minProperties: 2
+      dependentRequired: { connection: [secret_ref], secret_ref: [connection] }
+      properties:
+        revision: { $ref: "#/components/schemas/AdminDatabaseRevision" }
+        name: { type: string, minLength: 1, maxLength: 100 }
+        connection: { $ref: "#/components/schemas/AdminDatabaseConnectionInput" }
+        secret_ref: { type: string, format: uuid, writeOnly: true }
+    AdminDatabaseSource:
+      type: object
+      additionalProperties: false
+      required: [id, name, policy_alias, state, revision, validated_at, query_available]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        policy_alias: { $ref: "#/components/schemas/DatabaseAlias" }
+        state: { type: string, enum: [ready, validated, drifted, disabled] }
+        revision: { $ref: "#/components/schemas/AdminDatabaseRevision" }
+        validated_at: { type: [string, "null"], format: date-time }
+        query_available:
+          type: boolean
+          description: Operator activation and current validation permit query discovery, subject to caller grants and the governor.
+    AdminDatabaseSourcePage:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          maxItems: 100
+          items: { $ref: "#/components/schemas/AdminDatabaseSource" }
+        next_cursor: { type: [string, "null"] }
+    AdminDatabaseSourceDetail:
+      type: object
+      additionalProperties: false
+      required: [source, views]
+      properties:
+        source: { $ref: "#/components/schemas/AdminDatabaseSource" }
+        views: { type: array, items: { $ref: "#/components/schemas/AdminDatabaseView" } }
+    AdminDatabaseFieldPolicy:
+      type: object
+      additionalProperties: false
+      required: [discoverable, selectable, filterable, groupable, sortable, model_visible, export_policy]
+      properties:
+        discoverable: { type: boolean }
+        selectable: { type: boolean }
+        filterable: { type: boolean }
+        groupable: { type: boolean }
+        sortable: { type: boolean }
+        model_visible: { type: boolean }
+        export_policy: { type: string, enum: [deny, allow] }
+    AdminDatabaseFieldInput:
+      type: object
+      additionalProperties: false
+      required: [alias, description, unit, currency, policy]
+      properties:
+        alias: { $ref: "#/components/schemas/DatabaseAlias" }
+        description: { type: string, minLength: 1, maxLength: 1000 }
+        unit: { type: [string, "null"], minLength: 1, maxLength: 48 }
+        currency: { type: [string, "null"], pattern: "^[A-Z]{3}$" }
+        policy: { $ref: "#/components/schemas/AdminDatabaseFieldPolicy" }
+    AdminDatabaseField:
+      type: object
+      additionalProperties: false
+      required: [alias, label, description, kind, unit, currency, policy, allowed_policy]
+      properties:
+        alias: { $ref: "#/components/schemas/DatabaseAlias" }
+        label: { type: string }
+        description: { type: [string, "null"] }
+        kind: { type: string, enum: [text, integer, decimal, boolean, date, timestamp] }
+        unit: { type: [string, "null"] }
+        currency: { type: [string, "null"] }
+        policy: { $ref: "#/components/schemas/AdminDatabaseFieldPolicy" }
+        allowed_policy: { $ref: "#/components/schemas/AdminDatabaseFieldPolicy" }
+    AdminDatabaseGrant:
+      type: object
+      additionalProperties: false
+      required: [kind, subject_id, columns]
+      properties:
+        kind: { type: string, enum: [user, group] }
+        subject_id: { type: string, format: uuid }
+        columns:
+          type: array
+          minItems: 1
+          maxItems: 64
+          uniqueItems: true
+          items: { $ref: "#/components/schemas/DatabaseAlias" }
+    AdminDatabaseViewInput:
+      type: object
+      additionalProperties: false
+      required: [revision, description, columns, grants]
+      properties:
+        revision: { $ref: "#/components/schemas/AdminDatabaseRevision" }
+        description: { type: string, minLength: 1, maxLength: 1000 }
+        columns:
+          type: array
+          minItems: 1
+          maxItems: 64
+          items: { $ref: "#/components/schemas/AdminDatabaseFieldInput" }
+        grants: { type: array, maxItems: 100, items: { $ref: "#/components/schemas/AdminDatabaseGrant" } }
+    AdminDatabaseView:
+      type: object
+      additionalProperties: false
+      required: [alias, label, description, columns, grants, examples]
+      properties:
+        alias: { $ref: "#/components/schemas/DatabaseAlias" }
+        label: { type: string }
+        description: { type: [string, "null"] }
+        columns: { type: array, maxItems: 64, items: { $ref: "#/components/schemas/AdminDatabaseField" } }
+        grants: { type: array, maxItems: 100, items: { $ref: "#/components/schemas/AdminDatabaseGrant" } }
+        examples: { type: array, maxItems: 32, items: { $ref: "#/components/schemas/AdminDatabaseExample" } }
+    AdminDatabaseExampleInput:
+      type: object
+      additionalProperties: false
+      required: [revision, question, statement, parameters]
+      properties:
+        revision: { $ref: "#/components/schemas/AdminDatabaseRevision" }
+        question: { type: string, minLength: 1, maxLength: 2000 }
+        statement: { type: string, minLength: 1, maxLength: 2048, writeOnly: true }
+        parameters: { $ref: "#/components/schemas/DatabaseParameters", writeOnly: true }
+    AdminDatabaseExample:
+      type: object
+      additionalProperties: false
+      required: [id, question, verified_at, status]
+      properties:
+        id: { type: string, format: uuid }
+        question: { type: string }
+        verified_at: { type: string, format: date-time }
+        status: { type: string, enum: [verified, stale] }
     DatabaseCatalog:
       type: object
       additionalProperties: false
@@ -8151,6 +8595,19 @@ components:
           description: Rotate the write-only API key, or null to clear it.
 
   responses:
+    AdminDatabaseProblem:
+      description: |
+        Sanitized problem. Missing authentication (401), missing admin role
+        (403), inaccessible source (404), stale revision or state (409),
+        invalid request (422), rate-limited probe (429), unexpected failure
+        (500), or unavailable dependency or validation probe (503).
+      headers:
+        Cache-Control:
+          required: true
+          schema: { type: string, const: "private, no-store" }
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
     DatabaseProblem:
       description: |
         Sanitized problem. Authentication required (401), policy forbids
