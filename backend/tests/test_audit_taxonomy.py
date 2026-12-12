@@ -88,6 +88,9 @@ def test_taxonomy_is_exactly_spec_0004_set() -> None:
         "source.deleted",
         # Managed-connector OAuth + identity attestation (ADR-0019 §1/§2, #452).
         "source.connected",
+        # Bounded, goal-directed web imports (spec 0054, issue #958).
+        "web_import.discovered",
+        "web_import.committed",
         "user.identity_attested",
         "retrieval.query",
         "answer.generated",

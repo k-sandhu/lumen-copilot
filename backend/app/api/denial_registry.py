@@ -30,6 +30,7 @@ EXPLICIT_GUARDED_NON_TARGET_ROUTES = frozenset(
         ("POST", "/api/v1/sources"),
         ("POST", "/api/v1/chat/sessions"),
         ("POST", "/api/v1/schedules"),
+        ("POST", "/api/v1/web-imports/commit"),
     }
 )
 
@@ -612,6 +613,13 @@ DIRECT_RESOURCE_DENIAL_GUARDS = (
         "/api/v1/skills/{skill_id}/rollback",
         "KnowledgeFactoryService",
         "knowledge.skill.rollback",
+    ),
+    DenialGuardRoute(
+        "POST",
+        "/api/v1/web-imports/commit",
+        "WebImportService",
+        "web_import.commit",
+        "require_roles",
     ),
 )
 

@@ -1713,6 +1713,21 @@ class Settings(PasswordHashingSettings):
             )
         return self
 
+    # --- Bounded, goal-directed web imports (spec 0054, issue #958) -----------
+    # Deployment hard ceilings for bounded web-import discovery & commit. Any
+    # request exceeding these ceilings is rejected fail-closed with 422 (INV-8).
+    web_import_max_depth: int = Field(default=3, ge=0, le=5, alias="WEB_IMPORT_MAX_DEPTH")
+    web_import_max_pages: int = Field(default=50, ge=1, le=200, alias="WEB_IMPORT_MAX_PAGES")
+    web_import_max_bytes_per_page: int = Field(
+        default=5 * 1024 * 1024, ge=1024, alias="WEB_IMPORT_MAX_BYTES_PER_PAGE"
+    )
+    web_import_max_total_bytes: int = Field(
+        default=25 * 1024 * 1024, ge=1024, alias="WEB_IMPORT_MAX_TOTAL_BYTES"
+    )
+    web_import_timeout_seconds: float = Field(
+        default=15.0, gt=0, le=60.0, alias="WEB_IMPORT_TIMEOUT_SECONDS"
+    )
+
     # --- Web search (the ``web_search`` agent tool — ADR-0014, issue #219) ----
     # Backs the ``web_search`` tool with self-hosted SearXNG (OSS, no per-query
     # key; ADR-0014 §1) run as a compose service. **Off by default** (governance,
