@@ -169,6 +169,9 @@ Home integration.
   and require explicit selection when a saved model is unavailable. Use the
   visible model for sends and retries. Mark direct API choices as metered.
   If a session update fails, show that the local choice was not saved.
+  Refresh the session on reopen and ignore stale reads that predate a
+  confirmed change. A rejected route refreshes the model list. Retry a
+  refused message only on user request with a valid replacement.
 - **Search combobox.** The search input becomes an accessible combobox
   (`role=combobox` + listbox, arrow/enter/escape, `aria-activedescendant`): on input
   it **debounces** (~150–200 ms) and calls `suggest`, merging server suggestions

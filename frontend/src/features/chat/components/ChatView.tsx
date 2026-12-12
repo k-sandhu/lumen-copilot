@@ -45,6 +45,10 @@ import { DocumentViewer } from './DocumentViewer';
 import { WebSourceView } from './WebSourceView';
 import { SandboxSessionControl } from './SandboxSessionControl';
 
+function rejectedModel(error: unknown): boolean {
+  return error instanceof ApiError && error.problem?.code === 'unknown_model';
+}
+
 // Stable empty collections so a prop keeps its identity while its query loads (a
 // fresh `[]` each render would defeat the memoised child it feeds, #495).
 const EMPTY_MODELS: ChatModelInfo[] = [];
@@ -471,7 +475,10 @@ function ActiveSession({
 
   // The selected model: default until the user changes it (AC-3). The session
   // model is persisted via PATCH when changed.
-  const [selection, setSelection] = useState<string | null>(null);
+  const selection =
+    updateSession.isPending || updateSession.isError
+      ? updateSession.variables?.body.model
+      : undefined;
 
   // The knowledge modes on display are the session's server-authoritative
   // effective scope (#581): hydrated from GET /chat/sessions/{id} (the pinned
@@ -498,11 +505,19 @@ function ActiveSession({
   // Session creation resolves the account preference server-side. A saved
   // conversation must never inherit a new default when it is reopened.
   const savedModel = selection ?? sessionQuery.data?.model;
+  const rejected = rejectedModel(send.error) || rejectedModel(updateSession.error);
+  const staleChoice =
+    (rejectedModel(send.error) && savedModel === send.variables?.model) ||
+    rejectedModel(updateSession.error);
+  const canChoose =
+    sessionQuery.isSuccess && !sessionQuery.isFetching && !!models?.length && !modelsLoading;
   const model =
-    sessionQuery.isSuccess && savedModel && models?.some((m) => m.id === savedModel)
+    canChoose && !staleChoice && savedModel && models?.some((m) => m.id === savedModel)
       ? savedModel
       : '';
-  const canChoose = sessionQuery.isSuccess && !!models?.length && !modelsLoading;
+  useEffect(() => {
+    if (rejected) retryModels();
+  }, [rejected, retryModels]);
 
   // Persist the currently-selected model as the caller's default for new chats.
   const onSetDefaultModel = useCallback(() => {
@@ -756,7 +771,6 @@ function ActiveSession({
 
   const onModelChange = useCallback(
     (next: string) => {
-      setSelection(next);
       // Persist as the session default (best-effort; per-turn override still set).
       updateSessionMutate({ sessionId, body: { model: next } });
     },
@@ -860,7 +874,23 @@ function ActiveSession({
         )}
         {send.isError && (
           <p role="alert" className="lc-composer mb-2 text-center text-xs text-danger">
-            {send.error instanceof ApiError ? send.error.displayMessage : 'Could not send message.'}
+            {rejectedModel(send.error) ? (
+              <>
+                Message not sent.{' '}
+                <button
+                  type="button"
+                  disabled={!model || busy}
+                  className="underline"
+                  onClick={onRetryStream}
+                >
+                  Retry message
+                </button>
+              </>
+            ) : send.error instanceof ApiError ? (
+              send.error.displayMessage
+            ) : (
+              'Could not send message.'
+            )}
           </p>
         )}
         {!modelsLoading && !models?.length && (
@@ -873,10 +903,13 @@ function ActiveSession({
         )}
         {canChoose && !model && (
           <p role="status" className="lc-composer mb-2 text-center text-xs text-foreground-muted">
-            Your saved model is unavailable. Choose a model to continue.
+            Your saved model is unavailable. Choose a model to continue.{' '}
+            <button type="button" className="underline" onClick={() => retryModels()}>
+              Refresh models
+            </button>
           </p>
         )}
-        {updateSession.isError && (
+        {updateSession.isError && !rejectedModel(updateSession.error) && (
           <p role="alert" className="lc-composer mb-2 text-center text-xs text-danger">
             Couldn’t save this model. You can still use it in this chat.{' '}
             <button
