@@ -32,12 +32,20 @@ class Principal:
     user_id: UUID
     tenant_id: UUID
     roles: tuple[Role, ...]
+    token_version: int = 1
+    auth_method: str = "local"
 
     def has_role(self, role: Role) -> bool:
         """True if the principal holds ``role`` (RBAC check, spec 0004 §2.3)."""
         return role in self.roles
 
     @classmethod
-    def from_user(cls, user: User) -> Principal:
+    def from_user(cls, user: User, *, auth_method: str = "local") -> Principal:
         """Build a principal from a persisted user (the login/refresh path)."""
-        return cls(user_id=user.id, tenant_id=user.tenant_id, roles=tuple(user.roles))
+        return cls(
+            user_id=user.id,
+            tenant_id=user.tenant_id,
+            roles=tuple(user.roles),
+            token_version=user.token_version,
+            auth_method=auth_method,
+        )

@@ -382,6 +382,310 @@ paths:
               schema: { $ref: "#/components/schemas/CurrentUser" }
         "401": { $ref: "#/components/responses/Unauthorized" }
 
+  /auth/sso/discover:
+    post:
+      operationId: discoverSso
+      summary: Resolve an email domain to an enabled tenant OIDC provider or local mode.
+      tags: [auth]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SsoDiscoverRequest" }
+      responses:
+        "200":
+          description: SSO routing mode (never discloses account existence).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SsoDiscoverResponse" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
+  /auth/oidc/start:
+    get:
+      operationId: startOidcLogin
+      summary: Initiate an OIDC Authorization Code + PKCE (S256) + nonce login flow.
+      tags: [auth]
+      security: []
+      parameters:
+        - name: provider_id
+          in: query
+          required: true
+          schema: { type: string, format: uuid }
+        - name: redirect
+          in: query
+          required: false
+          schema: { type: boolean, default: false }
+      responses:
+        "200":
+          description: Authorization URL and provider id.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OidcStartResponse" }
+        "302":
+          description: Redirect to the configured IdP authorization endpoint when redirect=true.
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /auth/oidc/callback:
+    get:
+      operationId: oidcCallback
+      summary: Complete an OIDC PKCE callback, verify ID token, and issue a Lumen session.
+      tags: [auth]
+      security: []
+      parameters:
+        - name: state
+          in: query
+          required: false
+          schema: { type: string }
+        - name: code
+          in: query
+          required: false
+          schema: { type: string }
+        - name: error
+          in: query
+          required: false
+          schema: { type: string }
+      responses:
+        "200":
+          description: Access token issued and httpOnly refresh cookie set.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TokenResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /admin/identity/providers:
+    get:
+      operationId: listIdentityProviders
+      summary: List configured identity providers for the caller's tenant (admin only).
+      tags: [admin]
+      responses:
+        "200":
+          description: Tenant identity providers (never includes client secrets).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IdentityProviderList" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      operationId: createIdentityProvider
+      summary: Create a per-tenant OIDC identity provider configuration (admin only).
+      tags: [admin]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/OidcProviderCreate" }
+      responses:
+        "201":
+          description: Created identity provider.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IdentityProvider" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
+  /admin/identity/providers/{providerId}:
+    parameters:
+      - name: providerId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      operationId: getIdentityProvider
+      summary: Read one identity provider in the caller's tenant (admin only).
+      tags: [admin]
+      responses:
+        "200":
+          description: Identity provider configuration.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IdentityProvider" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    put:
+      operationId: updateIdentityProvider
+      summary: Update an OIDC identity provider configuration (admin only).
+      tags: [admin]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/OidcProviderUpdate" }
+      responses:
+        "200":
+          description: Updated identity provider.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IdentityProvider" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+    delete:
+      operationId: deleteIdentityProvider
+      summary: Delete an identity provider and its vault secret (admin only).
+      tags: [admin]
+      responses:
+        "204": { description: Deleted. }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /admin/identity/providers/{providerId}/test:
+    parameters:
+      - name: providerId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      operationId: testIdentityProvider
+      summary: Probe OIDC discovery metadata through the SSRF egress guard (admin only).
+      tags: [admin]
+      responses:
+        "200":
+          description: Validated discovery endpoints.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IdentityProviderTestResult" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
+  /admin/identity/domains:
+    get:
+      operationId: listTenantDomains
+      summary: List claimed corporate email domains for the caller's tenant (admin only).
+      tags: [admin]
+      responses:
+        "200":
+          description: Claimed domains.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantDomainList" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      operationId: addTenantDomain
+      summary: Claim a corporate email domain for SSO routing and JIT provisioning (admin only).
+      tags: [admin]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TenantDomainCreate" }
+      responses:
+        "201":
+          description: Claimed domain with DNS TXT verification token.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantDomain" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
+  /admin/identity/domains/{domainId}/verify:
+    parameters:
+      - name: domainId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      operationId: verifyTenantDomain
+      summary: Mark a claimed corporate email domain verified (admin only).
+      tags: [admin]
+      responses:
+        "200":
+          description: Verified domain.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantDomain" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /admin/identity/domains/{domainId}:
+    parameters:
+      - name: domainId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    delete:
+      operationId: deleteTenantDomain
+      summary: Delete a claimed corporate email domain (admin only).
+      tags: [admin]
+      responses:
+        "204": { description: Deleted. }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /admin/identity/policy:
+    get:
+      operationId: getTenantAuthPolicy
+      summary: Read the tenant's authentication mode and break-glass policy (admin only).
+      tags: [admin]
+      responses:
+        "200":
+          description: Tenant authentication policy.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantAuthPolicy" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    put:
+      operationId: updateTenantAuthPolicy
+      summary: Update the tenant's authentication mode (anti-lockout guarded, admin only).
+      tags: [admin]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TenantAuthPolicyUpdate" }
+      responses:
+        "200":
+          description: Updated tenant authentication policy.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantAuthPolicy" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
+  /admin/members/{memberId}/break-glass:
+    parameters:
+      - name: memberId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    put:
+      operationId: setMemberBreakGlass
+      summary: Enable or disable local break-glass admin fallback for an admin user (admin only).
+      tags: [admin]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BreakGlassUpdate" }
+      responses:
+        "200":
+          description: Updated break-glass status.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BreakGlassStatus" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
   # --- Collections / folders -------------------------------------------------
   /collections:
     get:
@@ -5815,9 +6119,21 @@ components:
         - assistant.rolled_back
         - assistant.tested
         - assistant.updated
+        - auth.break_glass_login
         - auth.login
         - auth.login_failed
         - auth.logout
+        - idp.created
+        - idp.deleted
+        - idp.tested
+        - idp.updated
+        - tenant.auth_policy_updated
+        - tenant.domain_added
+        - tenant.domain_deleted
+        - tenant.domain_verified
+        - user.break_glass_updated
+        - user.identity_linked
+        - user.jit_provisioned
         - task.create
         - task.index
         - task.read
@@ -8594,6 +8910,214 @@ components:
             - { type: string, minLength: 1, writeOnly: true }
             - type: "null"
           description: Rotate the write-only API key, or null to clear it.
+
+    SsoDiscoverRequest:
+      type: object
+      additionalProperties: false
+      required: [email]
+      properties:
+        email: { type: string, minLength: 1 }
+
+    SsoDiscoverResponse:
+      type: object
+      additionalProperties: false
+      required: [mode]
+      properties:
+        mode: { type: string, enum: [local, oidc] }
+        provider_id: { type: [string, "null"], format: uuid }
+        provider_name: { type: [string, "null"] }
+
+    OidcStartResponse:
+      type: object
+      additionalProperties: false
+      required: [authorization_url, provider_id]
+      properties:
+        authorization_url: { type: string, format: uri }
+        provider_id: { type: string, format: uuid }
+
+    OidcProviderCreate:
+      type: object
+      additionalProperties: false
+      required: [name, provider_vendor, issuer_url, client_id]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        provider_vendor:
+          type: string
+          enum: [keycloak, okta, entra, google_workspace, generic_oidc]
+        issuer_url: { type: string, format: uri }
+        client_id: { type: string, minLength: 1, maxLength: 255 }
+        client_secret: { type: [string, "null"], writeOnly: true }
+        enabled: { type: boolean, default: false }
+        scopes:
+          type: array
+          items: { type: string }
+        allowed_hosted_domains:
+          type: [array, "null"]
+          items: { type: string }
+        entra_tenant_id: { type: [string, "null"], maxLength: 64 }
+        pinned_key_thumbprints:
+          type: [array, "null"]
+          items: { type: string }
+        jit_enabled: { type: boolean, default: true }
+        allow_email_linking: { type: boolean, default: true }
+        role_claim_mapping:
+          type: [object, "null"]
+          additionalProperties: { type: string }
+        clock_skew_seconds: { type: integer, minimum: 0, maximum: 120, default: 60 }
+
+    OidcProviderUpdate:
+      type: object
+      additionalProperties: false
+      properties:
+        name: { type: [string, "null"], maxLength: 120 }
+        provider_vendor:
+          type: [string, "null"]
+          enum: [keycloak, okta, entra, google_workspace, generic_oidc, null]
+        issuer_url: { type: [string, "null"], format: uri }
+        client_id: { type: [string, "null"], maxLength: 255 }
+        client_secret: { type: [string, "null"], writeOnly: true }
+        clear_client_secret: { type: boolean, default: false }
+        enabled: { type: [boolean, "null"] }
+        scopes:
+          type: [array, "null"]
+          items: { type: string }
+        allowed_hosted_domains:
+          type: [array, "null"]
+          items: { type: string }
+        entra_tenant_id: { type: [string, "null"], maxLength: 64 }
+        pinned_key_thumbprints:
+          type: [array, "null"]
+          items: { type: string }
+        jit_enabled: { type: [boolean, "null"] }
+        allow_email_linking: { type: [boolean, "null"] }
+        role_claim_mapping:
+          type: [object, "null"]
+          additionalProperties: { type: string }
+        clear_role_claim_mapping: { type: boolean, default: false }
+        clock_skew_seconds: { type: [integer, "null"], minimum: 0, maximum: 120 }
+
+    IdentityProvider:
+      type: object
+      additionalProperties: false
+      required:
+        [id, name, protocol, provider_vendor, enabled, has_client_secret, scopes, jit_enabled, allow_email_linking, clock_skew_seconds, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        protocol: { type: string, enum: [oidc, saml] }
+        provider_vendor: { type: string }
+        enabled: { type: boolean }
+        issuer_url: { type: [string, "null"] }
+        client_id: { type: [string, "null"] }
+        has_client_secret: { type: boolean }
+        scopes:
+          type: array
+          items: { type: string }
+        allowed_hosted_domains:
+          type: [array, "null"]
+          items: { type: string }
+        entra_tenant_id: { type: [string, "null"] }
+        pinned_key_thumbprints:
+          type: [array, "null"]
+          items: { type: string }
+        discovery_fetched_at: { type: [string, "null"], format: date-time }
+        jit_enabled: { type: boolean }
+        allow_email_linking: { type: boolean }
+        role_claim_mapping:
+          type: [object, "null"]
+          additionalProperties: { type: string }
+        clock_skew_seconds: { type: integer }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    IdentityProviderList:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/IdentityProvider" }
+
+    IdentityProviderTestResult:
+      type: object
+      additionalProperties: false
+      required: [provider_id, status, issuer, authorization_endpoint, token_endpoint, jwks_uri]
+      properties:
+        provider_id: { type: string, format: uuid }
+        status: { type: string, enum: [ok] }
+        issuer: { type: string }
+        authorization_endpoint: { type: string, format: uri }
+        token_endpoint: { type: string, format: uri }
+        jwks_uri: { type: string, format: uri }
+
+    TenantDomainCreate:
+      type: object
+      additionalProperties: false
+      required: [domain]
+      properties:
+        domain: { type: string, minLength: 3, maxLength: 255 }
+        verification_method:
+          type: string
+          enum: [dns_txt, operator_bootstrap]
+          default: dns_txt
+
+    TenantDomain:
+      type: object
+      additionalProperties: false
+      required: [id, domain, verification_token, verification_method, verified_at, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        domain: { type: string }
+        verification_token: { type: string }
+        verification_method: { type: string, enum: [dns_txt, operator_bootstrap] }
+        verified_at: { type: [string, "null"], format: date-time }
+        created_at: { type: string, format: date-time }
+
+    TenantDomainList:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/TenantDomain" }
+
+    TenantAuthPolicy:
+      type: object
+      additionalProperties: false
+      required: [tenant_id, auth_mode, default_idp_id, scim_enabled, break_glass_max_admins, updated_at]
+      properties:
+        tenant_id: { type: string, format: uuid }
+        auth_mode: { type: string, enum: [local_only, sso_optional, sso_enforced] }
+        default_idp_id: { type: [string, "null"], format: uuid }
+        scim_enabled: { type: boolean }
+        break_glass_max_admins: { type: integer }
+        updated_at: { type: string, format: date-time }
+
+    TenantAuthPolicyUpdate:
+      type: object
+      additionalProperties: false
+      required: [auth_mode]
+      properties:
+        auth_mode: { type: string, enum: [local_only, sso_optional, sso_enforced] }
+        default_idp_id: { type: [string, "null"], format: uuid }
+        break_glass_max_admins: { type: integer, minimum: 1, maximum: 5, default: 2 }
+
+    BreakGlassUpdate:
+      type: object
+      additionalProperties: false
+      required: [is_break_glass]
+      properties:
+        is_break_glass: { type: boolean }
+
+    BreakGlassStatus:
+      type: object
+      additionalProperties: false
+      required: [member_id, is_break_glass]
+      properties:
+        member_id: { type: string, format: uuid }
+        is_break_glass: { type: boolean }
 
   responses:
     AdminDatabaseProblem:

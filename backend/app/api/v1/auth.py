@@ -17,8 +17,10 @@ from __future__ import annotations
 
 from datetime import datetime
 from typing import Annotated, Literal
+from uuid import UUID
 
-from fastapi import APIRouter, Cookie, Request, Response, status
+from fastapi import APIRouter, Cookie, Query, Request, Response, status
+from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 
 from app.api.deps import (
@@ -26,7 +28,10 @@ from app.api.deps import (
     CurrentUser,
     DbSession,
     DurableAuditTransactionsDep,
+    JwksCacheDep,
     ObjectStoreDep,
+    OidcHttpClientDep,
+    OidcStateStoreDep,
     SettingsDep,
     extract_request_id,
 )
@@ -34,6 +39,7 @@ from app.auth import InvalidTokenError
 from app.core.config import Settings
 from app.db.repositories import TenantRepository, UserRepository
 from app.services.auth_service import AuthService, IssuedTokens
+from app.services.sso_service import SsoService
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -69,6 +75,33 @@ class TokenResponse(BaseModel):
     access_token: str
     token_type: Literal["bearer"] = "bearer"
     expires_in: int
+
+
+class SsoDiscoverRequest(BaseModel):
+    """``#/components/schemas/SsoDiscoverRequest`` — email domain SSO lookup."""
+
+    model_config = {"extra": "forbid"}
+
+    email: str = Field(min_length=1)
+
+
+class SsoDiscoverResponse(BaseModel):
+    """``#/components/schemas/SsoDiscoverResponse`` — local or OIDC SSO routing."""
+
+    model_config = {"extra": "forbid"}
+
+    mode: Literal["local", "oidc"]
+    provider_id: str | None = None
+    provider_name: str | None = None
+
+
+class OidcStartResponse(BaseModel):
+    """``#/components/schemas/OidcStartResponse`` — PKCE authorization URL."""
+
+    model_config = {"extra": "forbid"}
+
+    authorization_url: str
+    provider_id: str
 
 
 class CurrentUserResponse(BaseModel):
@@ -146,6 +179,107 @@ async def login(
         source_ip=request.client.host if request.client else "unknown",
     )
     await session.commit()
+    _set_refresh_cookie(response, tokens, settings)
+    return _token_response(tokens)
+
+
+@router.post("/sso/discover", response_model=SsoDiscoverResponse)
+async def sso_discover(
+    body: SsoDiscoverRequest,
+    session: DbSession,
+    settings: SettingsDep,
+    state_store: OidcStateStoreDep,
+    jwks_cache: JwksCacheDep,
+    oidc_http: OidcHttpClientDep,
+) -> SsoDiscoverResponse:
+    """Resolve an email's verified domain to an enabled OIDC IdP, or local mode."""
+    service = SsoService(
+        session,
+        settings=settings,
+        state_store=state_store,
+        jwks_cache=jwks_cache,
+        http_client=oidc_http,
+    )
+    result = await service.discover(email=body.email)
+    mode: Literal["local", "oidc"] = "oidc" if result.mode == "oidc" else "local"
+    return SsoDiscoverResponse(
+        mode=mode,
+        provider_id=str(result.provider_id) if result.provider_id is not None else None,
+        provider_name=result.provider_name,
+    )
+
+
+@router.get("/oidc/start", response_model=OidcStartResponse)
+async def oidc_start(
+    provider_id: Annotated[UUID, Query()],
+    response: Response,
+    session: DbSession,
+    settings: SettingsDep,
+    state_store: OidcStateStoreDep,
+    jwks_cache: JwksCacheDep,
+    oidc_http: OidcHttpClientDep,
+    redirect: Annotated[bool, Query()] = False,
+) -> OidcStartResponse | RedirectResponse:
+    """Initiate an OIDC Authorization Code + PKCE (S256) + nonce login flow."""
+    service = SsoService(
+        session,
+        settings=settings,
+        state_store=state_store,
+        jwks_cache=jwks_cache,
+        http_client=oidc_http,
+    )
+    result = await service.start_oidc(provider_id=provider_id)
+    await session.commit()
+    if redirect:
+        redirect_resp = RedirectResponse(
+            result.authorization_url, status_code=status.HTTP_302_FOUND
+        )
+        redirect_resp.headers["Cache-Control"] = "no-store"
+        redirect_resp.headers["Referrer-Policy"] = "no-referrer"
+        return redirect_resp
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return OidcStartResponse(
+        authorization_url=result.authorization_url,
+        provider_id=str(result.provider_id),
+    )
+
+
+@router.get("/oidc/callback", response_model=TokenResponse)
+async def oidc_callback(
+    request: Request,
+    response: Response,
+    session: DbSession,
+    settings: SettingsDep,
+    state_store: OidcStateStoreDep,
+    jwks_cache: JwksCacheDep,
+    oidc_http: OidcHttpClientDep,
+    state: Annotated[str | None, Query()] = None,
+    code: Annotated[str | None, Query()] = None,
+    error: Annotated[str | None, Query()] = None,
+) -> TokenResponse:
+    """Complete an OIDC callback: consume state, verify ID token, issue Lumen session."""
+    service = SsoService(
+        session,
+        settings=settings,
+        state_store=state_store,
+        jwks_cache=jwks_cache,
+        http_client=oidc_http,
+    )
+    try:
+        tokens = await service.handle_oidc_callback(
+            state=state,
+            code=code,
+            error=error,
+            request_id=extract_request_id(request) or "unknown",
+            source_ip=request.client.host if request.client else "unknown",
+        )
+    except InvalidTokenError:
+        await session.commit()
+        raise
+    await session.commit()
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Referrer-Policy"] = "no-referrer"
     _set_refresh_cookie(response, tokens, settings)
     return _token_response(tokens)
 

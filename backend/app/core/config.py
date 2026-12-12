@@ -352,6 +352,32 @@ class Settings(PasswordHashingSettings):
     refresh_token_ttl_seconds: int = Field(
         default=14 * 24 * 3600, alias="REFRESH_TOKEN_TTL_SECONDS"
     )
+    # --- Enterprise OIDC SSO (ADR-0043 §2, issue #1111) ---
+    # Single-use server-side OIDC flow state TTL (seconds), bounded [1, 600].
+    oidc_state_ttl_seconds: int = Field(default=600, ge=1, le=600, alias="OIDC_STATE_TTL_SECONDS")
+    # Externally reachable API base URL for OIDC callback URI construction.
+    # When unset, falls back to ``connector_oauth_redirect_base_url``.
+    oidc_redirect_base_url: str | None = Field(default=None, alias="OIDC_REDIRECT_BASE_URL")
+    # Bounded HTTP timeout for OIDC discovery, JWKS, and token exchange calls.
+    oidc_http_timeout_seconds: float = Field(
+        default=10.0, gt=0, le=30.0, alias="OIDC_HTTP_TIMEOUT_SECONDS"
+    )
+    # Local-only opt-in hostnames allowed over private DNS / HTTP for local
+    # Compose Keycloak (ADR-0043 §2). Refused non-empty outside ``local``.
+    oidc_allow_private_egress_hosts: Annotated[frozenset[str], NoDecode] = Field(
+        default=frozenset(), alias="OIDC_ALLOW_PRIVATE_EGRESS_HOSTS"
+    )
+
+    @field_validator("oidc_allow_private_egress_hosts", mode="before")
+    @classmethod
+    def _split_oidc_private_hosts(cls, value: object) -> object:
+        return _string_set(value)
+
+    @property
+    def effective_oidc_redirect_base_url(self) -> str:
+        """Resolved API base URL for OIDC callback URIs."""
+        base = self.oidc_redirect_base_url or self.connector_oauth_redirect_base_url
+        return base.rstrip("/")
 
     # --- Secrets vault master key (CC / issue #209, spec 0004 "deny by default") ---
     # Base64 of a 32-byte (AES-256) master key for the per-tenant secrets vault's
@@ -2165,6 +2191,19 @@ class Settings(PasswordHashingSettings):
                     raise ValueError(
                         f"{name} must be https outside the local environment (ADR-0019 §1)"
                     )
+            if (
+                self.oidc_redirect_base_url is not None
+                and not self.oidc_redirect_base_url.startswith("https://")
+            ):
+                raise ValueError(
+                    "OIDC_REDIRECT_BASE_URL must be https outside the local environment "
+                    "(ADR-0043 §2)"
+                )
+            if self.oidc_allow_private_egress_hosts:
+                raise ValueError(
+                    "OIDC_ALLOW_PRIVATE_EGRESS_HOSTS is permitted only in ENVIRONMENT=local "
+                    "(ADR-0043 §2)"
+                )
         return self
 
 
