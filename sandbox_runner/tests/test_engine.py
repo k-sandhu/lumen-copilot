@@ -705,6 +705,29 @@ def test_output_archive_reports_unsafe_members_without_emitting_them() -> None:
     assert base64.b64decode(str(files[0]["data_b64"])) == b"ok"
 
 
+def test_output_archive_caps_skipped_members_and_keeps_verified_siblings() -> None:
+    source = io.BytesIO()
+    with tarfile.open(fileobj=source, mode="w") as writer:
+        kept = tarfile.TarInfo("output/kept.txt")
+        kept.size = 2
+        writer.addfile(kept, io.BytesIO(b"ok"))
+        for index in range(300):
+            directory = tarfile.TarInfo(f"output/directory-{index}")
+            directory.type = tarfile.DIRTYPE
+            writer.addfile(directory)
+        later = tarfile.TarInfo("output/later.txt")
+        later.size = 2
+        writer.addfile(later, io.BytesIO(b"ok"))
+    daemon = SimpleNamespace(get_archive=lambda _: (iter((source.getvalue(),)), {}))
+    files, incomplete = DockerSandboxEngine._collect_outputs_unlocked(
+        daemon,
+        "output",
+        512 * 1024,
+    )
+    assert incomplete
+    assert [file["filename"] for file in files] == ["kept.txt"]
+
+
 def test_output_collection_stops_at_the_byte_budget_and_says_so() -> None:
     """One chat turn must not be able to OOM the only Docker-socket holder.
 

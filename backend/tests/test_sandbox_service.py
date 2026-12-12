@@ -8,6 +8,7 @@ from uuid import UUID, uuid4
 
 import pytest
 import pytest_asyncio
+from sqlalchemy import null, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
 
@@ -198,8 +199,19 @@ async def test_staged_lineage_is_owner_and_generation_bound(session: AsyncSessio
         )
     replacement = await repo.advance_generation(current.id, expected_generation=current.generation)
     assert replacement is not None
-    assert await repo.staged_lineage(current.id, owner, replacement.generation) == ()
+    lineage = await repo.staged_lineage(current.id, owner, replacement.generation)
+    assert lineage is not None and lineage.roots == ()
     assert await repo.merge_staged_lineage(current.id, owner, current.generation, (first,)) is None
+    await session.execute(
+        update(app.db.models.SandboxSession)
+        .where(app.db.models.SandboxSession.id == current.id)
+        .values(staged_lineage_roots=null())
+    )
+    legacy = await repo.staged_lineage(current.id, owner, replacement.generation)
+    assert legacy is not None and legacy.roots is None
+    assert (
+        await repo.merge_staged_lineage(current.id, owner, replacement.generation, (first,)) is None
+    )
 
 
 async def test_staging_refuses_missing_release_and_closes_previously_staged_generation(
@@ -223,6 +235,43 @@ async def test_staging_refuses_missing_release_and_closes_previously_staged_gene
     assert (await service.execute_outcome(session, later.id)).status is CodeRunStatus.DENIED
     assert len(runner.closed) == 1
     assert not runner.executions
+
+
+@pytest.mark.parametrize("reset_before_lineage_read", [False, True])
+async def test_lineage_denial_never_closes_a_replacement_generation(
+    session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    reset_before_lineage_read: bool,
+) -> None:
+    tenant, owner, chat = await _principal_chat(session)
+    await _enable(session, tenant)
+    runner = _FakeRunner()
+    service = _service(tenant, owner, runner, _FakeStore())
+    repo = SandboxSessionRepository(session, tenant)
+    prior = await repo.get_or_create(owner_id=owner, chat_session_id=chat, image_digest="python")
+    if not reset_before_lineage_read:
+        await repo.merge_staged_lineage(prior.id, owner, prior.generation, (uuid4(),))
+    original = SandboxSessionRepository.staged_lineage
+
+    async def race(self, session_id, owner_id, generation):
+        if reset_before_lineage_read:
+            await repo.advance_generation(prior.id, expected_generation=prior.generation)
+        lineage = await original(self, session_id, owner_id, generation)
+        if not reset_before_lineage_read:
+            await repo.advance_generation(prior.id, expected_generation=prior.generation)
+        return lineage
+
+    monkeypatch.setattr(SandboxSessionRepository, "staged_lineage", race)
+    run = await _run(session, tenant, owner, chat)
+    result = await service.execute_outcome(session, run.id)
+    assert result.status is CodeRunStatus.DENIED
+    assert not runner.executions
+    assert [item.generation for item in runner.closed] == (
+        [] if reset_before_lineage_read else [prior.generation]
+    )
+    latest = await repo.get_for_chat(chat)
+    assert latest is not None and latest.generation == prior.generation + 1
+    assert latest.status.value == "active"
 
 
 def _service(

@@ -7947,6 +7947,11 @@ class RunDeliveryReconcileRepository:
         return list(rows)
 
 
+@dataclass(frozen=True, slots=True)
+class SandboxStagedLineage:
+    roots: tuple[UUID, ...] | None
+
+
 class SandboxSessionRepository(_TenantScopedRepository):
     """Tenant-scoped durable identities for reusable chat sandboxes (ADR-0020)."""
 
@@ -8066,7 +8071,7 @@ class SandboxSessionRepository(_TenantScopedRepository):
 
     async def staged_lineage(
         self, sandbox_session_id: UUID, owner_id: UUID, generation: int
-    ) -> tuple[UUID, ...] | None:
+    ) -> SandboxStagedLineage | None:
         row = (
             await self._session.execute(
                 self._lineage_scope(sandbox_session_id, owner_id, generation).execution_options(
@@ -8074,9 +8079,12 @@ class SandboxSessionRepository(_TenantScopedRepository):
                 )
             )
         ).scalar_one_or_none()
-        if row is None or row.staged_lineage_roots is None:
+        if row is None:
             return None
-        return tuple(UUID(root) for root in row.staged_lineage_roots)
+        roots = row.staged_lineage_roots
+        return SandboxStagedLineage(
+            tuple(UUID(root) for root in roots) if roots is not None else None
+        )
 
     async def merge_staged_lineage(
         self, sandbox_session_id: UUID, owner_id: UUID, generation: int, roots: tuple[UUID, ...]

@@ -5,7 +5,9 @@ from __future__ import annotations
 import base64
 import io
 import tarfile
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from pathlib import Path
 from types import SimpleNamespace
@@ -257,6 +259,50 @@ def test_analytical_input_uses_a_fresh_non_root_workload_and_readonly_mount(daem
     assert inputs["Name"] == daemon.named_volumes[0].name
     assert staging.removed and workload.removed and daemon.named_volumes[0].removed
     assert not reusable.removed
+
+
+@pytest.mark.parametrize("same_generation", [False, True])
+def test_stop_finishes_while_analytical_attestation_is_stalled(
+    daemon: Daemon,
+    monkeypatch: pytest.MonkeyPatch,
+    same_generation: bool,
+) -> None:
+    engine = DockerSandboxEngine(daemon)
+    analytical, other = uuid4(), uuid4()
+    engine.ensure(analytical, session_request())
+    engine.ensure(other, session_request())
+    entered = threading.Event()
+    resume = threading.Event()
+    original = engine._exec_checked
+
+    def block_attestation(container: Any, command: list[str], **options: Any) -> None:
+        if command[-1] == hardened.HARDENED_INPUTS_CHECK:
+            entered.set()
+            assert resume.wait(5)
+        original(container, command, **options)
+
+    monkeypatch.setattr(engine, "_exec_checked", block_attestation)
+    with ThreadPoolExecutor(2) as pool:
+        transfer = Transfer()
+        running = pool.submit(
+            engine.execute_existing,
+            analytical,
+            execute_request(analytical=True),
+            transfer,
+        )
+        try:
+            assert entered.wait(2)
+            target = analytical if same_generation else other
+            pool.submit(engine.close, target, 1).result(timeout=0.5)
+        finally:
+            resume.set()
+        if same_generation:
+            with pytest.raises((TimeoutError, RunnerError)):
+                running.result(timeout=2)
+            assert all(container.python_calls == 0 for container in daemon.containers.values)
+        else:
+            assert running.result(timeout=2)["status"] == "succeeded"
+        assert all(volume.removed for volume in daemon.named_volumes)
 
 
 def test_launch_inspects_controls_and_packages_cannot_reach_the_resolver(daemon: Daemon) -> None:

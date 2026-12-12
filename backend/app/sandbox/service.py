@@ -478,18 +478,27 @@ class SandboxSessionService:
         current = await self._sessions.get_for_chat(chat_session_id)
         if current is None or current.status is SandboxSessionStatus.CLOSED:
             return
-        await self._runner.close_session(self._spec(current))
-        closed = await self._sessions.close(current.id, expected_generation=current.generation)
-        if closed is None:
+        if not await self._close_generation(current, self._spec(current)):
             raise ConflictError(
                 "Sandbox session changed while it was being closed. Retry the request.",
                 code="sandbox_generation_changed",
             )
+
+    async def _close_generation(
+        self,
+        current: SandboxSession,
+        spec: SandboxSessionSpec,
+    ) -> bool:
+        await self._runner.close_session(spec)
+        closed = await self._sessions.close(current.id, expected_generation=current.generation)
+        if closed is None:
+            return False
         await self._audit(
             AuditAction.SANDBOX_SESSION_CLOSED,
             closed,
             metadata={"generation": closed.generation},
         )
+        return True
 
     @audited_resource("code_run.cancel", "code_run", "code_run_id")
     async def cancel(self, code_run_id: UUID) -> CodeRun:
@@ -1041,10 +1050,11 @@ class SandboxService:
         lineage = await SandboxSessionRepository(session, self._tenant_id).staged_lineage(
             sandbox.id, self._owner_id, sandbox.generation
         )
-        if lineage:
-            # This release has the durable lineage and byte-transfer seam.
-            # Governed revalidation and publication are enrolled separately.
-            await lifecycle.close(run.session_id)
+        if lineage is None or lineage.roots:
+            # A changed generation cannot dispatch. A retained-source
+            # generation is retired until governed revalidation is enrolled.
+            if lineage is not None:
+                await lifecycle._close_generation(sandbox, session_spec)  # noqa: SLF001
             return await self._finalize_denial(
                 runs, audit, run.id, reason=SANDBOX_REASON_LINEAGE_UNAVAILABLE, limits=limits
             )

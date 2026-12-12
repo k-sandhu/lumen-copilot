@@ -133,6 +133,7 @@ _OUTPUT_BYTES_CEILING = 64 * 1024 * 1024
 #: members, and each one becomes an object-store PUT + an artifacts row + an audit
 #: event in the caller's transaction. Generous for a chat turn, fatal as a fan-out.
 _MAX_OUTPUT_MEMBERS = 64
+_MAX_ARCHIVE_ENTRIES = 256
 
 #: Cap on the stdout/stderr this process retains per execution — and, since #519,
 #: on what it ever HOLDS. Model-code execs stream through the low-level API and drop
@@ -350,7 +351,9 @@ class DockerSandboxEngine:
         self._locks = SessionLocks()
         self._download = package_downloader or self._download_binary_packages
         self._results: dict[tuple[UUID, int, UUID], dict[str, object]] = {}
-        self._analytical_lock = threading.RLock()
+        self._analytical_lock = threading.Lock()
+        self._analytical_active: dict[tuple[UUID, int], ExecutionDeadline] = {}
+        self._analytical_closing: dict[tuple[UUID, int | None], int] = {}
         #: Retained bytes per cached key, so eviction can bound memory
         #: rather than only entry count.
         self._result_bytes: dict[tuple[UUID, int, UUID], int] = {}
@@ -585,18 +588,33 @@ class DockerSandboxEngine:
     def close(self, session_id: UUID, generation: int | None = None) -> None:
         # Do not wait on the execution lock: close/cancel is the recovery path for
         # an unbounded process. Removing the container terminates its active exec.
-        if self._hardened is not None:
-            try:
-                self._hardened.require_host(self._client)
-            except HardenedProfileError as exc:
-                raise RunnerError(str(exc), status_code=503) from exc
+        closure = (session_id, generation)
         with self._analytical_lock:
+            self._analytical_closing[closure] = self._analytical_closing.get(closure, 0) + 1
+            lifetimes = tuple(
+                deadline
+                for (owner, current), deadline in self._analytical_active.items()
+                if owner == session_id and (generation is None or current == generation)
+            )
+        try:
+            for deadline in lifetimes:
+                deadline.expire()
+            if self._hardened is not None:
+                try:
+                    self._hardened.require_host(self._client)
+                except HardenedProfileError as exc:
+                    raise RunnerError(str(exc), status_code=503) from exc
             for container in self._containers(session_id, include_analytical=True):
                 current = int(container.labels[_GENERATION_LABEL])
                 if generation is None or current == generation:
                     self._remove(container)
             if self._hardened is not None:
                 self._remove_analytical_volumes(session_id, generation)
+        finally:
+            with self._analytical_lock:
+                self._analytical_closing[closure] -= 1
+                if self._analytical_closing[closure] == 0:
+                    del self._analytical_closing[closure]
         for key in tuple(self._results):
             if key[0] == session_id and (generation is None or key[1] == generation):
                 self._results.pop(key, None)
@@ -662,6 +680,7 @@ class DockerSandboxEngine:
         *,
         execution_id: UUID | None = None,
         input_volume: str | None = None,
+        cleanup: contextlib.ExitStack | None = None,
     ) -> Any:
         # Preconditions of LAUNCH, checked before anything is created.
         self._require_agreed_runtime(request.container.runtime)
@@ -726,6 +745,9 @@ class DockerSandboxEngine:
             **({"privileged": False, "ipc_mode": "none"} if self._hardened is not None else {}),
             **bounds,
         )
+        if cleanup is not None:
+            cleanup.callback(self._remove, container)
+        check_deadline()
         container.reload()
         controls_match = (
             self._matches_hardened(container, request.container, hardened_image, input_volume)
@@ -740,6 +762,7 @@ class DockerSandboxEngine:
                 )
             raise RunnerError("sandbox container bounds could not be verified")
         if hardened_image is not None:
+            check_deadline()
             container.start()
             container.reload()
             if container.status != "running" or not self._matches_hardened(
@@ -923,87 +946,96 @@ class DockerSandboxEngine:
         if request.deadline_unix is not None:
             budgets.append(request.deadline_unix - time.time())
         deadline = ExecutionDeadline(min(budgets))
+        key = (session_id, request.generation)
+        # Register a short generation fence. Docker calls and permit cleanup
+        # run outside this lock so independent Stop requests remain runnable.
+        with self._analytical_lock:
+            if key in self._analytical_closing or (session_id, None) in self._analytical_closing:
+                raise RunnerError("sandbox generation closed", status_code=409)
+            self._analytical_active[key] = deadline
         token = current_deadline.set(deadline)
         cleanup = contextlib.ExitStack()
         try:
-            # Fence object creation with generation-wide Stop. Removing the
-            # original session prevents a late setup from releasing model code.
-            with self._analytical_lock:
-                check_deadline()
-                if not self._container_running(anchor):
-                    raise RunnerError("sandbox generation closed", status_code=409)
-                volume_name = (
-                    f"lumen-inputs-{session_id}-{request.generation}-{request.execution_id}"
-                )
-                labels = {
-                    _MANAGED_LABEL: "true",
-                    _SESSION_LABEL: str(session_id),
-                    _GENERATION_LABEL: str(request.generation),
-                    _ANALYTICAL_LABEL: str(request.execution_id),
-                    HARDENED_LABEL: self._hardened.daemon_id,
-                }
-                size = sum(file.manifest.size for file in transfer.inputs)
-                volume = self._client.volumes.create(
-                    name=volume_name,
-                    driver="local",
-                    driver_opts={
-                        "type": "tmpfs",
-                        "device": "tmpfs",
-                        "o": f"size={size + 1024 * 1024},nosuid,nodev,noexec,mode=0755",
-                    },
-                    labels=labels,
-                )
-                cleanup.callback(self._remove_volume, volume)
-                staging = self._client.containers.create(
-                    image_id,
-                    name=f"{volume_name}-staging",
-                    labels=labels,
-                    command=HARDENED_IDLE_COMMAND,
-                    network_mode="none",
-                    read_only=True,
-                    user=HARDENED_USER,
-                    runtime="runsc",
-                    privileged=False,
-                    ipc_mode="none",
-                    init=False,
-                    cap_drop=["ALL"],
-                    security_opt=["no-new-privileges:true"],
-                    mounts=[_input_mount(volume_name, readonly=False)],
-                    mem_limit=policy.memory_bytes,
-                    memswap_limit=policy.memory_bytes,
-                    pids_limit=policy.pids_limit,
-                    environment={},
-                    working_dir="/",
-                )
-                cleanup.callback(self._remove, staging)
-                staging.start()
+            check_deadline()
+            if not self._container_running(anchor):
+                raise RunnerError("sandbox generation closed", status_code=409)
+            check_deadline()
+            volume_name = f"lumen-inputs-{session_id}-{request.generation}-{request.execution_id}"
+            labels = {
+                _MANAGED_LABEL: "true",
+                _SESSION_LABEL: str(session_id),
+                _GENERATION_LABEL: str(request.generation),
+                _ANALYTICAL_LABEL: str(request.execution_id),
+                HARDENED_LABEL: self._hardened.daemon_id,
+            }
+            size = sum(file.manifest.size for file in transfer.inputs)
+            volume = self._client.volumes.create(
+                name=volume_name,
+                driver="local",
+                driver_opts={
+                    "type": "tmpfs",
+                    "device": "tmpfs",
+                    "o": f"size={size + 1024 * 1024},nosuid,nodev,noexec,mode=0755",
+                },
+                labels=labels,
+            )
+            cleanup.callback(self._remove_volume, volume)
+            check_deadline()
+            staging = self._client.containers.create(
+                image_id,
+                name=f"{volume_name}-staging",
+                labels=labels,
+                command=HARDENED_IDLE_COMMAND,
+                network_mode="none",
+                read_only=True,
+                user=HARDENED_USER,
+                runtime="runsc",
+                privileged=False,
+                ipc_mode="none",
+                init=False,
+                cap_drop=["ALL"],
+                security_opt=["no-new-privileges:true"],
+                mounts=[_input_mount(volume_name, readonly=False)],
+                mem_limit=policy.memory_bytes,
+                memswap_limit=policy.memory_bytes,
+                pids_limit=policy.pids_limit,
+                environment={},
+                working_dir="/",
+            )
+            cleanup.callback(self._remove, staging)
+            check_deadline()
+            staging.start()
             self._stage_binary_files(staging, transfer, _STAGING_DIRECTORY)
-            with self._analytical_lock:
-                check_deadline()
-                if not self._container_running(anchor):
-                    raise RunnerError("sandbox generation closed", status_code=409)
-                workload = self._launch(
-                    session_id,
-                    EnsureSessionRequest(
-                        generation=request.generation,
-                        profile=request.profile,
-                        image=self._hardened.image,
-                        container=policy,
-                    ),
-                    image_id,
-                    execution_id=request.execution_id,
-                    input_volume=volume_name,
-                )
-                cleanup.callback(self._remove, workload)
-                self._exec_checked(workload, ["python3", "-I", "-S", "-c", HARDENED_INPUTS_CHECK])
-                # Keep the staging mount alive until the workload has mounted
-                # the same tmpfs-backed volume. Then retire its only writer.
-                self._remove(staging)
+            check_deadline()
+            if not self._container_running(anchor):
+                raise RunnerError("sandbox generation closed", status_code=409)
+            check_deadline()
+            workload = self._launch(
+                session_id,
+                EnsureSessionRequest(
+                    generation=request.generation,
+                    profile=request.profile,
+                    image=self._hardened.image,
+                    container=policy,
+                ),
+                image_id,
+                execution_id=request.execution_id,
+                input_volume=volume_name,
+                cleanup=cleanup,
+            )
+            self._exec_checked(workload, ["python3", "-I", "-S", "-c", HARDENED_INPUTS_CHECK])
+            # Keep the staging mount alive until the workload holds the tmpfs.
+            # Retire the writer before any model-authored Python starts.
+            self._remove(staging)
+            check_deadline()
             return self._execute_unlocked(workload, request, transfer)
         finally:
             current_deadline.reset(token)
-            with self._analytical_lock:
+            try:
                 cleanup.close()
+            finally:
+                with self._analytical_lock:
+                    del self._analytical_active[key]
 
     def _execute_unlocked(
         self, container: Any, request: ExecuteRequest, transfer: Transfer | None = None
@@ -1030,7 +1062,9 @@ class DockerSandboxEngine:
                 "output_files": [],
                 "image_digest": self._image_digest(container),
             }
-        deadline = ExecutionDeadline(min(budgets) if budgets else None)
+        # Analytical staging and model execution share the Stop fence and
+        # wall-clock budget already registered for this generation.
+        deadline = current_deadline.get() or ExecutionDeadline(min(budgets) if budgets else None)
         token = current_deadline.set(deadline)
         timed_out = deadline.expired
         timer = None
@@ -1890,8 +1924,12 @@ class DockerSandboxEngine:
         emitted: set[str] = set()
         truncated = False
         try:
-            with tarfile.open(fileobj=reader, mode="r|*") as tar:  # type: ignore[arg-type]
-                for member in tar:
+            with tarfile.open(fileobj=reader, mode="r|") as tar:  # type: ignore[arg-type]
+                for index, member in enumerate(tar):
+                    # Python 3.12 retains each TarInfo, even in streaming mode.
+                    if index == _MAX_ARCHIVE_ENTRIES:
+                        truncated = True
+                        break
                     path = PurePosixPath(member.name)
                     if (
                         path.is_absolute()
@@ -1954,13 +1992,8 @@ class DockerSandboxEngine:
             # the members already read whole are still good.
             truncated = True
         finally:
-            # ALWAYS release the docker stream. On the truncation path we stop pulling
-            # from it, and docker-py deliberately disables the socket read timeout on
-            # `get_archive`, so an abandoned generator leaves the daemon's tar writer
-            # blocked on a socket nobody reads and the pooled connection never
-            # reclaimed — until GC happens to collect it. The previous
-            # ``b"".join(stream)`` always drained, so this leak arrived WITH the byte
-            # budget; closing here is what makes the budget safe rather than a trade.
+            # Release an early-stopped archive socket immediately. The deadline-aware
+            # Docker client also interrupts a blocked read at the execution deadline.
             close = getattr(stream, "close", None)
             if callable(close):
                 with contextlib.suppress(Exception):

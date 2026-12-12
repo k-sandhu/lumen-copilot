@@ -1,4 +1,4 @@
-# Spec 0051 — Bounded sandbox transfer and isolated provisioning
+# Spec 0053 — Bounded sandbox transfer and isolated provisioning
 
 [Issue #1060](https://github.com/k-sandhu/lumen-copilot/issues/1060) implements
 the Docker controls and private transfer seam in
@@ -46,15 +46,20 @@ including each length and SHA-256. Follow with those files' binary bytes in
 manifest order. Use a maximum of 64 files, a 1 MiB metadata limit, and a 32 MiB
 aggregate ingress limit. The configured output budget can only narrow the runner
 ceiling. Cap the concurrent transfer slots before reading input, and enforce the
-deadline through admission, staging, execution and streaming. Authenticate
+deadline through admission, staging and execution. Bound the actual response
+writes by ten seconds and the execution deadline plus a five-second transfer
+grace, whichever comes first. A stalled recipient releases the spool and
+permit. Stop fences only the addressed generation, and a blocked Docker
+call in one sandbox cannot hold the lifecycle lock of another. Authenticate
 before reading the body. Reject oversize manifests or payloads, incomplete and
 extra bytes, length/hash mismatches, duplicate destinations, and stale
 generations before model dispatch. Always close temporary files on error or
 disconnect.
 
 Spool validated bytes in the private worker and runner paths with bounded
-chunk buffers. Stream Docker archive members to the runner's spool and transfer
-file-backed outputs to the worker. Publish only verified files through the
+chunk buffers. Count all Docker archive entries, including directories,
+under a separate 256-entry metadata limit. Stream validated members into the
+runner's spool and transfer file-backed outputs to the worker. Publish only verified files through the
 existing artifact service using the same transaction and cleanup semantics as
 [spec 0048](0048-sandbox-output-and-tool-accounting.md). Keep partial capture
 truthful and withhold corrupt or incomplete files. The previous JSON transport

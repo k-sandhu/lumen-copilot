@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import os
-from collections.abc import AsyncIterator
+import time
+from collections.abc import AsyncIterator, Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from functools import lru_cache
@@ -13,8 +14,8 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import ValidationError
-from starlette.background import BackgroundTask
 from starlette.requests import ClientDisconnect
+from starlette.types import Receive, Scope, Send
 
 from lumen_sandbox_runner.auth import configured_token, require_token
 from lumen_sandbox_runner.binary import (
@@ -57,6 +58,26 @@ _teardown_pool = ThreadPoolExecutor(
     max_workers=_TEARDOWN_THREADS, thread_name_prefix="sandbox-teardown"
 )
 _binary_slots = asyncio.BoundedSemaphore(2)
+_MAX_BINARY_RESPONSE_SECONDS = 10.0
+_BINARY_TRANSPORT_GRACE_SECONDS = 5.0
+
+
+class _BinaryResponse(StreamingResponse):
+    def __init__(
+        self, body: AsyncIterator[bytes], *, deadline: float, release: Callable[[], None]
+    ) -> None:
+        super().__init__(body, media_type=MEDIA_TYPE)
+        self._deadline = deadline
+        self._release = release
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        try:
+            # Bound the ASGI sends too. A suspended generator alone cannot
+            # retire a slow client's write or release admission capacity.
+            async with asyncio.timeout_at(self._deadline):
+                await super().__call__(scope, receive, send)
+        finally:
+            self._release()
 
 
 @asynccontextmanager
@@ -176,13 +197,10 @@ async def execute_binary(session_id: UUID, request: Request) -> StreamingRespons
         release()
 
     async def stream(header: bytes) -> AsyncIterator[bytes]:
-        try:
-            yield header
-            for file in transfer.outputs:
-                while data := file.body.read(CHUNK):
-                    yield data
-        finally:
-            release()
+        yield header
+        for file in transfer.outputs:
+            while data := file.body.read(CHUNK):
+                yield data
 
     try:
         async with asyncio.timeout(60):
@@ -199,9 +217,13 @@ async def execute_binary(session_id: UUID, request: Request) -> StreamingRespons
             execution.add_done_callback(release_after_engine)
             raise
         header = result_header(session_id, run, result, transfer)
-        return StreamingResponse(
-            stream(header), media_type=MEDIA_TYPE, background=BackgroundTask(release)
+        assert run.deadline_unix is not None
+        remaining = min(
+            _MAX_BINARY_RESPONSE_SECONDS,
+            run.deadline_unix + _BINARY_TRANSPORT_GRACE_SECONDS - time.time(),
         )
+        response_deadline = asyncio.get_running_loop().time() + max(0.0, remaining)
+        return _BinaryResponse(stream(header), deadline=response_deadline, release=release)
     except (InvalidTransfer, ValidationError, TimeoutError, ClientDisconnect) as exc:
         release()
         raise HTTPException(status_code=422, detail="invalid sandbox binary transfer") from exc

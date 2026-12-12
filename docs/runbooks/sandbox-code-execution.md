@@ -484,7 +484,7 @@ at once. The worker limits in-flight transfers and retained output spools to fou
 per process. Output is limited by the smaller of the configured budget and 64 MiB.
 The artifact store applies its own file limit. Governed analytical inputs
 require the enrolled hardened profile and the separately enrolled application
-resolver. See [spec 0051](../specs/0051-bounded-sandbox-transfer.md).
+resolver. See [spec 0053](../specs/0053-bounded-sandbox-transfer.md).
 
 ## 6. Verify it automatically — the live execution test (#506)
 
