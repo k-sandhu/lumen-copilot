@@ -141,6 +141,47 @@ def test_an_empty_deny_list_admits_the_resolution() -> None:
     assert result["status"] == "succeeded"
 
 
+@pytest.mark.parametrize(
+    ("legacy", "wheel_name", "canonical_name"),
+    [("Urllib3<2", "urllib3", "urllib3"), ("Urllib_3<2", "urllib_3", "urllib-3")],
+)
+def test_legacy_deny_blocks_resolved_distributions_at_every_version(
+    legacy: str, wheel_name: str, canonical_name: str
+) -> None:
+    client = _Client()
+
+    def download(packages: tuple[str, ...], destination: Path) -> None:
+        assert packages == ("sample",)
+        _wheel(destination, "sample")
+        _wheel(destination, wheel_name, version="3.0")
+
+    engine = DockerSandboxEngine(client, package_downloader=download)
+    session_id = uuid4()
+    engine.ensure(session_id, _ensure())
+
+    with pytest.raises(RunnerError, match=canonical_name) as refusal:
+        _run(engine, session_id, packages=["sample"], denied=[legacy])
+    assert refusal.value.status_code == 422
+    assert "wheelhouse" not in client.containers.values[0].events
+
+
+def test_legacy_deny_without_a_distribution_name_refuses_installation() -> None:
+    client = _Client()
+
+    def download(packages: tuple[str, ...], destination: Path) -> None:
+        assert packages == ("sample",)
+        _wheel(destination, "sample")
+
+    engine = DockerSandboxEngine(client, package_downloader=download)
+    session_id = uuid4()
+    engine.ensure(session_id, _ensure())
+
+    with pytest.raises(RunnerError, match="deny list") as refusal:
+        _run(engine, session_id, packages=["sample"], denied=["<2"])
+    assert refusal.value.status_code == 422
+    assert "wheelhouse" not in client.containers.values[0].events
+
+
 # --- the install manifest ------------------------------------------------------
 
 

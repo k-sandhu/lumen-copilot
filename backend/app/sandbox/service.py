@@ -301,7 +301,13 @@ def validate_requested_packages(
     grant: the tenant allow-list AND the runner's outbound network.
     """
     allowed_names = _policy_names(allowed)
-    denied_names = _policy_names(denied)
+    deny_list = runner_deny_list(denied)
+    if requested and deny_list.has_unknown_name:
+        raise PackagePolicyError(
+            "Packages cannot be requested: this tenant's package deny list contains "
+            "an unrecognised distribution name. An administrator must correct the "
+            "sandbox policy's denied packages."
+        )
     shipped = _preinstalled_index(preinstalled)
     accepted: list[str] = []
     seen: set[str] = set()
@@ -316,7 +322,7 @@ def validate_requested_packages(
             raise PackagePolicyError(
                 f"Package requirement '{value}' uses a direct URL, which is not permitted."
             )
-        if name in denied_names:
+        if name in deny_list.names:
             # An explicit denial is an admin decision and outranks the image: a denied
             # distribution is never installed, even though a baked one stays importable.
             raise PackagePolicyError(f"Package '{name}' is not allowed for this tenant.")
@@ -923,6 +929,7 @@ class SandboxService:
                 policy=policy,
                 limits=limits,
                 packages=packages,
+                denied_packages=deny_list.entries,
                 inputs=inputs,
                 started_at=reservation_day,
                 ownership=ownership,
@@ -968,6 +975,7 @@ class SandboxService:
         policy: EffectiveSandboxPolicy,
         limits: EffectiveLimits,
         packages: tuple[str, ...],
+        denied_packages: tuple[str, ...],
         inputs: tuple[StagedInput, ...],
         started_at: datetime,
         ownership: AdmissionOwnership,
@@ -1059,7 +1067,7 @@ class SandboxService:
             # wheelhouse, so a denied distribution could arrive as a dependency.
             # Sanitised to what the runner accepts (#565); admission above already
             # refused any install whose list had to lose a real entry.
-            denied_packages=runner_deny_list(policy.denied_packages).entries,
+            denied_packages=denied_packages,
             wall_clock_seconds=limits.wall_clock_seconds,
             inputs=inputs,
             env=(("LUMEN_OUTPUT_DIR", f"/workspace/.lumen/runs/{run.id}/output"),),

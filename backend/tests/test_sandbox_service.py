@@ -750,7 +750,10 @@ async def test_a_queued_run_does_not_count_against_the_concurrency_limit(
 # --- #509: the deny list reaches the resolver, and the manifest comes back ------
 
 
-async def test_the_tenant_deny_list_is_forwarded_to_the_runner(session: AsyncSession) -> None:
+@pytest.mark.parametrize("denied", [("urllib3",), ("Urllib3<2",)])
+async def test_the_tenant_deny_list_is_forwarded_to_the_runner(
+    session: AsyncSession, denied: tuple[str, ...]
+) -> None:
     """This layer only ever checked what the model ASKED for (#509).
 
     `pip install --find-links` takes the whole resolved wheelhouse, so a denied
@@ -759,7 +762,7 @@ async def test_the_tenant_deny_list_is_forwarded_to_the_runner(session: AsyncSes
     resolution, so it can only enforce a list it is actually given.
     """
     tenant, owner, chat = await _principal_chat(session)
-    await _enable(session, tenant, allowed=("requests",), denied=("urllib3",))
+    await _enable(session, tenant, allowed=("requests",), denied=denied)
     runner = _FakeRunner()
     service = _service(tenant, owner, runner, _FakeStore())
     run = await _run(session, tenant, owner, chat, packages=("requests",))
@@ -770,6 +773,48 @@ async def test_the_tenant_deny_list_is_forwarded_to_the_runner(session: AsyncSes
     assert runner.executions, "the run never reached the runner"
     _, spec = runner.executions[-1]
     assert spec.denied_packages == ("urllib3",)
+
+
+@pytest.mark.parametrize(
+    ("legacy", "requested", "canonical_name"),
+    [
+        ("Urllib3<2", "urllib3==3", "urllib3"),
+        ("Urllib_3<2", "urllib.3==3", "urllib-3"),
+        ("Pandas<1", "pandas", "pandas"),
+    ],
+)
+async def test_a_legacy_deny_requirement_blocks_the_whole_distribution(
+    session: AsyncSession, legacy: str, requested: str, canonical_name: str
+) -> None:
+    tenant, owner, chat = await _principal_chat(session)
+    await _enable(session, tenant, allowed=("*",), denied=(legacy,))
+    runner = _FakeRunner()
+    service = _service(tenant, owner, runner, _FakeStore())
+    run = await _run(session, tenant, owner, chat, packages=(requested,))
+    await session.commit()
+
+    assert await service.execute(session, run.id) is CodeRunStatus.DENIED
+    assert not runner.executions
+    persisted = await CodeRunRepository(session, tenant).get(run.id)
+    assert persisted is not None
+    assert f"Package '{canonical_name}' is not allowed" in persisted.stderr
+
+
+async def test_a_legacy_deny_entry_without_a_name_refuses_package_requests(
+    session: AsyncSession,
+) -> None:
+    tenant, owner, chat = await _principal_chat(session)
+    await _enable(session, tenant, allowed=("*",), denied=("<2",))
+    runner = _FakeRunner()
+    service = _service(tenant, owner, runner, _FakeStore())
+    with_packages = await _run(session, tenant, owner, chat, packages=("pandas",))
+    without_packages = await _run(session, tenant, owner, chat)
+    await session.commit()
+
+    assert await service.execute(session, with_packages.id) is CodeRunStatus.DENIED
+    assert not runner.executions
+    assert await service.execute(session, without_packages.id) is CodeRunStatus.SUCCEEDED
+    assert runner.executions[0][1].denied_packages == ()
 
 
 async def test_a_legacy_deny_list_row_never_makes_every_run_fail(

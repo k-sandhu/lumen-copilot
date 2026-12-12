@@ -129,14 +129,23 @@ and deny entries always win for a direct request. Dependencies resolved from an 
 top-level requirement are part of that grant. A rejected package denies the run before
 a container command executes.
 
-The deny list is also forwarded to the runner on every execution, so it can refuse a
-denied distribution anywhere in the resolved tree (#509). It therefore has a single
-grammar, the runner's (`app/sandbox/deny_list.py`, #565). The admin write refuses a
-blank entry, an entry over 300 characters, or more than 200 entries with a 422. A
-stored row that predates that check is sanitised at the run seam rather than failing
-every run: blank entries and canonical duplicates are dropped. If a real entry must be
-dropped, a run that installs packages is refused instead of resolving against a
-shortened list.
+The deny list is sent to the runner on every execution. The runner checks every
+distribution in the resolved dependency tree before staging wheels for installation
+(#509). Both tiers match distribution names using PEP 503 normalisation.
+
+The admin write accepts bare distribution names ([#938](https://github.com/k-sandhu/lumen-copilot/issues/938)).
+Version specifiers, extras, environment markers, and direct URLs produce a 422 with
+instructions to enter a name. The existing limits of 300 characters per entry and
+200 entries still apply (#565). Blank entries also produce a 422.
+
+A stored legacy requirement such as `urllib3<2` denies the named distribution at
+every version. The backend applies this rule to direct requests, including requests
+for pre-installed distributions, and forwards the name to the runner. The runner
+also applies the rule if a legacy client sends a requirement. Blank legacy entries
+and canonical duplicates can be dropped. Losing an entry to the transport limits
+blocks package installation, and a legacy entry with no parseable distribution
+blocks explicit package requests until an admin corrects the policy. Runs with no
+package requests still work.
 
 For admitted requirements, the runner downloads binary distributions into its own
 temporary directory, copies them into the session, and runs `pip install --no-index`

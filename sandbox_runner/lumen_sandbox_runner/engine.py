@@ -24,6 +24,7 @@ from typing import Any
 from uuid import UUID
 
 from packaging.requirements import InvalidRequirement, Requirement
+from packaging.utils import canonicalize_name
 
 from lumen_sandbox_runner.commands import PACKAGE_REPLACE, PROCESS_CLEANUP, PROCESS_SNAPSHOT
 from lumen_sandbox_runner.execution import ExecutionDeadline, check_deadline, current_deadline
@@ -187,7 +188,7 @@ def _wheel_distribution(filename: str) -> str:
     """
     stem = filename[:-4] if filename.endswith(".whl") else filename
     name = stem.split("-", 1)[0]
-    return re.sub(r"[-_.]+", "-", name).lower()
+    return canonicalize_name(name)
 
 
 def _result_size(result: dict[str, object]) -> int:
@@ -1092,9 +1093,15 @@ class DockerSandboxEngine:
         """
         if not denied:
             return
-        denied_names = {
-            re.sub(r"[-_.]+", "-", value.strip()).lower() for value in denied if value.strip()
-        }
+        # Legacy clients may send a requirement. Its name denies the entire
+        # distribution, regardless of version constraints, extras or markers.
+        try:
+            denied_names = {canonicalize_name(Requirement(value.strip()).name) for value in denied}
+        except InvalidRequirement as exc:
+            raise RunnerError(
+                "The tenant's package deny list contains an unrecognised distribution name.",
+                status_code=422,
+            ) from exc
         for wheel in sorted(destination.glob("*.whl")):
             name = _wheel_distribution(wheel.name)
             if name in denied_names:
