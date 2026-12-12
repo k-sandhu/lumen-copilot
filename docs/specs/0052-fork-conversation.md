@@ -22,8 +22,9 @@ session_id and message_id. GET of one session includes the same optional
 object when its origin still exists and is visible to the caller. Lists
 can omit it. Open the new chat through the normal session route. The origin
 link jumps to the exact target answer in the original chat, loading more
-history when needed. Provide a return path via browser history. Highlight
-and focus the destination once. A missing origin must not open a different
+history when needed. Provide a return path via browser history. On the origin
+route, reauthorize the chat and the requested page with fresh no-store reads
+before showing any cached answer. Highlight and focus the destination once. A missing origin must not open a different
 answer. Use the existing responsive workspace, support keyboard-only use,
 screen readers and reduced motion.
 
@@ -56,10 +57,38 @@ Permission loss to evidence hides affected content and prevents reuse.
 
 ## Persistence and verification
 
-Use a transaction with bounded pages, independent identities, deterministic
+Use a transaction with 128-row pages and refuse prefixes larger than 8,192 messages,
+4,096 source documents, 32,768 citations or 2,048 citations in one page.
+A refusal writes no child. Recheck permission before delayed summary jobs.
+Rolling back the schema requires zero remaining forks to avoid losing their
+source restrictions. Never delete branches automatically. Use independent identities, deterministic
 ordering, counts-only auditing and atomic rollback. Compare a reference
 snapshot and bounded reconstruction at several depths, including the first
 follow-up. Validate independent continuation, simultaneous branches, deletion,
 membership changes and owner/tenant boundaries with synthetic fixtures. Use
 disposable PostgreSQL for migration, authenticated round-trip and cleanup.
 The branch adds no new provider, model charge or new external permission.
+
+
+### Storage benchmark
+
+Run `python -m tests.benchmark_chat_forks` against the isolated, migrated
+loopback PostgreSQL fixture defined in the script. Each strategy has a warm-up
+and four alternating measured trials at each depth. The first reply includes
+a bounded 64-message history read, synthetic question and deterministic answer
+writes, commit and read-back. No provider calls or model latency are included.
+
+| Prefix messages | Copy creation, ms | Pointer creation, ms | Copy first reply, ms | Pointer first reply, ms |
+| ---: | ---: | ---: | ---: | ---: |
+| 32 | 92 | 26 | 77 | 69 |
+| 256 | 221 | 33 | 68 | 102 |
+| 1,024 | 674 | 36 | 87 | 79 |
+| 4,096 | 3,003 | 19 | 56 | 84 |
+
+These are local medians from December 11, 2026. All 32 measured trials and two
+concurrent independent continuations passed. The pointer baseline references
+an unchanged parent and estimates the lower bound for copy-on-write. It loses
+history on parent deletion. The bounded copy pays more at creation to keep
+authorized history independent, with similar first-reply storage latency.
+The slowest 4,096-message copy took 4.78 seconds on this host. Keep the
+pending state visible and block repeat submissions until creation finishes.

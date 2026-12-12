@@ -83,6 +83,7 @@ class AuditAction(str, enum.Enum):
     ANSWER_CANCELLED = "answer.cancelled"
     # #416 (ADR-0016 §3.2): the rolling-summary write and the next-answer
     # evidence rehydration are audited reads/writes of conversational state.
+    CHAT_SESSION_FORKED = "chat.session.forked"
     SESSION_SUMMARIZED = "session.summarized"
     EVIDENCE_REHYDRATED = "retrieval.evidence_rehydrated"
     PERMISSION_DENIED = "permission.denied"

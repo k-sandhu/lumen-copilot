@@ -688,8 +688,32 @@ class ChatSession(TenantScopedMixin, TimestampMixin, Base):
         Boolean, nullable=False, default=False, server_default="false"
     )
 
+    fork_origin_session_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey(
+            "chat_sessions.id", name="fk_chat_sessions_fork_origin_session", ondelete="SET NULL"
+        ),
+        nullable=True,
+        index=True,
+    )
+    fork_origin_message_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey(
+            "messages.id",
+            name="fk_chat_sessions_fork_origin_message",
+            ondelete="SET NULL",
+            use_alter=True,
+        ),
+        nullable=True,
+        index=True,
+    )
+    # Durable even when the origin is deleted. None means this is an ordinary chat.
+    fork_source_document_ids: Mapped[list[str] | None] = mapped_column(_JSON, nullable=True)
+
     messages: Mapped[list[Message]] = relationship(
-        back_populates="session", cascade="all, delete-orphan"
+        back_populates="session",
+        cascade="all, delete-orphan",
+        foreign_keys="Message.session_id",
     )
 
 
@@ -840,7 +864,9 @@ class Message(TenantScopedMixin, TimestampMixin, Base):
     # No document FK: deletion must retain the id so recall fails closed.
     source_document_ids: Mapped[list[str] | None] = mapped_column(_JSON, nullable=True)
 
-    session: Mapped[ChatSession] = relationship(back_populates="messages")
+    session: Mapped[ChatSession] = relationship(
+        back_populates="messages", foreign_keys=[session_id]
+    )
     citations: Mapped[list[Citation]] = relationship(
         back_populates="message", cascade="all, delete-orphan"
     )

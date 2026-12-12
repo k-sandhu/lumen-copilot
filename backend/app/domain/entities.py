@@ -1129,6 +1129,9 @@ class ChatSession:
     assistant_id: UUID | None = None
     assistant_version_id: UUID | None = None
     assistant_bound: bool = False
+    fork_origin_session_id: UUID | None = None
+    fork_origin_message_id: UUID | None = None
+    fork_source_document_ids: tuple[UUID, ...] | None = None
 
 
 class HomeLayout(str, enum.Enum):

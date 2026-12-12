@@ -201,7 +201,11 @@ def test_migration_chain_is_linear_single_head() -> None:
     one-element list is the offline form of the ``alembic heads`` == 1 acceptance.
     """
     script = ScriptDirectory.from_config(_alembic_config())
-    assert list(script.get_heads()) == ["0061_sandbox_artifact_links"]
+    assert list(script.get_heads()) == ["0065_chat_forks"]
+    forks = script.get_revision("0065_chat_forks")
+    assert forks is not None and forks.down_revision == "0064_sandbox_staged_lineage"
+    staged = script.get_revision("0064_sandbox_staged_lineage")
+    assert staged is not None and staged.down_revision == "0063_database_catalog"
     sandbox_artifacts = script.get_revision("0061_sandbox_artifact_links")
     assert sandbox_artifacts is not None and sandbox_artifacts.down_revision == "0060_shared_tasks"
     tasks = script.get_revision("0060_shared_tasks")

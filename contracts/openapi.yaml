@@ -4657,7 +4657,7 @@ components:
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
         fork_origin:
-          type: object
+          type: [object, "null"]
           additionalProperties: false
           required: [session_id, message_id]
           description: Original conversation and answer, while visible to the owner.

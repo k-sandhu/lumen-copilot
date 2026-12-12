@@ -136,6 +136,12 @@ DIRECT_RESOURCE_DENIAL_GUARDS = (
     DenialGuardRoute("POST", "/api/v1/chat/sessions", "ChatService", "chat.session.create"),
     DenialGuardRoute(
         "POST",
+        "/api/v1/chat/sessions/{session_id}/messages/{message_id}/fork",
+        "ChatService",
+        "chat.session.fork",
+    ),
+    DenialGuardRoute(
+        "POST",
         "/api/v1/chat/streams/{stream_id}/cancel",
         "StreamCancellationService",
         "chat.stream.cancel",
