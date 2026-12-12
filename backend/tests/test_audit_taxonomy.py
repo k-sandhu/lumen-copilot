@@ -42,6 +42,16 @@ def test_taxonomy_is_exactly_spec_0004_set() -> None:
         "auth.login",
         "auth.login_failed",
         "auth.logout",
+        # Personal tasks and shared lists (spec 0042).
+        "task.create",
+        "task.index",
+        "task.read",
+        "task.update",
+        "task_list.create",
+        "task_list.index",
+        "task_list.invite",
+        "task_list.read",
+        "task_list.revoke",
         "collection.created",
         "collection.deleted",
         # Direct multipart upload + media transcription (spec 0008 / ADR-0023)

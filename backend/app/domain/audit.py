@@ -33,6 +33,15 @@ class AuditAction(str, enum.Enum):
     AUTH_LOGIN = "auth.login"
     AUTH_LOGIN_FAILED = "auth.login_failed"
     AUTH_LOGOUT = "auth.logout"
+    TASK_LIST_CREATE = "task_list.create"
+    TASK_LIST_INVITE = "task_list.invite"
+    TASK_LIST_REVOKE = "task_list.revoke"
+    TASK_LIST_READ = "task_list.read"
+    TASK_LIST_INDEX = "task_list.index"
+    TASK_CREATE = "task.create"
+    TASK_UPDATE = "task.update"
+    TASK_READ = "task.read"
+    TASK_INDEX = "task.index"
     COLLECTION_CREATED = "collection.created"
     # A collection delete must remain visible even when it was empty (issue
     # #579). Per-document cascade events cannot prove that the collection
