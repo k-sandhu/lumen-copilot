@@ -9,9 +9,21 @@ import { ModelPicker } from './ModelPicker';
 import type { ChatModelInfo } from '@/api';
 
 const MODELS: ChatModelInfo[] = [
-  { id: 'anthropic/opus', label: 'Claude Opus', provider: 'anthropic', tier: 'frontier', is_default: true },
+  {
+    id: 'anthropic/opus',
+    label: 'Claude Opus',
+    provider: 'anthropic',
+    tier: 'frontier',
+    is_default: true,
+  },
   { id: 'openai/gpt', label: 'GPT', provider: 'openai', tier: 'frontier', is_default: false },
-  { id: 'anthropic/haiku', label: 'Claude Haiku', provider: 'anthropic', tier: 'fast', is_default: false },
+  {
+    id: 'anthropic/haiku',
+    label: 'Claude Haiku',
+    provider: 'anthropic',
+    tier: 'fast',
+    is_default: false,
+  },
   { id: 'qwen/qwen', label: 'Qwen', provider: 'qwen', tier: 'oss', is_default: false },
 ];
 
@@ -93,4 +105,11 @@ describe('ModelPicker', () => {
     );
     expect(onChange).toHaveBeenCalledWith('provider:abc:openai/gpt-4o');
   });
+});
+
+it('marks direct model usage as metered without marking other providers (#1094)', () => {
+  const direct = { ...MODELS[0]!, id: 'direct/openai/example', label: 'Example' };
+  render(<ModelPicker models={[direct, MODELS[1]!]} value={direct.id} onChange={() => {}} />);
+  expect(screen.getByRole('option', { name: /Example.*metered/i })).toBeInTheDocument();
+  expect(screen.getByRole('option', { name: 'GPT' })).toBeInTheDocument();
 });

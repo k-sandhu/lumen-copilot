@@ -155,7 +155,7 @@ function installFetch(
     if (url.includes('/artifacts?') && method === 'GET')
       return Promise.resolve(json(getArtifacts()));
     if (url.includes('/chat/sessions/') && method === 'PATCH')
-      return Promise.resolve(json({ ...SESSIONS.items[0] }));
+      return Promise.resolve(json({ ...SESSIONS.items[0], ...JSON.parse(String(init?.body)) }));
     if (/\/chat\/sessions\/[^/?]+$/.test(url) && method === 'GET') {
       return Promise.resolve(getSession()).then((session) =>
         session instanceof Response ? session : json(session),
@@ -506,7 +506,7 @@ describe('ChatView (critical flow)', () => {
   });
 
   it('treats a WS error as terminal with a Retry (AC-5)', async () => {
-    installFetch(() => EMPTY_MESSAGES);
+    const fetcher = installFetch(() => EMPTY_MESSAGES);
     const user = userEvent.setup();
     renderView();
     await user.click(await screen.findByRole('button', { name: 'My chat' }));
@@ -526,7 +526,19 @@ describe('ChatView (critical flow)', () => {
 
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent(/model unavailable/i);
-    expect(within(alert).getByRole('button', { name: /retry/i })).toBeInTheDocument();
+    const retry = within(alert).getByRole('button', { name: /retry/i });
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Model' }), 'fast/haiku');
+    await user.click(retry);
+    await waitFor(() => {
+      const posts = fetcher.mock.calls.filter(
+        ([url, init]) => String(url).includes('/messages') && init?.method === 'POST',
+      );
+      expect(posts).toHaveLength(2);
+      expect(JSON.parse(String(posts[1]?.[1]?.body))).toMatchObject({
+        model: 'fast/haiku',
+        content: 'hi',
+      });
+    });
   });
 
   it('retracts speculatively-streamed text and re-surfaces it as narration (#488, AC-4)', async () => {
@@ -1184,4 +1196,166 @@ it('#833 keeps the done limitation visible through a parked authoritative histor
   expect(screen.getAllByRole('note')).toHaveLength(1);
   expect(screen.getByRole('note')).toHaveTextContent(limit.message);
   expect(screen.getAllByText('Available answer.')).toHaveLength(1);
+});
+
+describe('Session model routing (#1094)', () => {
+  it('waits without guessing, allows typing and submits to the saved route', async () => {
+    let release!: (s: unknown) => void;
+    const saved = new Promise<unknown>((resolve) => {
+      release = resolve;
+    });
+    const fetcher = installFetch(
+      () => EMPTY_MESSAGES,
+      undefined,
+      () => saved,
+    );
+    const user = userEvent.setup();
+    renderView();
+    await user.click(await screen.findByRole('button', { name: 'My chat' }));
+    const picker = await screen.findByRole('combobox', { name: 'Model' });
+    expect(picker).toHaveValue('');
+    expect(picker).toBeDisabled();
+    const draft = screen.getByLabelText('Message');
+    await user.type(draft, 'Keep me{Enter}');
+    expect(draft).toHaveValue('Keep me');
+    expect(screen.getByRole('button', { name: /send/i })).toBeDisabled();
+    release({ ...SESSIONS.items[0], model: 'fast/haiku' });
+    await waitFor(() => expect(picker).toHaveValue('fast/haiku'));
+    await user.click(screen.getByRole('button', { name: /send/i }));
+    const body = fetcher.mock.calls.find(
+      ([url, init]) => String(url).includes('/messages') && init?.method === 'POST',
+    )?.[1]?.body;
+    expect(JSON.parse(String(body))).toMatchObject({ content: 'Keep me', model: 'fast/haiku' });
+  });
+
+  it('requires a deliberate replacement for an unavailable saved model', async () => {
+    installFetch(
+      () => EMPTY_MESSAGES,
+      undefined,
+      () => ({ ...SESSIONS.items[0], model: 'retired/route' }),
+    );
+    const user = userEvent.setup();
+    renderView();
+    await user.click(await screen.findByRole('button', { name: 'My chat' }));
+    expect(await screen.findByText(/saved model is unavailable/i)).toBeInTheDocument();
+    const picker = screen.getByRole('combobox', { name: 'Model' });
+    expect(picker).toHaveValue('');
+    await user.type(screen.getByLabelText('Message'), 'My draft');
+    expect(screen.getByRole('button', { name: /send/i })).toBeDisabled();
+    await user.selectOptions(picker, 'fast/haiku');
+    expect(picker).toHaveValue('fast/haiku');
+    expect(screen.getByRole('button', { name: /send/i })).toBeEnabled();
+  });
+});
+
+it('blocks a cached route during refresh and honors the latest confirmed session (#1094)', async () => {
+  let release!: (s: unknown) => void;
+  const refresh = new Promise<unknown>((resolve) => {
+    release = resolve;
+  });
+  installFetch(
+    () => EMPTY_MESSAGES,
+    undefined,
+    () => refresh,
+  );
+  const user = userEvent.setup();
+  const { queryClient } = renderView();
+  const key = ['chat', 'session', 'sess-1'];
+  queryClient.setQueryData(key, SESSIONS.items[0]);
+  await user.click(await screen.findByRole('button', { name: 'My chat' }));
+  const picker = await screen.findByRole('combobox', { name: 'Model' });
+  expect(picker).toHaveValue('');
+  release({ ...SESSIONS.items[0], model: 'fast/haiku' });
+  await waitFor(() => expect(picker).toHaveValue('fast/haiku'));
+  await user.selectOptions(picker, 'frontier/opus');
+  await waitFor(() =>
+    expect(queryClient.getQueryData(key)).toMatchObject({ model: 'frontier/opus' }),
+  );
+  act(() => {
+    queryClient.setQueryData(key, { ...SESSIONS.items[0], model: 'fast/haiku' });
+  });
+  await waitFor(() => expect(picker).toHaveValue('fast/haiku'));
+});
+
+it('refreshes rejected models and lets the user retry a refused send explicitly (#1094)', async () => {
+  const fetcher = installFetch(() => EMPTY_MESSAGES);
+  const normal = fetcher.getMockImplementation()!;
+  let rejected = false;
+  fetcher.mockImplementation((url, init) => {
+    if (String(url).includes('/messages') && init?.method === 'POST' && !rejected) {
+      rejected = true;
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({ title: 'Select another model', code: 'unknown_model', status: 422 }),
+          { status: 422, headers: { 'content-type': 'application/problem+json' } },
+        ),
+      );
+    }
+    if (String(url).includes('/models') && rejected)
+      return Promise.resolve(json({ items: MODELS.items.slice(1) }));
+    return normal(url, init);
+  });
+  const user = userEvent.setup();
+  renderView();
+  await user.click(await screen.findByRole('button', { name: 'My chat' }));
+  await user.type(screen.getByLabelText('Message'), 'Try once');
+  await user.click(screen.getByRole('button', { name: /send/i }));
+  const picker = screen.getByRole('combobox', { name: 'Model' });
+  await waitFor(() => expect(picker).toHaveValue(''));
+  await waitFor(() =>
+    expect(screen.queryByRole('option', { name: /Opus/ })).not.toBeInTheDocument(),
+  );
+  const retry = screen.getByRole('button', { name: 'Retry message' });
+  expect(retry).toBeDisabled();
+  await user.selectOptions(picker, 'fast/haiku');
+  await user.click(retry);
+  await waitFor(() => expect(liveSocket).not.toBeNull());
+  const posts = fetcher.mock.calls.filter(
+    ([url, init]) => String(url).includes('/messages') && init?.method === 'POST',
+  );
+  expect(posts).toHaveLength(2);
+  expect(JSON.parse(String(posts[1]?.[1]?.body))).toMatchObject({
+    content: 'Try once',
+    model: 'fast/haiku',
+  });
+});
+
+it('discards a pre-save session read that finishes after the model update (#1094)', async () => {
+  let releaseRead!: (s: unknown) => void;
+  let releaseSave!: () => void;
+  const oldRead = new Promise<unknown>((resolve) => {
+    releaseRead = resolve;
+  });
+  const patch = new Promise<void>((resolve) => {
+    releaseSave = resolve;
+  });
+  let stale = false;
+  const fetcher = installFetch(
+    () => EMPTY_MESSAGES,
+    undefined,
+    () => (stale ? oldRead : SESSIONS.items[0]),
+  );
+  const normal = fetcher.getMockImplementation()!;
+  fetcher.mockImplementation(async (url, init) => {
+    if (init?.method === 'PATCH') await patch;
+    return normal(url, init);
+  });
+  const user = userEvent.setup();
+  const { queryClient } = renderView();
+  const key = ['chat', 'session', 'sess-1'];
+  await user.click(await screen.findByRole('button', { name: 'My chat' }));
+  const picker = screen.getByRole('combobox', { name: 'Model' });
+  await waitFor(() => expect(picker).toHaveValue('frontier/opus'));
+  await user.selectOptions(picker, 'fast/haiku');
+  stale = true;
+  const read = queryClient.refetchQueries({ queryKey: key });
+  await waitFor(() => expect(picker).toBeDisabled());
+  releaseSave();
+  await waitFor(() => expect(queryClient.getQueryData(key)).toMatchObject({ model: 'fast/haiku' }));
+  await act(async () => {
+    releaseRead(SESSIONS.items[0]);
+    await read;
+  });
+  expect(queryClient.getQueryData(key)).toMatchObject({ model: 'fast/haiku' });
+  expect(picker).toHaveValue('fast/haiku');
 });

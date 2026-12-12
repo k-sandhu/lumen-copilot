@@ -162,7 +162,16 @@ Home integration.
 
 - **Default model.** The model picker gains a "Set as default" affordance (and/or a
   preferences surface); the chosen default seeds the model for **new** sessions. A
-  per-session override still works and persists to the session (unchanged).
+  per-session override still works and persists to the session. The picker uses
+  the saved session model returned by the server, including on create (#1094).
+  Keep draft editing available while loading. Never show a guessed model,
+  submit or retry on an unresolved route. Offer a retry after a read failure,
+  and require explicit selection when a saved model is unavailable. Use the
+  visible model for sends and retries. Mark direct API choices as metered.
+  If a session update fails, show that the local choice was not saved.
+  Refresh the session on reopen and ignore stale reads that predate a
+  confirmed change. A rejected route refreshes the model list. Retry a
+  refused message only on user request with a valid replacement.
 - **Search combobox.** The search input becomes an accessible combobox
   (`role=combobox` + listbox, arrow/enter/escape, `aria-activedescendant`): on input
   it **debounces** (~150–200 ms) and calls `suggest`, merging server suggestions

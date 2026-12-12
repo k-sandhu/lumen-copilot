@@ -45,9 +45,8 @@ import { DocumentViewer } from './DocumentViewer';
 import { WebSourceView } from './WebSourceView';
 import { SandboxSessionControl } from './SandboxSessionControl';
 
-function defaultModelId(models: ChatModelInfo[] | undefined): string {
-  if (!models || models.length === 0) return '';
-  return (models.find((m) => m.is_default) ?? models[0])?.id ?? '';
+function rejectedModel(error: unknown): boolean {
+  return error instanceof ApiError && error.problem?.code === 'unknown_model';
 }
 
 // Stable empty collections so a prop keeps its identity while its query loads (a
@@ -220,7 +219,8 @@ export function ChatView({ sessionRoute }: ChatViewProps = {}) {
               key={activeSessionId}
               sessionId={activeSessionId}
               models={models.data?.items}
-              modelsLoading={models.isLoading}
+              modelsLoading={models.isPending}
+              retryModels={models.refetch}
               activeStreamId={activeStreamId}
               startStream={startStream}
               endStream={endStream}
@@ -420,6 +420,7 @@ interface ActiveSessionProps {
   sessionId: string;
   models: ChatModelInfo[] | undefined;
   modelsLoading: boolean;
+  retryModels: () => void;
   activeStreamId: string | null;
   startStream: (streamId: string) => void;
   endStream: () => void;
@@ -434,6 +435,7 @@ function ActiveSession({
   sessionId,
   models,
   modelsLoading,
+  retryModels,
   activeStreamId,
   startStream,
   endStream,
@@ -473,7 +475,10 @@ function ActiveSession({
 
   // The selected model: default until the user changes it (AC-3). The session
   // model is persisted via PATCH when changed.
-  const [model, setModel] = useState<string>('');
+  const selection =
+    updateSession.isPending || updateSession.isError
+      ? updateSession.variables?.body.model
+      : undefined;
 
   // The knowledge modes on display are the session's server-authoritative
   // effective scope (#581): hydrated from GET /chat/sessions/{id} (the pinned
@@ -497,16 +502,22 @@ function ActiveSession({
   // Remember the last request so a stream error/disconnect can be retried (AC-5).
   const lastSendRef = useRef<SendMessageRequest | null>(null);
 
-  // Preselect once models load (don't clobber a user choice): prefer the caller's
-  // saved default-model preference (spec 0005) when it's still a valid registry
-  // id, else the server default. Wait for the preference to settle so we don't
-  // preselect the server default and then visibly jump.
+  // Session creation resolves the account preference server-side. A saved
+  // conversation must never inherit a new default when it is reopened.
+  const savedModel = selection ?? sessionQuery.data?.model;
+  const rejected = rejectedModel(send.error) || rejectedModel(updateSession.error);
+  const staleChoice =
+    (rejectedModel(send.error) && savedModel === send.variables?.model) ||
+    rejectedModel(updateSession.error);
+  const canChoose =
+    sessionQuery.isSuccess && !sessionQuery.isFetching && !!models?.length && !modelsLoading;
+  const model =
+    canChoose && !staleChoice && savedModel && models?.some((m) => m.id === savedModel)
+      ? savedModel
+      : '';
   useEffect(() => {
-    if (model !== '' || !models || models.length === 0 || prefs.isLoading) return;
-    const preferred = prefs.data?.default_model_id;
-    const valid = preferred != null && models.some((m) => m.id === preferred);
-    setModel(valid ? preferred : defaultModelId(models));
-  }, [model, models, prefs.isLoading, prefs.data]);
+    if (rejected) retryModels();
+  }, [rejected, retryModels]);
 
   // Persist the currently-selected model as the caller's default for new chats.
   const onSetDefaultModel = useCallback(() => {
@@ -688,9 +699,10 @@ function ActiveSession({
 
   const onSend = useCallback(
     (content: string) => {
+      if (!model) return;
       const req: SendMessageRequest = {
         content,
-        ...(model ? { model } : {}),
+        model,
         // Pinned documents ride every send while present (spec 0007 #432).
         ...(pinnedDocs.length > 0 ? { document_ids: pinnedDocs.map((d) => d.id) } : {}),
       };
@@ -700,8 +712,8 @@ function ActiveSession({
   );
 
   const onRetryStream = useCallback(() => {
-    if (lastSendRef.current) doSend(lastSendRef.current);
-  }, [doSend]);
+    if (model && lastSendRef.current) doSend({ ...lastSendRef.current, model });
+  }, [doSend, model]);
 
   // Depend on `stream.cancel` (stable across renders — useChatStream memoises it)
   // not the whole `stream` result (a fresh object every render), so `onStop` keeps
@@ -759,7 +771,6 @@ function ActiveSession({
 
   const onModelChange = useCallback(
     (next: string) => {
-      setModel(next);
       // Persist as the session default (best-effort; per-turn override still set).
       updateSessionMutate({ sessionId, body: { model: next } });
     },
@@ -820,7 +831,7 @@ function ActiveSession({
           live={live}
           onRetryStream={onRetryStream}
           onSendText={onSend}
-          sendBusy={busy}
+          sendBusy={busy || !model}
           suggestions={followUps}
           onOpenCitation={onOpenCitation}
         />
@@ -863,7 +874,52 @@ function ActiveSession({
         )}
         {send.isError && (
           <p role="alert" className="lc-composer mb-2 text-center text-xs text-danger">
-            {send.error instanceof ApiError ? send.error.displayMessage : 'Could not send message.'}
+            {rejectedModel(send.error) ? (
+              <>
+                Message not sent.{' '}
+                <button
+                  type="button"
+                  disabled={!model || busy}
+                  className="underline"
+                  onClick={onRetryStream}
+                >
+                  Retry message
+                </button>
+              </>
+            ) : send.error instanceof ApiError ? (
+              send.error.displayMessage
+            ) : (
+              'Could not send message.'
+            )}
+          </p>
+        )}
+        {!modelsLoading && !models?.length && (
+          <p role="alert" className="lc-composer mb-2 text-center text-xs text-danger">
+            No models available.{' '}
+            <button type="button" onClick={() => retryModels()} className="underline">
+              Retry models
+            </button>
+          </p>
+        )}
+        {canChoose && !model && (
+          <p role="status" className="lc-composer mb-2 text-center text-xs text-foreground-muted">
+            Your saved model is unavailable. Choose a model to continue.{' '}
+            <button type="button" className="underline" onClick={() => retryModels()}>
+              Refresh models
+            </button>
+          </p>
+        )}
+        {updateSession.isError && !rejectedModel(updateSession.error) && (
+          <p role="alert" className="lc-composer mb-2 text-center text-xs text-danger">
+            Couldn’t save this model. You can still use it in this chat.{' '}
+            <button
+              type="button"
+              disabled={!model}
+              onClick={() => onModelChange(model)}
+              className="underline"
+            >
+              Retry saving
+            </button>
           </p>
         )}
         <Composer
@@ -875,7 +931,7 @@ function ActiveSession({
           stopping={stream.stopping}
           onSend={onSend}
           onStop={onStop}
-          disabled={modelsLoading && (models?.length ?? 0) === 0}
+          modelDisabled={!canChoose || updateSession.isPending}
           defaultModelId={prefs.data?.default_model_id ?? null}
           onSetDefaultModel={onSetDefaultModel}
           settingDefault={setDefaultPref.isPending}
