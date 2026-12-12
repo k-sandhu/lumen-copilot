@@ -52,6 +52,10 @@ DIRECT_RESOURCE_SERVICE_GUARDS = (
 # These new system/control seams have no authenticated resource 403/404. Their
 # typed outcomes retain main's ownership rather than inventing user attribution.
 NON_RESOURCE_DENIAL_SEAMS = {
+    "POST /api/v1/retrieval/passages": (
+        "RetrievalService intersects body scopes with current ACLs and returns indistinguishable "
+        "empty results for inaccessible targets; PassageRetrievalService owns retrieval.query"
+    ),
     "DocumentUploadService.audit_rejection": (
         "non-permission lifecycle error sink; no resource lookup or terminal denial"
     ),

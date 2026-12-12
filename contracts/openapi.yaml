@@ -2006,6 +2006,33 @@ paths:
               schema: { $ref: "#/components/schemas/StructuredAnswer" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "422": { $ref: "#/components/responses/ValidationError" }
+
+  /retrieval/passages:
+    post:
+      operationId: retrievePassages
+      summary: Retrieve ranked, permission-checked passages.
+      description: >
+        Runs one hybrid query and returns its permitted evidence in rank order.
+        Submit alternative query text as a separate request. Scope axes intersect.
+        Missing and inaccessible scope members are indistinguishable. An empty
+        result has the same shape and zeroed timings for every scope.
+      tags: [retrieval]
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ScopedPassageRequest" }
+      responses:
+        "200":
+          description: Ranked evidence and bounded stage timings.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ScopedPassageResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+        "500": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
   /search:
     get:
       operationId: search
@@ -7518,6 +7545,88 @@ components:
         score:
           type: number
           description: Optional retrieval/rerank score.
+
+    ScopedPassageScopeIds:
+      type: [array, "null"]
+      maxItems: 100
+      items: { type: string, format: uuid }
+
+    ScopedPassageRequest:
+      type: object
+      additionalProperties: false
+      required: [query]
+      properties:
+        query: { type: string, minLength: 1, maxLength: 2000, pattern: '\S' }
+        mode: { type: string, enum: [hybrid], default: hybrid }
+        collection_ids: { $ref: "#/components/schemas/ScopedPassageScopeIds" }
+        space_ids:
+          $ref: "#/components/schemas/ScopedPassageScopeIds"
+          description: Collection IDs in space terminology. Intersected with collection_ids when both are supplied.
+        document_ids: { $ref: "#/components/schemas/ScopedPassageScopeIds" }
+        source_ids: { $ref: "#/components/schemas/ScopedPassageScopeIds" }
+        connector_types:
+          type: [array, "null"]
+          maxItems: 100
+          items: { type: string, pattern: '^[a-z][a-z0-9_]{0,49}$' }
+          description: Connector names. Direct uploads have no connector type.
+        top_k: { type: integer, minimum: 1, maximum: 100, default: 10 }
+        rerank: { type: boolean, default: false }
+
+    RankedPassage:
+      type: object
+      additionalProperties: false
+      required: [document_id, chunk_id, text, score, char_start, char_end, source_locations,
+                 time_start_ms, time_end_ms, transcript_segment_id, lexical_rank, vector_rank,
+                 rerank_rank]
+      properties:
+        document_id: { type: string, format: uuid }
+        chunk_id: { type: string, format: uuid }
+        text: { type: string }
+        score: { type: number, description: Shared hybrid score before optional reranking. }
+        char_start: { type: integer, minimum: 0 }
+        char_end: { type: integer, minimum: 0 }
+        source_locations:
+          type: array
+          items: { $ref: "#/components/schemas/SourceLocation" }
+        time_start_ms: { type: [integer, "null"], minimum: 0 }
+        time_end_ms: { type: [integer, "null"], minimum: 0 }
+        transcript_segment_id: { type: [string, "null"], format: uuid }
+        lexical_rank: { type: [integer, "null"], minimum: 1 }
+        vector_rank: { type: [integer, "null"], minimum: 1 }
+        rerank_rank: { type: [integer, "null"], minimum: 1 }
+
+    PassageTimingMs:
+      type: object
+      additionalProperties: false
+      required: [embed_ms, lexical_ms, vector_ms, fusion_ms, rerank_ms, acl_filter_ms, total_ms]
+      properties:
+        embed_ms: { $ref: "#/components/schemas/PassageStageMs" }
+        lexical_ms: { $ref: "#/components/schemas/PassageStageMs" }
+        vector_ms: { $ref: "#/components/schemas/PassageStageMs" }
+        fusion_ms:
+          $ref: "#/components/schemas/PassageStageMs"
+          description: Elapsed hybrid search including both engine legs and score fusion.
+        rerank_ms: { $ref: "#/components/schemas/PassageStageMs" }
+        acl_filter_ms: { $ref: "#/components/schemas/PassageStageMs" }
+        total_ms: { $ref: "#/components/schemas/PassageStageMs" }
+
+    PassageStageMs:
+      type: integer
+      minimum: 0
+      maximum: 60000
+      multipleOf: 10
+      description: Elapsed milliseconds rounded up to 10 ms. Zero covers stages without a measurement.
+
+    ScopedPassageResponse:
+      type: object
+      additionalProperties: false
+      required: [passages, timing_ms]
+      properties:
+        passages:
+          type: array
+          maxItems: 100
+          items: { $ref: "#/components/schemas/RankedPassage" }
+        timing_ms: { $ref: "#/components/schemas/PassageTimingMs" }
 
     SearchCitation:
       type: object
