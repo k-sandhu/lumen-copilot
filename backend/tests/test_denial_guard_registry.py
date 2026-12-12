@@ -30,6 +30,7 @@ from app.services.assistant_governance_service import AssistantGovernanceService
 from app.services.assistant_test_service import AssistantTestService
 from app.services.assistants_service import AssistantsService
 from app.services.audit import PermissionDeniedContext, PermissionDeniedRecorder
+from app.services.bot_service import BotAdminService
 from app.services.chat_service import ChatService
 from app.services.chat_stream_access import ChatStreamAccessService
 from app.services.client_tool_callbacks import ClientToolCallbackService
@@ -82,6 +83,7 @@ _OWNER_SEAMS = {
     "LlmProviderService": LlmProviderService,
     "AdminService": AdminService.attest_member_identity,
     "AdminCatalog": AdminCatalog,
+    "BotAdminService": BotAdminService,
 }
 
 

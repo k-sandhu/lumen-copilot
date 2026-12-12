@@ -1795,6 +1795,64 @@ class Settings(PasswordHashingSettings):
     # set MCP_SERVER_ENABLED=false to refuse all MCP server requests fail-closed.
     mcp_server_enabled: bool = Field(default=True, alias="MCP_SERVER_ENABLED")
 
+    # --- Slack & Microsoft Teams Bot Surface (issue #1132, spec 0054) --------
+    # Deployment-level kill-switches, webhook verification material, and
+    # workspace-to-tenant bindings for @lumen Slack & Teams bot endpoints.
+    slack_bot_enabled: bool = Field(default=True, alias="SLACK_BOT_ENABLED")
+    slack_bot_signing_secret: str = Field(default="", alias="SLACK_BOT_SIGNING_SECRET", repr=False)
+    slack_bot_replay_window_seconds: int = Field(
+        default=300, ge=1, le=300, alias="SLACK_BOT_REPLAY_WINDOW_SECONDS"
+    )
+    slack_bot_tenant_bindings: Annotated[dict[str, str], NoDecode] = Field(
+        default_factory=dict, alias="SLACK_BOT_TENANT_BINDINGS"
+    )
+    teams_bot_enabled: bool = Field(default=True, alias="TEAMS_BOT_ENABLED")
+    teams_bot_app_id: str = Field(default="", alias="TEAMS_BOT_APP_ID")
+    teams_bot_jwks_url: str = Field(
+        default="https://login.botframework.com/v1/.well-known/keys",
+        alias="TEAMS_BOT_JWKS_URL",
+    )
+    teams_bot_tenant_bindings: Annotated[dict[str, str], NoDecode] = Field(
+        default_factory=dict, alias="TEAMS_BOT_TENANT_BINDINGS"
+    )
+    bot_app_base_url: str = Field(default="", alias="BOT_APP_BASE_URL")
+
+    @field_validator("slack_bot_tenant_bindings", "teams_bot_tenant_bindings", mode="before")
+    @classmethod
+    def _parse_bot_tenant_bindings(cls, value: object) -> object:
+        """Accept a JSON object mapping external workspace/tenant id -> Lumen tenant UUID."""
+        if value is None:
+            return {}
+        if isinstance(value, str):
+            stripped = value.strip()
+            if not stripped:
+                return {}
+            decoded = json.loads(stripped)
+            if not isinstance(decoded, dict):
+                raise ValueError("Bot tenant bindings must be a JSON object mapping id -> uuid")
+            value = decoded
+        if isinstance(value, dict):
+            normalized: dict[str, str] = {}
+            for ext_id, tenant_raw in value.items():
+                key = str(ext_id).strip()
+                if not key:
+                    raise ValueError("Bot tenant binding key must be non-empty")
+                # Validate tenant UUID fail-fast at startup.
+                normalized[key] = str(UUID(str(tenant_raw).strip()))
+            return normalized
+        raise ValueError("Bot tenant bindings must be a mapping of external id -> tenant UUID")
+
+    @property
+    def effective_bot_app_base_url(self) -> str:
+        """Base UI URL used to construct deep links back to Lumen documents."""
+        explicit = self.bot_app_base_url.strip().rstrip("/")
+        if explicit:
+            return explicit
+        parts = urlsplit(self.connector_oauth_frontend_return_url)
+        if parts.scheme and parts.netloc:
+            return f"{parts.scheme}://{parts.netloc}"
+        return self.connector_oauth_frontend_return_url.rstrip("/")
+
     @field_validator("mcp_allowed_transports", "mcp_endpoint_allowlist", mode="before")
     @classmethod
     def _split_mcp_sets(cls, value: object) -> object:

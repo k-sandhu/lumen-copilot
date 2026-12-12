@@ -1377,6 +1377,65 @@ class ScimTokenLookupRepository:
         return _to_scim_token(row) if row is not None else None
 
 
+class BotIdentityLookupRepository:
+    """Narrow pre-identity workspace/tenant lookup for Slack & Teams webhooks (#1132).
+
+    Used **exclusively** under ``bind_bypass`` after webhook cryptographic
+    verification (Slack HMAC or Bot Framework JWT) to resolve the single Lumen
+    tenant owning a Slack ``team_id`` or Entra ``tenant_id``, immediately before
+    re-scoping the session via ``bind_tenant(session, tenant_id)``. Fails closed
+    (returns ``None``) if zero or multiple distinct tenants match.
+    """
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def find_tenant_id_for_slack_team(self, team_id: str) -> UUID | None:
+        normalized = team_id.strip()
+        if not normalized:
+            return None
+        stmt = select(
+            models.Source.tenant_id,
+            models.Source.config,
+            models.Source.connected_account,
+        ).where(models.Source.type == "slack")
+        rows = (await self._session.execute(stmt)).all()
+        matched: set[UUID] = set()
+        for tenant_id, cfg, connected in rows:
+            cfg_team = cfg.get("team_id") if isinstance(cfg, dict) else None
+            conn_team = connected.get("team_id") if isinstance(connected, dict) else None
+            if cfg_team == normalized or conn_team == normalized:
+                matched.add(tenant_id)
+        return next(iter(matched)) if len(matched) == 1 else None
+
+    async def find_tenant_id_for_teams_tenant(self, aad_tenant_id: str) -> UUID | None:
+        normalized = aad_tenant_id.strip().casefold()
+        if not normalized:
+            return None
+        matched: set[UUID] = set()
+        idp_stmt = select(models.IdentityProvider.tenant_id).where(
+            models.IdentityProvider.provider_vendor == IdentityProviderVendor.ENTRA.value,
+            models.IdentityProvider.enabled.is_(True),
+            func.lower(models.IdentityProvider.entra_tenant_id) == normalized,
+        )
+        for tid in (await self._session.execute(idp_stmt)).scalars().all():
+            matched.add(tid)
+
+        src_stmt = select(
+            models.Source.tenant_id,
+            models.Source.config,
+            models.Source.connected_account,
+        ).where(models.Source.type == "msteams")
+        for tenant_id, cfg, connected in (await self._session.execute(src_stmt)).all():
+            cfg_tid = cfg.get("aad_tenant_id") if isinstance(cfg, dict) else None
+            conn_tid = connected.get("tenant_id") if isinstance(connected, dict) else None
+            if (isinstance(cfg_tid, str) and cfg_tid.strip().casefold() == normalized) or (
+                isinstance(conn_tid, str) and conn_tid.strip().casefold() == normalized
+            ):
+                matched.add(tenant_id)
+        return next(iter(matched)) if len(matched) == 1 else None
+
+
 class ScimTokenRepository(_TenantScopedRepository):
     """Per-tenant SCIM 2.0 bearer tokens (ADR-0043 §6, INV-1)."""
 
@@ -10594,6 +10653,17 @@ class UserIdentityRepository(_TenantScopedRepository):
         )
         row = (await self._session.execute(stmt)).scalar_one_or_none()
         return _to_user_identity(row) if row is not None else None
+
+    async def find_by_external_subject(self, external_subject: str) -> UserIdentity | None:
+        """Tenant-scoped lookup by external IdP subject (fail-closed if ambiguous)."""
+        stmt = select(models.UserIdentity).where(
+            models.UserIdentity.tenant_id == self._tenant_id,
+            models.UserIdentity.external_subject == external_subject,
+        )
+        rows = (await self._session.execute(stmt)).scalars().all()
+        if len(rows) != 1:
+            return None
+        return _to_user_identity(rows[0])
 
     async def get_for_user_and_provider(
         self, user_id: UUID, provider_id: UUID

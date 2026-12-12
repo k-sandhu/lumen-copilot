@@ -539,6 +539,13 @@ DIRECT_RESOURCE_DENIAL_GUARDS = (
         "scim_token.revoke",
         "require_roles",
     ),
+    DenialGuardRoute(
+        "PUT",
+        "/api/v1/admin/bots/{platform}",
+        "BotAdminService",
+        "bot_policy.update",
+        "require_roles",
+    ),
 )
 
 

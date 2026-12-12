@@ -13,6 +13,12 @@ behind this same surface (the adapter rule); callers never change.
 
 from __future__ import annotations
 
+from app.auth.bot_auth import (
+    BotFrameworkJwtVerifier,
+    TeamsBotClaims,
+    TeamsBotJwtVerifier,
+    verify_teams_bot_jwt_with_jwks,
+)
 from app.auth.errors import InvalidCredentialsError, InvalidTokenError
 from app.auth.hashing import (
     dummy_verify,
@@ -111,6 +117,7 @@ __all__ = [
     "DEFAULT_NAMEID_FORMAT",
     "MAX_ACTIVE_SCIM_TOKENS_PER_TENANT",
     "SCIM_TOKEN_PREFIX",
+    "BotFrameworkJwtVerifier",
     "InMemoryJwksCache",
     "InMemoryOidcStateStore",
     "InMemorySamlReplayStore",
@@ -139,6 +146,8 @@ __all__ = [
     "SamlReplayStore",
     "SamlStateStore",
     "ScimPrincipal",
+    "TeamsBotClaims",
+    "TeamsBotJwtVerifier",
     "VerifiedOidcIdentity",
     "VerifiedSamlIdentity",
     "build_authn_request",
@@ -178,4 +187,5 @@ __all__ = [
     "verify_pkce_s256",
     "verify_saml_response",
     "verify_scim_bearer_token",
+    "verify_teams_bot_jwt_with_jwks",
 ]
