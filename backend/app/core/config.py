@@ -461,6 +461,27 @@ class Settings(PasswordHashingSettings):
 
     # --- Datastores / infra (required: misconfig should fail fast) ---
     database_url: str = Field(alias="DATABASE_URL")
+    # Privileged schema-owner DSN used ONLY by Alembic migrations and role
+    # bootstrap (#131). Kept optional so offline tests and runtime-only pods
+    # (which should never hold owner credentials) omit it; when unset, Alembic
+    # falls back to ``database_url`` via :attr:`effective_migration_database_url`.
+    migration_database_url: str | None = Field(
+        default=None, alias="MIGRATION_DATABASE_URL", repr=False
+    )
+
+    @field_validator("migration_database_url", mode="before")
+    @classmethod
+    def _normalize_migration_database_url(cls, value: object) -> object:
+        """Treat a blank env override (e.g. worker compose env) as unset."""
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
+
+    @property
+    def effective_migration_database_url(self) -> str:
+        """Database URL for DDL/migrations (owner DSN if configured, else runtime DSN)."""
+        return self.migration_database_url or self.database_url
+
     direct_query_actor: QueryCeiling = QueryCeiling()
     direct_query_tenant: QueryCeiling = QueryCeiling(concurrency=8, queue=16)
     direct_query_actor_daily: int = Field(default=500, ge=1, le=100000)
