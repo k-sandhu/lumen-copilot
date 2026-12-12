@@ -42,6 +42,7 @@ def _start_beat(monkeypatch: pytest.MonkeyPatch, events: list[str]) -> None:
             }
             assert self.app.conf.redbeat_key_prefix == settings.redbeat_key_prefix
             assert self.app.conf.redbeat_lock_timeout == settings.redbeat_lock_timeout_seconds
+            assert 0 < self.max_interval <= settings.redbeat_lock_timeout_seconds / 3
             assert self.app.conf.redbeat_redis_url == settings.redis_url
             assert self.app.conf.beat_schedule == {
                 "expired-upload-sweep": {
@@ -78,6 +79,22 @@ def _start_beat(monkeypatch: pytest.MonkeyPatch, events: list[str]) -> None:
     monkeypatch.setattr(beat, "setup_logging", lambda: None)
     monkeypatch.setattr(beat, "install_sync_handler", lambda service: None)
     beat.run()
+
+
+@pytest.mark.parametrize(
+    ("lease", "configured", "expected"), [(90, 0, 30), (1, 0, 1 / 3), (15, 2, 2), (90, 300, 30)]
+)
+def test_idle_tick_precedes_leader_lease_expiry(
+    monkeypatch: pytest.MonkeyPatch, lease: int, configured: int, expected: float
+) -> None:
+    settings = get_settings().model_copy(update={"redbeat_lock_timeout_seconds": lease})
+    app = MagicMock()
+    app.conf.beat_max_loop_interval = configured
+    monkeypatch.setattr(scheduler, "celery_app", app)
+    scheduler.configure_beat(settings)
+    options = app.conf.update.call_args.kwargs
+    assert options["redbeat_lock_timeout"] == lease
+    assert options.get("beat_max_loop_interval") == expected
 
 
 def test_production_beat_configures_then_reconciles_before_first_tick(
