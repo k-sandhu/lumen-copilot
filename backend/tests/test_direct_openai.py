@@ -442,3 +442,46 @@ async def test_openai_closes_transport_during_mid_stream_cancellation(
     assert body.closed
     assert clients[0].is_closed
     await stream.aclose()
+
+
+async def test_remapped_web_call_restores_native_id_and_encrypted_state(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.domain.llm import ChatMessage, Role, ToolSpec
+    from app.llm.direct_replay import direct_answer_scope
+    from app.llm.gateway import LLMGateway
+    from tests.test_llm_gateway import _settings
+
+    model = "direct/openai/" + _MODEL
+    captured = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.append(json.loads(request.content)["input"])
+        if len(captured) == 1:
+            return _sse(_tool_events().replace(b"lookup", b"web_search"))
+        return httpx.Response(200, json=_response(_message("OK")))
+
+    _mock_http(monkeypatch, handler)
+    gw = LLMGateway(_settings(LUMEN_DIRECT_OPENAI_KEY=_KEY, LUMEN_DIRECT_CHAT_MODELS=[model]))
+    messages = [ChatMessage(Role.USER, "Synthetic prompt")]
+    with direct_answer_scope():
+        events = [
+            e
+            async for e in gw.stream_tools(
+                messages,
+                model=model,
+                tools=[ToolSpec("web_search", "fixture", _TOOL["function"]["parameters"])],
+            )
+        ]
+        [call] = events[-1].tool_calls
+        assert call.id == "call_1_0"
+        await gw.chat(
+            [
+                *messages,
+                ChatMessage(Role.ASSISTANT, "", tool_calls=(call,)),
+                ChatMessage(Role.TOOL, "result", name=call.name, tool_call_id=call.id),
+            ],
+            model=model,
+        )
+    assert _REASONING in captured[1]
+    assert captured[1][-1]["call_id"] == captured[1][-2]["call_id"] == "call_synthetic"

@@ -283,6 +283,17 @@ def _map_vendor_error(exc: Exception, managed: ManagedDispatch | None = None) ->
     vendor = type(exc).__name__
     detail = f"The model provider is unavailable ({vendor})."
 
+    if managed is not None and managed.direct is not None:
+        import httpx
+
+        status = getattr(exc, "status_code", None)
+        if status in (400, 404, 422):
+            return ValidationError("The model request was rejected.", code="llm_bad_request")
+        return LlmProviderError(
+            "Direct model service unavailable.",
+            retryable=isinstance(exc, httpx.TransportError)
+            or (type(status) is int and (status in (408, 429) or 500 <= status < 600)),
+        )
     if managed is not None and managed.vertex is not None:
         from app.llm.managed_vertex import vertex_response_status
 
@@ -530,7 +541,11 @@ class LLMGateway:
     def enabled(self) -> bool:
         """Whether the deployment has a default chat route (no network probe)."""
         route = self._settings.managed_model(self._settings.llm_model)
-        return self._settings.llm_enabled or (route is not None and "chat" in route.capabilities)
+        return (
+            self._settings.llm_enabled
+            or self._settings.llm_model in self._settings.direct_chat_models
+            or (route is not None and "chat" in route.capabilities)
+        )
 
     def _require_enabled(self) -> None:
         if not self._settings.llm_enabled:
@@ -549,6 +564,12 @@ class LLMGateway:
         messages: Sequence[ChatMessage] = (),
         tools: bool = False,
     ) -> ManagedDispatch | None:
+        if model.strip().lower().startswith("direct/"):
+            from app.llm.direct import direct_dispatch
+
+            return direct_dispatch(
+                self._settings, model, capability, api_key is not None or api_base is not None
+            )
         if not is_managed_id(model):
             self._require_enabled()
             return None
@@ -775,7 +796,7 @@ class LLMGateway:
                 ),
                 managed=managed is not None,
             )
-            if managed is None or managed.vertex is None:
+            if managed is None or (managed.vertex is None and managed.direct is None):
                 mark_dispatched()
         except Exception as exc:  # noqa: BLE001 — mapped to a typed AppError
             mapped = _map_vendor_error(exc, managed)
@@ -1024,7 +1045,7 @@ class LLMGateway:
                 ),
                 managed=managed is not None,
             )
-            if managed is None or managed.vertex is None:
+            if managed is None or (managed.vertex is None and managed.direct is None):
                 mark_dispatched()
         except Exception as exc:  # noqa: BLE001 — mapped to a typed AppError
             mapped = _map_vendor_error(exc, managed)
@@ -1075,6 +1096,12 @@ class LLMGateway:
                 fr = getattr(choice, "finish_reason", None)
                 if fr:
                     finish_reason = fr
+            if (
+                managed is not None
+                and managed.direct is not None
+                and bool(tool_acc) != (finish_reason == "tool_calls")
+            ):
+                raise LlmProviderError("Incomplete direct tool response.", retryable=False)
             # A length continuation starts a fresh guard. Never let it resume hidden
             # reasoning or a withheld marker/sentinel prefix from this completion.
             # Keep the safe partial answer and suppress continuation instead of flushing.
@@ -1403,18 +1430,10 @@ class _ToolCallAccumulator:
         calls = [acc.build() for acc in accumulators]
         used = {call.id for message in messages for call in message.tool_calls}
         used.update(message.tool_call_id for message in messages if message.tool_call_id)
-        reserved = used | {call.id for call in calls if call.id}
-        result: list[ToolCall] = []
-        for index, call in enumerate(calls):
-            if call.name == "web_search" or not call.id or call.id in used:
-                candidate = f"call_{len(messages)}_{index}"
-                while candidate in reserved:
-                    candidate += "_"
-                call = replace(call, id=candidate)
-                reserved.add(candidate)
-            used.add(call.id)
-            result.append(call)
-        return tuple(result)
+        from app.llm.tool_ids import turn_ids
+
+        ids = turn_ids(len(messages), used, [(call.id, call.name) for call in calls])
+        return tuple(replace(call, id=key) for call, key in zip(calls, ids, strict=True))
 
 
 def _accumulate_tool_call(acc: dict[int, _ToolCallAccumulator], frag: Any) -> None:

@@ -4143,6 +4143,7 @@ async def _run_answer(
     retrieval: object,
     *,
     retry_sleep: object,
+    model: str = _PRIMARY,
 ) -> list[dict[str, object]]:
     backplane = InMemoryBackplane()
     stream_id = uuid.uuid4().hex
@@ -4163,7 +4164,7 @@ async def _run_answer(
         stream_id=stream_id,
         session_id=ctx.session_id,
         question="q",
-        model=_PRIMARY,
+        model=model,
         history=[],
         collection_ids=None,
     )
@@ -8367,3 +8368,22 @@ async def test_no_sources_fallback_answer_writes_exactly_one_usage_row(ctx: _Ctx
     rows = await _usage_rows(ctx)
     assert len(rows) == 1
     assert rows[0].message_id is not None
+
+
+@pytest.mark.parametrize("direct_primary", [True, False])
+async def test_direct_routes_cannot_send_or_receive_fallback_traffic(
+    ctx: _Ctx, direct_primary: bool
+) -> None:
+    direct = "direct/openai/gpt-6-luna"
+    primary, alternate = (direct, _PRIMARY) if direct_primary else (_PRIMARY, direct)
+    await _set_fallbacks(ctx, [alternate])
+    gateway = _ModelRoutedGateway(
+        [[StreamEvent(text="Unwanted fallback"), StreamEvent(finish_reason="stop")]],
+        failures={primary: [_retryable() for _ in range(3)]},
+    )
+    _, recorder = _sleep_recorder()
+    events = await _run_answer(
+        ctx, gateway, _FakeRetrieval([]), retry_sleep=recorder, model=primary
+    )
+    assert gateway.models_called == [primary] * 3
+    assert events[-1]["type"] == "error"

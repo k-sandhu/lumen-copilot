@@ -1,0 +1,14 @@
+# Optional developer profile, spec 0050. Use after the base and fast overlays.
+# Pass only selected, dedicated host credentials. Never print resolved config.
+x-direct-chat: &direct-chat
+  LUMEN_DIRECT_CHAT_MODELS: ${LUMEN_DIRECT_CHAT_MODELS:?Select explicitly tested direct routes}
+  LUMEN_DIRECT_PROMOTE: "true"
+  LUMEN_DIRECT_OPENAI_KEY: ${LUMEN_DIRECT_OPENAI_KEY:-}
+  LUMEN_DIRECT_ANTHROPIC_KEY: ${LUMEN_DIRECT_ANTHROPIC_KEY:-}
+  LUMEN_DIRECT_GOOGLE_KEY: ${LUMEN_DIRECT_GOOGLE_KEY:-}
+
+services:
+  backend:
+    environment: *direct-chat
+  worker:
+    environment: *direct-chat

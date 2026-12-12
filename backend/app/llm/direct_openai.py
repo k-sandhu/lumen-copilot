@@ -6,7 +6,7 @@ import hashlib
 import json
 from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import AsyncExitStack
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from types import SimpleNamespace
 from typing import Any
 
@@ -14,6 +14,7 @@ import httpx
 
 from app.llm.calls import mark_dispatched
 from app.llm.direct_replay import replay_items
+from app.llm.tool_ids import turn_ids
 
 _ENDPOINT = "https://api.openai.com/v1/responses"
 _MAX_EVENT = 4 * 1024 * 1024
@@ -108,6 +109,7 @@ class _ReplayTurn:
     prefix: bytes
     credential: bytes
     calls: tuple[tuple[str, str, bytes] | None, ...]
+    native_ids: tuple[str, ...]
     items: list[dict[str, Any]]
     text: str
     size: int
@@ -133,13 +135,18 @@ class _Replay:
     history: dict[str, Any]
     credential: bytes
     prefix: bytes
+    count: int
+    used: set[str]
 
     def record(self, answer: _Answer) -> None:
         calls = list(answer.calls.values())
         if not calls:
             return
-        signatures = tuple(call.signature() for call in calls)
-        key = calls[0].call_id
+        local = turn_ids(self.count, self.used, [(c.call_id, c.name) for c in calls])
+        signatures = tuple(
+            replace(c, call_id=k).signature() for c, k in zip(calls, local, strict=True)
+        )
+        key = local[0]
         if None in signatures or key in self.history:
             return
         items = []
@@ -161,23 +168,31 @@ class _Replay:
         if retained + size > _MAX_REPLAY:
             raise OpenAIResponseError(502)
         self.history[key] = _ReplayTurn(
-            self.prefix, self.credential, signatures, items, answer.text, size
+            self.prefix,
+            self.credential,
+            signatures,
+            tuple(c.call_id for c in calls),
+            items,
+            answer.text,
+            size,
         )
 
 
 def _input_items(messages: list[dict[str, Any]], replay: _Replay) -> list[dict[str, Any]]:
     inputs: list[dict[str, Any]] = []
-    pending: dict[str, str] = {}
+    pending: dict[str, tuple[str, str]] = {}
     seen: set[str] = set()
     for index, message in enumerate(messages):
         role = _text(message.get("role"), 400)
         content = _text(message.get("content"), 400)
         if role == "tool":
             call_id = _text(message.get("tool_call_id"), 400)
-            name = pending.pop(call_id, None)
-            if name is None or message.get("name", name) != name:
+            binding = pending.pop(call_id, None)
+            if binding is None or message.get("name", binding[0]) != binding[0]:
                 raise OpenAIResponseError(400)
-            inputs.append({"type": "function_call_output", "call_id": call_id, "output": content})
+            inputs.append(
+                {"type": "function_call_output", "call_id": binding[1], "output": content}
+            )
             continue
         if pending or role not in {"assistant", "developer", "system", "user"}:
             raise OpenAIResponseError(400)
@@ -194,11 +209,13 @@ def _input_items(messages: list[dict[str, Any]], replay: _Replay) -> list[dict[s
             if not call.call_id or not call.name or call.call_id in seen:
                 raise OpenAIResponseError(400)
             seen.add(call.call_id)
-            pending[call.call_id] = call.name
+            pending[call.call_id] = (call.name, call.call_id)
         previous = replay.history.get(calls[0].call_id)
         if isinstance(previous, _ReplayTurn) and previous.matches(
             _digest(messages[:index]), replay.credential, calls, content
         ):
+            for call, native in zip(calls, previous.native_ids, strict=True):
+                pending[call.call_id] = (call.name, native)
             # The chat runtime drops transient narration from its transcript.
             # Replay message items only when that text is still present.
             inputs.extend(item for item in previous.items if item["type"] != "message" or content)
@@ -497,7 +514,12 @@ class OpenAITransport:
         if not self.api_key.strip():
             raise OpenAIResponseError(401)
         replay = _Replay(
-            replay_items(model), hashlib.sha256(self.api_key.encode()).digest(), _digest(messages)
+            replay_items(model),
+            hashlib.sha256(self.api_key.encode()).digest(),
+            _digest(messages),
+            len(messages),
+            {tool["id"] for message in messages for tool in message.get("tool_calls", [])}
+            | {message["tool_call_id"] for message in messages if "tool_call_id" in message},
         )
         payload: dict[str, Any] = {
             "model": model,

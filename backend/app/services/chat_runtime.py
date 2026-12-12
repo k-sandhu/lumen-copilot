@@ -98,6 +98,7 @@ from app.llm.context import (
     litellm_token_counter,
     memoizing_token_counter,
 )
+from app.llm.direct_replay import direct_answer_scope
 from app.observability import observe_turn
 from app.realtime import envelopes
 from app.realtime.backplane import Backplane
@@ -1210,24 +1211,25 @@ class ChatRuntime:
                         # runs AFTER that commit in its own independent transaction (it cannot
                         # roll the answer back), so this block has no trailing commit.
                         try:
-                            result = await self._answer(
-                                session=session,
-                                state=state,
-                                session_id=session_id,
-                                assistant_message_id=assistant_message_id,
-                                question=question,
-                                model=model,
-                                history=history,
-                                collection_ids=collection_ids,
-                                document_ids=document_ids,
-                                assistant_config=assistant_config,
-                                custom_instructions=custom_instructions,
-                                simulate_writes=simulate_writes,
-                                summary=summary,
-                                evidence=evidence,
-                                mentioned_documents=mentioned_documents,
-                                compaction_cursor=compaction_cursor,
-                            )
+                            with direct_answer_scope():
+                                result = await self._answer(
+                                    session=session,
+                                    state=state,
+                                    session_id=session_id,
+                                    assistant_message_id=assistant_message_id,
+                                    question=question,
+                                    model=model,
+                                    history=history,
+                                    collection_ids=collection_ids,
+                                    document_ids=document_ids,
+                                    assistant_config=assistant_config,
+                                    custom_instructions=custom_instructions,
+                                    simulate_writes=simulate_writes,
+                                    summary=summary,
+                                    evidence=evidence,
+                                    mentioned_documents=mentioned_documents,
+                                    compaction_cursor=compaction_cursor,
+                                )
                         except AppError as exc:
                             if (
                                 exc.code == "context_too_large"
@@ -1561,8 +1563,13 @@ class ChatRuntime:
         override = tenant_row.max_tool_turns if tenant_row is not None else None
         max_tool_turns = self._budgets.effective_max_tool_turns(tenant_override=override)
         stored = tenant_row.fallback_models or [] if tenant_row else []
+        # Direct test routes neither send nor accept automatic failover traffic.
+        if model.strip().lower().startswith("direct/"):
+            stored = []
         structural: list[str] = []
         for m in stored:
+            if isinstance(m, str) and m.strip().lower().startswith("direct/"):
+                continue
             if isinstance(m, str) and m.strip() and m != model and m not in structural:
                 structural.append(m)
         # The admin write bounds the chain at 3 (INV-8) — enforce it here too so
