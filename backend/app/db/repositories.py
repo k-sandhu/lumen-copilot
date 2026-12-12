@@ -940,6 +940,11 @@ def _to_run(row: models.Run) -> Run:
         started_at=row.started_at,
         finished_at=row.finished_at,
         created_at=row.created_at,
+        delivery_snapshot=(
+            _delivery_from_json(row.delivery_snapshot)
+            if row.delivery_snapshot is not None
+            else None
+        ),
     )
 
 
@@ -8338,11 +8343,15 @@ class RunRepository(_TenantScopedRepository):
         inputs: dict[str, object] | None = None,
         schedule_id: UUID | None = None,
         run_id: UUID | None = None,
+        delivery_snapshot: ScheduleDelivery | None = None,
     ) -> Run:
         """Create a ``queued`` run for an assistant (ADR-0015 §4 — fire/run-now enqueue).
 
         ``run_id`` may be pre-minted so it doubles as the WS ``streamId`` known to
         the enqueuer before the task starts (ADR-0015 §3); omitted ⇒ generated.
+        ``delivery_snapshot`` freezes the schedule's delivery settings at dispatch
+        time (#583) so later schedule edits or deletion never alter how this run
+        delivers.
         """
         row = models.Run(
             id=run_id or uuid4(),
@@ -8354,6 +8363,9 @@ class RunRepository(_TenantScopedRepository):
             trigger=trigger.value,
             status=RunStatus.QUEUED.value,
             inputs=dict(inputs or {}),
+            delivery_snapshot=(
+                _delivery_to_json(delivery_snapshot) if delivery_snapshot is not None else None
+            ),
         )
         self._session.add(row)
         await self._session.flush()
@@ -8788,6 +8800,55 @@ class RunDeliveryRepository(_TenantScopedRepository):
             models.RunDelivery.id == delivery_id,
         )
         return (await self._session.execute(stmt)).scalar_one_or_none()
+
+    async def get_for_run(self, run_id: UUID, *, kind: RunDeliveryKind) -> RunDelivery | None:
+        """Return the existing delivery of ``kind`` for ``run_id``, or ``None`` (tenant-scoped)."""
+        stmt = select(models.RunDelivery).where(
+            models.RunDelivery.tenant_id == self._tenant_id,
+            models.RunDelivery.run_id == run_id,
+            models.RunDelivery.kind == kind.value,
+        )
+        row = (await self._session.execute(stmt)).scalar_one_or_none()
+        return _to_run_delivery(row) if row is not None else None
+
+    async def create_or_get_for_run(
+        self,
+        *,
+        recipient_id: UUID,
+        run_id: UUID,
+        schedule_id: UUID | None,
+        kind: RunDeliveryKind,
+        status: RunDeliveryStatus,
+        summary: str | None,
+    ) -> tuple[RunDelivery, bool]:
+        """Idempotently create a delivery for ``(tenant_id, run_id, kind)`` (#583).
+
+        Returns ``(delivery, created)``. Checks for an existing row first, then
+        attempts the insert inside a nested savepoint; if a racing worker wins
+        ``uq_run_deliveries_tenant_run_kind``, the savepoint rolls back and the
+        existing row is returned with ``created=False``. Unrelated integrity
+        errors (e.g. FK violations) are re-raised so real persistence faults are
+        never masked.
+        """
+        existing = await self.get_for_run(run_id, kind=kind)
+        if existing is not None:
+            return existing, False
+        try:
+            async with self._session.begin_nested():
+                created = await self.create(
+                    recipient_id=recipient_id,
+                    run_id=run_id,
+                    schedule_id=schedule_id,
+                    kind=kind,
+                    status=status,
+                    summary=summary,
+                )
+            return created, True
+        except IntegrityError:
+            existing = await self.get_for_run(run_id, kind=kind)
+            if existing is not None:
+                return existing, False
+            raise
 
     async def exists_for_run(self, run_id: UUID, *, kind: RunDeliveryKind) -> bool:
         """Whether a delivery of ``kind`` already exists for ``run_id`` (idempotency guard).

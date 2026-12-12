@@ -361,3 +361,31 @@ async def test_fire_propagates_durable_denial_sink_failure(
             settings=_settings(),
             rate_limiter=_AlwaysLimiter(),
         )
+
+
+async def test_fire_snapshots_schedule_delivery_onto_run(ctx: _Ctx) -> None:
+    """#583: scheduled fires snapshot delivery settings onto the created run."""
+    from app.domain.entities import DigestCadence, ScheduleDelivery
+
+    async with ctx.sessionmaker() as session:
+        schedule = await ScheduleRepository(session, ctx.tenant_a).create(
+            owner_id=ctx.alice_id,
+            assistant_id=ctx.assistant_id,
+            cadence=cadence_from_cron("0 8 * * *"),
+            timezone="UTC",
+            delivery=ScheduleDelivery(inbox=True, digest=DigestCadence.NONE),
+        )
+        await session.commit()
+
+    outcome = await scheduler._dispatch_fire(
+        schedule.id, ctx.tenant_a, settings=_settings(), rate_limiter=_AlwaysLimiter()
+    )
+    assert outcome == "enqueued"
+    async with ctx.sessionmaker() as session:
+        runs = await RunRepository(session, ctx.tenant_a).list_for_owner_page(
+            ctx.alice_id, limit=10, schedule_id=schedule.id
+        )
+        assert len(runs) == 1
+        assert runs[0].delivery_snapshot == ScheduleDelivery(inbox=True, digest=DigestCadence.NONE)
+        assert runs[0].delivery_snapshot is not None
+        assert runs[0].delivery_snapshot.to_plan().has_digest is False

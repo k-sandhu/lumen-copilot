@@ -481,6 +481,34 @@ class DigestCadence(str, enum.Enum):
 
 
 @dataclass(frozen=True, slots=True)
+class DeliveryPlan:
+    """Explicit in-app delivery plan compiled from an immutable schedule snapshot (#583).
+
+    Separates active digest cadences (``DAILY``/``WEEKLY``) from ``NONE`` / ``None``
+    so a "No digest" schedule never falls through a truthy or non-null check and
+    queues a duplicate digest row alongside an immediate inbox delivery.
+    """
+
+    inbox: bool
+    digest: DigestCadence | None = None
+
+    @property
+    def has_digest(self) -> bool:
+        """True only when an active periodic digest cadence is enabled."""
+        return self.digest is not None and self.digest is not DigestCadence.NONE
+
+    @property
+    def kinds(self) -> tuple[RunDeliveryKind, ...]:
+        """The exact ordered set of delivery kinds to materialize for one run."""
+        planned: list[RunDeliveryKind] = []
+        if self.inbox:
+            planned.append(RunDeliveryKind.INBOX)
+        if self.has_digest:
+            planned.append(RunDeliveryKind.DIGEST)
+        return tuple(planned)
+
+
+@dataclass(frozen=True, slots=True)
 class ScheduleDelivery:
     """Where a completed run's result lands (ADR-0015 §6, contract ``ScheduleDelivery``).
 
@@ -491,6 +519,18 @@ class ScheduleDelivery:
 
     inbox: bool = True
     digest: DigestCadence | None = None
+
+    @property
+    def digest_enabled(self) -> bool:
+        """True only for an active digest cadence (DAILY/WEEKLY), never NONE or None."""
+        return self.digest is not None and self.digest is not DigestCadence.NONE
+
+    def to_plan(self) -> DeliveryPlan:
+        """Compile this delivery configuration into a normalized :class:`DeliveryPlan`."""
+        return DeliveryPlan(
+            inbox=self.inbox,
+            digest=self.digest if self.digest_enabled else None,
+        )
 
     @classmethod
     def default(cls) -> ScheduleDelivery:
@@ -1607,6 +1647,7 @@ class Run:
     started_at: datetime | None
     finished_at: datetime | None
     created_at: datetime
+    delivery_snapshot: ScheduleDelivery | None = None
 
     @property
     def is_terminal(self) -> bool:

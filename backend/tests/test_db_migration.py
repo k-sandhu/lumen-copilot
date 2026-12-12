@@ -216,7 +216,9 @@ def test_migration_chain_is_linear_single_head() -> None:
     one-element list is the offline form of the ``alembic heads`` == 1 acceptance.
     """
     script = ScriptDirectory.from_config(_alembic_config())
-    assert list(script.get_heads()) == ["0071_saml_idp_columns"]
+    assert list(script.get_heads()) == ["0072_run_delivery_idempotency"]
+    delivery_idem = script.get_revision("0072_run_delivery_idempotency")
+    assert delivery_idem is not None and delivery_idem.down_revision == "0071_saml_idp_columns"
     saml_idp = script.get_revision("0071_saml_idp_columns")
     assert saml_idp is not None and saml_idp.down_revision == "0070_sandbox_runtime_profile"
     sandbox_profile = script.get_revision("0070_sandbox_runtime_profile")
@@ -495,6 +497,28 @@ def test_offline_refresh_tokens_migration_round_trips(
     command.downgrade(cfg, "0003_refresh_tokens:0002_mvp_schema", sql=True)
     down = capsys.readouterr().out.lower()
     assert "drop table refresh_tokens" in down
+
+
+def test_offline_run_delivery_idempotency_migration_round_trips(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """0072 adds runs.delivery_snapshot and uq_run_deliveries_tenant_run_kind (#583)."""
+    from alembic import command
+
+    cfg = _alembic_config("postgresql+asyncpg://u:p@localhost/db")
+    command.upgrade(cfg, "0071_saml_idp_columns:0072_run_delivery_idempotency", sql=True)
+    up = capsys.readouterr().out.lower()
+    assert "alter table runs add column delivery_snapshot jsonb;" in up
+    assert "alter table run_deliveries no force row level security" in up
+    assert "delete from run_deliveries" in up
+    assert "alter table run_deliveries force row level security" in up
+    assert "uq_run_deliveries_tenant_run_kind" in up
+    assert "unique (tenant_id, run_id, kind)" in up
+
+    command.downgrade(cfg, "0072_run_delivery_idempotency:0071_saml_idp_columns", sql=True)
+    down = capsys.readouterr().out.lower()
+    assert "drop constraint uq_run_deliveries_tenant_run_kind" in down
+    assert "alter table runs drop column delivery_snapshot;" in down
 
 
 def test_offline_native_desktop_auth_migration_round_trips(

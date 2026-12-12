@@ -67,6 +67,7 @@ from app.domain.entities import (
     RunStep,
     RunStepKind,
     RunTrigger,
+    ScheduleDelivery,
 )
 from app.domain.escalation import classify_terminal, is_transient, normalize_reason
 from app.llm import LLMGateway
@@ -190,6 +191,7 @@ async def enqueue_manual_run(
     inputs: dict[str, object] | None = None,
     trigger: RunTrigger = RunTrigger.MANUAL,
     schedule_id: UUID | None = None,
+    delivery_snapshot: ScheduleDelivery | None = None,
 ) -> Run:
     """Create a ``queued`` run for an assistant, then enqueue its task (ADR-0015 §4).
 
@@ -242,6 +244,7 @@ async def enqueue_manual_run(
         trigger=trigger,
         inputs=inputs,
         schedule_id=schedule_id,
+        delivery_snapshot=delivery_snapshot,
     )
 
 

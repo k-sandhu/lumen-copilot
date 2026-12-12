@@ -76,6 +76,7 @@ class Instruments:
     retrieval_duration: Histogram
     chat_turns: Counter
     chat_turn_duration: Histogram
+    run_deliveries: Counter
 
 
 def _build_instruments(meter: Meter) -> Instruments:
@@ -130,6 +131,11 @@ def _build_instruments(meter: Meter) -> Instruments:
             unit="s",
             description="End-to-end duration of an answer turn.",
             explicit_bucket_boundaries_advisory=_TURN_BUCKETS,
+        ),
+        run_deliveries=meter.create_counter(
+            "lumen.run.deliveries",
+            unit="{delivery}",
+            description="Scheduled/manual run delivery outcomes, by kind and outcome.",
         ),
     )
 

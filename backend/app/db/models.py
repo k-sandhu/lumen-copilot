@@ -2274,6 +2274,9 @@ class Run(TenantScopedMixin, Base):
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="queued")
     # The resolved input_params snapshotted for this fire.
     inputs: Mapped[dict[str, object]] = mapped_column(_JSON, nullable=False, default=dict)
+    # The schedule's delivery configuration snapshotted at dispatch (#583) so
+    # post-dispatch schedule edits/deletions never mutate this run's delivery plan.
+    delivery_snapshot: Mapped[dict[str, object] | None] = mapped_column(_JSON, nullable=True)
     # The assistant message the transcript produced (the shared messages chain).
     message_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid(as_uuid=True),
@@ -2426,6 +2429,14 @@ class RunDelivery(TenantScopedMixin, Base):
 
     __tablename__ = "run_deliveries"
     __table_args__ = (
+        # Idempotency key (#583): at most one logical delivery per (tenant, run, kind)
+        # so Celery retries or concurrent completion tasks can never create duplicates.
+        UniqueConstraint(
+            "tenant_id",
+            "run_id",
+            "kind",
+            name="uq_run_deliveries_tenant_run_kind",
+        ),
         # The owner inbox reads (newest first) + the pending-digest sweep; each
         # tenant-leading so the equality filter uses one index (INV-1).
         Index("ix_run_deliveries_tenant_recipient", "tenant_id", "recipient_id"),
