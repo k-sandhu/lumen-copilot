@@ -10,11 +10,11 @@
    collision where hex --surface/--accent here shadowed the Tailwind RGB triples
    in index.css and broke every *-accent / *-surface utility (issue #130).
 
-   AXES (set on <html>; the switcher UI is a follow-up — ADR-0007 §2):
-     • THEME  [data-theme]  → 7 color identities (aurora graphite meridian
-                              indigo sunset forest slate)
+   AXES (set on <html>; Appearance panel — ADR-0007 §2):
+     • THEME  [data-theme]  → 8 color identities (aurora graphite meridian
+                              indigo sunset forest slate pacific)
      • MODE   [data-mode]   → light | dark  (semantics/shadows live here)
-   OVERRIDES (inline style on <html>, deferred UI):
+   OVERRIDES (inline style on <html>):
      • --c-accent            user accent override as an RGB triple (so BOTH the
                              Tailwind utilities and the derived kit shades follow)
      • --fs --space --radius text / spacing / roundness multipliers (density)
@@ -487,4 +487,40 @@
   --border-strong: #353c47;
   --text-subtle: #687180;
   --accent-contrast: #0b0d10;
+}
+
+/* Pacific (#986) uses the device UI font and solid surfaces at scroll boundaries. */
+[data-theme='pacific'] {
+  --ds-font-sans: -apple-system, BlinkMacSystemFont, system-ui, 'Segoe UI', sans-serif;
+  --r-sm: calc(8px * var(--radius));
+  --r-md: calc(11px * var(--radius));
+  --r-lg: calc(16px * var(--radius));
+  --r-xl: calc(22px * var(--radius));
+}
+[data-theme='pacific'][data-mode='light'] {
+  --c-surface: 255 255 255;
+  --c-surface-muted: 245 245 247;
+  --c-border: 220 222 228;
+  --c-foreground: 29 29 31;
+  --c-foreground-muted: 77 82 94;
+  --c-accent: 0 94 196;
+  --bg: #edf1f8;
+  --surface-3: #e5eaf2;
+  --surface-inset: #f0f1f5;
+  --border-strong: #c7c9d1;
+  --text-subtle: #5a6270;
+}
+[data-theme='pacific'][data-mode='dark'] {
+  --c-surface: 28 28 30;
+  --c-surface-muted: 36 36 39;
+  --c-border: 58 58 62;
+  --c-foreground: 245 245 247;
+  --c-foreground-muted: 196 198 207;
+  --c-accent: 99 176 255;
+  --bg: #171b23;
+  --surface-3: #35363c;
+  --surface-inset: #151517;
+  --border-strong: #50515a;
+  --text-subtle: #a7adbb;
+  --accent-contrast: #101820;
 }

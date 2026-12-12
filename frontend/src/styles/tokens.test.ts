@@ -23,7 +23,7 @@ const tokensCss = readFileSync(join(here, 'tokens.css'), 'utf8');
 const indexCss = readFileSync(join(here, 'index.css'), 'utf8');
 const tailwindConfig = readFileSync(join(here, '..', '..', 'tailwind.config.ts'), 'utf8');
 
-const THEMES = ['aurora', 'graphite', 'meridian', 'indigo', 'sunset', 'forest', 'slate'];
+const THEMES = ['aurora', 'graphite', 'meridian', 'indigo', 'sunset', 'forest', 'slate', 'pacific'];
 const TAILWIND_COLORS = [
   'surface',
   'surface-muted',
@@ -37,7 +37,7 @@ const TAILWIND_COLORS = [
 ];
 
 describe('design tokens — single source of truth (#130)', () => {
-  it('defines all 7 themes × light/dark in tokens.css', () => {
+  it('defines all themes × light/dark in tokens.css', () => {
     for (const theme of THEMES) {
       expect(tokensCss).toContain(`[data-theme='${theme}'][data-mode='light']`);
       expect(tokensCss).toContain(`[data-theme='${theme}'][data-mode='dark']`);
