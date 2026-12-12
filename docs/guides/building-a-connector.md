@@ -587,11 +587,11 @@ in `unmapped_acl_count` so an admin can see what attestation would light up.
 The INV-2 negative-test kit ([#454](https://github.com/k-sandhu/lumen-copilot/issues/454))
 runs in the default offline suite. For a connector that declares `map_acl`,
 add an `AclSubject` alongside `backend/tests/acl_kit/gdrive.py` and enroll it
-in `subjects.py`. Include explicit admit/deny cases, an independent oracle for
-the source's readable audience, and change-replay probes for enumeration failure,
-budget exhaustion, and an in-budget cascade. The roster test fails when a
-registered ACL connector has no subject. The same shared tests run for each
-subject.
+in `subjects.py`. Include explicit admit and deny cases and an independent oracle
+for the source's readable audience. An adapter that declares incremental replay
+also supplies probes for enumeration failure, budget exhaustion and an in-budget
+cascade. The roster test fails when a registered ACL connector has no subject.
+The same shared tests run for each subject.
 
 From `backend/`, run the ACL and OAuth proofs together:
 

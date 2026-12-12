@@ -18,10 +18,14 @@ Three things are pinned here, all of them "the kit is wired to reality":
 from __future__ import annotations
 
 import random
+from dataclasses import replace
+
+import pytest
 
 from app.connectors.base import get_map_acl
 from app.connectors.registry import get_connector, registered_types
 
+from . import subject as subject_module
 from .subject import REQUIRED_CASCADE_PROBE_IDS, REQUIRED_CASE_IDS, registry_mapper
 from .subjects import SUBJECTS, acl_declaring_registry_types, subject_for
 
@@ -66,9 +70,27 @@ def test_every_subject_declares_the_full_required_vocabulary() -> None:
         ), f"{subject.name} is missing ACL cases {sorted(set(REQUIRED_CASE_IDS) - have)}"
 
 
+def test_full_sync_acl_subject_needs_no_provider_cascade_probes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    drive = subject_for("gdrive")
+    assert drive is not None
+    assert drive.supports_incremental_sync
+
+    class FullSyncAcl:
+        map_acl = staticmethod(drive.declared_map_acl)
+
+    monkeypatch.setattr(subject_module, "get_connector", lambda name: FullSyncAcl())
+    full_only = replace(drive, cascade_probes={})
+    assert not full_only.supports_incremental_sync
+    assert full_only.mapped("direct_user") == full_only.case("direct_user").admits
+
+
 def test_every_subject_declares_the_full_cascade_probe_vocabulary() -> None:
     """Each subject can induce every §3 unprovable-set cause in its connector."""
     for subject in SUBJECTS:
+        if not subject.supports_incremental_sync:
+            continue
         have = set(subject.cascade_probes)
         missing = set(REQUIRED_CASCADE_PROBE_IDS) - have
         assert not missing, f"{subject.name} is missing cascade probes {sorted(missing)}"

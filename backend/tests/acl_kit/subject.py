@@ -36,7 +36,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from uuid import UUID
 
-from app.connectors.base import AclMappingContext, SyncPage, get_map_acl
+from app.connectors.base import AclMappingContext, SyncPage, get_fetch_changes, get_map_acl
 from app.connectors.registry import get_connector, registered_types
 
 AclMapper = Callable[[Mapping[str, object], AclMappingContext], frozenset[str]]
@@ -194,6 +194,13 @@ class AclSubject:
     def is_registered(self) -> bool:
         """True when this subject stands for a real, discoverable connector."""
         return self.name in registered_types()
+
+    @property
+    def supports_incremental_sync(self) -> bool:
+        """The real provider capability, or the synthetic subject's probe fixture."""
+        if self.is_registered:
+            return get_fetch_changes(get_connector(self.name)) is not None
+        return bool(self.cascade_probes)
 
     def probe(self, probe_id: str) -> CascadeProbe:
         """The cascade probe registered under ``probe_id``."""

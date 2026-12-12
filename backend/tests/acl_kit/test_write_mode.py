@@ -396,6 +396,8 @@ async def test_the_connector_emits_incomplete_for_each_unprovable_cause(
     connector actually emits the signal. Budget exhaustion in particular had no
     producer-side coverage anywhere before this test.
     """
+    if not subject.supports_incremental_sync:
+        pytest.skip("Connector has no incremental replay")
     probe = subject.probe(cause)
     pages = await probe.induce()
     assert pages, f"{subject.name}:{cause} induced no pages ({probe.why})"
@@ -412,6 +414,8 @@ async def test_a_provable_cascade_stays_complete(subject: AclSubject) -> None:
     being useless (permanently source-wide denied). An in-budget, fully
     enumerable cascade must therefore report COMPLETE.
     """
+    if not subject.supports_incremental_sync:
+        pytest.skip("Connector has no incremental replay")
     pages = await subject.probe("healthy_cascade").induce()
     assert pages
     assert all(

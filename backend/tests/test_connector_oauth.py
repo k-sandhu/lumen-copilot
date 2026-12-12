@@ -363,6 +363,26 @@ def _connector_response(response: httpx.Response) -> dict[str, object]:
     return {"headers": dict(response.headers), "body": response.text}
 
 
+async def _persisted_source_config(
+    factory: async_sessionmaker[AsyncSession], tenant_id: uuid.UUID, source_id: str
+) -> dict[str, object]:
+    async with factory() as session:
+        query = select(models.Source.config).where(
+            models.Source.id == uuid.UUID(source_id), models.Source.tenant_id == tenant_id
+        )
+        return (await session.execute(query)).scalar_one()
+
+
+def _assert_system_secret_access(rows: list[models.AuditEvent], secret_id: uuid.UUID) -> None:
+    [event] = [
+        row for row in rows if row.action == "secret.accessed" and row.resource_id == str(secret_id)
+    ]
+    assert event.outcome == "allowed"
+    assert event.actor_id is None
+    assert event.source_origin == "system"
+    assert event.source_ip is None
+
+
 def _serialized_audits(rows: list[models.AuditEvent]) -> list[dict[str, object]]:
     # Check every persisted audit column without relying on the ORM's repr,
     # which omits values, or on a list of credential-looking metadata keys.
@@ -456,6 +476,9 @@ async def test_callback_credentials_stay_at_the_oauth_boundary(
                 _connector_response(r) for r in (created, consent, response, listed)
             ],
             "persisted audit": _serialized_audits(audits),
+            "persisted source config": await _persisted_source_config(
+                sessionmaker, seeded.tenant_a, source_id
+            ),
             "application logs": (output.out, output.err, caplog.text),
         },
         credentials,
@@ -1184,16 +1207,30 @@ async def test_sync_dead_grant_marks_reauthorize_and_audits(
     seeded: _Seeded,
     task_db: async_sessionmaker[AsyncSession],
     monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     import importlib
 
-    from app.connectors.oauth import OAuthGrantDeadError
+    from app.connectors.oauth import TokenResponse, refresh_access_token
 
     source_id, token = await _seed_connected_source(client, seeded)
+    [secret] = await _secret_rows(task_db)
     sync_mod = importlib.import_module("app.tasks.sync_source")
 
-    async def _dead(*_a: object, **_k: object) -> object:
-        raise OAuthGrantDeadError()
+    def rejected_grant(request: httpx.Request) -> httpx.Response:
+        fields = parse_qs(request.content.decode())
+        assert fields["grant_type"] == ["refresh_token"]
+        assert fields["refresh_token"] == [_REFRESH_TOKEN]
+        return httpx.Response(
+            400, json={"error": "invalid_grant", "error_description": _REFRESH_TOKEN}
+        )
+
+    async def _dead(
+        _http: httpx.AsyncClient, spec: OAuthSpec, *, refresh_token: str
+    ) -> TokenResponse:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(rejected_grant)) as provider:
+            return await refresh_access_token(provider, spec, refresh_token=refresh_token)
 
     monkeypatch.setattr(sync_mod, "refresh_access_token", _dead)
     result = await _run_sync(seeded.tenant_a, source_id)
@@ -1210,6 +1247,20 @@ async def test_sync_dead_grant_marks_reauthorize_and_audits(
     listed = await client.get("/api/v1/sources", headers=_auth(token))
     item = next(s for s in listed.json()["items"] if s["id"] == source_id)
     assert item["reauthorize_required"] is True
+
+    _assert_system_secret_access(audits, secret.id)
+    output = capfd.readouterr()
+    _assert_secrets_absent(
+        {
+            "source response": _connector_response(listed),
+            "persisted audit": _serialized_audits(audits),
+            "persisted source config": await _persisted_source_config(
+                task_db, seeded.tenant_a, source_id
+            ),
+            "application logs": (output.out, output.err, caplog.text),
+        },
+        [_ACCESS_TOKEN, _REFRESH_TOKEN, "client-secret-1"],
+    )
 
 
 async def test_sync_restores_provider_rotated_refresh_token(
@@ -1249,6 +1300,7 @@ async def test_sync_restores_provider_rotated_refresh_token(
 
     listed = await client.get("/api/v1/sources", headers=_auth(token))
     resync = await client.post(f"/api/v1/sources/{source_id}/sync", headers=_auth(token))
+    config = await _persisted_source_config(task_db, seeded.tenant_a, source_id)
     deleted = await client.delete(f"/api/v1/sources/{source_id}", headers=_auth(token))
     assert listed.status_code == 200
     assert resync.status_code == 202
@@ -1260,11 +1312,13 @@ async def test_sync_restores_provider_rotated_refresh_token(
         for event in audits
         if event.resource_id == source_id and event.outcome == "allowed"
     } >= {"source.connected", "source.synced", "source.deleted"}
+    _assert_system_secret_access(audits, before[0].id)
     output = capfd.readouterr()
     _assert_secrets_absent(
         {
             "source responses": [_connector_response(r) for r in (listed, resync, deleted)],
             "persisted audit": _serialized_audits(audits),
+            "persisted source config": config,
             "application logs": (output.out, output.err, caplog.text),
         },
         [_ACCESS_TOKEN, _REFRESH_TOKEN, rotated_refresh],

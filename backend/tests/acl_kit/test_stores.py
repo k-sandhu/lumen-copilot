@@ -103,6 +103,23 @@ async def test_explicit_lumen_grantee_is_denied_on_an_enforced_document(
         assert UPLOAD in visible, f"{store_name}: the grant leg must still work where it applies"
 
 
+async def test_granted_viewer_cannot_open_mirrors_after_they_stale(
+    world: World, subject: AclSubject
+) -> None:
+    grantee = world.user_id(subject.guest_email)
+    stale_keys = (STALE_BEYOND_WINDOW, STALE_STAMPED)
+    for key in stale_keys:
+        assert grantee in world.docs[key].granted_to
+        assert f"user:{grantee}" in world.docs[key].principals
+    visible = (
+        await _sql_visible(world, grantee),
+        await world.engine_visible(grantee),
+    )
+    for keys in visible:
+        assert UPLOAD in keys  # The same viewer's plain grant still admits the upload.
+        assert set(stale_keys).isdisjoint(keys)
+
+
 async def test_group_only_and_domain_only_shares_reach_nobody(
     world: World, subject: AclSubject
 ) -> None:

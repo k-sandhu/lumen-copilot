@@ -215,7 +215,8 @@ async def build_world(subject: AclSubject) -> World:
 
     fresh = datetime.now(UTC)
     stale = acl_freshness_floor() - timedelta(hours=1)
-    member_principal = frozenset({f"user:{created[subject.attested_email]}"})
+    guest_id = created[subject.guest_email]
+    stale_principals = frozenset({f"user:{owner_id}", f"user:{guest_id}"})
 
     # One enforced document per ACL fixture, principals straight from map_acl.
     for case in subject.cases:
@@ -231,18 +232,19 @@ async def build_world(subject: AclSubject) -> World:
         world,
         key=STALE_BEYOND_WINDOW,
         acl_enforced=True,
-        principals=member_principal,
+        principals=stale_principals,
         synced_at=stale,
     )
     await _seed_doc(
-        world, key=STALE_STAMPED, acl_enforced=True, principals=member_principal, synced_at=None
+        world, key=STALE_STAMPED, acl_enforced=True, principals=stale_principals, synced_at=None
     )
+    for key in (STALE_BEYOND_WINDOW, STALE_STAMPED):
+        await _grant(world, key, guest_id)
     # A source-side revocation: the mirror no longer lists anyone (post-sync).
     await _seed_doc(
         world, key=REVOKED_AT_SOURCE, acl_enforced=True, principals=frozenset(), synced_at=fresh
     )
     # A plain upload — the non-enforced mode, unchanged — granted to the guest.
-    guest_id = created[subject.guest_email]
     await _seed_doc(world, key=UPLOAD, acl_enforced=False, principals=frozenset(), synced_at=None)
     await _grant(world, UPLOAD, guest_id)
     # An enforced document with an empty mirror AND a Lumen grant — the grant
