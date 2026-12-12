@@ -124,6 +124,12 @@ drains the shielded cleanup within its
 existing grace; force shutdown can leave cleanup unconfirmed and must not emit
 successful cancellation. Producer death recovery remains outside this lifecycle.
 
+A second cancellation during the sandbox submission or answer session close
+preserves the pending cleanup hand-off ([#837](https://github.com/k-sandhu/lumen-copilot/issues/837)).
+The producer continues cleanup of the same execution before publishing a
+terminal. While cleanup is unconfirmed, a Stop request can time out with 503.
+Confirmation settles and releases the execution's admission once.
+
 ## Disconnect and partial answers
 
 A plain WebSocket disconnect drops only its subscription. The producer continues;

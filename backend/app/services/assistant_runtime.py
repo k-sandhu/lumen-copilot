@@ -69,6 +69,7 @@ class AssistantRunConfig:
     modes: tuple[KnowledgeMode, ...] = ()
     assistant_id: UUID | None = None
     assistant_version_id: UUID | None = None
+    private_instructions: str | None = None
 
 
 def _as_list(value: object) -> list[object]:
@@ -241,8 +242,10 @@ def assemble_run_config(
     allowed = resolve_allowlist(config.get("toolAllowlist"))
     if KnowledgeMode.WEB not in modes:
         allowed = allowed - {"web_search"}
+    instructions = _as_str(config.get("instructions"))
     return AssistantRunConfig(
-        system_prompt=build_system_prompt(_as_str(config.get("instructions"))),
+        system_prompt=build_system_prompt(instructions),
+        private_instructions=instructions,
         allowed=allowed,
         collection_ids=scope_collection_ids(scope),
         model=str(model) if isinstance(model, str) and model else None,

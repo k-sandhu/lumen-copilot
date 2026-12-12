@@ -248,6 +248,7 @@ export async function installJourneyScenario(page: Page, baseURL: string) {
     return json({ title: 'Unmapped synthetic request', status: 404 }, 404);
   });
 
+  let streamConnections = 0;
   await page.routeWebSocket('**/ws/**', (socket) => {
     const id = new URL(socket.url()).pathname.split('/').at(-1);
     const turn = id ? turns.get(id) : undefined;
@@ -255,6 +256,7 @@ export async function installJourneyScenario(page: Page, baseURL: string) {
       unexpected.push('unknown-stream');
       return socket.close();
     }
+    streamConnections += 1;
     current = turn;
     turn.socket = socket;
     emit(turn, 'start', { sessionId: turn.sessionId, messageId: turn.messageId, model: MODEL });
@@ -272,6 +274,7 @@ export async function installJourneyScenario(page: Page, baseURL: string) {
   });
 
   return {
+    streamConnections: () => streamConnections,
     dispatchMs: () => firstDispatch,
     toolStartedAt: () => toolStartedAt,
     unexpected: () => [...unexpected],

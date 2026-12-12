@@ -96,7 +96,8 @@ describe('AuditPanel', () => {
     const user = userEvent.setup();
     renderWithQuery(<AuditPanel />);
 
-    const row = await screen.findByRole('button', { name: /audit event/i });
+    const list = await screen.findByRole('list', { name: /audit events/i });
+    const row = within(list).getByRole('button', { name: /^audit event /i });
     await user.click(row);
 
     const dialog = await screen.findByRole('dialog');
@@ -113,7 +114,8 @@ describe('AuditPanel', () => {
     const user = userEvent.setup();
     renderWithQuery(<AuditPanel />);
 
-    await user.click(await screen.findByRole('button', { name: /audit event/i }));
+    const list = await screen.findByRole('list', { name: /audit events/i });
+    await user.click(within(list).getByRole('button', { name: /^audit event /i }));
     const dialog = await screen.findByRole('dialog');
     await user.click(within(dialog).getByRole('button', { name: /^close$/i }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());

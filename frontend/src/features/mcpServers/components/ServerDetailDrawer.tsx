@@ -15,11 +15,10 @@
  * drawer on open and is restored on close; Escape and backdrop dismiss; the tools
  * list is a labelled list and the body scrolls independently.
  */
-import { useId, useRef } from 'react';
+import { WorkspaceDrawer } from '@/components/workspacePanels/WorkspaceDrawer';
 import { ApiError } from '@/api';
 import { Icon, RiskTierBadge, StatusDot } from '@/ui';
 import { ScrollArea } from '@/components/ScrollArea';
-import { useFocusTrap } from '@/lib/useFocusTrap';
 import { useMcpServer, useMcpServerTools, useTestMcpServer } from '../model/queries';
 import {
   endpointHost,
@@ -39,51 +38,26 @@ interface ServerDetailDrawerProps {
 }
 
 export function ServerDetailDrawer({ serverId, onClose }: ServerDetailDrawerProps) {
-  const titleId = useId();
-  const drawerRef = useRef<HTMLDivElement>(null);
-  const closeRef = useRef<HTMLButtonElement>(null);
-
-  const open = serverId !== null;
-  useFocusTrap(open, drawerRef, onClose, { initialFocus: closeRef });
-
-  if (!open) return null;
-
+  if (serverId === null) return null;
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby={titleId}
-      className="fixed inset-0 z-50 flex justify-end bg-black/50"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+    <WorkspaceDrawer
+      workspace="mcp"
+      panel="server-details"
+      label="Server details"
+      dialogName="Server details"
+      initialWidth={448}
+      onClose={onClose}
     >
-      <div
-        ref={drawerRef}
-        className="flex h-full w-full max-w-md flex-col border-l border-border bg-surface shadow-xl"
-      >
-        <header className="flex items-center gap-3 border-b border-border px-5 py-3.5">
-          <h2 id={titleId} className="min-w-0 truncate text-sm font-semibold">
-            Server details
-          </h2>
-          <button
-            ref={closeRef}
-            type="button"
-            onClick={onClose}
-            aria-label="Close"
-            className="ml-auto rounded-md border border-border p-1.5 text-foreground-muted hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-          >
-            <Icon name="x" />
-          </button>
-        </header>
-
-        <div className="min-h-0 flex-1">
-          <ScrollArea viewportClassName="px-5 py-4">
-            <DetailBody serverId={serverId} />
-          </ScrollArea>
-        </div>
+      {' '}
+      <header className="flex items-center gap-3 border-b border-border px-5 py-3.5">
+        <h2 className="min-w-0 truncate text-sm font-semibold">Server details</h2>
+      </header>
+      <div className="min-h-0 flex-1">
+        <ScrollArea viewportClassName="px-5 py-4">
+          <DetailBody serverId={serverId} />
+        </ScrollArea>
       </div>
-    </div>
+    </WorkspaceDrawer>
   );
 }
 
@@ -101,7 +75,11 @@ function DetailBody({ serverId }: { serverId: string }) {
             ? serverErrorMessage(detail.error)
             : 'Could not load this server.'
         }
-        onRetry={detail.error instanceof ApiError && detail.error.status === 401 ? undefined : () => void detail.refetch()}
+        onRetry={
+          detail.error instanceof ApiError && detail.error.status === 401
+            ? undefined
+            : () => void detail.refetch()
+        }
         busy={detail.isFetching}
       />
     );
@@ -231,7 +209,9 @@ function ToolsBody({
             ? serverErrorMessage(tools.error)
             : 'Could not load the discovered tools.'
         }
-        onRetry={tools.error instanceof ApiError && tools.error.status === 401 ? undefined : onRetry}
+        onRetry={
+          tools.error instanceof ApiError && tools.error.status === 401 ? undefined : onRetry
+        }
         busy={tools.isFetching}
       />
     );
@@ -296,7 +276,11 @@ function ToolsSkeleton() {
     <div role="status" aria-busy="true" aria-live="polite" className="space-y-2">
       <span className="sr-only">Loading discovered tools…</span>
       {[0, 1, 2].map((i) => (
-        <div key={i} className="h-16 rounded-lg border border-border bg-surface p-3" aria-hidden="true">
+        <div
+          key={i}
+          className="h-16 rounded-lg border border-border bg-surface p-3"
+          aria-hidden="true"
+        >
           <div className="lc-skeleton" style={{ width: '50%' }} />
           <div className="lc-skeleton" style={{ width: '80%', marginTop: 8 }} />
         </div>

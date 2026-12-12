@@ -40,7 +40,7 @@ function focusableWithin(container: HTMLElement): HTMLElement[] {
   // would wrongly drop every element under test; a dialog's controls are visible
   // by construction.
   return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
-    (el) => !el.hasAttribute('hidden') && el.getAttribute('aria-hidden') !== 'true',
+    (el) => !el.closest('[hidden], [inert], [aria-hidden="true"]'),
   );
 }
 
@@ -71,11 +71,14 @@ export function useFocusTrap(
 
     // Move focus inside on the next frame so children are mounted/measurable.
     const frame = window.requestAnimationFrame(() => {
+      const active = document.activeElement;
+      if (active !== lastFocused && active && container.contains(active)) return;
       const target = initialFocus?.current ?? focusableWithin(container)[0] ?? container;
       target.focus();
     });
 
     const onKey = (e: KeyboardEvent): void => {
+      if (e.defaultPrevented) return;
       if (e.key === 'Escape') {
         e.preventDefault();
         onClose();

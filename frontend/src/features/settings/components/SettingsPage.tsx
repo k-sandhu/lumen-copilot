@@ -13,6 +13,7 @@
  * authenticated, caller-scoped data through the api/ boundary; a 401 (INV-4) surfaces
  * as an actionable per-section error rather than a blank screen.
  */
+import { WorkspacePanel } from '@/components/workspacePanels/WorkspacePanel';
 import { PageChrome } from '@/components/PageChrome';
 import { ScrollArea } from '@/components/ScrollArea';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
@@ -32,7 +33,10 @@ export function SettingsPage() {
             </p>
           </header>
 
-          <section
+          <WorkspacePanel
+            workspace="settings"
+            panel="model"
+            label="Default model"
             aria-labelledby="settings-model-heading"
             className="rounded-lg border border-border"
           >
@@ -49,15 +53,19 @@ export function SettingsPage() {
                 <DefaultModelSetting />
               </ErrorBoundary>
             </div>
-          </section>
+          </WorkspacePanel>
 
-          <ErrorBoundary label="Custom instructions">
-            <CustomInstructionsSetting />
-          </ErrorBoundary>
+          <WorkspacePanel workspace="settings" panel="instructions" label="Custom instructions">
+            <ErrorBoundary label="Custom instructions">
+              <CustomInstructionsSetting />
+            </ErrorBoundary>
+          </WorkspacePanel>
 
-          <ErrorBoundary label="Profile picture">
-            <AvatarSetting />
-          </ErrorBoundary>
+          <WorkspacePanel workspace="settings" panel="avatar" label="Profile picture">
+            <ErrorBoundary label="Profile picture">
+              <AvatarSetting />
+            </ErrorBoundary>
+          </WorkspacePanel>
         </div>
       </ScrollArea>
     </PageChrome>

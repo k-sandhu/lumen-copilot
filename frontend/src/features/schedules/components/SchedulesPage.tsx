@@ -13,6 +13,7 @@
  */
 import { Navigate, Route, Routes, useParams } from 'react-router-dom';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
+import { WorkspacePanel } from '@/components/workspacePanels/WorkspacePanel';
 import { PageChrome } from '@/components/PageChrome';
 import { ScheduleList } from './ScheduleList';
 import { ScheduleEditor } from './ScheduleEditor';
@@ -22,7 +23,20 @@ export function SchedulesPage() {
     <PageChrome title="Schedules">
       <ErrorBoundary label="Schedules">
         <Routes>
-          <Route index element={<ScheduleList />} />
+          <Route
+            index
+            element={
+              <WorkspacePanel
+                workspace="schedules"
+                panel="list"
+                label="Schedule list"
+                clampParentHeight
+                className="lc-workspace-panel--fill"
+              >
+                <ScheduleList />
+              </WorkspacePanel>
+            }
+          />
           <Route path="new" element={<ScheduleEditor scheduleId={null} />} />
           <Route path=":scheduleId" element={<EditorRoute />} />
           <Route path="*" element={<Navigate to="/schedules" replace />} />

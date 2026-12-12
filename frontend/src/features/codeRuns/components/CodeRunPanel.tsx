@@ -16,6 +16,7 @@
  */
 import { useId, useState } from 'react';
 import { ApiError } from '@/api';
+import { WorkspacePanel } from '@/components/workspacePanels/WorkspacePanel';
 import { Icon, StatusDot } from '@/ui';
 import type { CodeRunActivity } from '@/features/chat/model/streamReducer';
 import { useCancelCodeRun, useCodeRun } from '../model/queries';
@@ -140,7 +141,13 @@ function PanelBody({
   }
 
   return (
-    <div className="space-y-2">
+    <WorkspacePanel
+      workspace="chat"
+      panel="code-output"
+      label="Code run output"
+      canHide={isTerminalCodeRun(view.status) && !cancel.isError}
+      className="space-y-2"
+    >
       <CodeRunInspector
         view={view}
         headingId={headingId}
@@ -160,7 +167,7 @@ function PanelBody({
           Couldn’t load the full record for this run — showing the live output only.
         </p>
       ) : null}
-    </div>
+    </WorkspacePanel>
   );
 }
 

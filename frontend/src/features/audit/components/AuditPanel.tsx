@@ -22,6 +22,7 @@ import { useMemo, useState } from 'react';
 import { ApiError } from '@/api';
 import type { AuditEvent } from '@/api';
 import { ScrollArea } from '@/components/ScrollArea';
+import { WorkspacePanel } from '@/components/workspacePanels/WorkspacePanel';
 import { AuditRow, ProvenanceDrawer, Icon } from '@/ui';
 import { useAuditEvents, type AuditFilters as WireFilters } from '../model/queries';
 import { toKitRow, toProvenanceDetail } from '../model/presentation';
@@ -31,11 +32,7 @@ import {
   isEmptyDraft,
   type AuditFilterDraft,
 } from '../model/filterDraft';
-import {
-  summarizeEvents,
-  filterBySegment,
-  type AuditSegment,
-} from '../model/metrics';
+import { summarizeEvents, filterBySegment, type AuditSegment } from '../model/metrics';
 import { AuditFilters } from './AuditFilters';
 import { AuditKpis } from './AuditKpis';
 import { AuditSegmented } from './AuditSegmented';
@@ -82,10 +79,7 @@ export function AuditPanel() {
   const pageEvents = query.data?.items ?? EMPTY_EVENTS;
   const metrics = useMemo(() => summarizeEvents(pageEvents), [pageEvents]);
   const counts = useMemo(() => segmentCounts(pageEvents), [pageEvents]);
-  const visibleEvents = useMemo(
-    () => filterBySegment(pageEvents, segment),
-    [pageEvents, segment],
-  );
+  const visibleEvents = useMemo(() => filterBySegment(pageEvents, segment), [pageEvents, segment]);
 
   const apply = (): void => {
     setApplied(draft);
@@ -125,32 +119,45 @@ export function AuditPanel() {
         <p className="text-sm text-foreground-muted">
           Every retrieval, answer, and access decision — provable after the fact.
         </p>
-        <AuditKpis metrics={metrics} loading={kpisLoading} />
+        <WorkspacePanel workspace="audit" panel="summary" label="Audit summary">
+          <AuditKpis metrics={metrics} loading={kpisLoading} />
+        </WorkspacePanel>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <AuditSegmented value={segment} onChange={setSegment} counts={counts} />
           <ExportButton events={visibleEvents} />
         </div>
       </div>
 
-      <AuditFilters
-        draft={draft}
-        onChange={setDraft}
-        onApply={apply}
-        onClear={clear}
-        fetching={query.isFetching}
-      />
+      <WorkspacePanel workspace="audit" panel="filters" label="Audit filters">
+        <AuditFilters
+          draft={draft}
+          onChange={setDraft}
+          onApply={apply}
+          onClear={clear}
+          fetching={query.isFetching}
+        />
+      </WorkspacePanel>
 
       <div className="min-h-0 flex-1">
-        <ScrollArea viewportClassName="px-4 py-3">
-          <AuditTableBody
-            query={query}
-            events={visibleEvents}
-            hasFilters={hasFilters}
-            segment={segment}
-            onSelect={setSelected}
-            selectedId={selected?.id ?? null}
-          />
-        </ScrollArea>
+        <WorkspacePanel
+          workspace="audit"
+          panel="events"
+          label="Audit events"
+          canHide={!query.isError}
+          clampParentHeight
+          className="lc-workspace-panel--fill"
+        >
+          <ScrollArea viewportClassName="px-4 py-3">
+            <AuditTableBody
+              query={query}
+              events={visibleEvents}
+              hasFilters={hasFilters}
+              segment={segment}
+              onSelect={setSelected}
+              selectedId={selected?.id ?? null}
+            />
+          </ScrollArea>
+        </WorkspacePanel>
       </div>
 
       <Pagination
@@ -164,7 +171,11 @@ export function AuditPanel() {
 
       <LedgerFooter shown={visibleEvents.length} />
 
-      <ProvenanceDrawer open={selected !== null} detail={detail} onClose={() => setSelected(null)} />
+      <ProvenanceDrawer
+        open={selected !== null}
+        detail={detail}
+        onClose={() => setSelected(null)}
+      />
     </div>
   );
 }
@@ -203,7 +214,13 @@ function AuditTableBody({
   }
 
   if (query.isError) {
-    return <AuditError error={query.error} onRetry={() => void query.refetch()} busy={query.isFetching} />;
+    return (
+      <AuditError
+        error={query.error}
+        onRetry={() => void query.refetch()}
+        busy={query.isFetching}
+      />
+    );
   }
 
   const pageEmpty = query.data.items.length === 0;
@@ -234,7 +251,9 @@ function AuditTableBody({
             event={toKitRow(event)}
             onSelect={() => onSelect(event)}
             className={
-              selectedId === event.id ? 'ring-2 ring-accent ring-offset-1 ring-offset-surface' : undefined
+              selectedId === event.id
+                ? 'ring-2 ring-accent ring-offset-1 ring-offset-surface'
+                : undefined
             }
           />
         </li>
@@ -267,9 +286,7 @@ function AuditError({
         {forbidden ? 'You don’t have access to the audit log' : 'Couldn’t load the audit log'}
       </p>
       <p className="text-foreground-muted">
-        {forbidden
-          ? 'The audit trail is restricted to admin and security roles.'
-          : message}
+        {forbidden ? 'The audit trail is restricted to admin and security roles.' : message}
       </p>
       {!forbidden ? (
         <button
