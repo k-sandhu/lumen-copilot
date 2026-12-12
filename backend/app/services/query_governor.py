@@ -8,6 +8,7 @@ import json
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from datetime import timedelta
+from typing import overload
 from uuid import UUID, uuid4
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -17,6 +18,7 @@ from app.auth.principal import Principal
 from app.core.config import Settings
 from app.core.direct_postgres_settings import DirectPostgresTarget
 from app.core.errors import AppError, ConflictError, DependencyError, ForbiddenError, NotFoundError
+from app.core.warehouse_settings import DirectWarehouseTarget
 from app.db.database_catalog import DatabaseCatalogRepository
 from app.db.query_leases import Control, Lease, LeaseStore
 from app.db.repositories import AuditEventRepository, UserRepository
@@ -35,7 +37,22 @@ class SourceStatus:
     waiting: int
 
 
-def bounded_target(target: DirectPostgresTarget, settings: Settings) -> DirectPostgresTarget:
+type GovernedTarget = DirectPostgresTarget | DirectWarehouseTarget
+
+
+@overload
+def bounded_target(target: DirectPostgresTarget, settings: Settings) -> DirectPostgresTarget: ...
+
+
+@overload
+def bounded_target(target: DirectWarehouseTarget, settings: Settings) -> DirectWarehouseTarget: ...
+
+
+@overload
+def bounded_target(target: GovernedTarget, settings: Settings) -> GovernedTarget: ...
+
+
+def bounded_target(target: GovernedTarget, settings: Settings) -> GovernedTarget:
     actor, tenant = settings.direct_query_actor, settings.direct_query_tenant
     return target.model_copy(
         update={
@@ -113,6 +130,10 @@ class QueryGovernor:
         sources = {
             t.alias
             for t in self.settings.direct_postgres_targets
+            if t.enabled and t.tenant_id == self.principal.tenant_id
+        } | {
+            t.alias
+            for t in self.settings.direct_warehouse_targets
             if t.enabled and t.tenant_id == self.principal.tenant_id
         }
         error: ForbiddenError | NotFoundError | ConflictError | None = None
@@ -195,7 +216,7 @@ class QueryGovernor:
                 await self.store.transition(lease, "stopping")
             return "requested"
 
-    async def _capacity(self, target: DirectPostgresTarget, queued: bool) -> bool:
+    async def _capacity(self, target: GovernedTarget, queued: bool) -> bool:
         actor, tenant = self.settings.direct_query_actor, self.settings.direct_query_tenant
         ceilings = [
             (actor.concurrency, actor.queue, self.settings.direct_query_actor_daily),
@@ -214,7 +235,7 @@ class QueryGovernor:
 
     async def admit(
         self,
-        target: DirectPostgresTarget,
+        target: GovernedTarget,
         operation: UUID,
         statement: str,
         values: tuple[object, ...],
