@@ -28,6 +28,25 @@ Protect the UI against late replies after Stop, sign-out or a new request.
 Use the same cancellation path on deadline, disconnect and, when enabled
 under #1086, the governing chat task's cancellation.
 
+Settled confirms terminal state with any required cleanup verified. A
+completion can win the race. Look up owned operations before limiting
+unknown tokens so explicit Stop retains priority. Keep early cancellations
+for 60 seconds, limited to 32 per actor and 512 per tenant within that
+minute. Refuse additional unknown tokens with a busy response. Expire
+them transactionally on subsequent admissions and Stop requests.
+
+Use these stable Problem codes without details from the source.
+
+| Status | Code | Meaning |
+| --- | --- | --- |
+| 404 | `not_found` | Missing, inaccessible or paused source |
+| 409 | `database_control_stale` | Read the controls again before changing state |
+| 409 | `database_operation_conflict` | Duplicate or pre-stopped token |
+| 409 | `database_stopped` | Operation cancelled or fenced by pause |
+| 503 | `direct_query_busy` | No queue or early cancellation capacity |
+| 503 | `database_daily_limit` | UTC day quota exhausted |
+| 503 | `database_cleanup_pending` | Result withheld until termination is established |
+
 ## Admission
 
 After scope and grammar checks, serialize short allocation transactions
