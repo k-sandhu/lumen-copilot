@@ -177,6 +177,7 @@ class SecretKind(str, enum.Enum):
     MCP_AUTH = "mcp_auth"
     SEARCH_API = "search_api"
     CONNECTOR_OAUTH = "connector_oauth"
+    POSTGRES_READ = "postgres_read"
     OTHER = "other"
 
 

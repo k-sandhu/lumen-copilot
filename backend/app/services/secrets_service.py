@@ -322,6 +322,7 @@ class SecretsService:
         secret_id: UUID,
         *,
         accessor: AuditActor | None = None,
+        expected_kind: SecretKind | None = None,
     ) -> str:
         """**Internal only** — decrypt + return a secret's plaintext (never via a router).
 
@@ -361,6 +362,8 @@ class SecretsService:
         """
         actor = accessor if accessor is not None else AuditActor.user(self._owner_id)
         secret = await self._load_owned_or_404(secret_id, actor=actor)
+        if expected_kind is not None and secret.kind != expected_kind:
+            raise NotFoundError("Secret not found.")
         # Decrypt only after authorization. A wrong key raises (fail-closed) — the
         # `secret.accessed` audit below is reached only on a successful decrypt, so
         # a failed read is not recorded as an access (it is a crypto failure).
@@ -379,7 +382,11 @@ class SecretsService:
             outcome=AuditOutcome.ALLOWED,
             request_id=self._request_id,
             source_ip=self._source_ip,
-            metadata={"name": secret.name, "kind": secret.kind.value},
+            metadata=(
+                {"kind": secret.kind.value}
+                if expected_kind is SecretKind.POSTGRES_READ
+                else {"name": secret.name, "kind": secret.kind.value}
+            ),
         )
         return plaintext
 
