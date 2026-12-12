@@ -21,10 +21,47 @@
    * var(--fs)). Default --fs:1 → 16px → no change. Borders stay px (crisp). */
   html {
     font-size: calc(16px * var(--fs, 1));
+    scrollbar-color: var(--border-strong) transparent;
+  }
+
+  @media (pointer: fine) {
+    html {
+      overscroll-behavior: none;
+    }
   }
 
   body {
     @apply bg-surface text-foreground antialiased;
+    caret-color: var(--accent);
+  }
+
+  ::selection {
+    background: var(--accent-weak);
+    color: var(--text);
+  }
+
+  h1,
+  h2 {
+    text-wrap: balance;
+  }
+
+  a {
+    text-underline-offset: 0.18em;
+  }
+
+  table,
+  time {
+    font-variant-numeric: tabular-nums;
+  }
+
+  button,
+  a,
+  summary,
+  select,
+  [role='button'],
+  input[type='checkbox'],
+  input[type='radio'] {
+    touch-action: manipulation;
   }
 
   /* Visible focus everywhere (a11y quality bar). Suppress programmatic focus rings
