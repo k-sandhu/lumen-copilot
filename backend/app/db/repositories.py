@@ -35,6 +35,7 @@ from uuid import UUID, uuid4
 
 from sqlalchemy import (
     Select,
+    String,
     and_,
     case,
     cast,
@@ -906,7 +907,7 @@ def _to_assistant(row: models.Assistant) -> Assistant:
         category=row.category,
         disabled_at=row.disabled_at,
         created_at=row.created_at,
-        updated_at=row.updated_at,
+        updated_at=_as_utc(row.updated_at),
     )
 
 
@@ -8242,40 +8243,55 @@ class AssistantRepository(_TenantScopedRepository):
         assistant_id: UUID,
         *,
         fields: dict[str, object],
+        expected_updated_at: datetime | None = None,
     ) -> Assistant | None:
-        """Apply a partial update to the mutable head, tenant-scoped.
+        """Apply a tenant-scoped update if the head revision still matches.
 
-        ``fields`` carries only the attributes to change (already validated by the
-        service). ``knowledge_scope`` is expected as a :class:`KnowledgeScope` and
-        is serialised here; ``autonomy_level`` as an :class:`AutonomyLevel`;
-        ``status`` as an :class:`AssistantStatus`; ``tool_allowlist`` as a
-        sequence of strings. Returns the updated entity, or ``None`` if no row
-        matches in this tenant (the service maps that to 404). Ownership is
-        enforced one layer up.
+        Callers without a precondition acquire the current revision under a row
+        lock. A supplied revision is part of the UPDATE predicate. Ownership is
+        enforced by the service.
         """
-        stmt = select(models.Assistant).where(
-            models.Assistant.tenant_id == self._tenant_id,
-            models.Assistant.id == assistant_id,
-        )
-        row = (await self._session.execute(stmt)).scalar_one_or_none()
-        if row is None:
-            return None
+        if expected_updated_at is None:
+            current = await self.get(assistant_id, lock=True)
+            if current is None:
+                return None
+            expected_updated_at = current.updated_at
+        expected = _as_utc(expected_updated_at)
+        revision_matches: ColumnElement[bool] = models.Assistant.updated_at == expected
+        if self._session.get_bind().dialect.name == "sqlite" and expected.microsecond == 0:
+            # SQLite's server defaults omit fractional seconds, while the
+            # SQLAlchemy datetime binder always writes six digits.
+            revision_matches = or_(
+                revision_matches,
+                models.Assistant.updated_at
+                == literal(expected.replace(tzinfo=None).isoformat(sep=" "), String),
+            )
+
+        values: dict[str, object] = {}
         for key, value in fields.items():
             if key == "knowledge_scope" and isinstance(value, KnowledgeScope):
-                row.knowledge_scope = _knowledge_scope_to_json(value)
+                value = _knowledge_scope_to_json(value)
             elif key == "tool_allowlist" and isinstance(value, list | tuple):
-                row.tool_allowlist = [str(t) for t in value]
-            elif key == "autonomy_level" and isinstance(value, AutonomyLevel):
-                row.autonomy_level = value.value
-            elif key == "status" and isinstance(value, AssistantStatus):
-                row.status = value.value
-            elif key == "certification_state" and isinstance(value, CertificationState):
-                row.certification_state = value.value
-            else:
-                setattr(row, key, value)
-        await self._session.flush()
-        await self._session.refresh(row)
-        return _to_assistant(row)
+                value = [str(t) for t in value]
+            elif isinstance(value, AutonomyLevel | AssistantStatus | CertificationState):
+                value = value.value
+            values[key] = value
+        # Every accepted write advances the revision, even when field values
+        # are unchanged or a writer's wall clock is behind the row's timestamp.
+        values["updated_at"] = max(datetime.now(UTC), expected + timedelta(microseconds=1))
+        stmt = (
+            update(models.Assistant)
+            .where(
+                models.Assistant.tenant_id == self._tenant_id,
+                models.Assistant.id == assistant_id,
+                revision_matches,
+            )
+            .values(**values)
+            .returning(models.Assistant)
+            .execution_options(populate_existing=True)
+        )
+        row = (await self._session.execute(stmt)).scalar_one_or_none()
+        return _to_assistant(row) if row is not None else None
 
     async def list_for_tenant_page(
         self,

@@ -29,8 +29,8 @@ from datetime import datetime
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Query, Request, Response, status
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, Header, Query, Request, Response, status
+from pydantic import AwareDatetime, BaseModel, Field, field_validator
 
 from app.api.deps import (
     AuditSinkFactory,
@@ -58,6 +58,7 @@ from app.services.assistants_service import (
     AssistantPage,
     AssistantsService,
     VersionPage,
+    assistant_head_etag,
 )
 
 router = APIRouter(prefix="/assistants", tags=["assistants"])
@@ -180,6 +181,7 @@ class AssistantUpdateRequest(BaseModel):
 
     model_config = {"extra": "forbid"}
 
+    expectedUpdatedAt: AwareDatetime | None = None  # noqa: N815 — contract camelCase
     name: str | None = Field(default=None, min_length=1, max_length=200)
     description: str | None = None
     instructions: str | None = None
@@ -188,6 +190,13 @@ class AssistantUpdateRequest(BaseModel):
     toolAllowlist: list[str] | None = None  # noqa: N815 — contract camelCase
     autonomyLevel: AutonomyLevel | None = None  # noqa: N815 — contract camelCase
     backupOwner: UUID | None = None  # noqa: N815 — contract camelCase
+
+    @field_validator("expectedUpdatedAt", mode="before")
+    @classmethod
+    def require_timestamp_string(cls, value: object) -> str:
+        if not isinstance(value, str):
+            raise ValueError("expectedUpdatedAt must be a date-time string.")
+        return value
 
 
 class AssistantPublishRequest(BaseModel):
@@ -351,6 +360,13 @@ def _build_service(
 
 # --- Routes -----------------------------------------------------------------
 
+_HEAD_ETAG_HEADERS = {
+    "ETag": {
+        "description": "Strong, opaque revision of the assistant head.",
+        "schema": {"type": "string"},
+    }
+}
+
 
 @router.get("", response_model=AssistantListResponse, response_model_exclude_none=True)
 async def list_assistants(
@@ -451,10 +467,12 @@ async def draft_assistant(
     "/{assistant_id}",
     response_model=AssistantResponse,
     response_model_exclude_none=True,
+    responses={200: {"headers": _HEAD_ETAG_HEADERS}},
 )
 async def get_assistant(
     assistant_id: UUID,
     request: Request,
+    response: Response,
     session: DbSession,
     principal: CurrentUser,
     tenant_id: CurrentTenant,
@@ -469,6 +487,7 @@ async def get_assistant(
         request=request,
     )
     assistant = await service.get(assistant_id)
+    response.headers["ETag"] = assistant_head_etag(assistant)
     return _to_response(assistant)
 
 
@@ -476,15 +495,18 @@ async def get_assistant(
     "/{assistant_id}",
     response_model=AssistantResponse,
     response_model_exclude_none=True,
+    responses={200: {"headers": _HEAD_ETAG_HEADERS}},
 )
 async def update_assistant(
     assistant_id: UUID,
     body: AssistantUpdateRequest,
     request: Request,
+    response: Response,
     session: DbSession,
     principal: CurrentUser,
     tenant_id: CurrentTenant,
     make_audit_sink: AuditSinkFactory,
+    if_match: Annotated[str | None, Header(alias="If-Match")] = None,
 ) -> AssistantResponse:
     """Patch a draft assistant's working definition; not visible → 404, invalid → 422."""
     service = _build_service(
@@ -497,6 +519,10 @@ async def update_assistant(
     fields_set = body.model_fields_set
     assistant = await service.update(
         assistant_id,
+        # Combining repeated instances prevents a duplicate header from being
+        # mistaken for a single matching validator.
+        if_match=",".join(request.headers.getlist("if-match")) if if_match is not None else None,
+        expected_updated_at=body.expectedUpdatedAt,
         name=body.name if "name" in fields_set else UNSET,
         description=body.description if "description" in fields_set else UNSET,
         instructions=body.instructions if "instructions" in fields_set else UNSET,
@@ -511,6 +537,7 @@ async def update_assistant(
         backup_owner_id=body.backupOwner if "backupOwner" in fields_set else UNSET,
     )
     await session.commit()
+    response.headers["ETag"] = assistant_head_etag(assistant)
     return _to_response(assistant)
 
 

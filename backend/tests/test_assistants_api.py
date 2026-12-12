@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import AsyncIterator, Iterator
+from datetime import datetime
 from pathlib import Path
 
 import jsonschema
@@ -25,12 +26,15 @@ import pytest_asyncio
 import yaml
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
 
 from app.api.deps import get_backplane_dep, get_db_session
 from app.auth import hash_password
+from app.db.models import AuditEvent
 from app.db.repositories import (
+    AssistantRepository,
     CollectionRepository,
     SourceRepository,
     TenantRepository,
@@ -203,6 +207,155 @@ async def test_create_get_list_update_delete(client: AsyncClient, seeded: _Seede
     assert gone.status_code == 404
 
 
+async def test_stale_patch_keeps_winning_draft_and_audit(
+    client: AsyncClient, seeded: _Seeded, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    auth = _auth(await _login(client, seeded.alice_email))
+    created = await client.post("/api/v1/assistants", headers=auth, json={"name": "Draft"})
+    path = f"/api/v1/assistants/{created.json()['id']}"
+    first_tab = await client.get(path, headers=auth)
+    second_tab = await client.get(path, headers=auth)
+
+    # Send the loaded revision in both tabs. The fallback makes a missing ETag
+    # fail at the stale-write assertion on the original implementation.
+    initial_tag = second_tab.headers.get("ETag", '"missing"')
+    initial_timestamp = second_tab.json()["updated_at"]
+    winner = await client.patch(
+        path,
+        headers={**auth, "If-Match": first_tab.headers.get("ETag", '"missing"')},
+        json={"name": "Winning edit"},
+    )
+    assert winner.status_code == 200, winner.text
+    loser = await client.patch(
+        path, headers={**auth, "If-Match": initial_tag}, json={"name": "Stale edit"}
+    )
+    assert loser.status_code == 409, loser.text
+    assert loser.headers["content-type"].startswith("application/problem+json")
+    problem = loser.json()
+    assert problem["status"] == 409 and problem["code"] == "assistant_head_conflict"
+    stale_revision = await client.patch(
+        path,
+        headers={**auth, "If-Match": winner.headers["ETag"]},
+        json={"name": "Stale edit", "expectedUpdatedAt": initial_timestamp},
+    )
+    assert stale_revision.status_code == 409, stale_revision.text
+    schemas = yaml.safe_load(
+        (Path(__file__).resolve().parents[2] / "contracts" / "openapi.yaml").read_text(
+            encoding="utf-8"
+        )
+    )["components"]["schemas"]
+    jsonschema.validate(problem, {**schemas["Problem"], "components": {"schemas": schemas}})
+    readback = await client.get(path, headers=auth)
+    assert initial_tag == first_tab.headers["ETag"]
+    assert initial_tag.startswith('"') and initial_tag.endswith('"')
+    assert readback.headers["ETag"] == winner.headers["ETag"] != initial_tag
+    assert readback.json()["name"] == "Winning edit"
+    assert readback.json().get("version") is None
+    async with sessionmaker() as session:
+        updates = await session.scalars(
+            select(AuditEvent).where(
+                AuditEvent.resource_id == created.json()["id"],
+                AuditEvent.action == "assistant.updated",
+            )
+        )
+        assert len(updates.all()) == 1
+
+
+@pytest.mark.parametrize("validator", ["*", 'W/"head"', "", '"one", "two"'])
+async def test_nonmatching_if_match_fails_closed(
+    client: AsyncClient, seeded: _Seeded, validator: str
+) -> None:
+    auth = _auth(await _login(client, seeded.alice_email))
+    created = await client.post("/api/v1/assistants", headers=auth, json={"name": "Draft"})
+    response = await client.patch(
+        f"/api/v1/assistants/{created.json()['id']}",
+        headers={**auth, "If-Match": validator},
+        json={"name": "Should not save"},
+    )
+    assert response.status_code == 409, response.text
+    assert response.json()["code"] == "assistant_head_conflict"
+
+
+async def test_publish_republish_and_rollback_advance_head_etag(
+    client: AsyncClient, seeded: _Seeded
+) -> None:
+    auth = _auth(await _login(client, seeded.alice_email))
+    created = await client.post(
+        "/api/v1/assistants",
+        headers=auth,
+        json={"name": "Draft", "backupOwner": str(seeded.bob)},
+    )
+    path = f"/api/v1/assistants/{created.json()['id']}"
+    head = await client.get(path, headers=auth)
+    for action, body, version in (
+        ("publish", {}, 1),
+        ("publish", {}, 2),
+        ("rollback", {"version": 1}, 3),
+    ):
+        old_tag = head.headers["ETag"]
+        changed = await client.post(f"{path}/{action}", headers=auth, json=body)
+        assert changed.status_code == 200, changed.text
+        stale = await client.patch(
+            path, headers={**auth, "If-Match": old_tag}, json={"name": "Stale edit"}
+        )
+        assert stale.status_code == 409, stale.text
+        latest = await client.get(path, headers=auth)
+        assert latest.headers["ETag"] != old_tag
+        assert datetime.fromisoformat(latest.json()["updated_at"]) > datetime.fromisoformat(
+            head.json()["updated_at"]
+        )
+        assert latest.json()["version"] == version
+        assert latest.json()["name"] == "Draft"
+        head = latest
+
+
+async def test_repository_checks_revision_at_write(
+    sessionmaker: async_sessionmaker[AsyncSession], seeded: _Seeded, client: AsyncClient
+) -> None:
+    auth = _auth(await _login(client, seeded.alice_email))
+    created = await client.post("/api/v1/assistants", headers=auth, json={"name": "Draft"})
+    assistant_id = uuid.UUID(created.json()["id"])
+    path = f"/api/v1/assistants/{assistant_id}"
+    async with sessionmaker() as session:
+        stale_snapshot = await AssistantRepository(session, seeded.tenant_a).get(assistant_id)
+    assert stale_snapshot is not None
+
+    # A writer commits after the snapshot read but before the competing UPDATE.
+    winner = await client.patch(path, headers=auth, json={"name": "Winning edit"})
+    assert winner.status_code == 200, winner.text
+    async with sessionmaker() as session:
+        updated = await AssistantRepository(session, seeded.tenant_a).update(
+            assistant_id,
+            fields={"name": "Stale edit"},
+            expected_updated_at=stale_snapshot.updated_at,
+        )
+        assert updated is None
+        await session.commit()
+    readback = await client.get(path, headers=auth)
+    assert readback.json()["name"] == "Winning edit"
+    fresh = await client.patch(
+        path,
+        headers=auth,
+        json={"name": "Fresh edit", "expectedUpdatedAt": readback.json()["updated_at"]},
+    )
+    assert fresh.status_code == 200, fresh.text
+    assert fresh.json()["name"] == "Fresh edit"
+
+
+@pytest.mark.parametrize("revision", [None, "invalid"])
+async def test_malformed_expected_revision_is_422(
+    client: AsyncClient, seeded: _Seeded, revision: str | None
+) -> None:
+    auth = _auth(await _login(client, seeded.alice_email))
+    created = await client.post("/api/v1/assistants", headers=auth, json={"name": "Draft"})
+    response = await client.patch(
+        f"/api/v1/assistants/{created.json()['id']}",
+        headers=auth,
+        json={"name": "Should not save", "expectedUpdatedAt": revision},
+    )
+    assert response.status_code == 422, response.text
+
+
 # --- #505: run_python is grantable through the ordinary allow-list ----------
 
 
@@ -344,6 +497,13 @@ async def test_cross_tenant_get_is_404(client: AsyncClient, seeded: _Seeded) -> 
     carol_token = await _login(client, seeded.carol_email)
     resp = await client.get(f"/api/v1/assistants/{aid}", headers=_auth(carol_token))
     assert resp.status_code == 404
+    patch = await client.patch(
+        f"/api/v1/assistants/{aid}",
+        headers={**_auth(carol_token), "If-Match": '"stale"'},
+        json={"name": "Cross-tenant write"},
+    )
+    assert patch.status_code == 404, patch.text
+    assert "etag" not in patch.headers
 
 
 async def test_non_owner_same_tenant_is_404(
@@ -365,7 +525,11 @@ async def test_non_owner_same_tenant_is_404(
     assert resp.status_code == 404
     patch = await client.patch(
         f"/api/v1/assistants/{aid}",
-        headers={**_auth(bob_token), "x-request-id": "req-assistant-private-patch"},
+        headers={
+            **_auth(bob_token),
+            "If-Match": '"stale"',
+            "x-request-id": "req-assistant-private-patch",
+        },
         json={"name": "x"},
     )
     assert patch.status_code == 404

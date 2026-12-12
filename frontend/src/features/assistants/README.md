@@ -61,9 +61,11 @@ produce) with the config its local edits started from:
   fields they changed are re-applied on top of the new head);
 - the editor's own save echoing back is recognised and never raises a conflict.
 
-The server has no optimistic-concurrency precondition on `PATCH
-/assistants/{id}` yet, so two editors in different tabs/browsers that never
-refetch can still overwrite each other (last write wins).
+Save and the PATCH before Publish send the loaded `updated_at` as
+`expectedUpdatedAt` (#920). If the server returns `assistant_head_conflict`
+(409), the editor preserves the local draft and pauses both actions. Either
+recovery choice fetches the latest head first. The next save uses that head's
+revision, and a failed reload keeps the draft and both recovery choices available.
 
 ## Deleting an assistant (#601)
 

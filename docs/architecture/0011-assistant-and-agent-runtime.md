@@ -143,6 +143,17 @@ Additive to `contracts/openapi.yaml`, reusing the RFC-9457 Problem + pagination 
 
 Schemas: `Assistant`, `AssistantCreate`, `AssistantUpdate`, `AssistantVersion`, with the fields from §1 (`name, description, instructions, model, knowledgeScope{collectionIds, sourceIds, modes}, toolAllowlist, autonomyLevel, owner, backupOwner, status`). **Negative contract cases** the freeze must specify: cross-tenant / non-owned / non-granted assistant id → **404** (INV-1/INV-2, existence non-disclosure); malformed create body → **422** (INV-8); publish without a backup owner or above the autonomy cap → **409/403**.
 
+Assistant details and successful edits return a strong head ETag that clients
+may send in `If-Match`. The editor sends the loaded `updated_at` as
+`expectedUpdatedAt` for Save and for the PATCH before Publish. An unmatched
+precondition returns `409 application/problem+json` with code
+`assistant_head_conflict` before writing the head or emitting an update audit
+event. The editor pauses saving until the user loads the latest head or
+reapplies their field edits to it. Saving, publishing, and rolling back each
+advance the revision, including for drafts that have no published version.
+The existing timestamp provides the database comparison, with no schema
+change. [#920](https://github.com/k-sandhu/lumen-copilot/issues/920)
+
 **No new WebSocket envelope.** Assistant-backed chat reuses the **existing** chat stream (`start` → `delta`/`event:tool_call`/`event:tool_result`/`event:citation` → terminal `done`/`error`). The runtime already emits everything the UI needs; the only additive surface (if the trace wants to show *which* assistant/version answered) is optional metadata on existing envelopes, coordinated with `contracts/` — not a new message type.
 
 ### 6. Scope boundary — Skills and the full workflow engine are OUT of v1

@@ -361,11 +361,79 @@ describe('AssistantEditor — publish surfaces the new version (#214, E6-7)', ()
   });
 });
 
+describe('AssistantEditor — cross-tab save conflicts (#920)', () => {
+  it.each([
+    { action: /^save$/i, recovery: /keep my edits/i, instructions: 'My edit' },
+    { action: /^publish$/i, recovery: /load the latest version/i, instructions: 'Be concise.' },
+  ])('recovers from a stale PATCH before $action', async ({ action, recovery, instructions }) => {
+    const initial = makeAssistant({ owner: 'u1', backupOwner: 'u2' });
+    const latest = {
+      ...initial,
+      name: 'Updated in another tab',
+      updated_at: '2026-07-01T00:00:00.000001Z',
+    };
+    const patches: unknown[] = [];
+    const publish = vi.fn();
+    const routes = mockRoutes({ assistant: initial }).getMockImplementation()!;
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+      const url = String(input);
+      if (url.endsWith('/assistants/a1') && init?.method === 'PATCH') {
+        const body = JSON.parse(String(init.body)) as Partial<Assistant>;
+        patches.push(body);
+        return Promise.resolve(
+          patches.length === 1
+            ? new Response(
+                JSON.stringify({
+                  type: 'about:blank',
+                  title: 'Conflict',
+                  status: 409,
+                  code: 'assistant_head_conflict',
+                }),
+                { status: 409, headers: { 'Content-Type': 'application/problem+json' } },
+              )
+            : json({ ...latest, ...body }),
+        );
+      }
+      if (url.endsWith('/assistants/a1') && patches.length > 0) {
+        return Promise.resolve(json(latest));
+      }
+      if (url.endsWith('/assistants/a1/publish')) publish();
+      return routes(input, init);
+    });
+
+    const user = userEvent.setup();
+    renderEditor('a1');
+    const field = await screen.findByLabelText('Instructions');
+    await user.clear(field);
+    await user.type(field, 'My edit');
+    await user.click(screen.getByRole('button', { name: action }));
+    const conflict = await screen.findByRole('alert', { name: /changed on the server/i });
+    expect(conflict).toHaveTextContent(/updated in another tab.*reload/i);
+    expect(patches[0]).toMatchObject({ expectedUpdatedAt: initial.updated_at });
+    expect(field).toHaveValue('My edit');
+    expect(screen.getByRole('button', { name: /^save$/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /^publish$/i })).toBeDisabled();
+    expect(publish).not.toHaveBeenCalled();
+
+    await user.click(within(conflict).getByRole('button', { name: recovery }));
+    await waitFor(() => expect(screen.getByLabelText(/^name/i)).toHaveValue(latest.name));
+    expect(field).toHaveValue(instructions);
+    const save = screen.getByRole('button', { name: /^save$/i });
+    expect(save).toBeEnabled();
+    expect(patches).toHaveLength(1);
+    await user.click(save);
+    await waitFor(() => expect(patches).toHaveLength(2));
+    expect(patches[1]).toMatchObject({
+      expectedUpdatedAt: latest.updated_at,
+      name: latest.name,
+      instructions,
+    });
+  });
+});
+
 /**
  * #587 — a rollback re-applies an older version's config to the head (v1 → v2 →
- * rollback = v3 copying v1). The editor must reflect the NEW head, not keep the
- * pre-rollback v2 values in its local form state, and a stale form must never be
- * saved silently over the rolled-back head.
+ * rollback = v3 copying v1). The editor must reflect the new head in its form.
  */
 describe('AssistantEditor — rollback re-syncs the form (#587)', () => {
   const v1Config: AssistantVersionConfig = {
@@ -558,7 +626,7 @@ describe('AssistantEditor — rollback re-syncs the form (#587)', () => {
 });
 
 describe('AssistantEditor — delete workflow (#601)', () => {
-  it("offers the owner a Delete for a never-published draft and returns to the library", async () => {
+  it('offers the owner a Delete for a never-published draft and returns to the library', async () => {
     let deletes = 0;
     vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
       const url = String(input);

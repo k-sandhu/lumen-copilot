@@ -3646,6 +3646,8 @@ paths:
       responses:
         "200":
           description: The assistant.
+          headers:
+            ETag: { $ref: "#/components/headers/AssistantHeadETag" }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Assistant" }
@@ -3658,6 +3660,16 @@ paths:
         Edits the mutable head (ADR-0011 §1). Only the owner (or a tenant admin)
         may edit; a non-owned/cross-tenant id → 404. A malformed body → 422.
       tags: [assistants]
+      parameters:
+        - name: If-Match
+          in: header
+          required: false
+          description: >
+            A single strong ETag from the head loaded by the editor. A stale tag,
+            weak tag, wildcard or other value that does not exactly match the
+            current tag returns 409 with code assistant_head_conflict. If the
+            body also supplies expectedUpdatedAt, both preconditions must match.
+          schema: { type: string }
       requestBody:
         required: true
         content:
@@ -3666,11 +3678,18 @@ paths:
       responses:
         "200":
           description: Updated.
+          headers:
+            ETag: { $ref: "#/components/headers/AssistantHeadETag" }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Assistant" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: The supplied head precondition failed (assistant_head_conflict, INV-8).
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
         "422": { $ref: "#/components/responses/ValidationError" }
     delete:
       operationId: deleteAssistant
@@ -5043,6 +5062,12 @@ paths:
         "422": { $ref: "#/components/responses/ValidationError" }
 
 components:
+  headers:
+    AssistantHeadETag:
+      required: true
+      description: Strong, opaque ETag for this assistant head. PATCH, publish and rollback advance it.
+      schema: { type: string }
+
   parameters:
     Cursor:
       name: cursor
@@ -9292,9 +9317,15 @@ components:
       additionalProperties: false
       minProperties: 1
       description: >
-        Patch the mutable head (ADR-0011 §1). All fields optional; at least one
-        must be present. A malformed body → 422 (INV-8).
+        Patch the mutable head (ADR-0011 §1). A malformed body → 422 (INV-8).
+        Clients omitting both preconditions retain unconditional PATCH behavior.
       properties:
+        expectedUpdatedAt:
+          type: string
+          format: date-time
+          description: >
+            The exact updated_at revision loaded with the editor. A mismatch
+            returns 409 with code assistant_head_conflict.
         name: { type: string, minLength: 1, maxLength: 200 }
         description: { type: [string, "null"] }
         instructions: { type: [string, "null"] }
