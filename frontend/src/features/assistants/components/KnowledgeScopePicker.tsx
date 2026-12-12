@@ -126,7 +126,10 @@ function ModeToggle({
 }) {
   const id = useId();
   return (
-    <label htmlFor={id} className="flex cursor-pointer items-start gap-2 rounded-md border border-border p-2">
+    <label
+      htmlFor={id}
+      className="flex cursor-pointer items-start gap-2 rounded-md border border-border bg-[var(--surface-2)] p-2.5 transition-colors duration-150 hover:border-[var(--border-strong)]"
+    >
       <input
         id={id}
         type="checkbox"
@@ -176,13 +179,20 @@ function ScopeList<T extends { id: string }>({
     <fieldset disabled={disabled} className="min-w-0">
       <legend className="text-sm font-medium">{legend}</legend>
       {isPending ? (
-        <div role="status" className="mt-2 space-y-2" aria-label={`Loading ${legend.toLowerCase()}`}>
+        <div
+          role="status"
+          className="mt-2 space-y-2"
+          aria-label={`Loading ${legend.toLowerCase()}`}
+        >
           {[0, 1].map((i) => (
             <div key={i} className="lc-skeleton" style={{ width: '70%' }} aria-hidden="true" />
           ))}
         </div>
       ) : isError ? (
-        <div role="alert" className="mt-2 rounded-md border border-danger/40 bg-danger/10 p-2 text-xs">
+        <div
+          role="alert"
+          className="mt-2 rounded-md border border-danger/40 bg-danger/10 p-2 text-xs"
+        >
           <p className="text-danger">
             {error instanceof ApiError && error.status === 401
               ? 'Your session expired — sign in again.'
@@ -192,7 +202,7 @@ function ScopeList<T extends { id: string }>({
             <button
               type="button"
               onClick={onRetry}
-              className="mt-1.5 rounded-md border border-border bg-surface px-2 py-1 text-xs hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+              className="lc-btn-secondary mt-1.5 min-h-[28px] px-2.5 text-xs"
             >
               Retry
             </button>

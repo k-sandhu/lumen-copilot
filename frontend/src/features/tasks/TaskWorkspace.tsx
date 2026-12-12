@@ -80,7 +80,8 @@ function AccountTasks({ listId, taskId, active = true, embedded = false }: Works
           <div>
             {listId && (
               <TaskLink className="tasks-back" to={taskId ? listHref(listId) : '/tasks'}>
-                ← {taskId ? 'Back to list' : 'All lists'}
+                <Icon name="corner-down-left" aria-hidden="true" />
+                {taskId ? 'Back to list' : 'All lists'}
               </TaskLink>
             )}
             <h1 ref={heading} tabIndex={-1}>
@@ -94,12 +95,10 @@ function AccountTasks({ listId, taskId, active = true, embedded = false }: Works
             <div className="tasks-page-header__lead">
               {listId && (
                 <TaskLink className="tasks-back" to={taskId ? listHref(listId) : '/tasks'}>
-                  ← {taskId ? 'Back to list' : 'All lists'}
+                  <Icon name="corner-down-left" aria-hidden="true" />
+                  {taskId ? 'Back to list' : 'All lists'}
                 </TaskLink>
               )}
-              <span className="lc-page-header__eyebrow">
-                <Icon name="list" /> Personal &amp; Shared
-              </span>
               <h1 ref={heading} tabIndex={-1} className="lc-page-header__title">
                 Tasks
               </h1>
@@ -110,10 +109,10 @@ function AccountTasks({ listId, taskId, active = true, embedded = false }: Works
             </div>
             <div className="lc-page-header__actions">
               <Link className="lc-btn-secondary tasks-header-link" to="/">
-                <Icon name="corner-down-left" /> Back to Home
+                <Icon name="corner-down-left" aria-hidden="true" /> Back to Home
               </Link>
               <Link className="lc-btn-secondary tasks-header-link" to="/runs">
-                <Icon name="play" /> Run history
+                <Icon name="play" aria-hidden="true" /> Run history
               </Link>
             </div>
           </div>
@@ -163,78 +162,59 @@ function TasksWelcome({
   const hasLists = lists.length > 0;
 
   return (
-    <section className="tasks-welcome lc-empty-hero" aria-label="Get started">
-      <div className="lc-empty-hero__icon" aria-hidden="true">
+    <section className="tasks-welcome lc-empty-state" aria-label="Get started">
+      <div className="lc-empty-state__icon" aria-hidden="true">
         <svg viewBox="0 0 24 24" className="lc-icon" aria-hidden="true" focusable="false">
           <path d="M9 11l3 3 8-8M20 12v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h9" />
         </svg>
       </div>
       <div>
-        <h2 className="lc-empty-hero__title">
+        <h2 className="lc-empty-state__title">
           {hasLists ? 'Choose a list' : 'Organize work in personal and shared lists'}
         </h2>
-        <p className="lc-empty-hero__body">
-          Keep your next steps in a personal list or share responsibility in a team list.
+        <p className="lc-empty-state__body">
+          Keep your next steps in a personal list or share responsibility in a team list with
+          explicit per-list access.
         </p>
       </div>
       {hasLists ? (
         <div className="tasks-welcome-jumps" aria-label="Available lists">
-          <div className="tasks-jump-grid">
+          <div className="tasks-jump-list">
             {lists.slice(0, 6).map((item) => (
               <button
                 key={item.id}
                 type="button"
-                className="tasks-jump-card lc-surface-card lc-surface-card--interactive"
+                className="tasks-jump-row"
                 onClick={() => navigate(listHref(item.id))}
               >
-                <span className="tasks-jump-card__icon" aria-hidden="true">
-                  <Icon name={item.kind === 'team' ? 'user' : 'lock'} />
+                <Icon
+                  name={item.kind === 'team' ? 'user' : 'lock'}
+                  className="tasks-jump-row__icon"
+                  aria-hidden="true"
+                />
+                <span className="tasks-jump-row__name">{item.name}</span>
+                <span className="tasks-kind-tag">
+                  {item.kind === 'team' ? 'Team list' : 'Personal list'}
                 </span>
-                <span className="tasks-jump-card__text">
-                  <strong>{item.name}</strong>
-                  <span className="tasks-kind-tag">
-                    {item.kind === 'team' ? 'Team list' : 'Personal list'}
-                  </span>
-                </span>
-                <Icon name="arrow-up-right" className="tasks-jump-card__arrow" />
+                <Icon name="arrow-up-right" className="tasks-jump-row__arrow" aria-hidden="true" />
               </button>
             ))}
           </div>
-          <div className="lc-empty-hero__actions">
+          <div className="lc-empty-state__actions">
             <button type="button" className="lc-btn-secondary" onClick={onCreateList}>
-              <Icon name="plus" /> Create a new list
+              <Icon name="plus" aria-hidden="true" /> Create a new list
             </button>
           </div>
         </div>
       ) : (
         !loading && (
-          <div className="lc-empty-hero__actions">
+          <div className="lc-empty-state__actions">
             <button type="button" className="lc-btn-primary" onClick={onCreateList}>
-              <Icon name="plus" /> Create your first list
+              <Icon name="plus" aria-hidden="true" /> Create your first list
             </button>
           </div>
         )
       )}
-      <div className="lc-empty-hero__grid tasks-welcome-info">
-        <div className="lc-empty-hero__tile">
-          <div className="lc-empty-hero__tile-head">
-            <Icon name="lock" /> Personal lists
-          </div>
-          <p>
-            Private to your account. Keep next steps, due dates, and working notes visible only to
-            you.
-          </p>
-        </div>
-        <div className="lc-empty-hero__tile">
-          <div className="lc-empty-hero__tile-head">
-            <Icon name="user" /> Team lists
-          </div>
-          <p>
-            Grant explicit per-list access by exact account email, assign responsibility, and keep
-            every change auditable.
-          </p>
-        </div>
-      </div>
     </section>
   );
 }

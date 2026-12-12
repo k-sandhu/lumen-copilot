@@ -23,7 +23,6 @@
 import { useState } from 'react';
 import { ApiError } from '@/api';
 import type { Assistant, AssistantVersion, ChatModelInfo, Member } from '@/api';
-import { Card, CardBody, CardHeader, CardTitle } from '@/components/Card';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { StatusBadge } from '@/components/StatusBadge';
 import { Icon } from '@/ui';
@@ -52,19 +51,19 @@ export function VersionHistory({ assistant, members }: VersionHistoryProps) {
   return (
     <section aria-labelledby="version-history-heading" className="space-y-3">
       <div className="flex items-center justify-between gap-2">
-        <h2 id="version-history-heading" className="text-sm font-medium">
+        <h2 id="version-history-heading" className="text-sm font-semibold tracking-tight">
           Version history
         </h2>
         {assistant.version != null ? (
-          <span className="text-xs text-foreground-muted">
+          <span className="text-xs font-medium text-foreground-muted tabular-nums">
             Current: v{assistant.version}
           </span>
         ) : null}
       </div>
 
       <p className="text-xs text-foreground-muted">
-        Every publish freezes an immutable version. Rolling back creates a new
-        version equal to the chosen one — history is never changed.
+        Every publish freezes an immutable version. Rolling back creates a new version equal to the
+        chosen one — history is never changed.
       </p>
 
       {versions.isPending ? (
@@ -74,9 +73,9 @@ export function VersionHistory({ assistant, members }: VersionHistoryProps) {
       ) : items.length === 0 ? (
         <HistoryEmpty />
       ) : (
-        <ol className="space-y-3">
+        <ol className="divide-y divide-border border-t border-border">
           {items.map((version) => (
-            <li key={version.id}>
+            <li key={version.id} className="py-4 first:pt-4 last:pb-0">
               <VersionCard
                 assistantId={assistant.id}
                 version={version}
@@ -96,7 +95,7 @@ export function VersionHistory({ assistant, members }: VersionHistoryProps) {
             type="button"
             onClick={() => void versions.fetchNextPage()}
             disabled={versions.isFetchingNextPage}
-            className="rounded-md border border-border px-3 py-1.5 text-sm hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-60"
+            className="lc-btn-secondary"
           >
             {versions.isFetchingNextPage ? 'Loading…' : 'Load older versions'}
           </button>
@@ -148,38 +147,41 @@ function VersionCard({
   };
 
   return (
-    <Card aria-current={isCurrent ? 'true' : undefined}>
-      <CardHeader className="flex flex-wrap items-center justify-between gap-2">
+    <article aria-current={isCurrent ? 'true' : undefined} className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
-          <CardTitle>Version {version.version}</CardTitle>
-          {isCurrent ? (
-            <StatusBadge tone="ok">Current</StatusBadge>
-          ) : null}
+          <h3 className="text-sm font-semibold text-foreground tabular-nums">
+            Version {version.version}
+          </h3>
+          {isCurrent ? <StatusBadge tone="ok">Current</StatusBadge> : null}
         </div>
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-foreground-muted">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-foreground-muted tabular-nums">
           <span>{ownerLabel(version.author, members)}</span>
           <time dateTime={version.created_at}>{formatDateTime(version.created_at)}</time>
         </div>
-      </CardHeader>
+      </div>
 
-      <CardBody className="space-y-3">
+      <div className="space-y-2.5">
         {version.notes ? (
           <p className="text-sm">{version.notes}</p>
         ) : (
-          <p className="text-xs italic text-foreground-muted">No release note.</p>
+          <p className="text-xs text-[var(--text-subtle)]">No release note.</p>
         )}
 
         {version.diff_summary ? (
-          <p className="rounded-md bg-surface-muted px-2.5 py-1.5 text-xs text-foreground-muted">
-            <span className="font-medium">Change from previous:</span> {version.diff_summary}
+          <p className="rounded-md bg-[var(--surface-2)] px-2.5 py-1.5 text-xs text-foreground-muted">
+            <span className="font-medium text-foreground">Change from previous:</span>{' '}
+            {version.diff_summary}
           </p>
         ) : null}
 
         {/* Per-version config summary — what this version contains. */}
-        <dl className="grid grid-cols-1 gap-x-4 gap-y-1.5 sm:grid-cols-[max-content_1fr]">
+        <dl className="grid grid-cols-1 gap-x-4 gap-y-1 sm:grid-cols-[max-content_1fr]">
           {summary.map((row) => (
             <div key={row.key} className="contents">
-              <dt className="text-xs font-medium text-foreground-muted sm:pt-px">{row.label}</dt>
+              <dt className="text-xs font-medium text-[var(--text-subtle)] sm:pt-px">
+                {row.label}
+              </dt>
               <dd className="min-w-0 break-words text-sm">{row.value}</dd>
             </div>
           ))}
@@ -187,10 +189,10 @@ function VersionCard({
 
         {/* Field-level diff vs. the current head (non-current versions only). */}
         {!isCurrent ? (
-          <div className="rounded-md border border-border bg-surface-muted/50 p-2.5">
+          <div className="rounded-md bg-[var(--surface-2)] p-3">
             {diff.length > 0 ? (
               <>
-                <p className="mb-1.5 text-xs font-medium text-foreground-muted">
+                <p className="mb-1.5 text-xs font-medium text-foreground-muted tabular-nums">
                   Differs from current (v{head?.version}):
                 </p>
                 <ul className="space-y-1.5">
@@ -226,9 +228,9 @@ function VersionCard({
                 setRollbackError(null);
                 setConfirming(true);
               }}
-              className="inline-flex items-center gap-1.5 rounded-md border border-border px-2.5 py-1 text-xs font-medium hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+              className="lc-btn-secondary min-h-[30px] px-2.5 text-xs tabular-nums"
             >
-              <Icon name="corner-down-left" className="shrink-0" />
+              <Icon name="corner-down-left" className="shrink-0" aria-hidden="true" />
               Roll back to v{version.version}
             </button>
           </div>
@@ -239,11 +241,11 @@ function VersionCard({
             role="alert"
             className="flex items-start gap-1.5 rounded-md border border-danger/40 bg-danger/10 p-2 text-xs text-danger"
           >
-            <Icon name="alert-triangle" className="mt-px shrink-0" />
+            <Icon name="alert-triangle" className="mt-px shrink-0" aria-hidden="true" />
             <span>{rollbackError}</span>
           </p>
         ) : null}
-      </CardBody>
+      </div>
 
       <ConfirmDialog
         open={confirming}
@@ -255,7 +257,7 @@ function VersionCard({
         onConfirm={handleRollback}
         onCancel={() => setConfirming(false)}
       />
-    </Card>
+    </article>
   );
 }
 
@@ -279,8 +281,8 @@ function HistoryEmpty() {
       <Icon name="clock" aria-hidden="true" className="mx-auto text-foreground-muted" />
       <p className="mt-2 text-sm font-medium">No versions yet</p>
       <p className="mt-1 text-xs text-foreground-muted">
-        Publish this assistant to freeze its first immutable version. Every publish
-        adds one to this history.
+        Publish this assistant to freeze its first immutable version. Every publish adds one to this
+        history.
       </p>
     </div>
   );
@@ -307,11 +309,7 @@ function HistoryError({ error, onRetry }: { error: unknown; onRetry: () => void 
       <p className="text-sm font-medium text-danger">Couldn’t load version history</p>
       <p className="max-w-sm text-xs text-foreground-muted">{message}</p>
       {!unauthorized && !notFound ? (
-        <button
-          type="button"
-          onClick={onRetry}
-          className="rounded-md border border-border bg-surface px-3 py-1.5 text-sm hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-        >
+        <button type="button" onClick={onRetry} className="lc-btn-secondary">
           Retry
         </button>
       ) : null}

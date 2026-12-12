@@ -289,16 +289,16 @@ function EditorForm({
             {formError ? (
               <p
                 role="alert"
-                className="flex items-start gap-2 rounded-xl border border-danger/40 bg-danger/10 p-3.5 text-sm text-danger shadow-sm"
+                className="flex items-start gap-2 rounded-lg border border-danger/40 bg-danger/10 p-3.5 text-sm text-danger"
               >
-                <Icon name="alert-triangle" className="mt-px shrink-0" />
+                <Icon name="alert-triangle" className="mt-px shrink-0" aria-hidden="true" />
                 <span>{formError}</span>
               </p>
             ) : null}
             {saved ? (
               <p
                 role="status"
-                className="rounded-xl border border-ok/40 bg-ok/10 p-3.5 text-sm font-medium text-ok shadow-sm"
+                className="rounded-lg border border-ok/40 bg-ok/10 p-3.5 text-sm font-medium text-ok"
               >
                 Saved.
               </p>
@@ -306,7 +306,7 @@ function EditorForm({
             {resynced ? (
               <p
                 role="status"
-                className="rounded-xl border border-[var(--accent-line)] bg-[var(--accent-weak)] p-3.5 text-sm text-foreground shadow-sm"
+                className="rounded-lg border border-[var(--accent-line)] bg-[var(--accent-weak)] p-3.5 text-sm text-foreground"
               >
                 {resynced}
               </p>
@@ -344,8 +344,8 @@ function EditorForm({
                       set('name', e.target.value);
                       if (nameError) setNameError(null);
                     }}
-                    placeholder="e.g. Benefits helper"
-                    className="w-full rounded-lg border border-border bg-[var(--surface-2)] px-3 py-2 text-sm outline-none transition-colors focus:bg-surface focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-60 aria-[invalid=true]:border-danger"
+                    placeholder="e.g. Benefits helper…"
+                    className="w-full rounded-lg border border-border bg-[var(--surface-2)] px-3 py-2 text-sm text-foreground outline-none transition-[border-color,background-color] duration-150 focus:bg-surface focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-60 aria-[invalid=true]:border-danger"
                   />
                 </Field>
 
@@ -356,8 +356,8 @@ function EditorForm({
                     value={form.description}
                     disabled={busy}
                     onChange={(e) => set('description', e.target.value)}
-                    placeholder="A one-line summary shown on the assistant card."
-                    className="w-full rounded-lg border border-border bg-[var(--surface-2)] px-3 py-2 text-sm outline-none transition-colors focus:bg-surface focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-60"
+                    placeholder="A one-line summary shown on the assistant card…"
+                    className="w-full rounded-lg border border-border bg-[var(--surface-2)] px-3 py-2 text-sm text-foreground outline-none transition-[border-color,background-color] duration-150 focus:bg-surface focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-60"
                   />
                 </Field>
 
@@ -373,7 +373,7 @@ function EditorForm({
                     rows={5}
                     onChange={(e) => set('instructions', e.target.value)}
                     placeholder="You are a friendly benefits assistant. Answer from the HR handbook and cite the policy you used…"
-                    className="w-full resize-y rounded-lg border border-border bg-[var(--surface-2)] px-3 py-2 text-sm outline-none transition-colors focus:bg-surface focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-60"
+                    className="w-full resize-y rounded-lg border border-border bg-[var(--surface-2)] px-3 py-2 text-sm text-foreground outline-none transition-[border-color,background-color] duration-150 focus:bg-surface focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-60"
                   />
                 </Field>
               </section>
@@ -428,7 +428,7 @@ function EditorForm({
                     onChange={(e) =>
                       set('autonomyLevel', e.target.value as AssistantFormState['autonomyLevel'])
                     }
-                    className="w-full rounded-lg border border-border bg-[var(--surface-2)] px-3 py-2 text-sm outline-none transition-colors focus:bg-surface focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-60"
+                    className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground outline-none transition-[border-color] duration-150 focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-60"
                   >
                     {AUTONOMY_OPTIONS.map((o) => (
                       <option key={o.value} value={o.value}>
@@ -445,7 +445,7 @@ function EditorForm({
               <section className="lc-surface-card space-y-3 p-5">
                 <h2 className="text-sm font-semibold tracking-tight">Ownership</h2>
                 {isNew ? (
-                  <p className="rounded-lg border border-border bg-[var(--surface-2)] p-3 text-xs text-foreground-muted">
+                  <p className="rounded-md bg-[var(--surface-2)] p-3 text-xs text-foreground-muted">
                     You’ll be set as the owner when you save the draft. Set a backup owner then to
                     enable publishing.
                   </p>
@@ -677,10 +677,6 @@ function EditorHeader({ current, isNew }: { current: Assistant | null; isNew: bo
     <header className="lc-page-header">
       <div className="lc-page-header__inner mx-auto max-w-4xl">
         <div className="min-w-0">
-          <span className="lc-page-header__eyebrow">
-            <Icon name="sparkles" aria-hidden="true" />
-            AI Workforce
-          </span>
           <h1 className="lc-page-header__title">{isNew ? 'New assistant' : 'Edit assistant'}</h1>
           <p className="lc-page-header__sub">
             {isNew
@@ -690,7 +686,7 @@ function EditorHeader({ current, isNew }: { current: Assistant | null; isNew: bo
         </div>
         {current ? (
           <div className="lc-page-header__actions">
-            <span className="inline-flex items-center rounded-full border border-border bg-[var(--surface-2)] px-3 py-1 text-xs font-semibold text-foreground-muted">
+            <span className="inline-flex items-center rounded-full border border-border bg-[var(--surface-2)] px-3 py-1 text-xs font-semibold text-foreground-muted tabular-nums">
               {STATUS_LABEL[current.status]}
               {current.version != null ? ` · v${current.version}` : ''}
             </span>
@@ -835,7 +831,7 @@ function LoadError({ error, onRetry }: { error: unknown; onRetry: () => void }) 
     <div className="mx-auto max-w-4xl px-6 py-6">
       <div
         role="alert"
-        className="flex flex-col items-center gap-3 rounded-xl border border-danger/40 bg-danger/10 p-8 text-center shadow-sm"
+        className="flex flex-col items-center gap-3 rounded-xl border border-danger/40 bg-danger/10 p-8 text-center"
       >
         <Icon name="alert-triangle" aria-hidden="true" className="text-danger" />
         <p className="text-sm font-semibold text-danger">Couldn’t load assistant</p>

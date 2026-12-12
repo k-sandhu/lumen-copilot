@@ -25,7 +25,7 @@ import { useCurrentUser } from '@/features/auth';
 import { useChatStore } from '@/features/chat/controls';
 import { chatSessionPath } from '@/features/chat/launch';
 import { ScrollArea } from '@/components/ScrollArea';
-import { Icon, KpiCard } from '@/ui';
+import { Icon } from '@/ui';
 import { usePrincipalAbortScope } from '@/lib/usePrincipalAbortScope';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { assistantKeys, useAssistants, useMembers, useModels } from '../model/queries';
@@ -128,10 +128,6 @@ export function AssistantLibrary() {
       <header className="lc-page-header">
         <div className="lc-page-header__inner">
           <div className="min-w-0">
-            <span className="lc-page-header__eyebrow">
-              <Icon name="sparkles" aria-hidden="true" />
-              AI Workforce
-            </span>
             <h1 className="lc-page-header__title">Assistants</h1>
             <p className="lc-page-header__sub">
               Saved, governed chat configurations — pick one to start a grounded chat, or build your
@@ -146,11 +142,11 @@ export function AssistantLibrary() {
               to="/assistants/describe"
               className="lc-btn-secondary border-[var(--accent-line)] text-[var(--accent-strong)]"
             >
-              <Icon name="sparkles" className="shrink-0" />
+              <Icon name="sparkles" className="shrink-0" aria-hidden="true" />
               Describe your assistant
             </Link>
             <Link to="/assistants/new" className="lc-btn-primary">
-              <Icon name="plus" className="shrink-0" />
+              <Icon name="plus" className="shrink-0" aria-hidden="true" />
               New assistant
             </Link>
           </div>
@@ -158,48 +154,53 @@ export function AssistantLibrary() {
       </header>
 
       <div className="min-h-0 flex-1">
-        <ScrollArea viewportClassName="px-6 py-6">
-          <div className="mx-auto max-w-7xl space-y-5">
-            {/* Summary KPIs + search/filter — only meaningful once there are assistants. */}
+        <ScrollArea viewportClassName="px-6 py-5">
+          <div className="mx-auto max-w-7xl space-y-4">
+            {/* Compact operational summary + search/filter — only meaningful once there are assistants. */}
             {query.isSuccess && items.length > 0 ? (
-              <>
-                <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-                  <KpiCard label="Total assistants" value={summary.total} />
-                  <KpiCard
-                    label="Published"
-                    value={summary.published}
-                    delta={`${Math.round((summary.published / summary.total) * 100)}% ready`}
-                    trend={summary.published > 0 ? 'up' : 'flat'}
-                  />
-                  <KpiCard
-                    label="Drafts"
-                    value={summary.drafts}
-                    delta={summary.drafts > 0 ? 'Pending publish' : 'None waiting'}
-                  />
-                  <KpiCard
-                    label="Featured"
-                    value={summary.featured}
-                    delta={summary.featured > 0 ? 'Library picks' : 'Not pinned yet'}
-                  />
-                </div>
+              <div className="flex flex-col gap-3">
+                <dl
+                  aria-label="Assistant counts"
+                  className="flex flex-wrap items-center gap-x-5 gap-y-1.5 border-b border-border pb-3 text-xs text-foreground-muted tabular-nums"
+                >
+                  <div className="flex items-baseline gap-1.5">
+                    <dt>Total</dt>
+                    <dd className="font-semibold text-foreground">{summary.total}</dd>
+                  </div>
+                  <div className="flex items-baseline gap-1.5">
+                    <dt>Published</dt>
+                    <dd className="font-semibold text-foreground">{summary.published}</dd>
+                  </div>
+                  <div className="flex items-baseline gap-1.5">
+                    <dt>Drafts</dt>
+                    <dd className="font-semibold text-foreground">{summary.drafts}</dd>
+                  </div>
+                  <div className="flex items-baseline gap-1.5">
+                    <dt>Featured</dt>
+                    <dd className="font-semibold text-foreground">{summary.featured}</dd>
+                  </div>
+                </dl>
 
-                <div className="lc-surface-card flex flex-wrap items-center gap-3 p-3.5">
+                <div className="flex flex-wrap items-center gap-3">
                   <label className="relative min-w-[14rem] flex-1">
                     <span className="sr-only">Search assistants</span>
                     <Icon
                       name="search"
+                      aria-hidden="true"
                       className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-foreground-muted"
                     />
                     <input
                       type="search"
+                      name="assistant-search"
+                      autoComplete="off"
                       value={search}
                       onChange={(e) => setSearch(e.target.value)}
-                      placeholder="Search by name, description, or owner"
-                      className="w-full rounded-lg border border-border bg-[var(--surface-2)] py-2 pl-9 pr-3 text-sm outline-none transition-colors focus:bg-surface focus-visible:ring-2 focus-visible:ring-accent"
+                      placeholder="Search by name, description, or owner…"
+                      className="w-full rounded-lg border border-border bg-surface py-2 pl-9 pr-3 text-sm text-foreground outline-none transition-[border-color,background-color] duration-150 focus-visible:border-accent focus-visible:ring-2 focus-visible:ring-accent"
                     />
                   </label>
                   <div
-                    className="inline-flex flex-wrap items-center gap-1 rounded-lg border border-border bg-[var(--surface-3)] p-1"
+                    className="inline-flex flex-wrap items-center gap-1 rounded-lg border border-border bg-[var(--surface-2)] p-1"
                     role="group"
                     aria-label="Filter by status"
                   >
@@ -211,8 +212,8 @@ export function AssistantLibrary() {
                         onClick={() => setStatus(f.value)}
                         className={
                           status === f.value
-                            ? 'rounded-md bg-accent px-3 py-1 text-xs font-semibold text-[var(--accent-contrast)] shadow-sm transition-colors'
-                            : 'rounded-md px-3 py-1 text-xs font-medium text-foreground-muted transition-colors hover:text-foreground'
+                            ? 'rounded-md bg-accent px-3 py-1 text-xs font-semibold text-[var(--accent-contrast)] transition-colors duration-150'
+                            : 'rounded-md px-3 py-1 text-xs font-medium text-foreground-muted transition-colors duration-150 hover:text-foreground'
                         }
                       >
                         {f.label}
@@ -220,7 +221,7 @@ export function AssistantLibrary() {
                     ))}
                   </div>
                 </div>
-              </>
+              </div>
             ) : null}
 
             <Body
@@ -336,16 +337,12 @@ function LoadingGrid() {
     >
       <span className="sr-only">Loading assistants…</span>
       {[0, 1, 2, 3, 4, 5].map((i) => (
-        <div key={i} className="lc-surface-card h-56 p-5" aria-hidden="true">
-          <div className="flex gap-3">
-            <div className="lc-skeleton" style={{ width: 40, height: 40, borderRadius: 10 }} />
-            <div className="grow space-y-2">
-              <div className="lc-skeleton" style={{ width: '55%' }} />
-              <div className="lc-skeleton" style={{ width: '80%' }} />
-            </div>
-          </div>
-          <div className="lc-skeleton" style={{ width: '100%', marginTop: 24, height: 48 }} />
-          <div className="lc-skeleton" style={{ width: '65%', marginTop: 18, height: 34 }} />
+        <div key={i} className="lc-surface-card space-y-3 p-5" aria-hidden="true">
+          <div className="lc-skeleton" style={{ width: '58%', height: 18 }} />
+          <div className="lc-skeleton" style={{ width: '34%', height: 14 }} />
+          <div className="lc-skeleton" style={{ width: '92%', height: 34 }} />
+          <div className="lc-skeleton" style={{ width: '75%', height: 14 }} />
+          <div className="lc-skeleton" style={{ width: '65%', marginTop: 12, height: 32 }} />
         </div>
       ))}
     </div>
@@ -354,59 +351,27 @@ function LoadingGrid() {
 
 function EmptyState() {
   return (
-    <div className="mx-auto max-w-4xl py-2">
-      <div className="lc-empty-hero">
-        <span className="lc-empty-hero__icon" aria-hidden="true">
+    <div className="mx-auto max-w-2xl py-4">
+      <div className="lc-empty-state">
+        <span className="lc-empty-state__icon" aria-hidden="true">
           <Icon name="sparkles" />
         </span>
         <div>
-          <h2 className="lc-empty-hero__title">Create your first assistant</h2>
-          <p className="lc-empty-hero__body">
-            Give it plain-language instructions, pick a model and the sources it can read, and share
-            it with your team — no code required.
+          <h2 className="lc-empty-state__title">Create your first assistant</h2>
+          <p className="lc-empty-state__body">
+            Give it plain-language instructions, choose a model and approved sources, and share it
+            with your team.
           </p>
         </div>
-        <div className="lc-empty-hero__actions">
+        <div className="lc-empty-state__actions">
           <Link to="/assistants/describe" className="lc-btn-primary">
-            <Icon name="sparkles" className="shrink-0" />
+            <Icon name="sparkles" className="shrink-0" aria-hidden="true" />
             Describe your assistant
           </Link>
           <Link to="/assistants/new" className="lc-btn-secondary">
-            <Icon name="plus" className="shrink-0" />
+            <Icon name="plus" className="shrink-0" aria-hidden="true" />
             Start from a blank form
           </Link>
-        </div>
-        <div className="lc-empty-hero__grid" aria-label="Starter blueprints">
-          <div className="lc-empty-hero__tile">
-            <div className="lc-empty-hero__tile-head">
-              <Icon name="message-square" aria-hidden="true" />
-              <span>Knowledge Q&amp;A</span>
-            </div>
-            <p>
-              Answer policy and handbook questions with verified inline citations scoped to approved
-              team spaces.
-            </p>
-          </div>
-          <div className="lc-empty-hero__tile">
-            <div className="lc-empty-hero__tile-head">
-              <Icon name="file-text" aria-hidden="true" />
-              <span>Document Analyst</span>
-            </div>
-            <p>
-              Compare contracts, extract key terms, and synthesize lengthy reports across connected
-              repositories.
-            </p>
-          </div>
-          <div className="lc-empty-hero__tile">
-            <div className="lc-empty-hero__tile-head">
-              <Icon name="calendar" aria-hidden="true" />
-              <span>Scheduled Digest</span>
-            </div>
-            <p>
-              Pair an assistant with a recurring schedule to deliver cited status briefings straight
-              to your run inbox.
-            </p>
-          </div>
         </div>
       </div>
     </div>
@@ -415,22 +380,23 @@ function EmptyState() {
 
 function NoMatches({ onClear }: { onClear: () => void }) {
   return (
-    <div className="lc-surface-card mx-auto flex max-w-xl flex-col items-center gap-3 px-6 py-14 text-center">
-      <span
-        aria-hidden="true"
-        className="grid h-11 w-11 place-items-center rounded-xl border border-border bg-[var(--surface-2)] text-foreground-muted"
-      >
-        <Icon name="search" />
-      </span>
-      <div>
-        <p className="text-sm font-medium">No assistants match your search or filter.</p>
-        <p className="mt-1 text-xs text-foreground-muted">
-          Try a different keyword or reset the status filter.
-        </p>
+    <div className="mx-auto max-w-xl py-4">
+      <div className="lc-empty-state">
+        <span aria-hidden="true" className="lc-empty-state__icon">
+          <Icon name="search" />
+        </span>
+        <div>
+          <p className="lc-empty-state__title">No assistants match your search or filter.</p>
+          <p className="lc-empty-state__body">
+            Try a different keyword or reset the status filter.
+          </p>
+        </div>
+        <div className="lc-empty-state__actions">
+          <button type="button" onClick={onClear} className="lc-btn-secondary">
+            Clear filters
+          </button>
+        </div>
       </div>
-      <button type="button" onClick={onClear} className="lc-btn-secondary">
-        Clear filters
-      </button>
     </div>
   );
 }
@@ -457,7 +423,7 @@ function ErrorState({
   return (
     <div
       role="alert"
-      className="mx-auto flex max-w-2xl flex-col items-center gap-3 rounded-xl border border-danger/40 bg-danger/10 p-8 text-center shadow-sm"
+      className="mx-auto flex max-w-2xl flex-col items-center gap-3 rounded-xl border border-danger/40 bg-danger/10 p-8 text-center"
     >
       <Icon name="alert-triangle" aria-hidden="true" className="text-danger" />
       <p className="text-sm font-semibold text-danger">Couldn’t load assistants</p>

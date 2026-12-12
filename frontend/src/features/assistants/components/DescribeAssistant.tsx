@@ -77,10 +77,6 @@ export function DescribeAssistant() {
       <header className="lc-page-header">
         <div className="lc-page-header__inner mx-auto max-w-4xl">
           <div className="min-w-0">
-            <span className="lc-page-header__eyebrow">
-              <Icon name="sparkles" aria-hidden="true" />
-              Conversational Builder
-            </span>
             <h1 className="lc-page-header__title">Describe your assistant</h1>
             <p className="lc-page-header__sub">
               Tell the builder what you want in plain language. It drafts a name, instructions, the
@@ -136,8 +132,8 @@ export function DescribeAssistant() {
                   setDescription(e.target.value);
                   if (error) setError(null);
                 }}
-                placeholder="e.g. A benefits helper that answers questions from our HR handbook and always cites the policy it used. It should only read the HR space."
-                className="w-full resize-y rounded-lg border border-border bg-[var(--surface-2)] px-3.5 py-2.5 text-sm leading-relaxed outline-none transition-colors focus:bg-surface focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-60 aria-[invalid=true]:border-danger"
+                placeholder="e.g. A benefits helper that answers questions from our HR handbook and always cites the policy it used…"
+                className="w-full resize-y rounded-lg border border-border bg-[var(--surface-2)] px-3.5 py-2.5 text-sm leading-relaxed text-foreground outline-none transition-[border-color,background-color] duration-150 focus:bg-surface focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-60 aria-[invalid=true]:border-danger"
               />
               {error ? (
                 <p id="assistant-description-prompt-error" className="sr-only">
@@ -158,9 +154,6 @@ export function DescribeAssistant() {
               </button>
               <Link to="/assistants/new" className="lc-btn-secondary">
                 Start from a blank form instead
-              </Link>
-              <Link to="/assistants" className="lc-btn-secondary ml-auto">
-                Back to library
               </Link>
             </div>
           </form>

@@ -8,28 +8,27 @@ import type { ReactNode } from 'react';
 import { ApiError } from '@/api';
 import { Icon, type IconName } from '@/ui';
 
-export interface EmptyHeroTile {
-  icon: IconName;
-  title: string;
-  body: string;
-}
-
-/** N elevated skeleton rows for a loading list. */
+/** N hairline-divided skeleton rows for a loading operational list. */
 export function SkeletonRows({ count = 5, label }: { count?: number; label: string }) {
   return (
-    <div role="status" aria-live="polite" aria-busy="true" className="space-y-3">
+    <div
+      role="status"
+      aria-live="polite"
+      aria-busy="true"
+      className="lc-surface-card divide-y divide-border overflow-hidden"
+    >
       <span className="sr-only">{label}</span>
       {Array.from({ length: count }, (_, i) => (
         <div
           key={i}
-          className="lc-surface-card flex items-center justify-between gap-4 p-4"
+          className="flex items-center justify-between gap-4 px-4 py-3.5"
           aria-hidden="true"
         >
           <div className="min-w-0 flex-1 space-y-2">
             <div className="lc-skeleton" style={{ width: '32%' }} />
-            <div className="lc-skeleton" style={{ width: '58%' }} />
+            <div className="lc-skeleton" style={{ width: '54%' }} />
           </div>
-          <div className="lc-skeleton" style={{ width: 96, height: 32 }} />
+          <div className="lc-skeleton" style={{ width: 92, height: 28 }} />
         </div>
       ))}
     </div>
@@ -37,46 +36,31 @@ export function SkeletonRows({ count = 5, label }: { count?: number; label: stri
 }
 
 /**
- * Rich empty-state hero card — icon medallion, crisp title & guidance, optional
- * primary CTA button/link, and optional workflow-idea preview tiles.
+ * Focused Operate empty state — clear what-will-appear guidance and primary
+ * action, zero decorative brochure grids.
  */
 export function EmptyState({
   title,
   message,
   icon = 'sparkles',
   action,
-  tiles,
 }: {
   title: string;
   message: string;
   icon?: IconName;
   action?: ReactNode;
-  tiles?: ReadonlyArray<EmptyHeroTile>;
 }) {
   return (
-    <div className="mx-auto max-w-4xl py-2">
-      <div className="lc-empty-hero">
-        <span className="lc-empty-hero__icon" aria-hidden="true">
+    <div className="mx-auto max-w-2xl py-4">
+      <div className="lc-empty-state">
+        <span className="lc-empty-state__icon" aria-hidden="true">
           <Icon name={icon} />
         </span>
         <div>
-          <h2 className="lc-empty-hero__title">{title}</h2>
-          <p className="lc-empty-hero__body">{message}</p>
+          <h2 className="lc-empty-state__title">{title}</h2>
+          <p className="lc-empty-state__body">{message}</p>
         </div>
-        {action ? <div className="lc-empty-hero__actions">{action}</div> : null}
-        {tiles && tiles.length > 0 ? (
-          <div className="lc-empty-hero__grid">
-            {tiles.map((tile) => (
-              <div key={tile.title} className="lc-empty-hero__tile">
-                <div className="lc-empty-hero__tile-head">
-                  <Icon name={tile.icon} aria-hidden="true" />
-                  <span>{tile.title}</span>
-                </div>
-                <p>{tile.body}</p>
-              </div>
-            ))}
-          </div>
-        ) : null}
+        {action ? <div className="lc-empty-state__actions">{action}</div> : null}
       </div>
     </div>
   );
@@ -112,7 +96,7 @@ export function ErrorState({
   return (
     <div
       role="alert"
-      className="mx-auto flex max-w-2xl flex-col items-center gap-3 rounded-xl border border-danger/40 bg-danger/10 p-8 text-center text-sm shadow-sm"
+      className="mx-auto flex max-w-2xl flex-col items-center gap-3 rounded-xl border border-danger/40 bg-danger/10 p-8 text-center text-sm"
     >
       <Icon name="alert-triangle" aria-hidden="true" className="text-danger" />
       <p className="font-semibold text-danger">{title}</p>
@@ -147,7 +131,7 @@ export function Pagination({
       aria-label={label}
       className="flex shrink-0 items-center justify-between border-t border-border bg-surface px-6 py-2.5 text-sm"
     >
-      <span className="text-xs font-medium text-foreground-muted">Page {page}</span>
+      <span className="text-xs font-medium text-foreground-muted tabular-nums">Page {page}</span>
       <div className="flex items-center gap-2">
         <button
           type="button"

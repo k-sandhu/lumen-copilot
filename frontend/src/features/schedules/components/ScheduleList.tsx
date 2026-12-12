@@ -15,7 +15,7 @@ import { Link } from 'react-router-dom';
 import { ApiError } from '@/api';
 import type { Assistant, Schedule } from '@/api';
 import { ScrollArea } from '@/components/ScrollArea';
-import { Icon, KpiCard } from '@/ui';
+import { Icon } from '@/ui';
 import {
   useAssistantsList,
   usePauseSchedule,
@@ -87,10 +87,6 @@ export function ScheduleList() {
       <header className="lc-page-header">
         <div className="lc-page-header__inner">
           <div className="min-w-0">
-            <span className="lc-page-header__eyebrow">
-              <Icon name="calendar" aria-hidden="true" />
-              Automation
-            </span>
             <h1 className="lc-page-header__title">Schedules</h1>
             <p className="lc-page-header__sub">
               Recurring assistant runs — configure cadence, pause/resume, or run one on demand.
@@ -98,11 +94,11 @@ export function ScheduleList() {
           </div>
           <div className="lc-page-header__actions">
             <Link to="/runs" className="lc-btn-secondary">
-              <Icon name="inbox" className="shrink-0" />
+              <Icon name="inbox" className="shrink-0" aria-hidden="true" />
               Run history
             </Link>
             <Link to="/schedules/new" className="lc-btn-primary">
-              <Icon name="plus" className="shrink-0" />
+              <Icon name="plus" className="shrink-0" aria-hidden="true" />
               New schedule
             </Link>
           </div>
@@ -110,105 +106,110 @@ export function ScheduleList() {
       </header>
 
       <div className="min-h-0 flex-1">
-        <ScrollArea viewportClassName="px-6 py-6">
-          <div className="mx-auto max-w-6xl space-y-5">
+        <ScrollArea viewportClassName="px-6 py-5">
+          <div className="mx-auto max-w-6xl space-y-4">
             {toast ? (
               <p
                 role="status"
-                className="flex items-center justify-between gap-2 rounded-xl border border-[var(--accent-line)] bg-[var(--accent-weak)] px-4 py-3 text-sm text-foreground shadow-sm"
+                className="flex items-center justify-between gap-2 rounded-lg border border-[var(--accent-line)] bg-[var(--accent-weak)] px-4 py-2.5 text-sm text-foreground"
               >
                 <span>{toast}</span>
                 <button
                   type="button"
                   onClick={() => setToast(null)}
                   aria-label="Dismiss"
-                  className="rounded-md p-1 hover:bg-surface/60"
+                  className="lc-iconbtn"
                 >
-                  <Icon name="x" />
+                  <Icon name="x" aria-hidden="true" />
                 </button>
               </p>
             ) : null}
 
-            {schedules.isSuccess && items.length > 0 ? (
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                <KpiCard label="Schedules on page" value={items.length} />
-                <KpiCard
-                  label="Active"
-                  value={activeCount}
-                  delta={activeCount > 0 ? 'Running on cadence' : 'None active'}
-                  trend={activeCount > 0 ? 'up' : 'flat'}
-                />
-                <KpiCard
-                  label="Paused"
-                  value={pausedCount}
-                  delta={pausedCount > 0 ? 'Holding next run' : 'All enabled'}
-                />
-              </div>
-            ) : null}
-
             {schedules.isSuccess && (items.length > 0 || hasFilters) ? (
-              <form
-                aria-label="Schedule filters"
-                className="lc-surface-card flex flex-wrap items-end gap-3 p-4"
-                onSubmit={(e) => e.preventDefault()}
-              >
-                <label
-                  htmlFor="sched-assistant"
-                  className="flex flex-col gap-1 text-xs font-medium text-foreground-muted"
-                >
-                  <span>Assistant</span>
-                  <select
-                    id="sched-assistant"
-                    value={assistantId}
-                    onChange={(e) => {
-                      setAssistantId(e.target.value);
-                      resetPaging();
-                    }}
-                    className="w-56 rounded-lg border border-border bg-[var(--surface-2)] px-3 py-1.5 text-sm text-foreground outline-none transition-colors focus:bg-surface focus-visible:ring-2 focus-visible:ring-accent"
+              <div className="flex flex-col gap-3">
+                {items.length > 0 ? (
+                  <dl
+                    aria-label="Schedule counts"
+                    className="flex flex-wrap items-center gap-x-5 gap-y-1.5 border-b border-border pb-3 text-xs text-foreground-muted tabular-nums"
                   >
-                    <option value="">All assistants</option>
-                    {assistants.data?.items.map((a) => (
-                      <option key={a.id} value={a.id}>
-                        {a.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-
-                <label
-                  htmlFor="sched-enabled"
-                  className="flex flex-col gap-1 text-xs font-medium text-foreground-muted"
-                >
-                  <span>Status</span>
-                  <select
-                    id="sched-enabled"
-                    value={enabledFilter}
-                    onChange={(e) => {
-                      setEnabledFilter(e.target.value as EnabledFilter);
-                      resetPaging();
-                    }}
-                    className="w-40 rounded-lg border border-border bg-[var(--surface-2)] px-3 py-1.5 text-sm text-foreground outline-none transition-colors focus:bg-surface focus-visible:ring-2 focus-visible:ring-accent"
-                  >
-                    <option value="all">All</option>
-                    <option value="enabled">Enabled</option>
-                    <option value="paused">Paused</option>
-                  </select>
-                </label>
-
-                {hasFilters ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAssistantId('');
-                      setEnabledFilter('all');
-                      resetPaging();
-                    }}
-                    className="lc-btn-secondary ml-auto min-h-[34px] px-3 text-xs"
-                  >
-                    Clear filters
-                  </button>
+                    <div className="flex items-baseline gap-1.5">
+                      <dt>On page</dt>
+                      <dd className="font-semibold text-foreground">{items.length}</dd>
+                    </div>
+                    <div className="flex items-baseline gap-1.5">
+                      <dt>Active</dt>
+                      <dd className="font-semibold text-foreground">{activeCount}</dd>
+                    </div>
+                    <div className="flex items-baseline gap-1.5">
+                      <dt>Paused</dt>
+                      <dd className="font-semibold text-foreground">{pausedCount}</dd>
+                    </div>
+                  </dl>
                 ) : null}
-              </form>
+
+                <form
+                  aria-label="Schedule filters"
+                  className="flex flex-wrap items-end gap-3"
+                  onSubmit={(e) => e.preventDefault()}
+                >
+                  <label
+                    htmlFor="sched-assistant"
+                    className="flex flex-col gap-1 text-xs font-medium text-foreground-muted"
+                  >
+                    <span>Assistant</span>
+                    <select
+                      id="sched-assistant"
+                      value={assistantId}
+                      onChange={(e) => {
+                        setAssistantId(e.target.value);
+                        resetPaging();
+                      }}
+                      className="w-56 rounded-lg border border-border bg-surface px-3 py-1.5 text-sm text-foreground outline-none transition-[border-color] duration-150 focus-visible:border-accent focus-visible:ring-2 focus-visible:ring-accent"
+                    >
+                      <option value="">All assistants</option>
+                      {assistants.data?.items.map((a) => (
+                        <option key={a.id} value={a.id}>
+                          {a.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <label
+                    htmlFor="sched-enabled"
+                    className="flex flex-col gap-1 text-xs font-medium text-foreground-muted"
+                  >
+                    <span>Status</span>
+                    <select
+                      id="sched-enabled"
+                      value={enabledFilter}
+                      onChange={(e) => {
+                        setEnabledFilter(e.target.value as EnabledFilter);
+                        resetPaging();
+                      }}
+                      className="w-40 rounded-lg border border-border bg-surface px-3 py-1.5 text-sm text-foreground outline-none transition-[border-color] duration-150 focus-visible:border-accent focus-visible:ring-2 focus-visible:ring-accent"
+                    >
+                      <option value="all">All</option>
+                      <option value="enabled">Enabled</option>
+                      <option value="paused">Paused</option>
+                    </select>
+                  </label>
+
+                  {hasFilters ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAssistantId('');
+                        setEnabledFilter('all');
+                        resetPaging();
+                      }}
+                      className="lc-btn-secondary ml-auto min-h-[34px] px-3 text-xs"
+                    >
+                      Clear filters
+                    </button>
+                  ) : null}
+                </form>
+              </div>
             ) : null}
 
             <ScheduleListBody
@@ -285,46 +286,41 @@ function ScheduleListBody({
         message="Create a schedule to run one of your assistants automatically on a cadence."
         action={
           <Link to="/schedules/new" className="lc-btn-primary">
-            <Icon name="plus" className="shrink-0" />
+            <Icon name="plus" className="shrink-0" aria-hidden="true" />
             New schedule
           </Link>
         }
-        tiles={[
-          {
-            icon: 'sun',
-            title: 'Morning digest',
-            body: 'Summarize overnight updates, open issues, and fresh documents every weekday morning.',
-          },
-          {
-            icon: 'file-text',
-            title: 'Weekly status report',
-            body: 'Compile team milestones and blockers every Friday with verifiable inline citations.',
-          },
-          {
-            icon: 'shield-check',
-            title: 'Policy monitor',
-            body: 'Watch newly revised handbook or compliance pages and send cited alerts to your inbox.',
-          },
-        ]}
       />
     );
   }
 
   return (
-    <ul aria-label="Schedules" className="space-y-3">
-      {query.data.items.map((schedule) => (
-        <li key={schedule.id}>
-          <ScheduleRow
-            schedule={schedule}
-            assistantName={assistantName(schedule.assistant_id)}
-            onToggleEnabled={onToggleEnabled}
-            onRunNow={onRunNow}
-            toggling={togglingId === schedule.id}
-            running={runningId === schedule.id}
-          />
-        </li>
-      ))}
-    </ul>
+    <div className="lc-surface-card overflow-hidden">
+      <div
+        aria-hidden="true"
+        className="hidden border-b border-border bg-[var(--surface-2)] px-4 py-2 text-xs font-medium text-foreground-muted lg:grid lg:grid-cols-[minmax(0,1.5fr)_7.5rem_7.5rem_7.5rem_15.5rem] lg:items-center lg:gap-4"
+      >
+        <span>Assistant &amp; cadence</span>
+        <span>Status</span>
+        <span>Next run</span>
+        <span>Last run</span>
+        <span className="text-right">Actions</span>
+      </div>
+      <ul aria-label="Schedules" className="divide-y divide-border">
+        {query.data.items.map((schedule) => (
+          <li key={schedule.id}>
+            <ScheduleRow
+              schedule={schedule}
+              assistantName={assistantName(schedule.assistant_id)}
+              onToggleEnabled={onToggleEnabled}
+              onRunNow={onRunNow}
+              toggling={togglingId === schedule.id}
+              running={runningId === schedule.id}
+            />
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 

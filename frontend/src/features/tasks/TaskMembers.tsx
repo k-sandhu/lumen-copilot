@@ -149,6 +149,8 @@ export function TaskMembers({
               required
               maxLength={320}
               autoComplete="off"
+              spellCheck={false}
+              placeholder="teammate@company.com…"
               value={email}
               onChange={(event) => setEmail(event.target.value)}
             />

@@ -86,15 +86,15 @@ export function TestPanel({ assistantId }: TestPanelProps) {
   return (
     <section aria-labelledby="assistant-test-heading" className="space-y-4">
       <div>
-        <h2 id="assistant-test-heading" className="text-sm font-medium">
+        <h2 id="assistant-test-heading" className="text-sm font-semibold tracking-tight">
           Test &amp; debug
         </h2>
         <p className="mt-1 flex items-start gap-1.5 text-xs text-foreground-muted">
           <Icon name="shield-check" className="mt-px shrink-0" aria-hidden="true" />
           <span>
-            A safe preview of your working draft. Tools that write are{' '}
-            <strong>simulated</strong> and code execution is <strong>disabled</strong> — no file,
-            no external effect, nothing is saved.
+            A safe preview of your working draft. Tools that write are <strong>simulated</strong>{' '}
+            and code execution is <strong>disabled</strong> — no file, no external effect, nothing
+            is saved.
           </span>
         </p>
       </div>
@@ -110,26 +110,21 @@ export function TestPanel({ assistantId }: TestPanelProps) {
           disabled={busy}
           rows={3}
           onChange={(e) => setInput(e.target.value)}
-          placeholder="e.g. Summarize our refund policy and cite the source."
-          className="w-full resize-y rounded-md border border-border bg-surface px-3 py-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-60"
+          placeholder="e.g. Summarize our refund policy and cite the source…"
+          className="w-full resize-y rounded-lg border border-border bg-[var(--surface-2)] px-3 py-2 text-sm text-foreground outline-none transition-[border-color,background-color] duration-150 focus:bg-surface focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-60"
         />
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={() => run(input, null)}
             disabled={busy}
-            className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-white hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-60"
+            className="lc-btn-primary"
           >
             <Icon name="play" className="shrink-0" aria-hidden="true" />
             {busy ? 'Running…' : 'Run test'}
           </button>
           {busy && (
-            <button
-              type="button"
-              onClick={stop}
-              disabled={stopped}
-              className="rounded-md border border-border px-3 py-1.5 text-sm focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50"
-            >
+            <button type="button" onClick={stop} disabled={stopped} className="lc-btn-secondary">
               Stop test
             </button>
           )}
@@ -137,7 +132,7 @@ export function TestPanel({ assistantId }: TestPanelProps) {
             type="button"
             onClick={saveCurrentAsCase}
             disabled={busy || input.trim().length === 0}
-            className="inline-flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-sm hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50"
+            className="lc-btn-secondary"
           >
             <Icon name="plus" className="shrink-0" aria-hidden="true" />
             Save as case
@@ -147,20 +142,20 @@ export function TestPanel({ assistantId }: TestPanelProps) {
 
       {/* --- Saved cases (client-side regression checks) --- */}
       {cases.length > 0 ? (
-        <div className="space-y-1.5">
+        <div className="space-y-1.5 border-t border-border pt-3">
           <h3 className="text-xs font-medium text-foreground-muted">Saved cases</h3>
-          <ul className="space-y-1" aria-label="Saved test cases">
+          <ul className="divide-y divide-border" aria-label="Saved test cases">
             {cases.map((c) => (
-              <li
-                key={c.id}
-                className="flex items-center gap-2 rounded-md border border-border bg-surface px-2.5 py-1.5 text-sm"
-              >
+              <li key={c.id} className="flex items-center gap-2 py-2 text-sm first:pt-0 last:pb-0">
                 <div className="min-w-0 flex-1">
                   <p className="truncate font-medium">{c.name}</p>
                   <p className="truncate text-xs text-foreground-muted">{c.input}</p>
                 </div>
                 {c.expected ? (
-                  <span className="shrink-0 text-xs text-foreground-muted" title="Expected in answer">
+                  <span
+                    className="shrink-0 text-xs text-foreground-muted"
+                    title="Expected in answer"
+                  >
                     expects “{c.expected}”
                   </span>
                 ) : null}
@@ -171,7 +166,7 @@ export function TestPanel({ assistantId }: TestPanelProps) {
                     run(c.input, c);
                   }}
                   disabled={busy}
-                  className="shrink-0 rounded-md border border-border px-2 py-1 text-xs hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50"
+                  className="lc-btn-secondary min-h-[28px] shrink-0 px-2.5 text-xs"
                 >
                   Re-run
                 </button>
@@ -180,7 +175,7 @@ export function TestPanel({ assistantId }: TestPanelProps) {
                   onClick={() => deleteCase(c.id)}
                   disabled={busy}
                   aria-label={`Delete case ${c.name}`}
-                  className="shrink-0 rounded-md border border-border p-1 text-foreground-muted hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50"
+                  className="lc-iconbtn shrink-0"
                 >
                   <Icon name="trash" aria-hidden="true" />
                 </button>
@@ -232,7 +227,7 @@ function TraceView({
   return (
     <div className="space-y-3" role="region" aria-label="Debug trace">
       {/* Verdict + status */}
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2 tabular-nums">
         <StatusBadge tone={trace.succeeded ? 'ok' : 'degraded'}>
           {trace.succeeded ? 'Completed' : 'Did not complete'}
         </StatusBadge>
@@ -255,7 +250,11 @@ function TraceView({
               role="alert"
               className="rounded-md border border-danger/40 bg-danger/10 p-2 text-xs text-danger"
             >
-              {String((e as { detail?: unknown; title?: unknown }).detail ?? (e as { title?: unknown }).title ?? 'The test run failed.')}
+              {String(
+                (e as { detail?: unknown; title?: unknown }).detail ??
+                  (e as { title?: unknown }).title ??
+                  'The test run failed.',
+              )}
             </li>
           ))}
         </ul>
@@ -266,9 +265,9 @@ function TraceView({
 
       {/* Tool activity */}
       {trace.toolCalls.length > 0 ? (
-        <div className="space-y-1.5">
+        <div className="space-y-1.5 border-t border-border pt-3">
           <h3 className="text-xs font-medium text-foreground-muted">Tool calls</h3>
-          <ul className="space-y-1.5" aria-label="Tool calls">
+          <ul className="divide-y divide-border" aria-label="Tool calls">
             {trace.toolCalls.map((call) => (
               <ToolCallRow key={call.callId} call={call} />
             ))}
@@ -279,17 +278,17 @@ function TraceView({
       {/* Outputs */}
       <div className="space-y-1">
         <h3 className="text-xs font-medium text-foreground-muted">Answer</h3>
-        <p className="whitespace-pre-wrap rounded-md border border-border bg-surface-muted p-2.5 text-sm">
+        <p className="whitespace-pre-wrap rounded-md bg-[var(--surface-inset)] p-3 text-sm">
           {trace.outputs || <span className="text-foreground-muted">No answer text.</span>}
         </p>
       </div>
 
       {/* Prompt (disclosure) */}
-      <details className="rounded-md border border-border bg-surface">
-        <summary className="cursor-pointer px-2.5 py-1.5 text-xs font-medium">
+      <details className="border-t border-border pt-2">
+        <summary className="cursor-pointer py-1 text-xs font-medium text-foreground-muted hover:text-foreground">
           System prompt
         </summary>
-        <pre className="max-h-48 overflow-auto whitespace-pre-wrap px-2.5 pb-2.5 text-xs text-foreground-muted">
+        <pre className="mt-1.5 max-h-48 overflow-auto whitespace-pre-wrap rounded-md bg-[var(--surface-inset)] p-2.5 text-xs text-foreground-muted">
           {trace.prompt}
         </pre>
       </details>
@@ -305,19 +304,21 @@ function ToolCallRow({ call }: { call: AssistantTestToolCall }) {
   const denied = typeof result.error === 'string' && result.error.includes('denied');
 
   return (
-    <li className="rounded-md border border-border bg-surface px-2.5 py-1.5 text-sm">
+    <li className="py-2 text-sm first:pt-0 last:pb-0">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="font-medium">{call.tool ?? 'tool'}</span>
+        <span translate="no" className="font-mono text-xs font-medium">
+          {call.tool ?? 'tool'}
+        </span>
         <StatusBadge tone={ok ? 'ok' : 'degraded'}>{ok ? 'ok' : 'blocked'}</StatusBadge>
         {simulated ? <StatusBadge tone="pending">simulated</StatusBadge> : null}
         {denied ? <StatusBadge tone="degraded">denied</StatusBadge> : null}
       </div>
       {call.args ? (
-        <pre className="mt-1 max-h-24 overflow-auto whitespace-pre-wrap text-xs text-foreground-muted">
+        <pre className="mt-1.5 max-h-24 overflow-auto whitespace-pre-wrap rounded bg-[var(--surface-inset)] p-2 text-xs text-foreground-muted">
           {JSON.stringify(call.args, null, 2)}
         </pre>
       ) : null}
-      {summary ? <p className="mt-0.5 text-xs text-foreground-muted">{summary}</p> : null}
+      {summary ? <p className="mt-1 text-xs text-foreground-muted">{summary}</p> : null}
     </li>
   );
 }

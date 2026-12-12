@@ -160,10 +160,6 @@ function EditorForm({
       <header className="lc-page-header">
         <div className="lc-page-header__inner mx-auto max-w-4xl">
           <div className="min-w-0">
-            <span className="lc-page-header__eyebrow">
-              <Icon name="calendar" aria-hidden="true" />
-              Automation
-            </span>
             <h1 className="lc-page-header__title">{isNew ? 'New schedule' : 'Edit schedule'}</h1>
             <p className="lc-page-header__sub">
               {isNew
@@ -199,16 +195,16 @@ function EditorForm({
           {formError ? (
             <p
               role="alert"
-              className="flex items-start gap-2 rounded-xl border border-danger/40 bg-danger/10 p-3.5 text-sm text-danger shadow-sm"
+              className="flex items-start gap-2 rounded-lg border border-danger/40 bg-danger/10 p-3.5 text-sm text-danger"
             >
-              <Icon name="alert-triangle" className="mt-px shrink-0" />
+              <Icon name="alert-triangle" className="mt-px shrink-0" aria-hidden="true" />
               <span>{formError}</span>
             </p>
           ) : null}
           {saved ? (
             <p
               role="status"
-              className="rounded-xl border border-ok/40 bg-ok/10 p-3.5 text-sm font-medium text-ok shadow-sm"
+              className="rounded-lg border border-ok/40 bg-ok/10 p-3.5 text-sm font-medium text-ok"
             >
               Saved.
             </p>
@@ -317,7 +313,7 @@ function EditorForm({
                   value={form.digest}
                   disabled={busy}
                   onChange={(e) => set('digest', e.target.value as ScheduleFormState['digest'])}
-                  className="w-52 rounded-lg border border-border bg-[var(--surface-2)] px-3 py-1.5 text-sm text-foreground outline-none transition-colors focus:bg-surface focus-visible:ring-2 focus-visible:ring-accent"
+                  className="w-52 rounded-lg border border-border bg-surface px-3 py-1.5 text-sm text-foreground outline-none transition-[border-color] duration-150 focus-visible:border-accent focus-visible:ring-2 focus-visible:ring-accent"
                 >
                   {DIGEST_OPTIONS.map((o) => (
                     <option key={o.value} value={o.value}>
@@ -345,7 +341,7 @@ function EditorForm({
                 onChange={(e) =>
                   set('overlapPolicy', e.target.value as ScheduleFormState['overlapPolicy'])
                 }
-                className="w-full max-w-md rounded-lg border border-border bg-[var(--surface-2)] px-3 py-2 text-sm text-foreground outline-none transition-colors focus:bg-surface focus-visible:ring-2 focus-visible:ring-accent"
+                className="w-full max-w-md rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground outline-none transition-[border-color] duration-150 focus-visible:border-accent focus-visible:ring-2 focus-visible:ring-accent"
               >
                 {OVERLAP_OPTIONS.map((o) => (
                   <option key={o.value} value={o.value}>
@@ -474,7 +470,7 @@ function AssistantSelect({
         aria-invalid={error ? true : undefined}
         aria-describedby={error ? 'sched-form-assistant-error' : undefined}
         onChange={(e) => onChange(e.target.value)}
-        className="w-full max-w-sm rounded-md border border-border bg-surface px-3 py-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-60 aria-[invalid=true]:border-danger"
+        className="w-full max-w-sm rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground outline-none transition-[border-color] duration-150 focus-visible:border-accent focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-60 aria-[invalid=true]:border-danger"
       >
         <option value="">Select an assistant…</option>
         {items.map((a) => (
