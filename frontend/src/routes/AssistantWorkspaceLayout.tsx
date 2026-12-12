@@ -3,6 +3,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type ComponentType,
@@ -13,6 +14,7 @@ import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { useFocusTrap } from '@/lib/useFocusTrap';
 import { Icon } from '@/ui';
 import { RouteFallback } from './RouteFallback';
+import { useShellModal } from './shell/ShellContext';
 import { useWorkspaceNarrow } from './useWorkspaceNarrow';
 import './assistantWorkspace.css';
 
@@ -28,6 +30,7 @@ export function AssistantWorkspaceLayout({
   Tasks: ComponentType<AssistantTaskPaneProps>;
 }) {
   const narrow = useWorkspaceNarrow();
+  const { shellModalOpen, setTaskSheetActive } = useShellModal();
   const panelId = useId();
   const opener = useRef<HTMLButtonElement>(null);
   const close = useRef<HTMLButtonElement>(null);
@@ -35,8 +38,15 @@ export function AssistantWorkspaceLayout({
   const [visited, setVisited] = useState(false);
   const [open, setOpen] = useState(false);
   const [minimized, setMinimized] = useState(false);
+  const suspended = narrow && shellModalOpen;
   const active = open && !minimized;
-  const modal = narrow && active;
+  const modal = narrow && active && !suspended;
+
+  useLayoutEffect(() => {
+    if (!modal) return;
+    setTaskSheetActive(true);
+    return () => setTaskSheetActive(false);
+  }, [modal, setTaskSheetActive]);
 
   const bindBody = useCallback((element: HTMLDivElement | null) => {
     panel.current = element?.closest<HTMLElement>('.lc-workspace-panel') ?? null;
@@ -74,7 +84,11 @@ export function AssistantWorkspaceLayout({
         </button>
       </div>
       <div className="lc-assistant-workspace__body">
-        <div className="lc-assistant-conversation" hidden={modal} data-task-open={active}>
+        <div
+          className="lc-assistant-conversation"
+          hidden={modal}
+          data-task-open={active && !suspended}
+        >
           {children}
         </div>
         {modal && (
@@ -101,7 +115,7 @@ export function AssistantWorkspaceLayout({
             maxWideWidth={0.6}
             clampParentHeight={!narrow}
             reveal
-            hidden={!open}
+            hidden={!open || suspended}
             className="lc-assistant-task-panel lc-workspace-panel--fill"
             data-mobile-modal={modal}
             onVisibilityChange={setMinimized}

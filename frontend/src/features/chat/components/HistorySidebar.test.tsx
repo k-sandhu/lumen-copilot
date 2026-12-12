@@ -126,6 +126,35 @@ describe('HistorySidebar', () => {
     ).toBe(false);
   });
 
+  it('does not publish a completed session when the principal changes before success callbacks run', async () => {
+    const onCreated = vi.fn();
+    const reset = vi.fn(() => setAccessToken('next-account', 'login'));
+    let signal: AbortSignal | null | undefined;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_input, init) => {
+      if (init?.method === 'POST' && init.signal) {
+        signal = init.signal;
+        const check = signal.throwIfAborted.bind(signal);
+        // The request has started, so the next guard is the mutation's final
+        // check. Switch accounts before the resolved mutation can notify observers.
+        vi.spyOn(signal, 'throwIfAborted').mockImplementationOnce(() => {
+          check();
+          queueMicrotask(reset);
+        });
+        return json({ id: 'prior-account-chat' }, 201);
+      }
+      return json(SESSIONS);
+    });
+    const { queryClient } = render({ onCreated });
+    const user = userEvent.setup();
+    const create = screen.getByRole('button', { name: 'New chat' });
+    await user.click(create);
+    await waitFor(() => expect(reset).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(create).toBeEnabled());
+    expect(signal?.aborted).toBe(true);
+    expect(onCreated).not.toHaveBeenCalled();
+    expect(queryClient.getQueryData(['chat', 'session', 'prior-account-chat'])).toBeUndefined();
+  });
+
   it('creates a new chat and reports its id (AC-4 new)', async () => {
     const onCreated = vi.fn();
     const fetchSpy = vi

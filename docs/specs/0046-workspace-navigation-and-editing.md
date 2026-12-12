@@ -7,7 +7,7 @@
 - The shell keeps the existing entry at Home and keeps all three [Home layouts](0037-home.md), their account preference, and the exact links to conversations, documents and other features. Navigation and commands resolve from the existing feature discovery and permission gates. The audit route keeps its independent guard.
 - Wide screens use an expanded rail or a compact icon rail. Icons retain accessible destination names and show their names on hover or keyboard focus. The current destination remains visible in either rail state. The shell's topology, color and type use the active appearance tokens.
 - Narrow screens use a single main pane. The navigation button opens a named modal with a visible close control. Tab stays inside the modal, Escape or the backdrop closes it, and dismissal returns focus to its opener. Following a link closes the modal and focuses the destination main region. Browser Back and Forward close transient navigation and place focus on the destination.
-- Ctrl+K and Command+K open the existing command palette. Its input is focused, arrows and Enter operate its results, Tab stays in the modal, and Escape restores the opener. Route commands focus the destination main region. The palette and mobile navigation are mutually exclusive. Typed queries and open UI state live in memory and clear with the account.
+- Ctrl+K and Command+K open the existing command palette. Its input is focused, arrows and Enter operate its results, Tab stays in the modal, and Escape restores the opener. Route commands focus the destination main region even when the destination is already open. The palette and mobile navigation are mutually exclusive. An open Tasks sheet keeps keyboard focus until dismissal. If a resize would turn the Tasks pane into a sheet while a shell modal is open, the pane waits until dismissal and preserves its draft. Typed queries and open UI state live in memory and clear with the account.
 
 ## Conversation and editor
 
@@ -59,6 +59,13 @@ dark mode, reduced motion, and 200% root text size. It checked all Home
 layouts, exact links and permission gates at 354, 390 and 1440 pixels, then
 verified file actions without horizontal scrolling. The audit checks included
 member, security and admin fixtures at desktop and mobile widths.
+
+The keyboard follow-up exercised palette dismissal, the command for the
+current route, and resizing with the palette open. The Tasks sheet resumed
+with its draft and retained a single task detail read across the transition.
+A component regression switched accounts between a session creation's final
+abort check and its success callbacks and verified that neither the callback
+nor the query cache received the prior account's session.
 
 The existing Aurora appearance and the token interfaces used by the open
 [Pacific theme change](https://github.com/k-sandhu/lumen-copilot/pull/1009)

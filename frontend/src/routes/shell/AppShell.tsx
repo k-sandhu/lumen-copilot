@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { CommandPalette, useCommandPalette } from '@/ui';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
@@ -8,7 +8,7 @@ import { Brand } from './Brand';
 import { TopBar } from './TopBar';
 import { NavRail, MobileNavigation, NAVIGATION_ID } from './NavRail';
 import { useShellCommands } from './useShellCommands';
-import { InAppShellProvider } from './ShellContext';
+import { InAppShellProvider, ShellModalProvider } from './ShellContext';
 import { useWorkspaceNarrow } from '../useWorkspaceNarrow';
 import './shell.css';
 
@@ -29,14 +29,39 @@ export function AppShell() {
 }
 
 function AccountShell() {
-  const { open: paletteOpen, setOpen: setPaletteOpen } = useCommandPalette();
-  const commands = useShellCommands();
+  const taskSheetActive = useRef(false);
+  const mayOpenPalette = useCallback(() => !taskSheetActive.current, []);
+  const { open: paletteOpen, setOpen: setPaletteOpen } = useCommandPalette(mayOpenPalette);
   const isMobile = useWorkspaceNarrow();
-  const { pathname } = useLocation();
+  const { pathname, search, hash } = useLocation();
+  const navigate = useNavigate();
   const mainRef = useRef<HTMLElement>(null);
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const mobileVisible = isMobile && mobileOpen && !paletteOpen;
+  const shellModalOpen = mobileVisible || paletteOpen;
+  const shellModal = useMemo(
+    () => ({
+      shellModalOpen,
+      setTaskSheetActive: (active: boolean) => {
+        taskSheetActive.current = active;
+      },
+    }),
+    [shellModalOpen],
+  );
+
+  const navigateFromPalette = useCallback(
+    (destination: string) => {
+      if (destination !== pathname || search || hash) navigate(destination);
+      // The palette restores its opener when closing. Move focus after that,
+      // even when the command resolved to the current route.
+      requestAnimationFrame(() => {
+        if (!taskSheetActive.current) mainRef.current?.focus();
+      });
+    },
+    [navigate, pathname, search, hash],
+  );
+  const commands = useShellCommands(navigateFromPalette);
 
   const focusMain = useCallback(() => {
     mainRef.current?.focus();
@@ -61,8 +86,9 @@ function AccountShell() {
     requestAnimationFrame(() => mainRef.current?.focus());
   }, [closeMobile]);
   const toggleRail = useCallback(() => {
-    if (isMobile) setMobileOpen((value) => !value);
-    else setCollapsed((value) => !value);
+    if (isMobile) {
+      if (!taskSheetActive.current) setMobileOpen((value) => !value);
+    } else setCollapsed((value) => !value);
   }, [isMobile]);
 
   const railState = isMobile
@@ -91,7 +117,9 @@ function AccountShell() {
       <main className="lc-shell__main" id="main-content" ref={mainRef} tabIndex={-1}>
         <ErrorBoundary label="Screen">
           <InAppShellProvider value={true}>
-            <Outlet />
+            <ShellModalProvider value={shellModal}>
+              <Outlet />
+            </ShellModalProvider>
           </InAppShellProvider>
         </ErrorBoundary>
       </main>

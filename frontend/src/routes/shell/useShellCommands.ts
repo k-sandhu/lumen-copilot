@@ -7,14 +7,12 @@
  */
 import { useMemo } from 'react';
 import { useWorkspacePanelPreferences } from '@/components/workspacePanels/WorkspacePanelPreferences';
-import { useNavigate } from 'react-router-dom';
 import { useAppearance, THEMES, DENSITIES, type CommandItem, type ThemeMode } from '@/ui';
 import { featureNavItems, featureRoutes } from '@/routes/discovery';
 import { useCurrentUser } from '@/features/auth';
 import { buildRailGroups } from './navModel';
 
-export function useShellCommands(): CommandItem[] {
-  const navigate = useNavigate();
+export function useShellCommands(navigate: (destination: string) => void): CommandItem[] {
   const { resetAll } = useWorkspacePanelPreferences();
   const { setMode, setTheme, setDensity } = useAppearance();
   // Same capability gating as the rail (#363) — the palette never offers a

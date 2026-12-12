@@ -56,6 +56,17 @@ test('keeps the active conversation and draft while Tasks changes from split pan
   });
 
   await page.goto('/chat');
+  const search = page.getByRole('button', { name: /search or ask across your workspace/i });
+  await search.click();
+  await page.keyboard.press('Escape');
+  await expect(search).toBeFocused();
+  await search.click();
+  const commands = page.getByRole('combobox', { name: 'Search commands' });
+  await commands.fill('Go to Assistant');
+  await commands.press('Enter');
+  await expect(page.getByRole('main')).toBeFocused();
+  await expect(page).toHaveURL(/\/chat$/);
+
   await page.getByRole('button', { name: 'New chat', exact: true }).click();
   const composer = page.getByRole('textbox', { name: 'Message', exact: true });
   await composer.fill(QUESTION);
@@ -81,9 +92,19 @@ test('keeps the active conversation and draft while Tasks changes from split pan
   await expect(page.getByText(ANSWER, { exact: false }).first()).toBeVisible();
   await composer.fill('Unsent chat draft');
 
+  await page.keyboard.press('Control+k');
+  const palette = page.getByRole('dialog', { name: 'Command palette' });
+  await expect(palette).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
   await page.addStyleTag({ content: 'html { font-size: 200% !important; }' });
+  await expect(commands).toBeFocused();
+  await expect(page.getByRole('dialog')).toHaveCount(1);
+  await expect(page.getByRole('button', { name: 'Toggle navigation rail' })).toHaveAttribute(
+    'aria-expanded',
+    'false',
+  );
+  await commands.press('Escape');
   const mobile = page.getByRole('dialog', { name: 'Tasks beside Assistant' });
   await expect(mobile).toBeVisible();
   await expect(
@@ -94,6 +115,9 @@ test('keeps the active conversation and draft while Tasks changes from split pan
   await expect(mobile.getByRole('textbox', { name: 'Notes', exact: true })).toHaveValue(
     'Unsaved fixture note',
   );
+  await page.keyboard.press('Control+k');
+  await expect(page.getByRole('dialog')).toHaveCount(1);
+  await expect(palette).toHaveCount(0);
   expect(detailReads).toBe(1);
   await page.keyboard.press('Escape');
   await expect(opener).toBeFocused();
