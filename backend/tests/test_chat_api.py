@@ -1882,3 +1882,198 @@ def test_websocket_stop_withholds_the_candidate_and_keeps_one_cancelled_turn(
             for env in backplane._replay[stream_id]
             if env["type"] in ("done", "error", "cancelled")
         ] == ["cancelled"]
+
+
+async def _fork_fixture(
+    client: AsyncClient,
+    seeded: _Seeded,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    sources: list[uuid.UUID] | None,
+) -> tuple[dict[str, str], str, str, str]:
+    from datetime import UTC, datetime, timedelta
+
+    from sqlalchemy import update
+
+    from app.db.models import Message as MessageRow
+
+    auth = _auth(await _login(client, seeded.alice_email))
+    created = await client.post(
+        "/api/v1/chat/sessions", headers=auth, json={"title": "Never import a later title"}
+    )
+    sid = uuid.UUID(created.json()["id"])
+    async with sessionmaker() as db:
+        repo = MessageRepository(db, seeded.tenant_a)
+        question = await repo.add(session_id=sid, role=MessageRole.USER, content="First question")
+        answer = await repo.add_with_id(
+            session_id=sid,
+            message_id=uuid.uuid4(),
+            role=MessageRole.ASSISTANT,
+            content="Permitted answer",
+            model=created.json()["model"],
+            source_document_ids=sources,
+        )
+        later = await repo.add(
+            session_id=sid, role=MessageRole.USER, content="Never copy this later turn"
+        )
+        # Deterministic chronology even on SQLite's second-resolution clock.
+        for i, item in enumerate([question, answer, later]):
+            await db.execute(
+                update(MessageRow)
+                .where(MessageRow.id == item.id)
+                .values(created_at=datetime(2025, 1, 1, tzinfo=UTC) + timedelta(seconds=i))
+            )
+        await db.commit()
+    return auth, f"/api/v1/chat/sessions/{sid}", str(answer.id), str(question.id)
+
+
+async def test_fork_copies_the_exact_completed_prefix_and_audits_once(
+    client: AsyncClient, seeded: _Seeded, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    auth, parent, mid, _ = await _fork_fixture(client, seeded, sessionmaker, [])
+    result = await client.post(f"{parent}/messages/{mid}/fork", headers=auth)
+    assert result.status_code == 201, result.text
+    body = result.json()
+    assert result.headers.get("cache-control") == "private, no-store"
+    assert body["fork_origin"] == {"session_id": parent.split("/")[-1], "message_id": mid}
+    assert body["message_count"] == 2 and "later" not in body["title"]
+    child = "/api/v1/chat/sessions/" + body["id"]
+    assert child != parent
+    receipt = await client.get(child, headers=auth)
+    assert receipt.headers.get("cache-control") == "private, no-store"
+    assert receipt.json()["fork_origin"] == body["fork_origin"]
+    rows = (await client.get(child + "/messages", headers=auth)).json()["items"]
+    assert [row["content"] for row in rows] == ["First question", "Permitted answer"]
+    assert rows[1]["id"] != mid
+    assert (await client.delete(parent, headers=auth)).status_code == 204
+    assert (await client.get(child, headers=auth)).json().get("fork_origin") is None
+    assert (await client.get(child + "/messages", headers=auth)).json()["items"] == rows
+    async with sessionmaker() as db:
+        events = await AuditEventRepository(db, seeded.tenant_a).list_recent(limit=50)
+        logs = [e for e in events if e.action == "chat.session.forked"]
+        assert len(logs) == 1 and logs[0].resource_id == body["id"]
+        assert logs[0].metadata == {"message_count": 2, "citation_count": 0}
+
+
+async def test_fork_enforces_exact_owner_session_and_terminal_boundary(
+    client: AsyncClient, seeded: _Seeded, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    auth, parent, mid, qid = await _fork_fixture(client, seeded, sessionmaker, [])
+    path = f"{parent}/messages/{mid}/fork"
+    assert (await client.post(path)).status_code == 401
+    for email in (seeded.bob_email, seeded.carol_email):
+        assert (
+            await client.post(path, headers=_auth(await _login(client, email)))
+        ).status_code == 404
+    assert (
+        await client.post(path.replace(mid, str(uuid.uuid4())), headers=auth)
+    ).status_code == 404
+    assert (await client.post(path.replace(mid, "wrong"), headers=auth)).status_code == 422
+    assert (await client.post(path.replace(mid, qid), headers=auth)).status_code == 409
+    assert len((await client.get("/api/v1/chat/sessions", headers=auth)).json()["items"]) == 1
+
+
+@pytest.mark.parametrize("unknown", [True, False])
+async def test_fork_refuses_unknown_or_revoked_sources(
+    client: AsyncClient,
+    seeded: _Seeded,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    unknown: bool,
+) -> None:
+    auth, parent, mid, _ = await _fork_fixture(
+        client, seeded, sessionmaker, None if unknown else [uuid.uuid4()]
+    )
+    result = await client.post(f"{parent}/messages/{mid}/fork", headers=auth)
+    assert result.status_code == 409 and "Permitted answer" not in result.text
+    assert len((await client.get("/api/v1/chat/sessions", headers=auth)).json()["items"]) == 1
+
+
+async def test_fork_source_deletion_blocks_transcript_and_reuse_but_not_cleanup(
+    client: AsyncClient, seeded: _Seeded, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    auth, parent, mid, _ = await _fork_fixture(client, seeded, sessionmaker, [seeded.alice_doc])
+    result = await client.post(f"{parent}/messages/{mid}/fork", headers=auth)
+    assert result.status_code == 201, result.text
+    child = "/api/v1/chat/sessions/" + result.json()["id"]
+    assert (await client.get(child + "/messages", headers=auth)).status_code == 200
+    async with sessionmaker() as db:
+        assert await DocumentRepository(db, seeded.tenant_a).delete(seeded.alice_doc)
+        await db.commit()
+    for route in [child, child + "/messages", child + "/usage"]:
+        response = await client.get(route, headers=auth)
+        assert response.status_code == 404 and "Permitted answer" not in response.text
+        assert response.headers.get("cache-control") == "private, no-store"
+    assert (
+        await client.post(child + "/messages", headers=auth, json={"content": "Continue"})
+    ).status_code == 404
+    assert (await client.delete(child, headers=auth)).status_code == 204
+
+
+async def test_fork_audit_failure_leaves_no_child(
+    client: AsyncClient,
+    seeded: _Seeded,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from unittest.mock import AsyncMock
+
+    from app.core.errors import DependencyError
+    from app.services.audit import AuditSink
+
+    auth, parent, mid, _ = await _fork_fixture(client, seeded, sessionmaker, [])
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            AuditSink, "emit", AsyncMock(side_effect=DependencyError("Audit unavailable."))
+        )
+        result = await client.post(f"{parent}/messages/{mid}/fork", headers=auth)
+    assert result.status_code == 503
+    rows = (await client.get("/api/v1/chat/sessions", headers=auth)).json()["items"]
+    assert [row["id"] for row in rows] == [parent.split("/")[-1]]
+
+
+async def test_fork_rechecks_current_group_access(
+    client: AsyncClient,
+    seeded: _Seeded,
+    sessionmaker: async_sessionmaker[AsyncSession],
+) -> None:
+    from app.db.repositories import GrantRepository, GroupRepository
+    from app.domain.entities import GrantPrincipalType, GrantResourceType, GrantRole
+
+    async with sessionmaker() as db:
+        groups = GroupRepository(db, seeded.tenant_a)
+        group = await groups.create(name="Reviewers", created_by=seeded.bob_id)
+        await groups.add_member(group_id=group.id, user_id=seeded.alice_id, added_by=seeded.bob_id)
+        shared = await CollectionRepository(db, seeded.tenant_a).create(
+            owner_id=seeded.bob_id, name="Review"
+        )
+        doc = await DocumentRepository(db, seeded.tenant_a).create(
+            owner_id=seeded.bob_id,
+            collection_id=shared.id,
+            filename="shared.pdf",
+            mime_type="application/pdf",
+            size_bytes=10,
+            storage_key=f"{seeded.tenant_a}/shared.pdf",
+            acl_enforced=False,
+            status=DocumentStatus.READY,
+        )
+        await GrantRepository(db, seeded.tenant_a).create(
+            resource_type=GrantResourceType.DOCUMENT,
+            resource_id=doc.id,
+            principal_type=GrantPrincipalType.GROUP,
+            principal_id=group.id,
+            role=GrantRole.VIEWER,
+            granted_by=seeded.bob_id,
+        )
+        await db.commit()
+    auth, parent, mid, _ = await _fork_fixture(client, seeded, sessionmaker, [doc.id])
+    path = f"{parent}/messages/{mid}/fork"
+    result = await client.post(path, headers=auth)
+    assert result.status_code == 201, result.text
+    child = "/api/v1/chat/sessions/" + result.json()["id"]
+    assert (await client.get(child + "/messages", headers=auth)).status_code == 200
+    async with sessionmaker() as db:
+        await GroupRepository(db, seeded.tenant_a).remove_member(
+            group_id=group.id, user_id=seeded.alice_id
+        )
+        await db.commit()
+    assert (await client.get(child + "/messages", headers=auth)).status_code == 404
+    assert (await client.post(path, headers=auth)).status_code == 409

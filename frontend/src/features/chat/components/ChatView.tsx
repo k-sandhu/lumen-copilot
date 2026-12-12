@@ -18,8 +18,10 @@
  * with a notice. Without a `sessionRoute` the view is store-only, as before.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { ApiError } from '@/api';
-import type { ChatModelInfo, Message, SendMessageRequest } from '@/api';
+import type { ChatModelInfo, SendMessageRequest } from '@/api';
+import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { WorkspacePanel } from '@/components/workspacePanels/WorkspacePanel';
 import { Icon } from '@/ui';
@@ -30,8 +32,10 @@ import { availabilityFromEffectiveScope, modesFromEffectiveScope } from '../mode
 import { fromRestCitation, type UiCitation } from '../model/citation';
 import '../chat.css';
 import { useChatSession, useMessages, useSendMessage, useUpdateSession } from '../model/queries';
-import type { SessionRoute } from '../model/sessionRoute';
+import { chatAnswerPath, type SessionRoute } from '../model/sessionRoute';
 import { useChatStream } from '../model/useChatStream';
+import { useConversationHistory } from '../model/useConversationHistory';
+import { useForkAnswer } from '../model/useForkAnswer';
 import { useQueryClient } from '@tanstack/react-query';
 import { chatKeys } from '../model/queries';
 import { ArtifactPanel, artifactKeys } from '@/features/artifacts';
@@ -52,7 +56,6 @@ function rejectedModel(error: unknown): boolean {
 // Stable empty collections so a prop keeps its identity while its query loads (a
 // fresh `[]` each render would defeat the memoised child it feeds, #495).
 const EMPTY_MODELS: ChatModelInfo[] = [];
-const EMPTY_MESSAGES: Message[] = [];
 
 export interface ChatViewProps {
   /** The URL binding for the open session (#380); omitted → store-only. */
@@ -80,10 +83,10 @@ export function ChatView({ sessionRoute }: ChatViewProps = {}) {
   const activeStreamId = storeSessionId === activeSessionId ? storeStreamId : null;
   const startStream = useChatStore((s) => s.startStream);
   const endStream = useChatStore((s) => s.endStream);
-  const viewer = useChatStore((s) => s.viewer);
+  const viewer = useChatStore((s) => (s.activeSessionId === activeSessionId ? s.viewer : null));
   const openViewer = useChatStore((s) => s.openViewer);
   const closeViewer = useChatStore((s) => s.closeViewer);
-  const panel = useChatStore((s) => s.panel);
+  const panel = useChatStore((s) => (s.activeSessionId === activeSessionId ? s.panel : null));
   const openPanel = useChatStore((s) => s.openPanel);
   const closePanel = useChatStore((s) => s.closePanel);
   // The artifact the artifacts pane focuses when opened from the context panel
@@ -221,6 +224,9 @@ export function ChatView({ sessionRoute }: ChatViewProps = {}) {
               models={models.data?.items}
               modelsLoading={models.isPending}
               retryModels={models.refetch}
+              requestedAnswer={sessionRoute?.answerId}
+              answerVisitKey={sessionRoute?.visitKey}
+              openFork={navigateSession ? openAndClose : undefined}
               activeStreamId={activeStreamId}
               startStream={startStream}
               endStream={endStream}
@@ -420,6 +426,9 @@ interface ActiveSessionProps {
   sessionId: string;
   models: ChatModelInfo[] | undefined;
   modelsLoading: boolean;
+  requestedAnswer?: string | undefined;
+  answerVisitKey?: string | undefined;
+  openFork?: ((sessionId: string) => void) | undefined;
   retryModels: () => void;
   activeStreamId: string | null;
   startStream: (streamId: string) => void;
@@ -435,6 +444,9 @@ function ActiveSession({
   sessionId,
   models,
   modelsLoading,
+  requestedAnswer,
+  answerVisitKey,
+  openFork,
   retryModels,
   activeStreamId,
   startStream,
@@ -444,7 +456,24 @@ function ActiveSession({
   onDoneReload,
   onSuggestionsSettled,
 }: ActiveSessionProps) {
-  const messages = useMessages(sessionId);
+  const openingOrigin = requestedAnswer !== undefined;
+  const routedVisit = Boolean(openFork);
+  const messages = useMessages(sessionId, routedVisit);
+  const checkingHistory =
+    routedVisit &&
+    !messages.isError &&
+    (!messages.isFetchedAfterMount || (openingOrigin && messages.isFetching));
+  const historyDenied =
+    routedVisit &&
+    messages.error instanceof ApiError &&
+    [401, 403, 404].includes(messages.error.status);
+  const continuedHistory = useConversationHistory(
+    sessionId,
+    messages.isSuccess && !checkingHistory ? messages.data : undefined,
+    requestedAnswer,
+    answerVisitKey,
+  );
+  const fork = useForkAnswer(sessionId, openFork);
   const send = useSendMessage(sessionId);
   const updateSession = useUpdateSession();
   const prefs = usePreferences();
@@ -488,6 +517,16 @@ function ActiveSession({
   // composer renders it read-only; while the query loads (or fails) NO modes
   // are claimed, rather than guessing an ad-hoc default.
   const sessionQuery = useChatSession(sessionId);
+  const forkOrigin =
+    openFork &&
+    sessionQuery.isSuccess &&
+    sessionQuery.isFetchedAfterMount &&
+    !sessionQuery.isFetching &&
+    messages.isSuccess &&
+    !checkingHistory &&
+    !continuedHistory.lostAccess
+      ? sessionQuery.data.fork_origin
+      : undefined;
   const effectiveScope = sessionQuery.data ? (sessionQuery.data.effective_scope ?? null) : null;
   const modes = useMemo(
     () => (sessionQuery.isSuccess ? modesFromEffectiveScope(effectiveScope) : []),
@@ -785,12 +824,12 @@ function ActiveSession({
   // collapsed (readline convention — research pass) so Up never shows the
   // same entry twice in a row.
   const historyEntries = useMemo(() => {
-    const newestFirst = (messages.data?.items ?? [])
+    const newestFirst = continuedHistory.items
       .filter((m) => m.role === 'user')
       .map((m) => m.content)
       .reverse();
     return newestFirst.filter((entry, i) => i === 0 || entry !== newestFirst[i - 1]);
-  }, [messages.data]);
+  }, [continuedHistory.items]);
 
   const openPanel = useChatStore((s) => s.openPanel);
 
@@ -805,6 +844,7 @@ function ActiveSession({
           type="button"
           className="lc-chat__toolbtn"
           onClick={() => openPanel('context')}
+          disabled={checkingHistory || historyDenied || continuedHistory.lostAccess}
           aria-label="Open conversation context"
         >
           <Icon name="list" />
@@ -820,13 +860,21 @@ function ActiveSession({
           Artifacts
         </button>
       </div>
+      {forkOrigin && (
+        <div className="lc-chat__fork-origin">
+          <span>Forked conversation</span>
+          <Link to={chatAnswerPath(forkOrigin.session_id, forkOrigin.message_id)}>
+            Go to original answer <Icon name="arrow-up-right" />
+          </Link>
+        </div>
+      )}
       <div className="min-h-0 flex-1">
         <ChatThread
-          messages={messages.data?.items ?? EMPTY_MESSAGES}
+          messages={continuedHistory.items}
           models={models}
-          isLoading={messages.isLoading}
-          isError={messages.isError}
-          error={messages.error}
+          isLoading={messages.isLoading || checkingHistory}
+          isError={messages.isError && !historyDenied}
+          error={routedVisit ? undefined : messages.error}
           onRetryLoad={onRetryLoad}
           live={live}
           onRetryStream={onRetryStream}
@@ -834,8 +882,33 @@ function ActiveSession({
           sendBusy={busy || !model}
           suggestions={followUps}
           onOpenCitation={onOpenCitation}
+          onForkAnswer={fork.ask}
+          continuedHistory={continuedHistory}
+          answerVisitKey={answerVisitKey}
+          deniedHistory={
+            historyDenied
+              ? openingOrigin
+                ? 'The original answer is unavailable.'
+                : "This chat isn't available."
+              : undefined
+          }
         />
       </div>
+      <ConfirmDialog
+        open={Boolean(fork.target)}
+        title="Fork from this answer?"
+        description={`Create a separate conversation through ${fork.target?.label.toLowerCase() ?? 'this answer'}. The current conversation stays intact.`}
+        tone="primary"
+        confirmLabel={fork.error?.retry ? 'Retry fork' : 'Create fork'}
+        confirmationDisabled={busy || fork.error?.retry === false}
+        busy={fork.pending}
+        busyLabel="Creating fork…"
+        error={fork.error?.message}
+        onConfirm={() => {
+          if (!busy && fork.error?.retry !== false) void fork.confirm();
+        }}
+        onCancel={fork.clear}
+      />
 
       <div className="lc-composer-wrap">
         {/* Knowledge-scope state (#581): loading/error are surfaced, never
@@ -931,6 +1004,7 @@ function ActiveSession({
           stopping={stream.stopping}
           onSend={onSend}
           onStop={onStop}
+          disabled={checkingHistory || historyDenied || continuedHistory.lostAccess}
           modelDisabled={!canChoose || updateSession.isPending}
           defaultModelId={prefs.data?.default_model_id ?? null}
           onSetDefaultModel={onSetDefaultModel}

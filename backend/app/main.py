@@ -101,7 +101,9 @@ class CorrelationMiddleware:
         async def send_with_correlation(message: Message) -> None:
             if message["type"] == "http.response.start":
                 MutableHeaders(scope=message)[_REQUEST_ID_HEADER] = request_id
-                if _private_database_path(scope["path"]):
+                if _private_database_path(scope["path"]) or scope["path"].startswith(
+                    "/api/v1/chat/sessions"
+                ):
                     MutableHeaders(scope=message)["Cache-Control"] = "private, no-store"
             await send(message)
 

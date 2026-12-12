@@ -421,6 +421,13 @@ def _to_chat_session(row: models.ChatSession) -> ChatSessionEntity:
             or row.assistant_id is not None
             or row.assistant_version_id is not None
         ),
+        fork_origin_session_id=row.fork_origin_session_id,
+        fork_origin_message_id=row.fork_origin_message_id,
+        fork_source_document_ids=(
+            tuple(UUID(value) for value in row.fork_source_document_ids)
+            if row.fork_source_document_ids is not None
+            else None
+        ),
     )
 
 

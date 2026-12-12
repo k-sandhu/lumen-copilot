@@ -52,6 +52,8 @@ import {
 } from '../model/presentation';
 import type { StreamPhase, ToolActivity, CodeRunActivity } from '../model/streamReducer';
 import type { ChatCitation, ChatWebCitation } from '@/api';
+import { canForkAnswer, type ForkAnswerTarget } from '../model/useForkAnswer';
+import type { useConversationHistory } from '../model/useConversationHistory';
 
 export interface LiveAnswer {
   phase: StreamPhase;
@@ -107,6 +109,10 @@ export interface ChatThreadProps {
   sendBusy?: boolean;
   /** Follow-up suggestions for the latest settled answer (spec 0006 #429). */
   suggestions?: string[];
+  onForkAnswer?: ((target: ForkAnswerTarget) => void) | undefined;
+  continuedHistory?: ReturnType<typeof useConversationHistory>;
+  answerVisitKey?: string | undefined;
+  deniedHistory?: string;
 }
 
 /** Friendly model label from the registry, falling back to the id's tail. */
@@ -124,6 +130,7 @@ const NO_TOOLS: ToolActivity[] = [];
 /** One persisted row's fully-derived render inputs — computed once per data change. */
 interface DerivedRow {
   id: string;
+  answerLabel: string | undefined;
   message: Message;
   isLast: boolean;
   modelLabel: string | undefined;
@@ -147,6 +154,8 @@ interface PersistedMessagesProps {
   sendBusy: boolean;
   onOpenCitation: (citation: UiCitation, meta?: SourceMeta) => void;
   onSendText: ((text: string) => void) | undefined;
+  onForkAnswer: ((target: ForkAnswerTarget) => void) | undefined;
+  focusedAnswerId: string | undefined;
 }
 
 /**
@@ -168,10 +177,14 @@ const PersistedMessages = memo(function PersistedMessages({
   sendBusy,
   onOpenCitation,
   onSendText,
+  onForkAnswer,
+  focusedAnswerId,
 }: PersistedMessagesProps) {
   const rows = useMemo<DerivedRow[]>(() => {
+    let answerNumber = 0;
     return messages.map((message, index) => {
       const isAssistant = message.role === 'assistant';
+      const answerLabel = isAssistant ? `Answer ${++answerNumber}` : undefined;
       const citations: UiCitation[] = [
         ...(message.citations ?? []).map(fromRestCitation),
         ...(message.web_citations ?? []).map(fromRestWebCitation).filter((c) => c !== null),
@@ -191,6 +204,7 @@ const PersistedMessages = memo(function PersistedMessages({
         message.question && nextMessage?.role === 'user' ? nextMessage.content : undefined;
       return {
         id: message.id,
+        answerLabel,
         message,
         isLast: index === messages.length - 1,
         modelLabel: isAssistant ? labelForModel(message.model, models) : undefined,
@@ -232,6 +246,7 @@ const PersistedMessages = memo(function PersistedMessages({
     <>
       {rows.map((row) => {
         const message = row.message;
+        const answerLabel = onForkAnswer || focusedAnswerId ? row.answerLabel : undefined;
         // Clarifying-question wiring (spec 0006 #429): options are clickable only
         // on the conversation's LAST message with nothing in flight.
         const questionActive = row.isLast && !hasLive && !sendBusy && onSendText !== undefined;
@@ -240,6 +255,15 @@ const PersistedMessages = memo(function PersistedMessages({
             <MessageBubble
               role={message.role}
               content={message.content}
+              answerId={answerLabel ? message.id : undefined}
+              answerLabel={answerLabel}
+              focusedOrigin={focusedAnswerId === message.id}
+              onFork={
+                answerLabel && onForkAnswer && canForkAnswer(message)
+                  ? () => onForkAnswer({ messageId: message.id, label: answerLabel })
+                  : undefined
+              }
+              forkDisabled={Boolean(onForkAnswer && sendBusy)}
               limit={message.limit}
               model={message.model}
               modelLabel={row.modelLabel}
@@ -382,11 +406,19 @@ export function ChatThread({
   onSendText,
   sendBusy = false,
   suggestions = [],
+  onForkAnswer,
+  continuedHistory,
+  answerVisitKey,
+  deniedHistory,
 }: ChatThreadProps) {
   const endRef = useRef<HTMLDivElement | null>(null);
   const viewportRef = useRef<HTMLDivElement | null>(null);
   // Whether autoscroll is "stuck" to the bottom (user hasn't scrolled up).
   const stickRef = useRef(true);
+  const appliedOrigin = useRef<string>();
+  const originId = continuedHistory?.target;
+  const focusKey = originId ? `${answerVisitKey ?? ''}:${originId}` : undefined;
+  const seekingOrigin = continuedHistory?.seeking ?? false;
 
   // Track whether the user is near the bottom; if they scroll up, stop following.
   useEffect(() => {
@@ -422,11 +454,18 @@ export function ChatThread({
   // commit) still change `live?.text` / `live?.phase`, so the view lands at the
   // bottom when the stream ends (#493 AC-5).
   useLayoutEffect(() => {
-    if (stickRef.current && typeof endRef.current?.scrollIntoView === 'function') {
+    if (
+      stickRef.current &&
+      !seekingOrigin &&
+      (!focusKey || appliedOrigin.current === focusKey) &&
+      typeof endRef.current?.scrollIntoView === 'function'
+    ) {
       endRef.current.scrollIntoView({ block: 'end' });
     }
   }, [
     messages.length,
+    focusKey,
+    seekingOrigin,
     live?.text,
     live?.tools.length,
     live?.citations.length,
@@ -439,12 +478,26 @@ export function ChatThread({
     suggestions.length,
   ]);
 
+  useLayoutEffect(() => {
+    if (!focusKey || appliedOrigin.current === focusKey) return;
+    stickRef.current = false;
+    const frame = requestAnimationFrame(() => {
+      const node = document.getElementById(`chat-answer-${originId}`);
+      if (!node || !viewportRef.current?.contains(node)) return;
+      appliedOrigin.current = focusKey;
+      node.scrollIntoView?.({ block: 'center' });
+      node.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [focusKey, originId]);
+
   // Reset stickiness whenever a fresh stream starts.
   useEffect(() => {
     if (live?.phase === 'streaming') stickRef.current = true;
   }, [live?.phase]);
 
-  const showEmpty = !isLoading && !isError && messages.length === 0 && live === null;
+  const showEmpty =
+    !isLoading && !isError && !deniedHistory && messages.length === 0 && live === null;
 
   return (
     <ScrollArea viewportRef={viewportRef}>
@@ -473,6 +526,16 @@ export function ChatThread({
           </p>
         )}
 
+        {seekingOrigin && (
+          <p role="status" className="lc-thread__status">
+            Finding the original answer…
+          </p>
+        )}
+        {(deniedHistory || (continuedHistory?.originMissing && !continuedHistory.moreError)) && (
+          <p role="status" className="lc-thread__banner">
+            {deniedHistory ?? 'The original answer is unavailable.'}
+          </p>
+        )}
         <PersistedMessages
           messages={messages}
           models={models}
@@ -480,7 +543,37 @@ export function ChatThread({
           sendBusy={sendBusy}
           onOpenCitation={onOpenCitation}
           onSendText={onSendText}
+          onForkAnswer={onForkAnswer}
+          focusedAnswerId={originId}
         />
+        {continuedHistory?.moreError && (
+          <div role="alert" className="lc-thread__banner">
+            <p>
+              {continuedHistory.lostAccess
+                ? 'This conversation is unavailable.'
+                : 'Could not load more of the conversation.'}
+            </p>
+            {!continuedHistory.lostAccess && (
+              <button
+                type="button"
+                className="lc-confirm__btn self-start"
+                onClick={continuedHistory.retry}
+              >
+                Retry history
+              </button>
+            )}
+          </div>
+        )}
+        {continuedHistory?.canContinue && !seekingOrigin && !continuedHistory.moreError && (
+          <button
+            type="button"
+            className="lc-thread__load-history"
+            disabled={continuedHistory.moreLoading}
+            onClick={continuedHistory.loadMore}
+          >
+            {continuedHistory.moreLoading ? 'Loading history…' : 'Load more history'}
+          </button>
+        )}
 
         {live && (
           <LiveTurn

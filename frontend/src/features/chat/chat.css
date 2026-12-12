@@ -1743,3 +1743,79 @@
   inline-size: 0.9rem;
   block-size: 0.9rem;
 }
+.lc-turn__fork,
+.lc-thread__load-history {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  align-self: flex-start;
+  min-block-size: 2.25rem;
+  padding-inline: 0.65rem;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm, 0.4rem);
+  color: var(--text-muted);
+  font-size: 0.8rem;
+  font-weight: 550;
+}
+
+.lc-turn__fork {
+  margin-block-start: 0.35rem;
+}
+
+.lc-turn__fork:enabled:hover,
+.lc-thread__load-history:enabled:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.lc-turn__fork:disabled,
+.lc-thread__load-history:disabled {
+  opacity: 0.65;
+}
+
+.lc-turn__fork:focus-visible,
+.lc-thread__load-history:focus-visible,
+.lc-chat__fork-origin a:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.lc-turn[aria-current='location'] {
+  scroll-margin-block: 0.75rem;
+  border-radius: var(--r-md, 0.65rem);
+  outline: 2px solid var(--accent);
+  outline-offset: 0.25rem;
+}
+
+.lc-chat__fork-origin {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.7rem;
+  min-inline-size: 0;
+  padding: 0.35rem 0.8rem;
+  border-block-end: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text-muted);
+  font-size: 0.8rem;
+}
+
+.lc-chat__fork-origin a {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  min-block-size: 1.8rem;
+  color: var(--accent);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+
+@media (pointer: coarse) {
+  .lc-turn__fork,
+  .lc-thread__load-history,
+  .lc-chat__fork-origin a {
+    min-block-size: 2.75rem;
+  }
+}

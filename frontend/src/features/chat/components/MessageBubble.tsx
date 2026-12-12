@@ -50,6 +50,11 @@ export interface SourceMeta {
 export interface MessageBubbleProps {
   role: MessageRole;
   content: string;
+  answerId?: string | undefined;
+  answerLabel?: string | undefined;
+  focusedOrigin?: boolean;
+  onFork?: (() => void) | undefined;
+  forkDisabled?: boolean;
   model?: string | undefined;
   /** Friendly model label for the badge (falls back to `model`). */
   modelLabel?: string | undefined;
@@ -105,6 +110,11 @@ export interface MessageBubbleProps {
 function MessageBubbleComponent({
   role,
   content,
+  answerId,
+  answerLabel,
+  focusedOrigin,
+  onFork,
+  forkDisabled = false,
   model,
   modelLabel,
   citations,
@@ -136,7 +146,10 @@ function MessageBubbleComponent({
   return (
     <article
       className={`lc-turn ${isUser ? 'lc-turn--user' : 'lc-turn--assistant'}`}
-      aria-label={`${role} message`}
+      id={answerId ? `chat-answer-${answerId}` : undefined}
+      tabIndex={answerId ? -1 : undefined}
+      aria-label={answerLabel ?? `${role} message`}
+      aria-current={focusedOrigin ? 'location' : undefined}
     >
       <div className="lc-turn__who">
         {isUser ? (
@@ -381,6 +394,18 @@ function MessageBubbleComponent({
                 permissionChecked={citations.length > 0}
                 answeredAt={answeredAt}
               />
+            )}
+            {onFork && answerLabel && (
+              <button
+                type="button"
+                className="lc-turn__fork"
+                aria-label={`Fork from here, ${answerLabel.toLowerCase()}`}
+                disabled={forkDisabled}
+                onClick={onFork}
+              >
+                <Icon name="arrow-up-right" />
+                Fork from here
+              </button>
             )}
           </>
         )}

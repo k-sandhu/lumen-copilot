@@ -205,7 +205,9 @@ def test_migration_chain_is_linear_single_head() -> None:
     one-element list is the offline form of the ``alembic heads`` == 1 acceptance.
     """
     script = ScriptDirectory.from_config(_alembic_config())
-    assert list(script.get_heads()) == ["0064_sandbox_staged_lineage"]
+    assert list(script.get_heads()) == ["0065_chat_forks"]
+    forks = script.get_revision("0065_chat_forks")
+    assert forks is not None and forks.down_revision == "0064_sandbox_staged_lineage"
     staged_lineage = script.get_revision("0064_sandbox_staged_lineage")
     assert staged_lineage is not None and staged_lineage.down_revision == "0063_database_catalog"
     catalog = script.get_revision("0063_database_catalog")
@@ -1354,9 +1356,11 @@ async def test_live_upgrade_then_downgrade_round_trip() -> None:
         await asyncio.to_thread(command.upgrade, _alembic_config(), "head")
         async with engine.connect() as conn:
             names = set(await conn.run_sync(lambda c: inspect(c).get_table_names()))
-            assert await conn.scalar(text("SELECT version_num FROM alembic_version")) == (
-                "0064_sandbox_staged_lineage"
-            )
+            # The offline chain check pins the exact expected head. Compare
+            # the live upgrade to that same script directory on every revision.
+            head = ScriptDirectory.from_config(_alembic_config()).get_current_head()
+            assert head is not None
+            assert await conn.scalar(text("SELECT version_num FROM alembic_version")) == head
             historical = (
                 await conn.execute(
                     text("SELECT cost_usd, unpriced_calls FROM llm_usage WHERE id = :id"),
