@@ -562,6 +562,16 @@ class Settings(PasswordHashingSettings):
     github_fetch_max_bytes: int = Field(
         default=1 * 1024 * 1024, ge=1, alias="GITHUB_FETCH_MAX_BYTES"
     )
+    # --- Bitbucket Cloud connector (issue #1160, ADR-0019) ---
+    # Optional deployment-level Bitbucket OAuth 2.0 consumer registration.
+    # Blank defaults allow deployments without Bitbucket enabled to boot cleanly.
+    bitbucket_oauth_client_id: str = Field(default="", alias="BITBUCKET_OAUTH_CLIENT_ID")
+    bitbucket_oauth_client_secret: str = Field(default="", alias="BITBUCKET_OAUTH_CLIENT_SECRET")
+    # Per-file source download size cap for the Bitbucket connector (bytes).
+    # Oversized or binary files are skipped and counted in sync health.
+    bitbucket_fetch_max_bytes: int = Field(
+        default=1 * 1024 * 1024, ge=1, alias="BITBUCKET_FETCH_MAX_BYTES"
+    )
     # --- Dropbox Business connector (issue #1156, ADR-0019) ---
     # Optional deployment-level Dropbox OAuth 2.0 app registration. Blank
     # defaults allow deployments without Dropbox enabled to boot cleanly.

@@ -18,6 +18,7 @@ from app.connectors.registry import get_connector, registered_types
 
 from . import (
     asana,
+    bitbucket,
     box,
     confluence,
     dropbox,
@@ -44,6 +45,7 @@ from .subject import AclSubject
 
 SUBJECTS: tuple[AclSubject, ...] = (
     asana.SUBJECT,
+    bitbucket.SUBJECT,
     box.SUBJECT,
     confluence.SUBJECT,
     dropbox.SUBJECT,
