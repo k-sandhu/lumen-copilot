@@ -1,13 +1,16 @@
 """Spec 0049 — HTTP and independent application transactions."""
 
 import asyncio
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from time import monotonic
 from uuid import uuid4
 
 import pytest
 from sqlalchemy import text, update
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.engine import URL
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.api.deps import get_settings_dep
 from app.auth import hash_password, verify_access_token
@@ -15,16 +18,39 @@ from app.connectors.postgres import DirectReadFailure, PostgresConnector, RowPag
 from app.core.config import get_settings
 from app.core.errors import DependencyError
 from app.db.models import QueryLease
-from app.db.repositories import GroupRepository, UserRepository
+from app.db.repositories import GroupRepository, TenantRepository, UserRepository
 from app.domain.entities import Role
 from app.services.query_governor import QueryGovernor
 from tests import test_database_workspace_api as fixture
+from tests._db_helpers import copy_sqlite_schema
 from tests.test_database_workspace_api import BASE, QUERY, configure
 from tests.test_saved_searches_api import _auth, _login
 
 app = fixture.app
 client = fixture.client
-sessionmaker = fixture.sessionmaker
+
+
+@pytest.fixture
+async def sessionmaker(tmp_path: Path) -> AsyncIterator[async_sessionmaker[AsyncSession]]:
+    # These HTTP tests intentionally overlap request and audit transactions.
+    # Give each session a real connection instead of sharing one SQLite handle.
+    url = URL.create("sqlite+aiosqlite", database=str(tmp_path / "governor.sqlite3"))
+    engine = create_async_engine(url)
+    try:
+        async with engine.begin() as connection:
+            await connection.exec_driver_sql("PRAGMA journal_mode=WAL")
+            await connection.run_sync(copy_sqlite_schema)
+        factory = async_sessionmaker(engine, expire_on_commit=False)
+        async with factory.begin() as db:
+            tenant = await TenantRepository(db).create(name="Synthetic governor tenant")
+            password = hash_password("devpassword")
+            for email in ("alice@acme.test", "bob@acme.test"):
+                await UserRepository(db, tenant.id).create(
+                    email=email, password_hash=password, roles=[Role.MEMBER]
+                )
+        yield factory
+    finally:
+        await engine.dispose()
 
 
 async def admin_for(sessionmaker, client, headers):
