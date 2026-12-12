@@ -44,6 +44,8 @@ import app.net.egress as net_egress
 from app.connectors.asana.connector import _encode_cursor as _encode_asana_cursor
 from app.connectors.asana.connector import _hash_acl as _hash_asana_acl
 from app.connectors.base import AclMappingContext, ConnectorRun
+from app.connectors.bitbucket.connector import _encode_cursor as _encode_bitbucket_cursor
+from app.connectors.bitbucket.connector import _hash_acl as _hash_bitbucket_acl
 from app.connectors.dropbox.connector import _encode_cursor as _encode_dropbox_cursor
 from app.connectors.figma.connector import (
     _encode_cursor as _encode_figma_cursor,
@@ -6649,6 +6651,264 @@ _FIGMA = _FigmaHarness(
 )
 
 
+# --- bitbucket ---------------------------------------------------------------
+
+
+class _FakeBitbucketConformance:
+    """Minimal scriptable Bitbucket Cloud REST v2.0 double for SDK conformance checks."""
+
+    def __init__(self) -> None:
+        self.fail_all = False
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        if self.fail_all:
+            return httpx.Response(500, json={"error": {"message": "bitbucket is unwell"}})
+        path = request.url.path
+        if path == "/2.0/user":
+            return httpx.Response(200, json={"account_id": "acc-admin", "email": "admin@acme.test"})
+        if path == "/2.0/repositories/acme/app":
+            return httpx.Response(
+                200,
+                json={
+                    "full_name": "acme/app",
+                    "slug": "app",
+                    "is_private": True,
+                    "mainbranch": {"type": "branch", "name": "main"},
+                    "workspace": {"slug": "acme"},
+                },
+            )
+        if path == "/2.0/repositories/acme/app/refs/branches/main":
+            return httpx.Response(
+                200,
+                json={
+                    "name": "main",
+                    "target": {
+                        "hash": "hash-2",
+                        "date": "2026-07-20T10:00:00Z",
+                    },
+                },
+            )
+        if path == "/2.0/repositories/acme/app/permissions-config/users":
+            return httpx.Response(
+                200,
+                json={
+                    "values": [
+                        {
+                            "permission": "read",
+                            "user": {"account_id": "acc-alice", "email": "alice@acme.test"},
+                        }
+                    ]
+                },
+            )
+        if path == "/2.0/repositories/acme/app/permissions-config/groups":
+            return httpx.Response(200, json={"values": []})
+        if path == "/2.0/repositories/acme/app/src/hash-2/":
+            return httpx.Response(
+                200,
+                json={
+                    "values": [
+                        {
+                            "path": "README.md",
+                            "type": "commit_file",
+                            "size": 16,
+                            "attributes": [],
+                        }
+                    ]
+                },
+            )
+        if path == "/2.0/repositories/acme/app/src/hash-2/README.md":
+            return httpx.Response(200, content=b"# Conformance\n")
+        if path == "/2.0/repositories/acme/app/diffstat/hash-1..hash-2":
+            return httpx.Response(
+                200,
+                json={
+                    "values": [
+                        {"status": "modified", "new": {"path": "README.md"}},
+                        {"status": "removed", "old": {"path": "old.md"}},
+                    ]
+                },
+            )
+        if path == "/2.0/repositories/acme/app/diffstat/hash-expired..hash-2":
+            return httpx.Response(404, json={"error": {"message": "Not Found"}})
+        if path == "/2.0/repositories/acme/app/diffstat/hash-fault..hash-2":
+            return httpx.Response(500, json={"error": {"message": "transient"}})
+        if path == "/2.0/repositories/acme/app/diffstat/hash-incomplete..hash-2":
+            return httpx.Response(200, json={"unexpected": "missing values"})
+        if path == "/2.0/repositories/acme/app/pullrequests":
+            return httpx.Response(200, json={"values": []})
+        if path == "/2.0/repositories/acme/app/issues":
+            return httpx.Response(200, json={"values": []})
+        return httpx.Response(404, json={"error": {"message": f"unrouted: {path}"}})
+
+
+_BITBUCKET_ACL_HASH = _hash_bitbucket_acl(
+    {
+        "is_private": True,
+        "direct_only": False,
+        "permissions": [
+            {
+                "email": "alice@acme.test",
+                "inherited": False,
+                "role": "read",
+                "type": "user",
+            }
+        ],
+    }
+)
+
+
+def _bitbucket_cursor(*, commit_hash: str, acl_hash: str = _BITBUCKET_ACL_HASH) -> str:
+    return _encode_bitbucket_cursor(
+        since="2026-07-20T00:00:00Z",
+        repos={
+            "acme/app": {
+                "branch": "main",
+                "hash": commit_hash,
+                "acl_hash": acl_hash,
+                "files": ["README.md", "old.md"],
+                "prs": [],
+                "issues": [],
+            }
+        },
+    )
+
+
+class _BitbucketHarness(ConnectorHarness):
+    """Managed Bitbucket Cloud connector behind the REAL framework guarded client."""
+
+    @asynccontextmanager
+    async def run(self, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[ConnectorRun]:
+        async with self._client(monkeypatch, _FakeBitbucketConformance()) as http:
+            yield ConnectorRun(http=http, acl_context=_GDRIVE_CTX)
+
+    @asynccontextmanager
+    async def faulting_run(self, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[ConnectorRun]:
+        fake = _FakeBitbucketConformance()
+        fake.fail_all = True
+        async with self._client(monkeypatch, fake) as http:
+            yield ConnectorRun(http=http, acl_context=_GDRIVE_CTX)
+
+    @asynccontextmanager
+    async def _client(
+        self, monkeypatch: pytest.MonkeyPatch, fake: _FakeBitbucketConformance
+    ) -> AsyncIterator[httpx.AsyncClient]:
+        from app.connectors.oauth import build_authenticated_client
+        from app.connectors.registry import get_connector
+
+        monkeypatch.setattr(net_egress, "resolve_safe_ip", lambda host: "104.192.141.1")
+        monkeypatch.setattr(net_egress, "pin_url_to_ip", lambda url, ip: url)
+        spec = get_connector("bitbucket").oauth_spec()  # type: ignore[attr-defined]
+        client = build_authenticated_client(
+            spec,
+            access_token="bitbucket-conformance-token",
+            timeout=5.0,
+            inner_transport=httpx.MockTransport(fake.handler),
+        )
+        try:
+            yield client
+        finally:
+            await client.aclose()
+
+
+_BITBUCKET = _BitbucketHarness(
+    name="bitbucket",
+    valid_config={"repos": ["acme/app"]},
+    invalid_configs=(
+        {},
+        {"repos": []},
+        {"repos": "acme/app"},
+        {"repos": ["not-a-slug"]},
+        {"repos": ["acme/../evil"]},
+        {"workspace": ""},
+        {
+            "repos": ["acme/app"],
+            "include_code": False,
+            "include_prs": False,
+            "include_issues": False,
+        },
+    ),
+    sync_fault_code="bitbucket_api_error",
+    changes_fault_code="bitbucket_api_error",
+    start_cursor=_bitbucket_cursor(commit_hash="hash-1"),
+    expired_cursor=_bitbucket_cursor(commit_hash="hash-expired"),
+    fault_cursor=_bitbucket_cursor(commit_hash="hash-fault"),
+    cascade_cursor=_bitbucket_cursor(commit_hash="hash-2", acl_hash="stale-acl-hash"),
+    cascade_scope_id="repo:acme/app",
+    incomplete_cursor=_bitbucket_cursor(commit_hash="hash-incomplete"),
+    acl_context=_GDRIVE_CTX,
+    acl_cases=(
+        AclCase(
+            label="attested repo user maps to that user only",
+            raw={
+                "is_private": True,
+                "permissions": [
+                    {
+                        "type": "user",
+                        "role": "read",
+                        "email": "alice@acme.test",
+                        "inherited": False,
+                    },
+                    {
+                        "type": "user",
+                        "role": "read",
+                        "email": "bob@acme.test",
+                        "inherited": False,
+                    },
+                ],
+            },
+            source_allow=frozenset({f"user:{_ALICE}", "user:<bob-unattested>"}),
+            expected=frozenset({f"user:{_ALICE}"}),
+        ),
+        AclCase(
+            label="public repo maps to the tenant principal",
+            raw={"is_private": False, "permissions": [{"type": "anyone", "role": "read"}]},
+            source_allow=frozenset({"tenant"}),
+            expected=frozenset({"tenant"}),
+        ),
+        AclCase(
+            label="private repo denies contradictory anyone wildcard",
+            raw={"is_private": True, "permissions": [{"type": "anyone", "role": "read"}]},
+            source_allow=frozenset(),
+            expected=frozenset(),
+        ),
+        AclCase(
+            label="unexpanded workspace group grants nobody",
+            raw={
+                "is_private": True,
+                "permissions": [{"type": "group", "role": "read", "slug": "eng"}],
+            },
+            source_allow=frozenset({f"user:{_ALICE}"}),
+            expected=frozenset(),
+        ),
+        AclCase(
+            label="domain share grants nobody in v1",
+            raw={
+                "is_private": True,
+                "permissions": [{"type": "domain", "role": "read", "domain": "acme.test"}],
+            },
+            source_allow=frozenset({"tenant"}),
+            expected=frozenset(),
+        ),
+        AclCase(
+            label="expiring grant denies",
+            raw={
+                "is_private": True,
+                "permissions": [
+                    {
+                        "type": "user",
+                        "role": "read",
+                        "email": "alice@acme.test",
+                        "expires_at": "2030-01-01T00:00:00Z",
+                    }
+                ],
+            },
+            source_allow=frozenset({f"user:{_ALICE}"}),
+            expected=frozenset(),
+        ),
+    ),
+)
+
+
 _HARNESSES: dict[str, ConnectorHarness] = {
     _WEB.name: _WEB,
     _GDRIVE.name: _GDRIVE,
@@ -6672,6 +6932,7 @@ _HARNESSES: dict[str, ConnectorHarness] = {
     _SERVICENOW.name: _SERVICENOW,
     _INTERCOM.name: _INTERCOM,
     _FIGMA.name: _FIGMA,
+    _BITBUCKET.name: _BITBUCKET,
 }
 
 
