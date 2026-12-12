@@ -164,6 +164,7 @@
   letter-spacing: -0.04em;
   line-height: 1.08;
   color: var(--text);
+  text-wrap: balance;
 }
 
 /* ---- ask bar ----------------------------------------------------------- */
@@ -240,6 +241,9 @@
 .lc-home__submit:hover:not(:disabled) {
   filter: brightness(1.06);
   box-shadow: var(--shadow-md);
+}
+.lc-home .lc-home__submit:disabled {
+  opacity: 0.68;
 }
 
 /* ---- starter prompt chips ---------------------------------------------- */
@@ -441,6 +445,7 @@
 
 /* ---- feed card header & list ------------------------------------------- */
 .lc-home-feed h2 {
+  flex: none;
   display: flex;
   align-items: center;
   gap: calc(9px * var(--space));
@@ -468,6 +473,7 @@
 }
 
 .lc-home-feed__body {
+  flex: 1 0 auto;
   min-height: 8.5rem;
   display: flex;
   flex-direction: column;
@@ -481,14 +487,14 @@
 
 /* centered empty / loading / error blocks */
 .lc-home-feed__empty {
-  flex: 1;
+  flex: 1 0 auto;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   text-align: center;
   gap: calc(8px * var(--space));
-  padding: calc(26px * var(--space)) calc(18px * var(--space));
+  padding: calc(18px * var(--space)) calc(16px * var(--space)) calc(24px * var(--space));
 }
 .lc-home-feed__empty-icon {
   display: grid;
@@ -520,6 +526,7 @@
 }
 
 .lc-home-feed__empty-link {
+  flex: none;
   display: inline-flex;
   align-items: center;
   gap: calc(5px * var(--space));

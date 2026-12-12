@@ -190,7 +190,7 @@ export function SearchTypeahead({
       <label htmlFor={inputId} className="sr-only">
         Search your sources
       </label>
-      <div className="flex items-center gap-1.5 rounded-xl border border-border bg-surface p-1.5 shadow-[var(--shadow-sm)] transition-shadow focus-within:border-accent/60 focus-within:shadow-[var(--shadow-md)] focus-within:ring-2 focus-within:ring-accent/20">
+      <div className="flex items-center gap-1.5 rounded-xl border border-border bg-surface p-1.5 shadow-[var(--shadow-sm)] transition-shadow focus-within:border-accent/60 focus-within:shadow-[var(--shadow-md)] focus-within:ring-2 focus-within:ring-accent">
         <span
           className="pointer-events-none flex shrink-0 items-center pl-2.5 text-foreground-muted"
           aria-hidden="true"
@@ -221,7 +221,7 @@ export function SearchTypeahead({
           }}
           placeholder="Search across your permitted sources…"
           aria-label="Search your sources"
-          className="min-w-0 flex-1 bg-transparent px-1.5 py-2 text-sm text-foreground placeholder:text-foreground-muted focus:outline-none"
+          className="min-w-0 flex-1 bg-transparent px-1.5 py-2 text-sm text-foreground placeholder:text-foreground-muted focus:outline-none focus-visible:outline-none focus-visible:ring-0 focus-visible:ring-offset-0"
         />
         {value.length > 0 ? (
           <button

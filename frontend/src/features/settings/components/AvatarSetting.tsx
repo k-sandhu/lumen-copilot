@@ -154,7 +154,7 @@ export function AvatarSetting() {
         {/* Current avatar */}
         <div className="flex items-center gap-4">
           <div
-            className="flex h-16 w-16 flex-none items-center justify-center overflow-hidden rounded-full border border-[var(--accent-line)] bg-[var(--accent-weak)] text-sm font-semibold text-[var(--accent-strong)] shadow-sm"
+            className="flex h-16 w-16 flex-none items-center justify-center overflow-hidden rounded-full border border-[var(--accent-line)] bg-[var(--accent-weak)] text-sm font-semibold leading-none tracking-tight text-[var(--accent-strong)] shadow-sm"
             aria-hidden="true"
           >
             {me.isLoading ? (

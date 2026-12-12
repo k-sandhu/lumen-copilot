@@ -48,7 +48,7 @@ function AccountOverviewCard() {
         <span className="sr-only">Loading account overview…</span>
         <div
           className="lc-skeleton shrink-0"
-          style={{ width: 52, height: 52, borderRadius: 999 }}
+          style={{ width: 48, height: 48, borderRadius: 999 }}
           aria-hidden="true"
         />
         <div className="min-w-0 grow space-y-2" aria-hidden="true">
@@ -74,7 +74,7 @@ function AccountOverviewCard() {
       <div className="flex min-w-0 items-center gap-4">
         <div
           aria-hidden="true"
-          className="grid h-13 w-13 shrink-0 place-items-center overflow-hidden rounded-full border border-[var(--accent-line)] bg-[var(--accent-weak)] text-sm font-semibold text-[var(--accent-strong)]"
+          className="grid h-12 w-12 shrink-0 place-items-center overflow-hidden rounded-full border border-[var(--accent-line)] bg-[var(--accent-weak)] text-sm font-semibold leading-none tracking-tight text-[var(--accent-strong)]"
         >
           {avatarSrc ? (
             <img src={avatarSrc} alt="" className="h-full w-full object-cover" />
@@ -139,7 +139,7 @@ export function SettingsPage() {
                     Per-turn model choice is still available in chat.
                   </p>
                 </header>
-                <div className="p-5 [&_.lc-aps__label]:hidden">
+                <div className="p-5 [&_.lc-aps__label]:hidden [&_.lc-aps__section]:!p-0 [&_select]:min-h-[36px] [&_select]:w-full [&_select]:max-w-sm [&_select]:rounded-md [&_select]:border [&_select]:border-border [&_select]:bg-surface [&_select]:px-3 [&_select]:py-1.5 [&_select]:text-sm [&_select]:text-foreground [&_select]:shadow-sm [&_select]:transition-colors [&_select]:hover:border-[var(--border-strong)] [&_select]:focus-visible:outline-none [&_select]:focus-visible:ring-2 [&_select]:focus-visible:ring-accent">
                   <ErrorBoundary label="Default model">
                     <DefaultModelSetting />
                   </ErrorBoundary>

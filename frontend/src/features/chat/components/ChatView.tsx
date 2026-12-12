@@ -318,7 +318,7 @@ export function ChatView({ sessionRoute }: ChatViewProps = {}) {
                   onClick={() => handleStartChat()}
                 >
                   <Icon name="plus" />
-                  {createSession.isPending ? 'Creating…' : 'Start a new chat'}
+                  {createSession.isPending ? 'Creating…' : 'Start conversation'}
                 </button>
                 <a className="lc-btn-secondary" href="/databases">
                   <Icon name="database" /> Ask a database
@@ -906,6 +906,7 @@ function ActiveSession({
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <h1 className="sr-only">{sessionQuery.data?.title?.trim() || 'Conversation'}</h1>
       {/* Conversation toolbar (spec 0007): the context meter + panel toggles. */}
       <div className="lc-chat__toolbar">
         <ContextMeter sessionId={sessionId} />

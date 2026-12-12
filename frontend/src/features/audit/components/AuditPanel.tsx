@@ -128,7 +128,7 @@ export function AuditPanel() {
         </div>
       </header>
 
-      <div className="flex min-h-0 flex-1 flex-col gap-4 px-6 py-5">
+      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 py-4 md:overflow-hidden md:px-6 md:py-5">
         {showSummary && (
           <WorkspacePanel workspace="audit" panel="summary" label="Audit summary">
             <AuditKpis metrics={metrics} loading={false} />
@@ -145,7 +145,7 @@ export function AuditPanel() {
           />
         </WorkspacePanel>
 
-        <div className="min-h-0 flex-1">
+        <div className="min-h-[280px] flex-1 md:min-h-0">
           <WorkspacePanel
             workspace="audit"
             panel="events"
@@ -154,7 +154,7 @@ export function AuditPanel() {
             clampParentHeight
             className="lc-workspace-panel--fill"
           >
-            <div className="lc-surface-card flex h-full min-h-0 flex-col overflow-hidden">
+            <div className="lc-surface-card flex h-full min-h-[280px] flex-col overflow-hidden md:min-h-0">
               <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-border bg-surface-muted/40 px-4 py-2.5">
                 <AuditSegmented value={segment} onChange={setSegment} counts={counts} />
                 <span className="text-xs text-foreground-muted tabular-nums">
@@ -271,8 +271,8 @@ function AuditTableBody({
         : 'Nothing has been recorded yet. Retrieval, answer, and access decisions will appear here.';
 
     return (
-      <div className="py-4">
-        <div className="lc-empty-hero">
+      <div className="overflow-y-auto py-2">
+        <div className="lc-empty-hero !py-6">
           <span className="lc-empty-hero__icon" aria-hidden="true">
             <Icon name={isFilteredEmpty || isSegmentEmpty ? 'filter' : 'shield-check'} />
           </span>

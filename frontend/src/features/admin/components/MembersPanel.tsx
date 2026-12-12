@@ -210,7 +210,10 @@ export function MembersPanel() {
   };
 
   return (
-    <section aria-labelledby="admin-members-heading" className="lc-surface-card overflow-hidden">
+    <section
+      aria-labelledby="admin-members-heading"
+      className="lc-surface-card min-h-[320px] overflow-hidden"
+    >
       <header className="border-b border-border px-5 py-4">
         <h2 id="admin-members-heading" className="text-sm font-semibold text-foreground">
           Members &amp; roles

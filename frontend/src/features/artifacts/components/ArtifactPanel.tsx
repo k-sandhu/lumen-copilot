@@ -41,6 +41,7 @@ import {
   relativeTime,
 } from '../model/presentation';
 import { ArtifactPreview } from './ArtifactPreview';
+import './artifact-panel.css';
 
 const ORIGIN_FILTERS: { value: ArtifactProducedBy | 'all'; label: string }[] = [
   { value: 'all', label: 'All' },
@@ -275,15 +276,14 @@ export function ArtifactPanel({ sessionId, initialArtifactId, headingId }: Artif
           </div>
         </ScrollArea>
       ) : isStandalone ? (
-        <div className="flex min-h-0 flex-1 flex-col gap-4 p-5 md:flex-row">
+        <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4 md:flex-row md:overflow-hidden md:p-5">
           {/* --- List pane (independently scrollable) --- */}
           <WorkspacePanel
             workspace="artifacts"
             panel="artifact-list"
             label="Artifact list"
-            initialWidth={340}
             clampParentHeight
-            className="lc-workspace-panel--fill lc-surface-card shrink-0 overflow-hidden"
+            className="lc-artifact-list-panel lc-surface-card shrink-0 overflow-hidden"
           >
             <ScrollArea className="min-h-0 flex-1" viewportClassName="p-2">
               <ArtifactListBody
@@ -296,13 +296,13 @@ export function ArtifactPanel({ sessionId, initialArtifactId, headingId }: Artif
           </WorkspacePanel>
 
           {/* --- Detail pane (fills remaining space, independently scrollable) --- */}
-          <div className="flex min-h-0 min-w-0 flex-1">
+          <div className="lc-artifact-preview-wrap flex min-h-0 min-w-0 flex-1">
             <WorkspacePanel
               workspace="artifacts"
               panel="artifact-preview"
               label="Artifact preview"
               clampParentHeight
-              className="lc-workspace-panel--fill lc-surface-card overflow-hidden"
+              className="lc-artifact-preview-panel lc-surface-card overflow-hidden"
             >
               {previewContent}
             </WorkspacePanel>
@@ -599,7 +599,7 @@ function ArtifactDetail({
   const canPreview = previewKind(artifact.mime_type) !== 'download';
   const kind = fileKind(artifact);
   return (
-    <div className="flex h-full min-h-0 flex-col bg-surface">
+    <div className="flex h-full min-h-0 flex-1 flex-col bg-surface">
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-border bg-[var(--surface-2)] px-4 py-3.5">
         <div className="flex min-w-0 items-center gap-3">
           <span
@@ -658,7 +658,7 @@ function ArtifactDetail({
       ) : null}
 
       {/* Preview (independently scrollable). Non-previewable → a download card. */}
-      <div className="min-h-0 flex-1 bg-surface">
+      <div className="flex min-h-0 flex-1 flex-col bg-surface">
         {canPreview ? (
           <ArtifactPreview
             key={artifact.id}

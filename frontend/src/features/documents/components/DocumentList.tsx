@@ -121,9 +121,9 @@ export function DocumentList({
   }, [filtered, onStatusSummary, query.data, query.isError, query.isSuccess]);
 
   return (
-    <div className="lc-surface-card flex h-full min-h-0 flex-col overflow-hidden">
-      <div className="shrink-0 space-y-2.5 border-b border-border bg-[var(--surface-2)] px-4 py-3">
-        <div className="flex flex-wrap items-center gap-2.5">
+    <div className="lc-surface-card flex min-h-0 flex-col overflow-hidden md:h-full">
+      <div className="shrink-0 space-y-2 border-b border-border bg-[var(--surface-2)] px-3 py-2 md:space-y-2.5 md:px-4 md:py-3">
+        <div className="flex flex-wrap items-center gap-2 md:gap-2.5">
           <div className="relative min-w-[12rem] flex-1">
             <span
               aria-hidden="true"
@@ -153,7 +153,7 @@ export function DocumentList({
                 onClick={() => setStatus(f.value)}
                 aria-pressed={status === f.value}
                 className={cn(
-                  'rounded-full px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent',
+                  'rounded-full px-2 py-0.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:px-2.5 sm:py-1',
                   status === f.value
                     ? 'border border-[var(--accent-line)] bg-[var(--accent-weak)] text-[var(--accent-strong)]'
                     : 'border border-border bg-surface text-foreground-muted hover:border-[var(--border-strong)] hover:text-foreground',
@@ -167,7 +167,7 @@ export function DocumentList({
       </div>
 
       <div className="min-h-0 flex-1 bg-surface">
-        <ScrollArea viewportClassName="p-4">
+        <ScrollArea className="h-auto md:h-full" viewportClassName="p-2.5 md:p-4">
           <ListBody
             query={query}
             filtered={filtered}
@@ -283,11 +283,8 @@ function ListBody({
   }
 
   return (
-    <div className="lc-document-list overflow-hidden rounded-xl border border-border bg-surface">
-      <table
-        role="table"
-        className="lc-document-table w-full table-fixed border-collapse text-left text-sm"
-      >
+    <div className="lc-document-list overflow-x-auto rounded-xl border border-border bg-surface">
+      <table role="table" className="lc-document-table w-full border-collapse text-left text-sm">
         <caption className="sr-only">
           {!scoped
             ? 'All documents'
@@ -297,25 +294,28 @@ function ListBody({
         </caption>
         <thead>
           <tr className="border-b border-border bg-[var(--surface-2)] text-[11px] uppercase tracking-wide text-foreground-muted">
-            <th scope="col" className="px-3.5 py-2.5 font-semibold">
+            <th scope="col" className="w-[36%] min-w-[240px] px-3 py-2.5 font-semibold">
               Name
             </th>
-            <th scope="col" className="px-3.5 py-2.5 font-semibold">
+            <th scope="col" className="whitespace-nowrap px-2.5 py-2.5 font-semibold">
               Space
             </th>
-            <th scope="col" className="px-3.5 py-2.5 font-semibold">
+            <th scope="col" className="whitespace-nowrap px-2.5 py-2.5 font-semibold">
               Visibility
             </th>
-            <th scope="col" className="px-3.5 py-2.5 font-semibold">
+            <th scope="col" className="whitespace-nowrap px-2.5 py-2.5 font-semibold">
               Owner
             </th>
-            <th scope="col" className="px-3.5 py-2.5 font-semibold">
+            <th scope="col" className="whitespace-nowrap px-2.5 py-2.5 font-semibold">
               Updated
             </th>
-            <th scope="col" className="px-3.5 py-2.5 font-semibold">
+            <th scope="col" className="whitespace-nowrap px-2.5 py-2.5 font-semibold">
               Status
             </th>
-            <th scope="col" className="px-3.5 py-2.5 text-right font-semibold">
+            <th
+              scope="col"
+              className="w-1 whitespace-nowrap px-2.5 py-2.5 text-right font-semibold"
+            >
               <span className="sr-only">Actions</span>
             </th>
           </tr>
@@ -383,8 +383,11 @@ function DocumentRow({
       >
         {kind.slice(0, 4)}
       </span>
-      <span className="min-w-0">
-        <span className="lc-document-filename block truncate font-medium" title={doc.filename}>
+      <span className="min-w-0 flex-1">
+        <span
+          className="lc-document-filename block max-w-[320px] truncate font-medium xl:max-w-[420px]"
+          title={doc.filename}
+        >
           {doc.filename}
         </span>
         <span className="block text-[11px] text-foreground-muted">{kind}</span>
@@ -398,7 +401,10 @@ function DocumentRow({
         role="row"
         className="lc-document-row border-b border-border/60 transition-colors last:border-0 hover:bg-[var(--surface-2)]"
       >
-        <td role="cell" className="lc-document-cell--name px-3.5 py-2.5 align-middle">
+        <td
+          role="cell"
+          className="lc-document-cell--name w-[36%] min-w-[240px] px-3 py-2.5 align-middle"
+        >
           {ready ? (
             <button
               type="button"
@@ -414,30 +420,44 @@ function DocumentRow({
         </td>
         <td
           role="cell"
-          className="lc-document-cell--space px-3.5 py-2.5 align-middle text-foreground-muted"
+          className="lc-document-cell--space whitespace-nowrap px-2.5 py-2.5 align-middle text-foreground-muted"
         >
-          {collectionName ?? '—'}
+          <span className="lc-document-space block max-w-[140px] truncate" title={collectionName}>
+            {collectionName ?? '—'}
+          </span>
         </td>
-        <td role="cell" className="lc-document-cell--access px-3.5 py-2.5 align-middle">
+        <td
+          role="cell"
+          className="lc-document-cell--access whitespace-nowrap px-2.5 py-2.5 align-middle"
+        >
           <PermissionPill level={vis.level} label={vis.label} title={vis.title} />
         </td>
         <td
           role="cell"
-          className="lc-document-cell--owner px-3.5 py-2.5 align-middle text-foreground-muted"
+          className="lc-document-cell--owner whitespace-nowrap px-2.5 py-2.5 align-middle text-foreground-muted"
         >
           {ownerLabel(doc, currentUserId)}
         </td>
-        <td role="cell" className="lc-document-cell--updated px-3.5 py-2.5 align-middle">
+        <td
+          role="cell"
+          className="lc-document-cell--updated whitespace-nowrap px-2.5 py-2.5 align-middle"
+        >
           {fresh ? (
             <FreshnessPill label={fresh.label} stale={fresh.stale} title={fresh.title} />
           ) : (
             <span className="text-foreground-muted">—</span>
           )}
         </td>
-        <td role="cell" className="lc-document-cell--status px-3.5 py-2.5 align-middle">
+        <td
+          role="cell"
+          className="lc-document-cell--status whitespace-nowrap px-2.5 py-2.5 align-middle"
+        >
           <StatusCell doc={doc} />
         </td>
-        <td role="cell" className="lc-document-cell--actions px-3.5 py-2.5 text-right align-middle">
+        <td
+          role="cell"
+          className="lc-document-cell--actions whitespace-nowrap px-2.5 py-2.5 text-right align-middle"
+        >
           <button
             type="button"
             disabled={remove.isPending}

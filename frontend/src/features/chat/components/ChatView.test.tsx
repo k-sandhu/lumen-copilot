@@ -1378,11 +1378,24 @@ describe('Assistant Welcome Hero & empty-thread starter prompts', () => {
     const user = userEvent.setup();
     renderView();
 
+    expect(screen.getAllByRole('button', { name: /new chat/i })).toHaveLength(1);
     expect(screen.getByRole('button', { name: 'New chat' })).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Start a new chat' }));
+    await user.click(screen.getByRole('button', { name: 'Start conversation' }));
 
     expect(await screen.findByText(/ask a question to start/i)).toBeInTheDocument();
     expect(useChatStore.getState().activeSessionId).toBe('sess-new');
+    expect(screen.getByRole('heading', { level: 1, name: 'Conversation' })).toBeInTheDocument();
+  });
+
+  it('exposes the active session title as an accessible h1 landmark', async () => {
+    installFetch(() => EMPTY_MESSAGES);
+    const user = userEvent.setup();
+    renderView();
+
+    await user.click(await screen.findByRole('button', { name: 'My chat' }));
+    expect(await screen.findByRole('heading', { level: 1, name: 'My chat' })).toHaveClass(
+      'sr-only',
+    );
   });
 
   it('prefills the composer draft when clicking an empty-thread starter prompt card', async () => {

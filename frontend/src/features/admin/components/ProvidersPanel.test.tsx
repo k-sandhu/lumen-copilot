@@ -586,10 +586,33 @@ describe('ProvidersPanel', () => {
     expect(await screen.findByText(/no llm providers registered/i)).toBeInTheDocument();
   });
 
-  it('surfaces a read 403 as an actionable panel error (INV-5)', async () => {
+  it('surfaces a read 403 as a dead-end panel error without Retry or the add form (INV-5)', async () => {
     listLlmProviders.mockRejectedValue(new ApiError('forbidden', 403));
     renderWithQuery(<ProvidersPanel />);
     const alert = await screen.findByRole('alert');
     expect(within(alert).getByText(/admin role/i)).toBeInTheDocument();
+    expect(within(alert).queryByRole('button', { name: /retry/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('form', { name: /add llm provider/i })).not.toBeInTheDocument();
+  });
+
+  it('surfaces a read 401 as a dead-end panel error without Retry or the add form (INV-4)', async () => {
+    listLlmProviders.mockRejectedValue(new ApiError('unauthorized', 401));
+    renderWithQuery(<ProvidersPanel />);
+    const alert = await screen.findByRole('alert');
+    expect(within(alert).getByText(/session has expired/i)).toBeInTheDocument();
+    expect(within(alert).queryByRole('button', { name: /retry/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('form', { name: /add llm provider/i })).not.toBeInTheDocument();
+  });
+
+  it('renders cleanly when validation_checks or discovered_models are omitted at runtime', async () => {
+    const legacy = {
+      ...PROVIDER_READY,
+      validation_checks: undefined,
+      discovered_models: undefined,
+    } as unknown as LlmProvider;
+    listLlmProviders.mockResolvedValue({ items: [legacy] });
+    renderWithQuery(<ProvidersPanel />);
+    expect(await screen.findByText('OpenRouter')).toBeInTheDocument();
+    expect(screen.queryByRole('list', { name: /validation checks/i })).not.toBeInTheDocument();
   });
 });

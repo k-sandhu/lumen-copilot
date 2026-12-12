@@ -9,7 +9,6 @@
   block-size: var(--lc-panel-height, var(--lc-panel-default-height, auto));
   max-inline-size: min(100%, var(--lc-panel-limit-width, 100%));
   max-block-size: var(--lc-panel-limit-height, calc(100dvh - 4.5rem));
-  isolation: isolate;
 }
 
 .lc-workspace-panel--organizer {
@@ -32,6 +31,7 @@
 }
 
 .lc-workspace-panel[data-panel-hidden='true'] {
+  align-self: flex-start;
   inline-size: fit-content;
   block-size: auto;
   max-inline-size: 100%;
@@ -52,7 +52,7 @@
   gap: 0.15rem;
   padding: 0.15rem 0.45rem;
   background: transparent;
-  opacity: 0.48;
+  opacity: 0.76;
   transition: opacity var(--dur-1, 0.12s) var(--ease, ease);
 }
 

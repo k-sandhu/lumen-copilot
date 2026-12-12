@@ -172,6 +172,11 @@ export async function installJourneyScenario(page: Page, baseURL: string) {
       messages.set(id, []);
       return json(created, 201);
     }
+    const sessionPath = /\/chat\/sessions\/([^/]+)$/.exec(path);
+    if (sessionPath?.[1] && method === 'GET') {
+      const existing = sessions.get(sessionPath[1]);
+      return existing ? json(existing) : json({ title: 'Not found', status: 404 }, 404);
+    }
     const messagePath = /\/chat\/sessions\/([^/]+)\/messages$/.exec(path);
     if (messagePath?.[1]) {
       const id = messagePath[1];

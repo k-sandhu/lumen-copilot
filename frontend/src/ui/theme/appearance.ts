@@ -191,15 +191,16 @@ export interface AccentDef {
   hex: string;
 }
 
-/** Mirrors docs/wireframes/assets/app.js ACCENTS (as triples for --c-accent). */
+/** Mirrors docs/wireframes/assets/app.js ACCENTS (AA-tuned triples so white
+ *  contrast text clears WCAG 4.5:1 on filled buttons and chips). */
 export const ACCENTS: AccentDef[] = [
   { id: 'blue', label: 'Blue', rgb: '37 99 235', hex: '#2563eb' },
   { id: 'violet', label: 'Violet', rgb: '124 58 237', hex: '#7c3aed' },
-  { id: 'teal', label: 'Teal', rgb: '20 184 166', hex: '#14b8a6' },
-  { id: 'green', label: 'Green', rgb: '34 197 94', hex: '#22c55e' },
-  { id: 'red', label: 'Red', rgb: '239 68 68', hex: '#ef4444' },
-  { id: 'orange', label: 'Orange', rgb: '249 115 22', hex: '#f97316' },
-  { id: 'pink', label: 'Pink', rgb: '236 72 153', hex: '#ec4899' },
+  { id: 'teal', label: 'Teal', rgb: '15 118 110', hex: '#0f766e' },
+  { id: 'green', label: 'Green', rgb: '21 128 61', hex: '#15803d' },
+  { id: 'red', label: 'Red', rgb: '185 28 28', hex: '#b91c1c' },
+  { id: 'orange', label: 'Orange', rgb: '194 65 12', hex: '#c2410c' },
+  { id: 'pink', label: 'Pink', rgb: '190 24 93', hex: '#be185d' },
 ];
 
 export interface DensityDef {

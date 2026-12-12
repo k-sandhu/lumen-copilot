@@ -138,7 +138,7 @@ function ToolRow({
                 Disabled for this tenant. Clearing approval does not enable the tool.
               </p>
             ) : tool.requires_approval ? (
-              <p className="mt-1 max-w-[22rem] text-xs text-warning" role="note">
+              <p className="mt-1 max-w-[22rem] text-xs text-warn" role="note">
                 No approver exists yet, so this <strong>refuses every call</strong> for the whole
                 tenant. Clear it to pre-approve the tool.
               </p>

@@ -98,8 +98,8 @@ function validationDiagnostics(validation: ProviderValidationResult): string {
 }
 
 /** The independent validation checks for one provider (spec 0029). */
-function ValidationChecks({ checks }: { checks: ProviderValidationCheck[] }) {
-  if (checks.length === 0) return null;
+function ValidationChecks({ checks }: { checks?: ProviderValidationCheck[] | null }) {
+  if (!checks || checks.length === 0) return null;
   return (
     <ul className="mt-1 space-y-0.5" aria-label="Validation checks">
       {checks.map((check) => (
@@ -176,7 +176,7 @@ function ProviderRow({
   onTest: (model: string) => void;
   onDelete: () => void;
 }) {
-  const models = provider.discovered_models;
+  const models = provider.discovered_models ?? [];
   const [testModel, setTestModel] = useState('');
   const selectedModel = models.some((model) => model.id === testModel)
     ? testModel
@@ -589,6 +589,16 @@ export function ProvidersPanel() {
     (testMutation.isPending ? (testMutation.variables?.id ?? null) : null) ??
     (deleteMutation.isPending ? (deleteMutation.variables ?? null) : null);
 
+  // A 401/403 read is an access dead-end: retrying or submitting the create
+  // form could only be refused too (INV-4/INV-5).
+  const isAuthError =
+    query.error instanceof ApiError && (query.error.status === 401 || query.error.status === 403);
+  const panelError = query.error
+    ? isAuthError
+      ? query.error
+      : new Error('Could not load the providers. Please try again.')
+    : null;
+
   return (
     <section aria-labelledby="admin-providers-heading" className="lc-surface-card overflow-hidden">
       <header className="border-b border-border px-5 py-4">
@@ -635,18 +645,11 @@ export function ProvidersPanel() {
       <PanelBody
         label="LLM providers"
         isLoading={query.isLoading}
-        error={
-          query.error
-            ? new Error(
-                query.error instanceof ApiError && [401, 403].includes(query.error.status)
-                  ? describeWriteError(query.error)
-                  : 'Could not load the providers. Please try again.',
-              )
-            : null
-        }
+        error={panelError}
         isEmpty={providers.length === 0}
         emptyMessage="No LLM providers registered yet. Add one below."
         onRetry={() => void query.refetch()}
+        deadEndStatuses={[401, 403]}
         loadingRows={4}
       >
         <ProviderTable
@@ -659,7 +662,9 @@ export function ProvidersPanel() {
           onDelete={handleDelete}
         />
       </PanelBody>
-      <AddProviderForm onSubmit={handleCreate} submitting={createMutation.isPending} />
+      {isAuthError ? null : (
+        <AddProviderForm onSubmit={handleCreate} submitting={createMutation.isPending} />
+      )}
     </section>
   );
 }

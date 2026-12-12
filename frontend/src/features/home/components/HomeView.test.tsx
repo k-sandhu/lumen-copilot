@@ -269,17 +269,19 @@ describe('Home', () => {
     expect(
       await panel('Recent chats').findByText('Your conversations will appear here.'),
     ).toBeVisible();
-    expect(panel('Recent chats').getByRole('link', { name: 'Start a chat' })).toHaveAttribute(
+    expect(panel('Recent chats').getByRole('link', { name: 'Open Assistant' })).toHaveAttribute(
       'href',
       '/chat',
     );
-    expect(panel('My uploads').getByRole('link', { name: 'Upload a file' })).toHaveAttribute(
+    expect(panel('My uploads').getByRole('link', { name: 'Go to uploads' })).toHaveAttribute(
       'href',
       '/documents#upload',
     );
-    expect(panel('New files').getByRole('link', { name: 'Browse Spaces' })).toHaveAttribute(
+    expect(panel('New files').getByRole('link', { name: 'Explore Spaces' })).toHaveAttribute(
       'href',
       '/documents',
     );
+    // Keep hero quick-action links uniquely resolvable by strict role+name locators.
+    expect(screen.getAllByRole('link', { name: 'Upload a file' })).toHaveLength(1);
   });
 });

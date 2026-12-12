@@ -501,7 +501,9 @@ function InitialState({
             <Icon name="search" />
           </div>
           <div>
-            <h2 className="lc-empty-hero__title">Search across your connected sources</h2>
+            <h2 className="lc-empty-hero__title">
+              Search across your connected sources and uploaded documents.
+            </h2>
             <p className="lc-empty-hero__body">
               Results are permission-trimmed with cited answers drawn strictly from passages you can
               access.
@@ -655,7 +657,7 @@ function EmptyState({ query, onClearSearch }: { query: string; onClearSearch: ()
       </div>
       <div className="lc-empty-hero__actions">
         <button type="button" onClick={onClearSearch} className="lc-btn-secondary">
-          Clear search
+          Start a new search
         </button>
       </div>
     </div>
@@ -693,7 +695,7 @@ function FilteredEmptyState({
           Clear filters
         </button>
         <button type="button" onClick={onClearSearch} className="lc-btn-secondary">
-          Clear search
+          Start a new search
         </button>
       </div>
     </div>

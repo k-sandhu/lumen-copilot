@@ -325,7 +325,11 @@ function KpiRow({ items }: { items: Source[] }) {
       <KpiCard
         label="Needs attention"
         value={attention.toLocaleString()}
-        delta={attention === 0 ? 'all healthy' : `${attention} need attention`}
+        delta={
+          attention === 0
+            ? 'all healthy'
+            : `${attention} ${attention === 1 ? 'needs' : 'need'} attention`
+        }
         trend={attention === 0 ? 'flat' : 'down'}
       />
       <KpiCard label="Last sync" value={lastSynced ?? '—'} />
@@ -416,7 +420,11 @@ function EmptyState({ onAdd, isAdmin }: { onAdd: () => void; isAdmin: boolean })
           Add source
         </button>
       </div>
-      <div className="lc-empty-hero__grid">
+      <div
+        className={
+          isAdmin ? 'lc-empty-hero__grid !max-w-3xl sm:!grid-cols-2' : 'lc-empty-hero__grid'
+        }
+      >
         <div className="lc-empty-hero__tile">
           <div className="lc-empty-hero__tile-head">
             <Icon name="globe" />

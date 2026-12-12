@@ -23,7 +23,7 @@ const DETAILS: Record<
     empty: 'Your conversations will appear here.',
     emptyPage: 'No chats on this page.',
     failure: 'Couldn’t load recent chats.',
-    emptyAction: { label: 'Start a chat', to: '/chat' },
+    emptyAction: { label: 'Open Assistant', to: '/chat' },
   },
   uploads: {
     title: 'My uploads',
@@ -31,7 +31,7 @@ const DETAILS: Record<
     empty: 'Your files will appear here when they’re ready.',
     emptyPage: 'No uploads on this page.',
     failure: 'Couldn’t load uploads.',
-    emptyAction: { label: 'Upload a file', to: '/documents#upload' },
+    emptyAction: { label: 'Go to uploads', to: '/documents#upload' },
   },
   additions: {
     title: 'New files',
@@ -39,7 +39,7 @@ const DETAILS: Record<
     empty: 'No new files yet.',
     emptyPage: 'No new files on this page.',
     failure: 'Couldn’t load new files.',
-    emptyAction: { label: 'Browse Spaces', to: '/documents' },
+    emptyAction: { label: 'Explore Spaces', to: '/documents' },
   },
 };
 

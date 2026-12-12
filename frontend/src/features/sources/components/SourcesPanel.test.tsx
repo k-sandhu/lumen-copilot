@@ -155,7 +155,9 @@ describe('SourcesPanel — states', () => {
     renderPanel();
     expect(await screen.findByText(/loading connected sources/i)).toBeInTheDocument();
     resolve(json(list([makeSource()])));
-    expect(await screen.findByRole('article', { name: /handbook\.acme\.com/i })).toBeInTheDocument();
+    expect(
+      await screen.findByRole('article', { name: /handbook\.acme\.com/i }),
+    ).toBeInTheDocument();
   });
 
   it('renders the EMPTY state with a primary CTA when there are no sources', async () => {
@@ -185,7 +187,12 @@ describe('SourcesPanel — states', () => {
         json(
           list([
             makeSource(),
-            makeSource({ id: 's2', status: 'error', last_error: 'Fetch failed: 503', indexed_count: 0 }),
+            makeSource({
+              id: 's2',
+              status: 'error',
+              last_error: 'Fetch failed: 503',
+              indexed_count: 0,
+            }),
           ]),
         ),
     });
@@ -194,8 +201,9 @@ describe('SourcesPanel — states', () => {
     const grid = await screen.findByRole('list', { name: /connected sources/i });
     // Two source cards + the "add a connector" tile.
     expect(within(grid).getAllByRole('article')).toHaveLength(2);
-    // KPI summary present.
+    // KPI summary present (singular grammar for 1 attention item).
     expect(screen.getByRole('group', { name: /connected sources/i })).toBeInTheDocument();
+    expect(screen.getByText('1 needs attention')).toBeInTheDocument();
     // Failed source surfaces its error + a danger status.
     expect(screen.getByText(/fetch failed: 503/i)).toBeInTheDocument();
   });
@@ -230,7 +238,10 @@ describe('SourcesPanel — actions', () => {
         json(
           list([
             makeSource(),
-            makeSource({ id: 's2', config: { url: 'https://wiki.acme.com/runbook', mode: 'page' } }),
+            makeSource({
+              id: 's2',
+              config: { url: 'https://wiki.acme.com/runbook', mode: 'page' },
+            }),
           ]),
         ),
       extra: (url, init) =>
@@ -279,9 +290,7 @@ describe('SourcesPanel — actions', () => {
       roles: ['member', 'admin'],
       sources: () => json(list([makeGdrive()])),
       extra: (url, init) =>
-        init?.method === 'DELETE' && url.includes('/sources/g1')
-          ? problem(403, 'Forbidden')
-          : null,
+        init?.method === 'DELETE' && url.includes('/sources/g1') ? problem(403, 'Forbidden') : null,
     });
     const user = userEvent.setup();
     renderPanel();
@@ -308,9 +317,7 @@ describe('SourcesPanel — actions', () => {
       roles: ['member', 'admin'],
       sources: () => json(list([makeGdrive()])),
       extra: (url, init) =>
-        init?.method === 'DELETE' && url.includes('/sources/g1')
-          ? problem(403, 'Forbidden')
-          : null,
+        init?.method === 'DELETE' && url.includes('/sources/g1') ? problem(403, 'Forbidden') : null,
     });
     const user = userEvent.setup();
     renderPanel();
@@ -441,9 +448,7 @@ describe('SourcesPanel — OAuth return states (the frozen ?connect contract)', 
     renderPanel('/sources?connect=ok&source=g1');
 
     expect(await screen.findByText(/google drive connected/i)).toBeInTheDocument();
-    await waitFor(() =>
-      expect(screen.getByTestId('location')).toHaveTextContent(/^\/sources$/),
-    );
+    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent(/^\/sources$/));
   });
 
   it.each([
@@ -457,9 +462,7 @@ describe('SourcesPanel — OAuth return states (the frozen ?connect contract)', 
 
     const banner = await screen.findByRole('alert');
     expect(banner).toHaveTextContent(expected);
-    await waitFor(() =>
-      expect(screen.getByTestId('location')).toHaveTextContent(/^\/sources$/),
-    );
+    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent(/^\/sources$/));
   });
 
   it('falls back to the generic failure copy on an unknown reason (never blank)', async () => {

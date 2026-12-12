@@ -978,6 +978,11 @@
   flex-direction: column;
   height: 100%;
   min-height: 0;
+  min-width: 0;
+}
+.lc-subrail ul,
+.lc-subrail li {
+  min-width: 0;
 }
 .lc-subrail__head {
   flex: none;
@@ -988,6 +993,10 @@
 }
 .lc-subrail__scroll-pad {
   padding: calc(2px * var(--space)) calc(10px * var(--space)) calc(14px * var(--space));
+}
+.lc-subrail__scroll-pad > div {
+  min-width: 0;
+  max-width: 100%;
 }
 .lc-newchat {
   display: inline-flex;
@@ -1071,6 +1080,9 @@
   display: flex;
   align-items: center;
   gap: calc(6px * var(--space));
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
   border-radius: var(--r-md);
   border: 1px solid transparent;
   transition:
@@ -1086,17 +1098,20 @@
   box-shadow: var(--shadow-sm);
 }
 .lc-histitem__open {
-  flex: 1;
+  flex: 1 1 0%;
   min-width: 0;
+  overflow: hidden;
   text-align: left;
   background: transparent;
   border: none;
   cursor: pointer;
-  padding: calc(9px * var(--space)) calc(11px * var(--space));
+  padding: calc(9px * var(--space)) calc(6px * var(--space)) calc(9px * var(--space))
+    calc(11px * var(--space));
   border-radius: var(--r-md);
   color: inherit;
 }
 .lc-histitem__title {
+  min-width: 0;
   font-size: calc(13px * var(--fs));
   font-weight: 540;
   color: var(--text);
@@ -1105,6 +1120,7 @@
   white-space: nowrap;
 }
 .lc-histitem__meta {
+  min-width: 0;
   font-size: calc(11.5px * var(--fs));
   color: var(--text-muted);
   margin-top: 2px;
@@ -1114,6 +1130,7 @@
 }
 .lc-histitem__actions {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   gap: 2px;
   padding-right: calc(6px * var(--space));

@@ -100,7 +100,7 @@ export function AdminPage() {
       <div className="flex h-full min-h-0 flex-col">
         <AdminHeader />
         <div className="min-h-0 flex-1">
-          <ScrollArea viewportClassName="px-6 py-6">
+          <ScrollArea viewportClassName="px-6 py-6 lg:pt-8">
             <div className="mx-auto grid max-w-6xl grid-cols-1 items-start gap-6 lg:grid-cols-[240px_minmax(0,1fr)]">
               <AdminTabs
                 tabs={canControlDatabases ? ALL_TABS : TABS}
@@ -113,10 +113,15 @@ export function AdminPage() {
                 id={ids.panel}
                 aria-labelledby={ids.tab}
                 tabIndex={0}
-                className="min-w-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg)] rounded-[var(--r-lg)]"
+                className="min-w-0 rounded-[var(--r-lg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg)] [&_.lc-surface-card]:min-h-[320px]"
               >
                 {canArrange ? (
-                  <WorkspacePanel workspace="admin" panel={selected} label={panel.label}>
+                  <WorkspacePanel
+                    workspace="admin"
+                    panel={selected}
+                    label={panel.label}
+                    className="lg:-mt-[1.85rem]"
+                  >
                     {content}
                   </WorkspacePanel>
                 ) : (

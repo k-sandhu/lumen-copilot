@@ -77,7 +77,7 @@ export function DocumentUpload({
           handleFiles(e.dataTransfer.files);
         }}
         className={cn(
-          'rounded-xl border border-dashed bg-surface p-5 shadow-[var(--shadow-sm)] transition-colors',
+          'rounded-xl border border-dashed bg-surface p-3 shadow-[var(--shadow-sm)] transition-colors sm:p-4 md:p-5',
           disabled
             ? 'border-[var(--border-strong)]'
             : dragging
@@ -85,10 +85,10 @@ export function DocumentUpload({
               : 'border-[var(--border-strong)] hover:border-accent/60',
         )}
       >
-        <div className="flex flex-col items-center gap-3 text-center">
+        <div className="flex flex-col items-center gap-2 text-center sm:gap-3">
           <span
             aria-hidden="true"
-            className="grid h-10 w-10 place-items-center rounded-xl border border-[var(--accent-line)] bg-[var(--accent-weak)] text-[var(--accent-strong)] shadow-[var(--shadow-sm)]"
+            className="hidden h-10 w-10 place-items-center rounded-xl border border-[var(--accent-line)] bg-[var(--accent-weak)] text-[var(--accent-strong)] shadow-[var(--shadow-sm)] sm:grid"
           >
             <Icon name={disabled ? 'database' : 'file-text'} className="h-5 w-5" />
           </span>
@@ -100,7 +100,7 @@ export function DocumentUpload({
                 : 'Drag documents, audio, or video here, or'}
             </p>
             {disabled ? (
-              <p className="text-xs text-foreground-muted">
+              <p className="hidden text-xs text-foreground-muted sm:block">
                 Every upload belongs to a Space so access permissions stay clear and auditable.
               </p>
             ) : null}
@@ -139,7 +139,7 @@ export function DocumentUpload({
 
           <div
             aria-label="Supported formats"
-            className="flex flex-wrap items-center justify-center gap-1.5 pt-1"
+            className="hidden flex-wrap items-center justify-center gap-1.5 pt-1 sm:flex"
           >
             {SUPPORTED_FORMATS.map((fmt) => (
               <span

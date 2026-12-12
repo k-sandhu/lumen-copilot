@@ -23,6 +23,7 @@ import { CollectionsSidebar } from './CollectionsSidebar';
 import { DocumentUpload } from './DocumentUpload';
 import { DocumentList, type DocumentStatusSummary } from './DocumentList';
 import { DocumentViewer } from './DocumentViewer';
+import './document-list.css';
 
 export function DocumentsPanel({ focusUpload = false }: { focusUpload?: boolean } = {}) {
   const [selectedId, setSelectedId] = useState<string | undefined>(undefined);
@@ -72,7 +73,7 @@ export function DocumentsPanel({ focusUpload = false }: { focusUpload?: boolean 
         }
       }}
     >
-      <div className="shrink-0 border-b border-border bg-surface p-3 md:hidden">
+      <div className="shrink-0 border-b border-border bg-surface px-3 py-2 md:hidden">
         <button
           ref={collectionTrigger}
           type="button"
@@ -115,11 +116,11 @@ export function DocumentsPanel({ focusUpload = false }: { focusUpload?: boolean 
       </WorkspacePanel>
 
       {/* Right: page header + upload + document list */}
-      <main className="flex min-h-0 min-w-0 flex-1 flex-col bg-[var(--bg)]">
-        <header className="lc-page-header">
+      <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto bg-[var(--bg)] md:overflow-hidden">
+        <header className="lc-page-header lc-documents-header">
           <div className="lc-page-header__inner">
             <div>
-              <div className="lc-page-header__eyebrow">
+              <div className="lc-page-header__eyebrow hidden sm:inline-flex">
                 <Icon name="database" />
                 Knowledge Base
               </div>
@@ -129,7 +130,10 @@ export function DocumentsPanel({ focusUpload = false }: { focusUpload?: boolean 
               </p>
             </div>
             {statusSummary && statusSummary.total > 0 ? (
-              <div className="lc-page-header__actions" aria-label="Document status summary">
+              <div
+                className="lc-page-header__actions hidden sm:flex"
+                aria-label="Document status summary"
+              >
                 {statusSummary.ready > 0 ? (
                   <span className="lc-badge lc-badge--ok tabular-nums">
                     <span className="lc-dot lc-dot--ok" aria-hidden="true" />
@@ -153,7 +157,7 @@ export function DocumentsPanel({ focusUpload = false }: { focusUpload?: boolean 
           </div>
         </header>
 
-        <div className="shrink-0 px-5 pb-2 pt-4">
+        <div className="shrink-0 px-3 pb-1.5 pt-2 md:px-5 md:pb-2 md:pt-4">
           <WorkspacePanel workspace="spaces" panel="upload" label="Upload" reveal={focusUpload}>
             <ErrorBoundary label="Upload">
               <DocumentUpload
@@ -167,7 +171,7 @@ export function DocumentsPanel({ focusUpload = false }: { focusUpload?: boolean 
         </div>
 
         {!noCollections && (
-          <div className="flex shrink-0 items-center justify-between gap-2 px-5 pt-2">
+          <div className="flex shrink-0 items-center justify-between gap-2 px-3 pt-1 md:px-5 md:pt-2">
             <h2 className="truncate text-sm font-semibold text-foreground">{scopeLabel}</h2>
             {selectedCollection ? (
               <span className="lc-badge tabular-nums">
@@ -178,14 +182,14 @@ export function DocumentsPanel({ focusUpload = false }: { focusUpload?: boolean 
           </div>
         )}
 
-        <div className="min-h-0 flex-1 px-5 pb-5 pt-2">
+        <div className="min-h-0 flex-1 px-3 pb-4 pt-1.5 md:px-5 md:pb-5 md:pt-2">
           {!noCollections ? (
             <WorkspacePanel
               workspace="spaces"
               panel="files"
               label="Document list"
               clampParentHeight
-              className="lc-workspace-panel--fill"
+              className="lc-workspace-panel--fill lc-documents-files-panel"
             >
               <ErrorBoundary label="Documents">
                 <DocumentList

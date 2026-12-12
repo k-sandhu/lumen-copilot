@@ -221,10 +221,12 @@ export function LoginScreen() {
                   Password
                 </label>
                 <div className="relative">
-                  <Icon
-                    name="lock"
-                    className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-foreground-muted"
-                  />
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-y-0 left-3 z-10 flex items-center text-foreground-muted"
+                  >
+                    <Icon name="lock" className="h-4 w-4" />
+                  </span>
                   <SecretInput
                     ref={passwordRef}
                     id={passwordId}

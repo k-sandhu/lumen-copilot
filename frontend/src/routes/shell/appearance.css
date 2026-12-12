@@ -8,8 +8,9 @@
 
 .lc-aps {
   width: calc(312px * var(--space));
-  max-height: min(72vh, 600px);
+  max-height: calc(100dvh - 5rem);
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 2px;
 }
 .lc-aps__section {

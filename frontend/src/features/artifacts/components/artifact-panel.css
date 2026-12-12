@@ -1,0 +1,34 @@
+/* Standalone Artifacts split layout:
+ * Desktop (>= 768px): full-height side-by-side split (340px list + fluid preview).
+ * Mobile (< 768px): stacked flow inside a vertically scrollable container — the list
+ * stays bounded so it never crushes the preview pane below it. */
+.lc-workspace-panel.lc-artifact-list-panel:not([data-panel-hidden='true']) {
+  --lc-panel-default-width: 340px;
+  --lc-panel-default-height: 100%;
+}
+
+.lc-workspace-panel.lc-artifact-preview-panel:not([data-panel-hidden='true']) {
+  --lc-panel-default-height: 100%;
+}
+
+@media (max-width: 767px) {
+  .lc-workspace-panel.lc-artifact-list-panel:not([data-panel-hidden='true']) {
+    --lc-panel-default-width: 100%;
+    --lc-panel-default-height: auto;
+    block-size: auto;
+    max-block-size: 15rem;
+  }
+
+  .lc-artifact-preview-wrap {
+    flex: 1 0 auto;
+    min-block-size: 24rem;
+  }
+
+  .lc-workspace-panel.lc-artifact-preview-panel:not([data-panel-hidden='true']) {
+    --lc-panel-default-width: 100%;
+    --lc-panel-default-height: auto;
+    flex: 1 0 auto;
+    min-block-size: 24rem;
+    max-block-size: none;
+  }
+}

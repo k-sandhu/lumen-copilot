@@ -84,8 +84,8 @@ export function AssistantCard({
         <span aria-hidden="true" className={`absolute inset-x-0 top-0 h-1 ${accentBarClass}`} />
       ) : null}
 
-      <div className="flex min-w-0 items-start justify-between gap-2.5">
-        <div className="flex min-w-0 items-center gap-2.5">
+      <div className="flex min-w-0 flex-col gap-2.5">
+        <div className="flex min-w-0 items-center gap-3">
           <span
             aria-hidden="true"
             className={
@@ -96,11 +96,14 @@ export function AssistantCard({
           >
             <Icon name="sparkles" />
           </span>
-          <h3 className="truncate text-sm font-semibold tracking-tight" title={assistant.name}>
+          <h3
+            className="line-clamp-2 min-w-0 flex-1 break-words text-base font-semibold leading-snug tracking-tight text-foreground"
+            title={assistant.name}
+          >
             {assistant.name}
           </h3>
         </div>
-        <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
           {assistant.featured ? (
             <span
               className="inline-flex items-center gap-1 rounded-full border border-[var(--accent-line)] bg-[var(--accent-weak)] px-2 py-0.5 text-xs font-medium text-[var(--accent-strong)]"

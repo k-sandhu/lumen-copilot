@@ -360,7 +360,7 @@ function AccountWorkspace() {
                   <textarea
                     ref={sql}
                     className="db-workspace__sql-input"
-                    rows={5}
+                    rows={noViews ? 2 : 5}
                     spellCheck={false}
                     autoComplete="off"
                     autoCapitalize="off"
@@ -377,7 +377,7 @@ function AccountWorkspace() {
                     Parameters (JSON)
                     <textarea
                       className="db-workspace__params-input"
-                      rows={2}
+                      rows={noViews ? 1 : 2}
                       spellCheck={false}
                       autoComplete="off"
                       autoCapitalize="off"
