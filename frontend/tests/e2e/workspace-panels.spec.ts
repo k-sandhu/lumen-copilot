@@ -180,10 +180,6 @@ test('keeps one chat stream and the existing composer while panels resize', asyn
   test.setTimeout(90_000);
   await page.setViewportSize({ width: 1280, height: 900 });
   const scenario = await installJourneyScenario(page, baseURL);
-  const sockets: string[] = [];
-  page.on('websocket', (socket) => {
-    if (new URL(socket.url()).pathname.includes('/chat/')) sockets.push(socket.url());
-  });
   await page.goto('/chat');
   await page.getByRole('button', { name: 'New chat', exact: true }).click();
   const composer = page.getByRole('textbox', { name: 'Message', exact: true });
@@ -197,7 +193,7 @@ test('keeps one chat stream and the existing composer while panels resize', asyn
   await page.getByRole('button', { name: 'Show Chat history' }).click();
   await expect(page.getByText(PARTIAL, { exact: true })).toBeVisible();
   expect(await before?.evaluate((element) => element.isConnected)).toBe(true);
-  expect(sockets).toHaveLength(1);
+  expect(scenario.streamConnections()).toBe(1);
   scenario.finishTool();
   scenario.finishAnswer();
   await expect(page.getByText(ANSWER, { exact: false }).first()).toBeVisible();
