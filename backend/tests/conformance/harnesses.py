@@ -3805,6 +3805,315 @@ _SALESFORCE = _SalesforceHarness(
 )
 
 
+# --- gitlab ------------------------------------------------------------------
+
+
+class _FakeGitLab:
+    """Minimal scriptable GitLab REST v4 double for SDK conformance."""
+
+    def __init__(self) -> None:
+        self.fail_all = False
+        self.project: dict[str, Any] = {
+            "id": 101,
+            "name": "platform",
+            "path_with_namespace": "acme/platform",
+            "visibility": "private",
+            "archived": False,
+            "default_branch": "main",
+            "web_url": "https://gitlab.com/acme/platform",
+            "last_activity_at": "2026-07-18T10:05:00Z",
+            "namespace": {"id": 50, "kind": "group", "full_path": "acme"},
+            "repository_access_level": "enabled",
+            "issues_access_level": "enabled",
+            "merge_requests_access_level": "enabled",
+            "wiki_access_level": "enabled",
+            "wiki_enabled": True,
+        }
+        self.members: list[dict[str, Any]] = [
+            {
+                "id": 1,
+                "username": "alice",
+                "email": "alice@acme.test",
+                "access_level": 30,
+                "state": "active",
+                "expires_at": None,
+            }
+        ]
+        self.issue: dict[str, Any] = {
+            "id": 1001,
+            "iid": 1,
+            "title": "Harden gateway timeouts",
+            "description": "Ensure bounded upstream timeouts across all connectors.",
+            "state": "opened",
+            "confidential": False,
+            "labels": ["reliability"],
+            "updated_at": "2026-07-18T10:05:00Z",
+            "web_url": "https://gitlab.com/acme/platform/-/issues/1",
+        }
+        self.mr: dict[str, Any] = {
+            "id": 2001,
+            "iid": 7,
+            "title": "Add GitLab connector",
+            "description": "Implements read-only GitLab sync with ACL mirroring.",
+            "state": "merged",
+            "source_branch": "feat/gitlab",
+            "target_branch": "main",
+            "updated_at": "2026-07-18T10:06:00Z",
+            "web_url": "https://gitlab.com/acme/platform/-/merge_requests/7",
+        }
+        self.wiki: dict[str, Any] = {
+            "slug": "architecture",
+            "title": "Architecture",
+            "content": "# Platform Architecture\n\nServices communicate via REST.",
+            "updated_at": "2026-07-18T10:04:00Z",
+        }
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        if self.fail_all:
+            return httpx.Response(500, json={"message": "gitlab unavailable"})
+        path = request.url.raw_path.decode("ascii").split("?", 1)[0]
+        params = request.url.params
+        if path == "/api/v4/user":
+            return self._json({"id": 1, "username": "admin", "email": "admin@acme.test"})
+        if path in {"/api/v4/projects/acme%2Fplatform", "/api/v4/projects/101"}:
+            return self._json(dict(self.project))
+        if path == "/api/v4/projects/101/members/all":
+            return self._json(list(self.members))
+        if path == "/api/v4/projects/101/repository/tree":
+            return self._json(
+                [{"id": "abc", "name": "README.md", "type": "blob", "path": "README.md"}]
+            )
+        if path == "/api/v4/projects/101/repository/files/README.md/raw":
+            return httpx.Response(200, content=b"# Platform\n\nGitLab conformance README.")
+        if path == "/api/v4/projects/101/repository/commits":
+            return self._json([])
+        if path == "/api/v4/projects/101/issues":
+            updated_after = params.get("updated_after", "")
+            if updated_after == "2020-01-01T00:00:00Z":
+                return httpx.Response(410, json={"message": "cursor expired"})
+            if updated_after == "2021-01-01T00:00:00Z":
+                return httpx.Response(500, json={"message": "transient failure"})
+            if updated_after == "2026-07-18T10:00:00Z":
+                return self._json(
+                    [
+                        dict(self.issue),
+                        {
+                            "id": 1002,
+                            "iid": 2,
+                            "state": "deleted",
+                            "updated_at": "2026-07-18T10:07:00Z",
+                        },
+                    ]
+                )
+            if updated_after == "2026-07-18T12:00:00Z":
+                return self._json([{"mystery": True}])
+            if not updated_after:
+                return self._json([dict(self.issue)])
+            return self._json([])
+        if path == "/api/v4/projects/101/issues/1/notes":
+            return self._json([])
+        if path == "/api/v4/projects/101/merge_requests":
+            updated_after = params.get("updated_after", "")
+            if not updated_after or updated_after == "2026-07-18T10:00:00Z":
+                return self._json([dict(self.mr)])
+            return self._json([])
+        if path == "/api/v4/projects/101/merge_requests/7/notes":
+            return self._json([])
+        if path == "/api/v4/projects/101/wikis":
+            return self._json([dict(self.wiki)])
+        return httpx.Response(404, json={"message": "unrouted"})  # pragma: no cover
+
+    @staticmethod
+    def _json(payload: object) -> httpx.Response:
+        return httpx.Response(
+            200, content=json.dumps(payload), headers={"content-type": "application/json"}
+        )
+
+
+_GITLAB_ALICE = uuid.uuid4()
+_GITLAB_BOB = uuid.uuid4()
+_GITLAB_CTX = AclMappingContext(
+    email_to_user_id={
+        "alice@acme.test": _GITLAB_ALICE,
+        "bob@acme.test": _GITLAB_BOB,
+    },
+    evaluated_at=datetime(2026, 7, 18, tzinfo=UTC),
+)
+
+
+class _GitLabHarness(ConnectorHarness):
+    """Managed GitLab connector harness over the real guarded client."""
+
+    @asynccontextmanager
+    async def run(self, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[ConnectorRun]:
+        async with self._client(monkeypatch, _FakeGitLab()) as http:
+            yield ConnectorRun(http=http, acl_context=_GITLAB_CTX)
+
+    @asynccontextmanager
+    async def faulting_run(self, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[ConnectorRun]:
+        fake = _FakeGitLab()
+        fake.fail_all = True
+        async with self._client(monkeypatch, fake) as http:
+            yield ConnectorRun(http=http, acl_context=_GITLAB_CTX)
+
+    @asynccontextmanager
+    async def _client(
+        self, monkeypatch: pytest.MonkeyPatch, fake: _FakeGitLab
+    ) -> AsyncIterator[httpx.AsyncClient]:
+        from app.connectors.oauth import build_authenticated_client
+        from app.connectors.registry import get_connector
+
+        monkeypatch.setattr(net_egress, "resolve_safe_ip", lambda host: "172.65.251.78")
+        monkeypatch.setattr(net_egress, "pin_url_to_ip", lambda url, ip: url)
+        spec = get_connector("gitlab").oauth_spec()  # type: ignore[attr-defined]
+        client = build_authenticated_client(
+            spec,
+            access_token="gitlab-conformance-token",
+            timeout=5.0,
+            inner_transport=httpx.MockTransport(fake.handler),
+        )
+        try:
+            yield client
+        finally:
+            await client.aclose()
+
+
+_GITLAB = _GitLabHarness(
+    name="gitlab",
+    valid_config={"projects": ["acme/platform"]},
+    invalid_configs=(
+        {},
+        {"projects": []},
+        {"projects": ["../evil"]},
+        {"projects": ["acme/platform?foo=bar"]},
+        {"projects": ["acme/platform"], "include_wiki": "yes"},
+        {"projects": ["acme/platform"], "unknown_key": True},
+    ),
+    sync_fault_code="gitlab_api_error",
+    changes_fault_code="gitlab_api_error",
+    start_cursor=(
+        '{"v":1,"projects":{"acme/platform":{"updated_after":"2026-07-18T10:00:00Z",'
+        '"project_id":"101"}}}'
+    ),
+    expired_cursor=(
+        '{"v":1,"projects":{"acme/platform":{"updated_after":"2020-01-01T00:00:00Z",'
+        '"project_id":"101"}}}'
+    ),
+    fault_cursor=(
+        '{"v":1,"projects":{"acme/platform":{"updated_after":"2021-01-01T00:00:00Z",'
+        '"project_id":"101"}}}'
+    ),
+    cascade_cursor=(
+        '{"v":1,"projects":{"acme/platform":{"updated_after":"2026-07-18T10:00:00Z",'
+        '"acl_fingerprint":"stale-fingerprint-v0","project_id":"101"}}}'
+    ),
+    cascade_scope_id="project:101",
+    incomplete_cursor=(
+        '{"v":1,"projects":{"acme/platform":{"updated_after":"2026-07-18T12:00:00Z",'
+        '"project_id":"101"}}}'
+    ),
+    acl_context=_GITLAB_CTX,
+    acl_cases=(
+        AclCase(
+            label="private project maps attested members only",
+            raw={
+                "visibility": "private",
+                "members": [
+                    {
+                        "type": "user",
+                        "email": "alice@acme.test",
+                        "access_level": 30,
+                        "state": "active",
+                        "expires_at": None,
+                    },
+                    {
+                        "type": "user",
+                        "email": "unattested@acme.test",
+                        "access_level": 30,
+                        "state": "active",
+                        "expires_at": None,
+                    },
+                ],
+            },
+            source_allow=frozenset({f"user:{_GITLAB_ALICE}", "user:<unattested>"}),
+            expected=frozenset({f"user:{_GITLAB_ALICE}"}),
+        ),
+        AclCase(
+            label="public project maps to tenant principal",
+            raw={"visibility": "public", "members": []},
+            source_allow=frozenset({"tenant"}),
+            expected=frozenset({"tenant"}),
+        ),
+        AclCase(
+            label="internal project without explicit members grants nobody in v1",
+            raw={"visibility": "internal", "members": []},
+            source_allow=frozenset({f"user:{_GITLAB_ALICE}", f"user:{_GITLAB_BOB}"}),
+            expected=frozenset(),
+        ),
+        AclCase(
+            label="minimal access (level 5) grants no content read",
+            raw={
+                "visibility": "private",
+                "members": [
+                    {
+                        "type": "user",
+                        "email": "alice@acme.test",
+                        "access_level": 5,
+                        "state": "active",
+                        "expires_at": None,
+                    }
+                ],
+            },
+            source_allow=frozenset(),
+            expected=frozenset(),
+        ),
+        AclCase(
+            label="confidential issue in public project never leaks tenant or guest",
+            raw={
+                "visibility": "public",
+                "confidential": True,
+                "resource_type": "confidential_issue",
+                "members": [
+                    {
+                        "type": "user",
+                        "email": "alice@acme.test",
+                        "access_level": 20,
+                        "state": "active",
+                        "expires_at": None,
+                    },
+                    {
+                        "type": "user",
+                        "email": "bob@acme.test",
+                        "access_level": 10,
+                        "state": "active",
+                        "expires_at": None,
+                    },
+                ],
+            },
+            source_allow=frozenset({f"user:{_GITLAB_ALICE}"}),
+            expected=frozenset({f"user:{_GITLAB_ALICE}"}),
+        ),
+        AclCase(
+            label="expiring project membership fails closed in v1",
+            raw={
+                "visibility": "private",
+                "members": [
+                    {
+                        "type": "user",
+                        "email": "alice@acme.test",
+                        "access_level": 30,
+                        "state": "active",
+                        "expires_at": "2030-01-01",
+                    }
+                ],
+            },
+            source_allow=frozenset({f"user:{_GITLAB_ALICE}"}),
+            expected=frozenset(),
+        ),
+    ),
+)
+
+
 _HARNESSES: dict[str, ConnectorHarness] = {
     _WEB.name: _WEB,
     _GDRIVE.name: _GDRIVE,
@@ -3819,6 +4128,7 @@ _HARNESSES: dict[str, ConnectorHarness] = {
     _S3_BUCKET.name: _S3_BUCKET,
     _GCAL.name: _GCAL,
     _SALESFORCE.name: _SALESFORCE,
+    _GITLAB.name: _GITLAB,
 }
 
 

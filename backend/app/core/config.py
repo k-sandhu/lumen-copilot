@@ -482,6 +482,14 @@ class Settings(PasswordHashingSettings):
     salesforce_fetch_max_bytes: int = Field(
         default=20 * 1024 * 1024, ge=1, alias="SALESFORCE_FETCH_MAX_BYTES"
     )
+    # --- GitLab connector (Issue #1151, ADR-0019) ---
+    # Optional deployment-level GitLab OAuth 2.0 app registration.
+    gitlab_oauth_client_id: str = Field(default="", alias="GITLAB_OAUTH_CLIENT_ID")
+    gitlab_oauth_client_secret: str = Field(default="", alias="GITLAB_OAUTH_CLIENT_SECRET")
+    # Per-file download size cap for GitLab repository docs/text files (bytes).
+    gitlab_fetch_max_bytes: int = Field(
+        default=5 * 1024 * 1024, ge=1, alias="GITLAB_FETCH_MAX_BYTES"
+    )
     # --- Notion connector (ADR-0019 §4, issue #1129) ---
     # Optional platform OAuth registration for Notion public integrations.
     # Blank defaults let local/deployed stacks without Notion configured boot cleanly.
