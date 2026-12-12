@@ -648,9 +648,17 @@ class RetrievalService:
         collection_ids: list[UUID] | None = None,
         document_ids: list[UUID] | None = None,
         source_ids: list[UUID] | None = None,
-        connector_types: list[str] | None = None,
     ) -> list[RetrievedPassage]:
         """Rehydrate exact evidence under current permissions and effective scope."""
+        return await self._read_scoped_passages(
+            principal=principal,
+            chunk_ids=chunk_ids,
+            scope=PassageScope(collection_ids, document_ids, source_ids),
+        )
+
+    async def _read_scoped_passages(
+        self, *, principal: Principal, chunk_ids: list[UUID], scope: PassageScope
+    ) -> list[RetrievedPassage]:
         # A group can be revoked while the model composes this answer. Refresh
         # request-cached membership before every evidence read-back.
         self._allow_set_cache.pop(principal.user_id, None)
@@ -659,10 +667,10 @@ class RetrievalService:
             self._session,
             allow_set=allow_set,
             chunk_ids=chunk_ids,
-            collection_ids=collection_ids,
-            document_ids=document_ids,
-            source_ids=source_ids,
-            connector_types=connector_types,
+            collection_ids=scope.collection_ids,
+            document_ids=scope.document_ids,
+            source_ids=scope.source_ids,
+            connector_types=scope.connector_types,
         )
         return [
             RetrievedPassage(
@@ -793,13 +801,10 @@ class RetrievalService:
     async def _current_passages(
         self, principal: Principal, items: list[RetrievedPassage], scope: PassageScope
     ) -> list[RetrievedPassage]:
-        current = await self.read_passages(
+        current = await self._read_scoped_passages(
             principal=principal,
             chunk_ids=[p.chunk_id for p in items],
-            collection_ids=scope.collection_ids,
-            document_ids=scope.document_ids,
-            source_ids=scope.source_ids,
-            connector_types=scope.connector_types,
+            scope=scope,
         )
         by_chunk = {p.chunk_id: p for p in current}
         return [p for p in items if by_chunk.get(p.chunk_id) == replace(p, score=0.0)]
