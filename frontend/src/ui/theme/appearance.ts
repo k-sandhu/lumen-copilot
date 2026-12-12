@@ -4,7 +4,7 @@
  * The single owner of the user-controllable appearance axes, reflected onto
  * <html> and persisted per-device. Builds on theme/mode.ts for the mode axis
  * (light/dark/system, prefers-color-scheme aware) and adds:
- *   • THEME   [data-theme]              one of 7 color identities
+ *   • THEME   [data-theme]              selected appearance
  *   • ACCENT  inline --c-accent (RGB triple) override, or theme default
  *   • DENSITY inline --fs/--space/--radius multipliers
  *
@@ -33,7 +33,8 @@ export type ThemeName =
   | 'indigo'
   | 'sunset'
   | 'forest'
-  | 'slate';
+  | 'slate'
+  | 'pacific';
 export type Density = 'compact' | 'cozy' | 'comfortable';
 /** An accent override as an RGB triple ("R G B"), or null for the theme default. */
 export type AccentValue = string | null;
@@ -52,7 +53,7 @@ export interface ThemeDef {
   dark: ThemeSwatch;
 }
 
-/** Mirrors docs/wireframes/assets/app.js THEMES — used for the gallery previews. */
+/** Gallery previews for the wireframe themes and Pacific (#986). */
 export const THEMES: ThemeDef[] = [
   {
     id: 'aurora',
@@ -178,6 +179,24 @@ export const THEMES: ThemeDef[] = [
       border: '#252a33',
       text: '#e7eaef',
       accent: '#94a3b8',
+    },
+  },
+  {
+    id: 'pacific',
+    label: 'Pacific',
+    light: {
+      bg: '#edf1f8',
+      surface: '#ffffff',
+      border: '#dcdee4',
+      text: '#1d1d1f',
+      accent: '#005ec4',
+    },
+    dark: {
+      bg: '#171b23',
+      surface: '#1c1c1e',
+      border: '#3a3a3e',
+      text: '#f5f5f7',
+      accent: '#63b0ff',
     },
   },
 ];
