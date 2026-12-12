@@ -96,16 +96,20 @@ beforeEach(() => {
 
 describe('DatabaseWorkspace', () => {
   it('requires source selection and explicit keyboard execution after drafting', async () => {
+    const localDraft = 'SELECT amount FROM sales';
+    vi.mocked(planDatabaseQuery).mockResolvedValueOnce({
+      connection,
+      view,
+      statement: localDraft,
+      parameters: {},
+    });
     mountWorkspace();
     expect(screen.getByRole('button', { name: 'Run query' })).toBeDisabled();
     const user = await selectView();
     expect(screen.getByText('Amount')).toBeInTheDocument();
-    await user.type(
-      screen.getByRole('textbox', { name: 'Ask a question' }),
-      'Which sale was biggest?',
-    );
+    await user.type(screen.getByRole('textbox', { name: 'Ask a question' }), 'Show amount');
     await user.click(screen.getByRole('button', { name: 'Draft query' }));
-    expect(await screen.findByDisplayValue(statement)).toBeInTheDocument();
+    expect(await screen.findByDisplayValue(localDraft)).toBeInTheDocument();
     expect(runDatabaseQuery).not.toHaveBeenCalled();
 
     fireEvent.keyDown(screen.getByRole('textbox', { name: 'SQL statement' }), {
@@ -115,7 +119,7 @@ describe('DatabaseWorkspace', () => {
     const table = await screen.findByRole('table', { name: 'Query results' });
     expect(table).toHaveTextContent(exactNumber);
     expect(runDatabaseQuery).toHaveBeenCalledWith(
-      { connection, view, statement, parameters },
+      { connection, view, statement: localDraft, parameters: {} },
       expect.any(AbortSignal),
     );
     expect(screen.getByText('24 ms')).toBeInTheDocument();
@@ -127,6 +131,17 @@ describe('DatabaseWorkspace', () => {
     );
     expect(window.location.href).not.toContain('sales');
     expect(Object.values(window.localStorage).join(' ')).not.toContain(exactNumber);
+  });
+
+  it('offers a working example and points unsupported requests to SQL', async () => {
+    vi.mocked(planDatabaseQuery).mockRejectedValueOnce(new ApiError('Unsupported draft', 422));
+    mountWorkspace();
+    const user = await selectView();
+    const question = screen.getByPlaceholderText('How many rows?');
+    await user.type(question, 'Show amount for Europe');
+    await user.click(screen.getByRole('button', { name: 'Draft query' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Try “how many rows?” or use SQL');
+    expect(runDatabaseQuery).not.toHaveBeenCalled();
   });
 
   it('uses the original inputs for the next page and shows nulls', async () => {

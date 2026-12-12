@@ -9,8 +9,8 @@ const evidence = {
 };
 const amount = { name: 'amount', kind: 'decimal', unit: 'CAD', precision: 4 };
 const exact = '9007199254740993.0000';
-const statement = 'SELECT amount FROM sales WHERE amount > :minimum';
-const question = 'Show the largest sale';
+const statement = 'SELECT amount FROM sales';
+const question = 'Show amount';
 
 // Run against the production preview with E2E_BASE_URL. The fixture owns all API
 // traffic, including authentication, so neither a provider nor a real database is contacted.
@@ -61,14 +61,14 @@ test('draft, run, cite and invalidate a read from the dedicated database mode', 
       expect(route.request().postDataJSON()).toEqual({ ...scope, question });
       return route.fulfill({
         headers,
-        json: { ...scope, statement, parameters: { minimum: '1.2300' } },
+        json: { ...scope, statement, parameters: {} },
       });
     }
     expect(path.pathname).toBe('/api/v1/database/query');
     expect(route.request().postDataJSON()).toEqual({
       ...scope,
       statement,
-      parameters: { minimum: '1.2300' },
+      parameters: {},
     });
     runs += 1;
     return route.fulfill({

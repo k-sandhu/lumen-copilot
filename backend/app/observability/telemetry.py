@@ -16,9 +16,7 @@ from __future__ import annotations
 
 import os
 import socket
-from collections.abc import Iterator, Sequence
-from contextlib import contextmanager
-from contextvars import ContextVar
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -149,12 +147,11 @@ class _State:
 
 
 _state = _State()
-_suppress_traces: ContextVar[bool] = ContextVar("suppress_sensitive_traces", default=False)
 
 
 def tracer() -> Tracer:
     """The backend tracer — a no-op until :func:`configure_telemetry` enables it."""
-    return _NOOP_TRACER if _suppress_traces.get() else _state.tracer
+    return _state.tracer
 
 
 def instruments() -> Instruments:
@@ -164,21 +161,7 @@ def instruments() -> Instruments:
 
 def capture_content() -> bool:
     """Whether spans may carry prompts, completions, tool I/O and passages (ADR-0027 §4)."""
-    return _state.capture_content and not _suppress_traces.get()
-
-
-@contextmanager
-def suppress_sensitive_traces() -> Iterator[None]:
-    """Suppress span payloads and provider-controlled structure in this task.
-
-    Metrics remain available. A private model turn can echo input in fields
-    normally treated as structure, including vendor tool IDs or finish reasons.
-    """
-    token = _suppress_traces.set(True)
-    try:
-        yield
-    finally:
-        _suppress_traces.reset(token)
+    return _state.capture_content
 
 
 def is_configured() -> bool:

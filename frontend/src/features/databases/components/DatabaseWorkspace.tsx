@@ -185,7 +185,7 @@ function AccountWorkspace() {
                   value={db.question}
                   disabled={!viewAvailable || busy}
                   onChange={(event) => db.setQuestion(event.target.value)}
-                  placeholder="What are the latest totals?"
+                  placeholder="How many rows?"
                 />
               </label>
               <button

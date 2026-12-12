@@ -181,7 +181,9 @@ export function useDatabaseWorkspace() {
     } catch (cause) {
       if (controller.signal.aborted) return;
       if (cause instanceof ApiError && [401, 404].includes(cause.status)) refreshCatalog();
-      setError('Could not draft a query. Try a more specific question or write SQL.');
+      setError(
+        'Could not draft a query. Try “how many rows?” or use SQL for filters and other conditions.',
+      );
     } finally {
       finish(controller);
     }
