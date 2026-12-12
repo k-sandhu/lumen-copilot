@@ -1683,6 +1683,16 @@ class ChatRuntime:
             evidence_document_ids=tuple(evidence_sources),
         )
         messages: list[ChatMessage] = assembled.messages
+        if "web_search" in executable:
+            # Register the private context before the model can propose any web query.
+            runner.remember_private_question(question_for_model)
+            runner.remember_private_material(custom_instructions or "")
+            runner.remember_private_material(summary or "")
+            for evidence_line in evidence_lines:
+                runner.remember_private_material(evidence_line)
+            for message in messages[1:-1]:
+                if message.name not in {"web_search", "web_fetch"}:
+                    runner.remember_private_material(message.content)
         await self._emit_step(state, key="prepare", label="Preparing", step_state="completed")
 
         # Citations keyed by chunk_id so the same passage cited across turns is
@@ -2061,6 +2071,10 @@ class ChatRuntime:
                 # the provider protocol pairs each tool reply to its request,
                 # and a deterministic order keeps the prompt prefix stable for
                 # caching (ADR-0016 §2) regardless of completion order.
+                if result.ok and call.name not in {"web_search", "web_fetch"}:
+                    runner.remember_private_material(content)
+                    for passage in result.passages:
+                        runner.remember_private_material(passage.document_name, name=True)
                 tool_message = ChatMessage(
                     role=Role.TOOL,
                     content=result.content,
