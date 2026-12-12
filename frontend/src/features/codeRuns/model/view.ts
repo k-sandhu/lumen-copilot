@@ -8,7 +8,7 @@
  * them when both are present (the fetched record is authoritative for the code +
  * usage; the live stream can be ahead for still-arriving output).
  */
-import type { CodeRun, CodeRunStatus, ResourceUsage } from '@/api';
+import type { CodeRun, CodeRunStatus, ResourceUsage, SandboxOutputCaptureStatus } from '@/api';
 import type { CodeRunActivity } from '@/features/chat/model/streamReducer';
 
 export interface CodeRunView {
@@ -22,6 +22,7 @@ export interface CodeRunView {
   durationMs: number | null;
   resourceUsage: ResourceUsage | null;
   artifactIds: string[];
+  outputCaptureStatus?: SandboxOutputCaptureStatus;
   imageDigest: string | null;
   sandboxSessionId: string | null;
   sandboxGeneration: number | null;
@@ -45,6 +46,7 @@ export function viewFromActivity(activity: CodeRunActivity): CodeRunView {
     durationMs: activity.durationMs ?? null,
     resourceUsage: null,
     artifactIds: activity.artifactIds,
+    ...(activity.outputCaptureStatus ? { outputCaptureStatus: activity.outputCaptureStatus } : {}),
     imageDigest: null,
     sandboxSessionId: activity.sandboxSessionId ?? null,
     sandboxGeneration: activity.sandboxGeneration ?? null,
@@ -68,6 +70,7 @@ export function viewFromRecord(run: CodeRun): CodeRunView {
     durationMs: run.duration_ms ?? null,
     resourceUsage: run.resource_usage ?? null,
     artifactIds: run.artifact_ids,
+    ...(run.output_capture_status ? { outputCaptureStatus: run.output_capture_status } : {}),
     imageDigest: run.image_digest ?? null,
     sandboxSessionId: run.sandbox_session_id ?? null,
     sandboxGeneration: run.sandbox_generation ?? null,
@@ -112,7 +115,8 @@ export function mergeView(activity: CodeRunActivity, run: CodeRun): CodeRunView 
     stderr: activity.stderr || record.stderr,
     exitCode: activity.exitCode ?? record.exitCode,
     durationMs: activity.durationMs ?? record.durationMs,
-    artifactIds: activity.artifactIds.length ? activity.artifactIds : record.artifactIds,
+    artifactIds: liveTerminal ? activity.artifactIds : record.artifactIds,
+    ...(activity.outputCaptureStatus ? { outputCaptureStatus: activity.outputCaptureStatus } : {}),
     sandboxSessionId: activity.sandboxSessionId ?? record.sandboxSessionId,
     sandboxGeneration: activity.sandboxGeneration ?? record.sandboxGeneration,
     streaming: !liveTerminal,

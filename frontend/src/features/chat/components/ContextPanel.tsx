@@ -39,9 +39,10 @@ interface ToolRow {
   failures: number;
 }
 
-function aggregate(messages: Message[]): { documents: DocumentRow[]; tools: ToolRow[] } {
+function aggregate(messages: Message[], includeTools: boolean) {
   const docs = new Map<string, DocumentRow>();
   const tools = new Map<string, ToolRow>();
+  const seenInvocations = new Set<string>();
   for (const message of messages) {
     for (const citation of message.citations ?? []) {
       const row = docs.get(citation.document_id);
@@ -56,7 +57,10 @@ function aggregate(messages: Message[]): { documents: DocumentRow[]; tools: Tool
         });
       }
     }
+    if (!includeTools) continue;
     for (const invocation of message.tool_invocations ?? []) {
+      if (seenInvocations.has(invocation.id)) continue;
+      seenInvocations.add(invocation.id);
       const row = tools.get(invocation.tool_name) ?? {
         tool: invocation.tool_name,
         invocations: 0,
@@ -80,10 +84,17 @@ export function ContextPanel({
   const usage = useSessionUsage(sessionId);
   const artifacts = useArtifacts({ sessionId });
 
-  const { documents, tools } = useMemo(
-    () => aggregate(messages.data?.items ?? []),
-    [messages.data],
+  const durableCounts = usage.isSuccess ? usage.data.tool_counts : undefined;
+  const legacyCounts = usage.isSuccess && durableCounts === undefined;
+  const { documents, tools: loadedTools } = useMemo(
+    () => aggregate(messages.data?.items ?? [], legacyCounts),
+    [messages.data, legacyCounts],
   );
+  const tools =
+    durableCounts?.map(({ tool_name, ...counts }) => ({ tool: tool_name, ...counts })) ??
+    (legacyCounts ? loadedTools : []);
+  const toolsLoading = usage.isLoading || (legacyCounts && messages.isLoading);
+  const toolsError = usage.isError || (legacyCounts && messages.isError);
 
   return (
     <div className="lc-ctxpanel" aria-label="Conversation context">
@@ -180,22 +191,27 @@ export function ContextPanel({
 
         <section aria-label="Tools used" className="lc-ctxpanel__section">
           <h3 className="lc-ctxpanel__label">Tools</h3>
-          {/* A failed messages load must read as an error, never as "no tools"
-              (#434 review, finding 5) — the retry lives in the section above. */}
-          {messages.isError && <p className="lc-ctxpanel__muted">Could not load messages.</p>}
-          {!messages.isLoading && !messages.isError && tools.length === 0 && (
-            <p className="lc-ctxpanel__muted">No tools invoked yet.</p>
+          {toolsLoading && <p className="lc-ctxpanel__muted">Loading tool counts…</p>}
+          {toolsError && <p className="lc-ctxpanel__muted">Could not load tool counts.</p>}
+          {legacyCounts && !toolsLoading && !toolsError && (
+            <p className="lc-ctxpanel__muted">Counts cover loaded messages only.</p>
+          )}
+          {!toolsLoading && !toolsError && tools.length === 0 && (
+            <p className="lc-ctxpanel__muted">
+              {legacyCounts ? 'No tools in loaded messages.' : 'No tools invoked yet.'}
+            </p>
           )}
           <ul className="lc-ctxpanel__list">
-            {tools.map((tool) => (
-              <li key={tool.tool} className="lc-ctxpanel__row lc-ctxpanel__row--static">
-                <Icon name="database" />
-                <span className="lc-ctxpanel__rowmain">{tool.tool}</span>
-                <span className="lc-ctxpanel__count">
-                  {tool.invocations}×{tool.failures > 0 ? ` · ${tool.failures} failed` : ''}
-                </span>
-              </li>
-            ))}
+            {!toolsError &&
+              tools.map((tool) => (
+                <li key={tool.tool} className="lc-ctxpanel__row lc-ctxpanel__row--static">
+                  <Icon name="database" />
+                  <span className="lc-ctxpanel__rowmain">{tool.tool}</span>
+                  <span className="lc-ctxpanel__count">
+                    {tool.invocations}×{tool.failures > 0 ? ` · ${tool.failures} failed` : ''}
+                  </span>
+                </li>
+              ))}
           </ul>
         </section>
 

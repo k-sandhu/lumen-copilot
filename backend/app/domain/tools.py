@@ -185,6 +185,7 @@ class ToolResult:
         summary: str | None = None,
         duration_ms: int = 0,
         denied_reason: str | None = None,
+        payload: dict[str, Any] | None = None,
     ) -> ToolResult:
         """Build an ``ok=False`` result carrying ``error`` (a governance denial or failure)."""
         return cls(
@@ -196,6 +197,7 @@ class ToolResult:
             error=error,
             duration_ms=duration_ms,
             denied_reason=denied_reason,
+            payload=payload if payload is not None else {},
         )
 
 

@@ -35,6 +35,8 @@ from sqlalchemy.pool import StaticPool
 
 from app.db import models
 from app.db.repositories import (
+    ArtifactRepository,
+    AuditEventRepository,
     ChatSessionRepository,
     CodeRunRepository,
     TenantRepository,
@@ -70,18 +72,27 @@ class _FakeStore:
         self.objects: dict[tuple[str, str], bytes] = {}
 
     async def put_artifact(
-        self, tenant_id: str, data: bytes, content_type: str, filename: str
+        self,
+        tenant_id: str,
+        data: bytes,
+        content_type: str,
+        filename: str,
+        *,
+        object_id: str | None = None,
     ) -> object:
         from app.storage.object_store import StoredObject
 
-        key = build_artifact_key(tenant_id, data, filename)
+        key = build_artifact_key(tenant_id, data, filename, object_id=object_id)
         self.objects[(tenant_id, key)] = data
         return StoredObject(
-            key=key, sha256=key.split("/")[2], size_bytes=len(data), content_type=content_type
+            key=key, sha256=key.split("/")[-2], size_bytes=len(data), content_type=content_type
         )
 
     async def get_artifact(self, tenant_id: str, key: str) -> bytes:
         return self.objects[(tenant_id, key)]
+
+    async def delete_artifact(self, tenant_id: str, key: str) -> None:
+        self.objects.pop((tenant_id, key), None)
 
 
 class _FakeRunner:
@@ -157,6 +168,7 @@ class _World:
         stream_id: str = "stream-1",
         session_id: uuid.UUID | None = None,
         message_id: uuid.UUID | None = None,
+        parent_run_id: uuid.UUID | None = None,
         settings_overrides: dict[str, object] | None = None,
         accounting: InMemorySandboxAccounting | None = None,
         retry_sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
@@ -183,6 +195,7 @@ class _World:
             next_seq=_next_seq,
             session_id=session_id or self.chat_id,
             message_id=message_id,
+            parent_run_id=parent_run_id,
             accounting=accounting or InMemorySandboxAccounting(),
             retry_sleep=retry_sleep,
             lease_sleep=lease_sleep,
@@ -250,13 +263,21 @@ async def test_submit_runs_captures_and_returns_summary(world: _World) -> None:
     output = OutputFile(filename="chart.png", content_type="image/png", data=b"\x89PNGdata")
     runner = _FakeRunner(result=_ok_result(stdout="done\n", output_files=(output,)))
     message_id = uuid.uuid4()
+    invocation_id = uuid.uuid4()
+    parent_run_id = uuid.uuid4()
     # A real chat session so the code_run's session_id FK resolves.
     chat = await ChatSessionRepository(world.session, world.tenant_id).create(
         owner_id=world.user_id, model="m", title="t"
     )
-    seam = world.seam(runner, backplane=backplane, session_id=chat.id, message_id=message_id)
+    seam = world.seam(
+        runner,
+        backplane=backplane,
+        session_id=chat.id,
+        message_id=message_id,
+        parent_run_id=parent_run_id,
+    )
 
-    summary = await seam.submit(code="print('done')")
+    summary = await seam.submit(code="print('done')", tool_invocation_id=invocation_id)
 
     assert summary.status is CodeRunStatus.SUCCEEDED
     assert summary.exit_code == 0
@@ -267,8 +288,65 @@ async def test_submit_runs_captures_and_returns_summary(world: _World) -> None:
     assert run is not None
     assert run.session_id == chat.id
     assert run.trace_id == message_id
+    assert run.message_id == message_id
+    assert run.run_id == parent_run_id
+    assert run.tool_invocation_id == invocation_id
+    artifact = await ArtifactRepository(world.session, world.tenant_id).get(run.artifact_ids[0])
+    assert artifact is not None
+    assert artifact.code_run_id == run.id and artifact.run_id == parent_run_id
+    assert artifact.tool_invocation_id == invocation_id
+    events = await AuditEventRepository(world.session, world.tenant_id).list_recent()
+    created = [item for item in events if item.action == "artifact.created"]
+    assert len(created) == 1
+    assert created[0].metadata["code_run_id"] == str(run.id)
+    assert created[0].metadata["message_id"] == str(message_id)
+    assert created[0].metadata["tool_invocation_id"] == str(invocation_id)
     assert run.owner_id == world.user_id  # runs on the streaming user's behalf (INV-2)
     assert [str(a) for a in run.artifact_ids] == [str(a) for a in summary.artifact_ids]
+
+
+@pytest.mark.parametrize("committed_before_error", [False, True])
+async def test_terminal_commit_is_read_back_before_compensation(
+    world: _World, monkeypatch: pytest.MonkeyPatch, committed_before_error: bool
+) -> None:
+    store = _FakeStore()
+    backplane = InMemoryBackplane()
+    runner = _FakeRunner(
+        result=_ok_result(output_files=(OutputFile("report.txt", "text/plain", b"verified"),))
+    )
+    seam = world.seam(runner, backplane=backplane, store=store)
+    real_commit = AsyncSession.commit
+    failed = False
+
+    async def fault(session: AsyncSession) -> None:
+        nonlocal failed
+        if store.objects and not failed:
+            failed = True
+            if committed_before_error:
+                await real_commit(session)
+            raise OSError("injected commit acknowledgement failure")
+        await real_commit(session)
+
+    monkeypatch.setattr(AsyncSession, "commit", fault)
+    result = await seam.submit(code="print('fixture')")
+    assert failed
+    assert result.status is (
+        CodeRunStatus.SUCCEEDED if committed_before_error else CodeRunStatus.FAILED
+    )
+    assert bool(result.artifact_ids) is committed_before_error
+    assert bool(store.objects) is committed_before_error
+    async with world.sessionmaker() as check:
+        rows = (await check.scalars(select(models.Artifact))).all()
+        assert len(rows) == int(committed_before_error)
+        audits = await AuditEventRepository(check, world.tenant_id).list_recent()
+    assert sum(event.action == "artifact.created" for event in audits) == int(
+        committed_before_error
+    )
+    assert sum(event.action == "code_run.finished" for event in audits) == 1
+    events = [e for e in _events(backplane, "stream-1") if e.get("name") == "code_result"]
+    assert len(events) == 1
+    assert events[0]["data"]["status"] == result.status.value
+    assert events[0]["data"]["artifactIds"] == [str(value) for value in result.artifact_ids]
 
 
 # ---------------------------------------------------------------------------
@@ -425,12 +503,20 @@ async def test_renewal_failure_after_execution_finalises_via_chat_seam(
             self.release: asyncio.Future[None] | None = None
 
         async def put_artifact(
-            self, tenant_id: str, data: bytes, content_type: str, filename: str
+            self,
+            tenant_id: str,
+            data: bytes,
+            content_type: str,
+            filename: str,
+            *,
+            object_id: str | None = None,
         ) -> object:
             self.release = asyncio.get_running_loop().create_future()
             self.entered.set()
             await self.release
-            return await super().put_artifact(tenant_id, data, content_type, filename)
+            return await super().put_artifact(
+                tenant_id, data, content_type, filename, object_id=object_id
+            )
 
     accounting = Accounting()
     store = ParkingStore()

@@ -25,7 +25,12 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.principal import Principal
-from app.domain.entities import Artifact, ArtifactProducedBy, CodeRunStatus
+from app.domain.entities import (
+    Artifact,
+    ArtifactProducedBy,
+    CodeRunStatus,
+    SandboxOutputCaptureStatus,
+)
 from app.domain.tools import APPROVAL_REASON_GATE_INERT, RiskTier, ToolHandlerResult
 from app.retrieval import RetrievalService
 from app.services.artifacts_service import ArtifactLinks
@@ -126,6 +131,7 @@ class SandboxRun:
     sandbox_session_id: UUID | None = None
     sandbox_generation: int | None = None
     reason_code: str | None = None
+    output_capture_status: SandboxOutputCaptureStatus | None = None
 
 
 @runtime_checkable
@@ -151,7 +157,9 @@ class SandboxToolRunner(Protocol):
     seam is not wired for this session) is the tool's ``sandbox is None`` guard.
     """
 
-    async def submit(self, *, code: str, packages: tuple[str, ...] = ()) -> SandboxRun:
+    async def submit(
+        self, *, code: str, packages: tuple[str, ...] = (), tool_invocation_id: UUID | None = None
+    ) -> SandboxRun:
         """Run ``code`` in the sandbox to a terminal status; return its outcome.
 
         Streams ``code_output`` chunks and a terminal ``code_result`` over the chat

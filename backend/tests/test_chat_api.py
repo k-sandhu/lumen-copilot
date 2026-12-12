@@ -49,6 +49,7 @@ from app.db.repositories import (
     LlmProviderRepository,
     MessageRepository,
     TenantRepository,
+    ToolInvocationRepository,
     UserRepository,
 )
 from app.domain.entities import DocumentStatus, LlmProviderStatus, MessageRole, Role, SecretKind
@@ -1455,6 +1456,7 @@ async def test_session_usage_empty_then_404_foreign(client: AsyncClient, seeded:
         "cached_prompt_tokens": 0,
         "cache_write_tokens": 0,
     }
+    assert body["tool_counts"] == []
     assert "last" not in body  # response_model_exclude_none drops the null
     assert body["input_budget_tokens"] > 0
     assert isinstance(body["window_known"], bool)
@@ -1485,6 +1487,45 @@ async def test_send_accepts_pinned_document_ids(client: AsyncClient, seeded: _Se
         json={"content": "x", "document_ids": [str(uuid.uuid4()) for _ in range(21)]},
     )
     assert too_many.status_code == 422
+
+
+async def test_session_tool_totals_span_message_pages(
+    sessionmaker: async_sessionmaker[AsyncSession], seeded: _Seeded, client: AsyncClient
+) -> None:
+    owner = _auth(await _login(client, seeded.alice_email))
+    created = await client.post("/api/v1/chat/sessions", headers=owner, json={})
+    assert created.status_code == 201
+    session_id = uuid.UUID(created.json()["id"])
+    async with sessionmaker() as db:
+        messages = MessageRepository(db, seeded.tenant_a)
+        invocations = ToolInvocationRepository(db, seeded.tenant_a)
+        for succeeded in (True, False):
+            message = await messages.add(
+                session_id=session_id, role=MessageRole.ASSISTANT, content="Fixture answer"
+            )
+            await invocations.record(
+                session_id=session_id,
+                message_id=message.id,
+                tool_name="run_python",
+                args_hash="identical args",
+                ok=succeeded,
+                duration_ms=5,
+            )
+        await db.commit()
+    page = await client.get(f"/api/v1/chat/sessions/{session_id}/messages?limit=1", headers=owner)
+    assert page.status_code == 200
+    assert len(page.json()["items"]) == 1 and page.json()["next_cursor"]
+    usage = await client.get(f"/api/v1/chat/sessions/{session_id}/usage", headers=owner)
+    assert usage.status_code == 200
+    assert usage.json()["tool_counts"] == [
+        {"tool_name": "run_python", "invocations": 2, "failures": 1}
+    ]
+    for email in (seeded.bob_email, seeded.carol_email):
+        response = await client.get(
+            f"/api/v1/chat/sessions/{session_id}/usage",
+            headers=_auth(await _login(client, email)),
+        )
+        assert response.status_code == 404
 
 
 async def test_session_usage_budget_resolves_provider_model_window(

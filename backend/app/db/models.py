@@ -1006,6 +1006,7 @@ class Artifact(TenantScopedMixin, Base):
     __table_args__ = (
         Index("ix_artifacts_tenant_owner", "tenant_id", "owner_id"),
         Index("ix_artifacts_session_id", "session_id"),
+        Index("ix_artifacts_code_run", "tenant_id", "code_run_id"),
         # The retention janitor's sweep predicate: rows whose retention has
         # elapsed. Partial index (retention_expires_at IS NOT NULL) on Postgres so
         # the common "keep forever" rows (NULL) do not bloat it; a plain index
@@ -1039,6 +1040,11 @@ class Artifact(TenantScopedMixin, Base):
     )
     run_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
     tool_invocation_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
+    code_run_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("code_runs.id", ondelete="SET NULL", name="fk_artifacts_code_run"),
+        nullable=True,
+    )
     filename: Mapped[str] = mapped_column(String(512), nullable=False)
     mime_type: Mapped[str] = mapped_column(String(255), nullable=False)
     size_bytes: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
@@ -2272,6 +2278,11 @@ class CodeRun(TenantScopedMixin, Base):
         Index("ix_code_runs_tenant_status", "tenant_id", "status"),
         Index("ix_code_runs_session_id", "session_id"),
         Index("ix_code_runs_sandbox_session_id", "sandbox_session_id"),
+        Index("ix_code_runs_tool_invocation", "tenant_id", "tool_invocation_id"),
+        CheckConstraint(
+            "output_capture_status in ('complete', 'partial', 'failed', 'not_attempted')",
+            name="ck_code_runs_output_capture_status",
+        ),
         CheckConstraint(
             "status in ('queued', 'running', 'succeeded', 'failed', 'timeout', "
             "'killed', 'denied')",
@@ -2309,6 +2320,10 @@ class CodeRun(TenantScopedMixin, Base):
     # The parent agent run / trace — plain nullable UUIDs until those tables land.
     run_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
     trace_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
+    # The sandbox commits independently of the assistant message and tool trace.
+    message_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
+    tool_invocation_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
+    output_capture_status: Mapped[str | None] = mapped_column(String(16), nullable=True)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="queued")
     # The exact Python source executed — inspectable (E15-7/E6-5), reproducible.
     code: Mapped[str] = mapped_column(Text, nullable=False)

@@ -201,7 +201,9 @@ def test_migration_chain_is_linear_single_head() -> None:
     one-element list is the offline form of the ``alembic heads`` == 1 acceptance.
     """
     script = ScriptDirectory.from_config(_alembic_config())
-    assert list(script.get_heads()) == ["0060_shared_tasks"]
+    assert list(script.get_heads()) == ["0061_sandbox_artifact_links"]
+    sandbox_artifacts = script.get_revision("0061_sandbox_artifact_links")
+    assert sandbox_artifacts is not None and sandbox_artifacts.down_revision == "0060_shared_tasks"
     tasks = script.get_revision("0060_shared_tasks")
     assert tasks is not None and tasks.down_revision == "0059_rls_sentinel"
     guarded = script.get_revision("0059_rls_sentinel")
@@ -1343,7 +1345,7 @@ async def test_live_upgrade_then_downgrade_round_trip() -> None:
         async with engine.connect() as conn:
             names = set(await conn.run_sync(lambda c: inspect(c).get_table_names()))
             assert await conn.scalar(text("SELECT version_num FROM alembic_version")) == (
-                "0060_shared_tasks"
+                "0061_sandbox_artifact_links"
             )
             historical = (
                 await conn.execute(

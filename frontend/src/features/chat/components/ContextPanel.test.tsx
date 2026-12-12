@@ -4,7 +4,7 @@
  * inspector / artifacts pane; sections handle empty and error states.
  */
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithQuery } from '@/test/renderWithQuery';
 import { ContextPanel } from './ContextPanel';
@@ -97,14 +97,10 @@ const ARTIFACTS = {
   next_cursor: null,
 };
 
-function mockRouter() {
+function mockRouter(usage = USAGE) {
   vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
     const url = String(input);
-    const body = url.includes('/usage')
-      ? USAGE
-      : url.includes('/artifacts')
-        ? ARTIFACTS
-        : MESSAGES;
+    const body = url.includes('/usage') ? usage : url.includes('/artifacts') ? ARTIFACTS : MESSAGES;
     return Promise.resolve(
       new Response(JSON.stringify(body), {
         status: 200,
@@ -135,12 +131,11 @@ describe('ContextPanel', () => {
     const docRow = await screen.findByRole('button', { name: 'Open Budget FY26.xlsx' });
     expect(docRow).toHaveTextContent('2 citations');
     await user.click(docRow);
-    expect(onOpenCitation).toHaveBeenCalledWith(
-      expect.objectContaining({ document_id: 'doc-1' }),
-    );
+    expect(onOpenCitation).toHaveBeenCalledWith(expect.objectContaining({ document_id: 'doc-1' }));
 
     // Tools aggregate with failure counts.
     expect(screen.getByText('search_text')).toBeInTheDocument();
+    expect(screen.getByText('Counts cover loaded messages only.')).toBeInTheDocument();
     expect(screen.getByText(/1× · 1 failed/)).toBeInTheDocument();
 
     // Artifacts list and route to the artifacts pane.
@@ -152,11 +147,48 @@ describe('ContextPanel', () => {
     await waitFor(() => expect(screen.getByText(/tokens total/)).toBeInTheDocument());
   });
 
+  it('prefers durable counts over a single message page and preserves failure totals', async () => {
+    const usage = {
+      ...USAGE,
+      tool_counts: [{ tool_name: 'run_python', invocations: 2, failures: 1 }],
+    };
+    mockRouter(usage);
+    renderWithQuery(
+      <ContextPanel
+        sessionId="s1"
+        onOpenCitation={vi.fn()}
+        onOpenArtifact={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+    const tools = screen.getByRole('region', { name: 'Tools used' });
+    expect(await within(tools).findByText('run_python')).toBeInTheDocument();
+    expect(within(tools).getByText('2× · 1 failed')).toBeInTheDocument();
+    expect(within(tools).queryByText('search_text')).not.toBeInTheDocument();
+    expect(within(tools).queryByText(/loaded messages/i)).not.toBeInTheDocument();
+  });
+
+  it('does not substitute history for an authoritative empty count', async () => {
+    const usage = { ...USAGE, tool_counts: [] };
+    mockRouter(usage);
+    renderWithQuery(
+      <ContextPanel
+        sessionId="s1"
+        onOpenCitation={vi.fn()}
+        onOpenArtifact={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+    const tools = screen.getByRole('region', { name: 'Tools used' });
+    expect(await within(tools).findByText('No tools invoked yet.')).toBeInTheDocument();
+    expect(within(tools).queryByText('search_text')).not.toBeInTheDocument();
+  });
+
   it('shows honest empty states', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
       const url = String(input);
       const body = url.includes('/usage')
-        ? { ...USAGE, totals: { ...USAGE.totals, answers: 0, total_tokens: 0 } }
+        ? { ...USAGE, tool_counts: [], totals: { ...USAGE.totals, answers: 0, total_tokens: 0 } }
         : { items: [], next_cursor: null };
       return Promise.resolve(
         new Response(JSON.stringify(body), {
@@ -208,13 +240,15 @@ describe('#434 round-1: retryable failures', () => {
         onClose={vi.fn()}
       />,
     );
-    // Messages failed: the documents section shows Retry AND the tools section
-    // reads as an error too (two occurrences), NOT "No tools invoked yet".
-    expect(await screen.findAllByText('Could not load messages.', { exact: false })).toHaveLength(
-      2,
-    );
+    // Legacy tool counts depend on loaded history, so both sections explain the failure.
+    expect(
+      await screen.findByText('Could not load messages.', { exact: false }),
+    ).toBeInTheDocument();
+    expect(await screen.findByText('Could not load tool counts.')).toBeInTheDocument();
     expect(screen.queryByText('No tools invoked yet.')).not.toBeInTheDocument();
-    expect(await screen.findByText('Could not load artifacts.', { exact: false })).toBeInTheDocument();
+    expect(
+      await screen.findByText('Could not load artifacts.', { exact: false }),
+    ).toBeInTheDocument();
     const retries = screen.getAllByRole('button', { name: 'Retry' });
     expect(retries.length).toBeGreaterThanOrEqual(2);
     // Retrying messages after the backend recovers renders the documents list.

@@ -30,15 +30,13 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any, Literal
-from uuid import UUID, uuid4
+from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.auth.principal import Principal
 from app.core.config import Settings
-from app.core.logging import get_logger
-from app.db.repositories import ArtifactRepository, AuditEventRepository
-from app.db.tenant_context import bind_tenant
+from app.db.repositories import AuditEventRepository
 from app.domain.entities import Artifact, ArtifactProducedBy
 from app.llm import LLMGateway
 from app.llm.context import ContextConfig
@@ -46,7 +44,7 @@ from app.realtime.backplane import Backplane
 from app.sandbox.runner import HttpSandboxRunner
 from app.sandbox.tool_runner import ChatSandboxToolRunner
 from app.services.answer_budgets import budgets_from_settings
-from app.services.artifacts_service import ArtifactLinks, ArtifactsService
+from app.services.artifacts_service import ArtifactLinks, ArtifactsService, ArtifactWriteJournal
 from app.services.audit import AuditSink
 from app.services.chat_runtime import (
     ArtifactWriterContext,
@@ -60,9 +58,6 @@ from app.services.provider_models import build_model_route_resolver
 from app.services.skills.catalog import configured_catalog
 from app.services.tools.types import ArtifactWriter, SandboxToolRunner, ToolDefinition
 from app.storage import ObjectStore
-from app.storage.keys import build_artifact_key
-
-log = get_logger(__name__)
 
 #: The three answer surfaces that share the runtime.
 ChatCompositionMode = Literal["interactive", "test", "headless"]
@@ -116,32 +111,10 @@ class BoundArtifactWriter:
     ) -> None:
         self._service = service
         self._context = context
-        self._sessionmaker = sessionmaker
-        self._store = store
-        self._principal = principal
         self._session_id = session_id
         self._run_id = run_id
-        self._pending_keys: set[str] = set()
-        context.resources.push_async_callback(self._compensate)
-
-    async def _compensate(self) -> None:
-        """Resolve uncertain commits by read-back after the answer session closes.
-
-        Each key belongs to this write alone. A committed row keeps its bytes;
-        rollback (including a lost upload acknowledgement) removes the object.
-        If commit outcome cannot be read, retain bytes and log for reconciliation.
-        """
-        if not self._pending_keys:
-            return
-        try:
-            async with self._sessionmaker() as session:
-                await bind_tenant(session, self._principal.tenant_id)
-                repository = ArtifactRepository(session, self._principal.tenant_id)
-                for key in self._pending_keys:
-                    if not await repository.exists_with_storage_key(key):
-                        await self._store.delete_artifact(str(self._principal.tenant_id), key)
-        except Exception as exc:
-            log.error("artifact.compensation_failed", error_type=type(exc).__name__)
+        self._journal = ArtifactWriteJournal(principal.tenant_id, store)
+        context.resources.push_async_callback(self._journal.reconcile, sessionmaker)
 
     async def create_artifact(
         self,
@@ -152,12 +125,7 @@ class BoundArtifactWriter:
         produced_by: ArtifactProducedBy,
         links: ArtifactLinks | None = None,
     ) -> Artifact:
-        object_id = uuid4().hex
-        # Reserve the key BEFORE upload: a storage write may succeed and then
-        # lose its acknowledgement. Compensation still knows exactly what to remove.
-        self._pending_keys.add(
-            build_artifact_key(str(self._principal.tenant_id), data, filename, object_id=object_id)
-        )
+        object_id = self._journal.reserve(data, filename)
         # A handler failure is folded into a tool result by the runner. Isolate
         # registration + audit so a partial flush cannot leak into a successful answer.
         async with self._context.session.begin_nested():
@@ -222,6 +190,7 @@ def build_sandbox_factory(
     request_id: str,
     source_ip: str,
     object_store_factory: ObjectStoreFactory | None = None,
+    parent_run_id: UUID | None = None,
 ) -> Callable[[SandboxContext], SandboxToolRunner | None]:
     """Build the live ``run_python`` seam factory (issue #231).
 
@@ -253,6 +222,7 @@ def build_sandbox_factory(
             next_seq=ctx.next_seq,
             session_id=ctx.session_id,
             message_id=ctx.message_id,
+            parent_run_id=parent_run_id,
         )
 
     return _factory
@@ -376,6 +346,7 @@ def build_chat_runtime(
                 request_id=request_id,
                 source_ip=source_ip,
                 object_store_factory=opts.object_store_factory,
+                parent_run_id=opts.run_id,
             )
             if live_writes
             else None

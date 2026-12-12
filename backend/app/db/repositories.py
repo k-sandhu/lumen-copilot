@@ -113,6 +113,7 @@ from app.domain.entities import (
     RunStep,
     RunStepKind,
     RunTrigger,
+    SandboxOutputCaptureStatus,
     SandboxSession,
     SandboxSessionStatus,
     SavedSearch,
@@ -325,6 +326,7 @@ def _to_artifact(row: models.Artifact) -> Artifact:
         run_id=row.run_id,
         tool_invocation_id=row.tool_invocation_id,
         retention_expires_at=row.retention_expires_at,
+        code_run_id=row.code_run_id,
         created_at=row.created_at,
     )
 
@@ -825,6 +827,13 @@ def _to_code_run(row: models.CodeRun) -> CodeRun:
         created_at=row.created_at,
         effective_limits=dict(row.effective_limits) if row.effective_limits else None,
         termination_reason=row.termination_reason,
+        message_id=row.message_id,
+        tool_invocation_id=row.tool_invocation_id,
+        output_capture_status=(
+            SandboxOutputCaptureStatus(row.output_capture_status)
+            if row.output_capture_status is not None
+            else None
+        ),
     )
 
 
@@ -3002,6 +3011,7 @@ class ArtifactRepository(_TenantScopedRepository):
         run_id: UUID | None = None,
         tool_invocation_id: UUID | None = None,
         retention_expires_at: datetime | None = None,
+        code_run_id: UUID | None = None,
     ) -> Artifact:
         row = models.Artifact(
             tenant_id=self._tenant_id,
@@ -3016,6 +3026,7 @@ class ArtifactRepository(_TenantScopedRepository):
             run_id=run_id,
             tool_invocation_id=tool_invocation_id,
             retention_expires_at=retention_expires_at,
+            code_run_id=code_run_id,
         )
         self._session.add(row)
         await self._session.flush()
@@ -3028,6 +3039,22 @@ class ArtifactRepository(_TenantScopedRepository):
         )
         row = (await self._session.execute(stmt)).scalar_one_or_none()
         return _to_artifact(row) if row is not None else None
+
+    async def verified_code_output_ids(self, run: CodeRun) -> list[UUID]:
+        """Resolve legacy claimed members against the exact owner and typed origin."""
+        if not run.artifact_ids:
+            return []
+        rows = await self._session.scalars(
+            select(models.Artifact.id).where(
+                models.Artifact.tenant_id == self._tenant_id,
+                models.Artifact.owner_id == run.owner_id,
+                models.Artifact.session_id == run.session_id,
+                models.Artifact.id.in_(run.artifact_ids),
+                models.Artifact.code_run_id == run.id,
+            )
+        )
+        visible = set(rows)
+        return [value for value in run.artifact_ids if value in visible]
 
     async def list_for_owner_page(
         self,
@@ -6681,6 +6708,17 @@ class ToolInvocationRepository(_TenantScopedRepository):
         rows = (await self._session.execute(stmt)).scalars().all()
         return [_to_tool_invocation(r) for r in rows]
 
+    async def counts_for_session(self, session_id: UUID) -> list[tuple[str, int, int]]:
+        """All durable traces for this session, independent of message pagination."""
+        tool = models.ToolInvocation
+        result = await self._session.execute(
+            select(tool.tool_name, func.count(), func.count().filter(tool.ok.is_(False)))
+            .where(tool.tenant_id == self._tenant_id, tool.session_id == session_id)
+            .group_by(tool.tool_name)
+            .order_by(tool.tool_name)
+        )
+        return list(result.tuples())
+
     async def list_for_messages(
         self, message_ids: Sequence[UUID]
     ) -> dict[UUID, list[ToolInvocation]]:
@@ -8368,6 +8406,8 @@ class CodeRunRepository(_TenantScopedRepository):
         trace_id: UUID | None = None,
         code_run_id: UUID | None = None,
         requested_packages: tuple[str, ...] = (),
+        message_id: UUID | None = None,
+        tool_invocation_id: UUID | None = None,
     ) -> CodeRun:
         """Create a ``queued`` (or already-``denied``) code run (ADR-0020 §4).
 
@@ -8383,6 +8423,8 @@ class CodeRunRepository(_TenantScopedRepository):
             session_id=session_id,
             run_id=run_id,
             trace_id=trace_id,
+            message_id=message_id,
+            tool_invocation_id=tool_invocation_id,
             status=status.value,
             code=code,
             requested_packages=list(requested_packages),
@@ -8393,6 +8435,58 @@ class CodeRunRepository(_TenantScopedRepository):
         self._session.add(row)
         await self._session.flush()
         return _to_code_run(row)
+
+    async def lock_for_completion(self, code_run_id: UUID) -> CodeRun | None:
+        if self._session.get_bind().dialect.name == "sqlite":
+            # In legacy SQLite transaction mode a select does not start a
+            # write transaction, and releasing the first savepoint can commit.
+            await self._session.execute(
+                update(models.CodeRun)
+                .where(
+                    models.CodeRun.tenant_id == self._tenant_id,
+                    models.CodeRun.id == code_run_id,
+                )
+                .values(status=models.CodeRun.status)
+            )
+        row = await self._session.scalar(
+            select(models.CodeRun)
+            .where(
+                models.CodeRun.tenant_id == self._tenant_id,
+                models.CodeRun.id == code_run_id,
+            )
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        return _to_code_run(row) if row is not None else None
+
+    async def visible_ids_for_invocations(
+        self, *, owner_id: UUID, session_id: UUID, invocation_ids: Sequence[UUID]
+    ) -> dict[UUID, UUID]:
+        if not invocation_ids:
+            return {}
+        code = models.CodeRun
+        tool = models.ToolInvocation
+        result = await self._session.execute(
+            select(tool.id, code.id)
+            .join(code, code.tool_invocation_id == tool.id)
+            .where(
+                tool.id.in_(invocation_ids),
+                tool.tenant_id == self._tenant_id,
+                tool.session_id == session_id,
+                tool.tool_name == "run_python",
+                code.tenant_id == self._tenant_id,
+                code.owner_id == owner_id,
+                code.session_id == session_id,
+                code.message_id == tool.message_id,
+            )
+        )
+        visible: dict[UUID, UUID] = {}
+        ambiguous: set[UUID] = set()
+        for invocation_id, code_run_id in result:
+            if invocation_id in visible:
+                ambiguous.add(invocation_id)
+            visible[invocation_id] = code_run_id
+        return {key: value for key, value in visible.items() if key not in ambiguous}
 
     async def get(self, code_run_id: UUID) -> CodeRun | None:
         stmt = select(models.CodeRun).where(
@@ -8503,6 +8597,7 @@ class CodeRunRepository(_TenantScopedRepository):
         resolved_packages: tuple[dict[str, str], ...] | None = None,
         effective_limits: dict[str, object] | None = None,
         termination_reason: str | None = None,
+        output_capture_status: SandboxOutputCaptureStatus | None = None,
     ) -> CodeRun | None:
         """Write a run's terminal status + captured result (ADR-0013 §4/§5), tenant-scoped.
 
@@ -8515,6 +8610,12 @@ class CodeRunRepository(_TenantScopedRepository):
         """
         if status in (CodeRunStatus.QUEUED, CodeRunStatus.RUNNING):
             raise ValueError("mark_terminal requires a terminal code-run status")
+        if output_capture_status is None and status in (
+            CodeRunStatus.KILLED,
+            CodeRunStatus.DENIED,
+            CodeRunStatus.TIMEOUT,
+        ):
+            output_capture_status = SandboxOutputCaptureStatus.NOT_ATTEMPTED
         values: dict[str, object] = {
             "status": status.value,
             "finished_at": finished_at,
@@ -8524,6 +8625,9 @@ class CodeRunRepository(_TenantScopedRepository):
             "duration_ms": duration_ms,
             "resource_usage": resource_usage.to_dict() if resource_usage is not None else None,
             "artifact_ids": [str(a) for a in (artifact_ids or [])],
+            "output_capture_status": (
+                output_capture_status.value if output_capture_status is not None else None
+            ),
         }
         if effective_limits is not None:
             values["effective_limits"] = effective_limits

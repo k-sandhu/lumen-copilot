@@ -14,11 +14,14 @@ import { ArtifactPanel, ARTIFACT_PARAM } from '@/features/artifacts';
 
 export function ArtifactsRoute() {
   const [params] = useSearchParams();
-  const initial = params.get(ARTIFACT_PARAM) ?? undefined;
+  const initial = params.get(ARTIFACT_PARAM);
   return (
     <div className="min-h-0 flex-1 bg-surface p-4 text-foreground">
       <ErrorBoundary label="Artifacts">
-        <ArtifactPanel {...(initial ? { initialArtifactId: initial } : {})} />
+        <ArtifactPanel
+          key={initial ?? 'artifact-list'}
+          {...(initial === null ? {} : { initialArtifactId: initial })}
+        />
       </ErrorBoundary>
     </div>
   );

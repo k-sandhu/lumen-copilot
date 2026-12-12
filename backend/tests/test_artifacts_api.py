@@ -226,6 +226,7 @@ async def _seed_artifact(
     data: bytes = b"artifact body",
     produced_by: ArtifactProducedBy = ArtifactProducedBy.TOOL,
     session_id: uuid.UUID | None = None,
+    run_id: uuid.UUID | None = None,
 ) -> uuid.UUID:
     """Create an artifact via the real service (bytes in the fake store), return id.
 
@@ -255,13 +256,34 @@ async def _seed_artifact(
             filename=filename,
             content_type=content_type,
             produced_by=produced_by,
-            links=ArtifactLinks(session_id=session_id) if session_id else None,
+            links=ArtifactLinks(session_id=session_id, run_id=run_id),
         )
         await session.commit()
         return artifact.id
 
 
 # --- Happy path: list / get -------------------------------------------------
+
+
+async def test_unverified_legacy_tool_origin_does_not_claim_a_background_run(
+    client: AsyncClient,
+    seeded: _Seeded,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    store: FakeObjectStore,
+) -> None:
+    arbitrary_legacy_run = uuid.uuid4()
+    artifact_id = await _seed_artifact(
+        sessionmaker,
+        store,
+        tenant_id=seeded.tenant_a,
+        owner_email=seeded.alice_email,
+        run_id=arbitrary_legacy_run,
+    )
+    headers = _auth(await _login(client, seeded.alice_email))
+    response = await client.get(f"/api/v1/artifacts/{artifact_id}", headers=headers)
+    assert response.status_code == 200
+    assert response.json()["id"] == str(artifact_id)
+    assert "run_id" not in response.json() and "code_run_id" not in response.json()
 
 
 async def test_list_returns_only_callers_artifacts(

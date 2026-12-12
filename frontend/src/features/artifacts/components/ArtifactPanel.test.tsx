@@ -12,6 +12,7 @@ import { renderWithQuery } from '@/test/renderWithQuery';
 import { ApiError } from '@/api';
 import type { Artifact, ArtifactContent, ArtifactList } from '@/api';
 
+const getArtifact = vi.fn<(id: string) => Promise<Artifact>>();
 const listArtifacts = vi.fn<() => Promise<ArtifactList>>();
 const deleteArtifact = vi.fn<() => Promise<void>>();
 const fetchArtifactContent = vi.fn<() => Promise<ArtifactContent>>();
@@ -21,6 +22,7 @@ vi.mock('@/api', async (importOriginal) => {
   return {
     ...actual,
     listArtifacts: () => listArtifacts(),
+    getArtifact: (id: string) => getArtifact(id),
     deleteArtifact: () => deleteArtifact(),
     fetchArtifactContent: () => fetchArtifactContent(),
   };
@@ -43,6 +45,7 @@ const art = (over: Partial<Artifact> = {}): Artifact => ({
 });
 
 beforeEach(async () => {
+  getArtifact.mockReset();
   listArtifacts.mockReset();
   deleteArtifact.mockReset();
   fetchArtifactContent.mockReset();
@@ -58,7 +61,8 @@ describe('ArtifactPanel', () => {
     listArtifacts.mockResolvedValue({ items: [art()], next_cursor: null });
     renderWithQuery(<ArtifactPanel />);
     expect(screen.getByText(/loading artifacts/i)).toBeInTheDocument();
-    expect(await screen.findByText('report.csv')).toBeInTheDocument();
+    const list = await screen.findByRole('list', { name: 'Artifacts' });
+    expect(within(list).getByRole('button', { name: /report\.csv/i })).toBeInTheDocument();
   });
 
   it('renders the labelled empty state when there are no artifacts', async () => {
@@ -160,6 +164,54 @@ describe('ArtifactPanel', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: /cancel/i }));
     await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
     expect(deleteArtifact).not.toHaveBeenCalled();
+  });
+
+  it('loads the exact authorized artifact when the link is not on the list page', async () => {
+    const id = '00000000-0000-4000-8000-000000000577';
+    listArtifacts.mockResolvedValue({ items: [art()], next_cursor: 'more' });
+    getArtifact.mockResolvedValue(
+      art({ id, filename: 'exact-output.bin', mime_type: 'application/octet-stream' }),
+    );
+    renderWithQuery(<ArtifactPanel initialArtifactId={id} />);
+    expect(await screen.findByText('exact-output.bin')).toBeInTheDocument();
+    expect(getArtifact).toHaveBeenCalledWith(id);
+  });
+
+  it('keeps a foreign artifact link unavailable without falling back to a visible file', async () => {
+    const id = '00000000-0000-4000-8000-000000000578';
+    listArtifacts.mockResolvedValue({ items: [art()], next_cursor: null });
+    getArtifact.mockRejectedValue(new ApiError('Not found', 404));
+    renderWithQuery(<ArtifactPanel initialArtifactId={id} />);
+    expect(await screen.findByText('This artifact is unavailable.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^download$/i })).not.toBeInTheDocument();
+    expect(fetchArtifactContent).not.toHaveBeenCalled();
+  });
+
+  it('uses the same unavailable state for an artifact outside the open conversation', async () => {
+    const id = '00000000-0000-4000-8000-000000000578';
+    listArtifacts.mockResolvedValue({
+      items: [art({ session_id: 'open-chat' })],
+      next_cursor: null,
+    });
+    getArtifact.mockResolvedValue(
+      art({ id, session_id: 'other-chat', filename: 'other-chat.csv' }),
+    );
+
+    renderWithQuery(<ArtifactPanel sessionId="open-chat" initialArtifactId={id} />);
+
+    expect(await screen.findByText('This artifact is unavailable.')).toBeInTheDocument();
+    expect(screen.queryByText('other-chat.csv')).not.toBeInTheDocument();
+    expect(fetchArtifactContent).not.toHaveBeenCalled();
+  });
+
+  it('never fetches an invalid artifact link', async () => {
+    listArtifacts.mockResolvedValue({ items: [art()], next_cursor: null });
+
+    renderWithQuery(<ArtifactPanel initialArtifactId="not-an-artifact-id" />);
+
+    expect(await screen.findByText('This artifact is unavailable.')).toBeInTheDocument();
+    expect(getArtifact).not.toHaveBeenCalled();
+    expect(fetchArtifactContent).not.toHaveBeenCalled();
   });
 
   it('surfaces a failed download inline (AC-3 negative)', async () => {

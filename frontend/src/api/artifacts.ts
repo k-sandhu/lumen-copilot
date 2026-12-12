@@ -65,7 +65,7 @@ export function listArtifacts(
 
 /** Get one artifact's metadata; a non-owned / cross-tenant / unknown id → 404. */
 export function getArtifact(id: string, signal?: AbortSignal): Promise<Artifact> {
-  return request<Artifact>(`/artifacts/${id}`, { signal });
+  return request<Artifact>(`/artifacts/${encodeURIComponent(id)}`, { signal, cache: 'no-store' });
 }
 
 /** Delete an artifact (stored object + row); a non-owned / unknown id → 404 (204 on success). */
