@@ -6909,6 +6909,338 @@ _BITBUCKET = _BitbucketHarness(
 )
 
 
+# --- sharepoint --------------------------------------------------------------
+
+_SP_SITE_ID = (
+    "contoso.sharepoint.com,"
+    "11111111-1111-1111-1111-111111111111,"
+    "22222222-2222-2222-2222-222222222222"
+)
+_SP_DRIVE_ID = "b!sp-conformance-drive"
+_SP_FOLDER_ID = "folder-eng"
+
+
+def _sharepoint_cursor(*, token: str) -> str:
+    return json.dumps(
+        {
+            "v": 1,
+            "sites": [_SP_SITE_ID],
+            "drive_ids": [_SP_DRIVE_ID],
+            "folder_ids": None,
+            "folder_paths": None,
+            "drives": {
+                f"{_SP_SITE_ID}|{_SP_DRIVE_ID}": {
+                    "delta_link": (
+                        f"https://graph.microsoft.com/v1.0/drives/{_SP_DRIVE_ID}/root/delta"
+                        f"?token={token}"
+                    ),
+                    "root_id": "root-1",
+                    "drive_perm_hash": None,
+                }
+            },
+        },
+        separators=(",", ":"),
+        sort_keys=True,
+    )
+
+
+class _FakeSharePointConformance:
+    """Minimal offline Microsoft Graph SharePoint double for the SDK conformance kit."""
+
+    def __init__(self) -> None:
+        self.fail_all = False
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        if self.fail_all:
+            return httpx.Response(500, json={"error": {"code": "serviceNotAvailable"}})
+
+        from urllib.parse import unquote
+
+        path = unquote(request.url.path)
+        params = request.url.params
+
+        if path == "/v1.0/me":
+            return self._json({"mail": "admin@acme.test"})
+
+        if path == f"/v1.0/sites/{_SP_SITE_ID}":
+            return self._json(
+                {
+                    "id": _SP_SITE_ID,
+                    "displayName": "Engineering",
+                    "webUrl": "https://contoso.sharepoint.com/sites/eng",
+                }
+            )
+
+        if path == f"/v1.0/sites/{_SP_SITE_ID}/drives":
+            return self._json(
+                {
+                    "value": [
+                        {
+                            "id": _SP_DRIVE_ID,
+                            "name": "Documents",
+                            "driveType": "documentLibrary",
+                            "webUrl": "https://contoso.sharepoint.com/sites/eng/Documents",
+                        }
+                    ]
+                }
+            )
+
+        file_item = {
+            "id": "doc-1",
+            "name": "Handbook.md",
+            "file": {"mimeType": "text/markdown"},
+            "size": 25,
+            "lastModifiedDateTime": "2026-07-18T10:00:00Z",
+            "parentReference": {
+                "driveId": _SP_DRIVE_ID,
+                "id": _SP_FOLDER_ID,
+                "path": f"/drives/{_SP_DRIVE_ID}/root:/Engineering",
+            },
+            "webUrl": "https://contoso.sharepoint.com/sites/eng/Documents/Engineering/Handbook.md",
+        }
+        folder_item = {
+            "id": _SP_FOLDER_ID,
+            "name": "Engineering",
+            "folder": {"childCount": 1},
+            "parentReference": {
+                "driveId": _SP_DRIVE_ID,
+                "id": "root-1",
+                "path": f"/drives/{_SP_DRIVE_ID}/root:",
+            },
+        }
+        root_item = {
+            "id": "root-1",
+            "name": "root",
+            "root": {},
+            "folder": {"childCount": 1},
+        }
+
+        if path == f"/v1.0/drives/{_SP_DRIVE_ID}/root/delta":
+            token = params.get("token")
+            base_delta = f"https://graph.microsoft.com/v1.0/drives/{_SP_DRIVE_ID}/root/delta"
+            if token == "expired-tok":
+                return httpx.Response(410, json={"error": {"code": "resyncRequired"}})
+            if token == "fault-tok":
+                return httpx.Response(500, json={"error": {"code": "serviceNotAvailable"}})
+            if token == "cascade-tok":
+                return self._json(
+                    {
+                        "value": [folder_item],
+                        "@odata.deltaLink": f"{base_delta}?token=after-cascade",
+                    }
+                )
+            if token == "incomplete-tok":
+                # Live delta entry with neither file nor folder facet -> INCOMPLETE
+                return self._json(
+                    {
+                        "value": [{"id": "mystery-item"}],
+                        "@odata.deltaLink": f"{base_delta}?token=after-incomplete",
+                    }
+                )
+            if token == "start-tok":
+                return self._json(
+                    {
+                        "value": [
+                            file_item,
+                            {"id": "doc-deleted", "@removed": {"reason": "deleted"}},
+                        ],
+                        "@odata.deltaLink": f"{base_delta}?token=steady-tok",
+                    }
+                )
+            if token is not None:
+                return self._json(
+                    {"value": [], "@odata.deltaLink": f"{base_delta}?token={token}-next"}
+                )
+            return self._json(
+                {
+                    "value": [root_item, folder_item, file_item],
+                    "@odata.deltaLink": f"{base_delta}?token=start-tok",
+                }
+            )
+
+        if path == f"/v1.0/drives/{_SP_DRIVE_ID}/items/{_SP_FOLDER_ID}/children":
+            return self._json({"value": [file_item]})
+
+        if path in {
+            f"/v1.0/drives/{_SP_DRIVE_ID}/items/doc-1/permissions",
+            f"/v1.0/drives/{_SP_DRIVE_ID}/items/root-1/permissions",
+        }:
+            return self._json(
+                {
+                    "value": [
+                        {
+                            "id": "p-alice",
+                            "roles": ["read"],
+                            "grantedToV2": {"user": {"email": "alice@acme.test"}},
+                        }
+                    ]
+                }
+            )
+
+        if path == f"/v1.0/drives/{_SP_DRIVE_ID}/items/doc-1/content":
+            body = b"# SharePoint Handbook\nHi."
+            return httpx.Response(
+                200,
+                content=body,
+                headers={"Content-Length": str(len(body))},
+            )
+
+        return httpx.Response(404, json={"error": {"code": "notFound"}})  # pragma: no cover
+
+    @staticmethod
+    def _json(payload: dict[str, Any]) -> httpx.Response:
+        return httpx.Response(
+            200, content=json.dumps(payload), headers={"content-type": "application/json"}
+        )
+
+
+class _SharePointHarness(ConnectorHarness):
+    """Managed SharePoint Online harness behind the real guarded OAuth client."""
+
+    @asynccontextmanager
+    async def run(self, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[ConnectorRun]:
+        async with self._client(monkeypatch, _FakeSharePointConformance()) as http:
+            yield ConnectorRun(http=http, acl_context=_GDRIVE_CTX)
+
+    @asynccontextmanager
+    async def faulting_run(self, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[ConnectorRun]:
+        fake = _FakeSharePointConformance()
+        fake.fail_all = True
+        async with self._client(monkeypatch, fake) as http:
+            yield ConnectorRun(http=http, acl_context=_GDRIVE_CTX)
+
+    @asynccontextmanager
+    async def _client(
+        self, monkeypatch: pytest.MonkeyPatch, fake: _FakeSharePointConformance
+    ) -> AsyncIterator[httpx.AsyncClient]:
+        from app.connectors.oauth import build_authenticated_client
+        from app.connectors.registry import get_connector
+
+        monkeypatch.setattr(net_egress, "resolve_safe_ip", lambda _host: "20.190.159.0")
+        monkeypatch.setattr(net_egress, "pin_url_to_ip", lambda url, _ip: url)
+        spec = get_connector("sharepoint").oauth_spec()  # type: ignore[attr-defined]
+        client = build_authenticated_client(
+            spec,
+            access_token="sharepoint-conformance-token",
+            timeout=5.0,
+            inner_transport=httpx.MockTransport(fake.handler),
+        )
+        try:
+            yield client
+        finally:
+            await client.aclose()
+
+
+_SHAREPOINT = _SharePointHarness(
+    name="sharepoint",
+    valid_config={
+        "site_ids": [_SP_SITE_ID],
+        "drive_ids": [_SP_DRIVE_ID],
+    },
+    invalid_configs=(
+        {},
+        {"site_ids": []},
+        {"site_ids": ["../etc/passwd"]},
+        {"site_ids": ["https://evil.test/site"]},
+        {"site_ids": [_SP_SITE_ID], "drive_ids": []},
+        {"site_ids": [_SP_SITE_ID], "folder_paths": ["/Eng/../Secret"]},
+        {"site_ids": [_SP_SITE_ID], "site_url": "http://169.254.169.254"},
+    ),
+    sync_fault_code="sharepoint_api_error",
+    changes_fault_code="sharepoint_api_error",
+    start_cursor=_sharepoint_cursor(token="start-tok"),
+    expired_cursor=_sharepoint_cursor(token="expired-tok"),
+    fault_cursor=_sharepoint_cursor(token="fault-tok"),
+    cascade_cursor=_sharepoint_cursor(token="cascade-tok"),
+    cascade_scope_id=f"folder:{_SP_DRIVE_ID}:{_SP_FOLDER_ID}",
+    incomplete_cursor=_sharepoint_cursor(token="incomplete-tok"),
+    acl_context=_GDRIVE_CTX,
+    acl_cases=(
+        AclCase(
+            label="attested SharePoint user permission maps to that user only",
+            raw={
+                "permissions": [
+                    {
+                        "roles": ["read"],
+                        "grantedToV2": {"user": {"email": "alice@acme.test"}},
+                    },
+                    {
+                        "roles": ["read"],
+                        "grantedToV2": {"user": {"email": "unattested@acme.test"}},
+                    },
+                ]
+            },
+            source_allow=frozenset({f"user:{_ALICE}", "user:<unattested>"}),
+            expected=frozenset({f"user:{_ALICE}"}),
+        ),
+        AclCase(
+            label="unguarded anonymous sharing link maps to tenant principal",
+            raw={
+                "permissions": [{"roles": ["read"], "link": {"scope": "anonymous", "type": "view"}}]
+            },
+            source_allow=frozenset({"tenant"}),
+            expected=frozenset({"tenant"}),
+        ),
+        AclCase(
+            label="broken inheritance excludes inheritedFrom site/library permissions",
+            raw={
+                "has_unique_permissions": True,
+                "permissions": [
+                    {
+                        "roles": ["owner"],
+                        "grantedToV2": {"user": {"email": "alice@acme.test"}},
+                    },
+                    {
+                        "roles": ["read"],
+                        "inheritedFrom": {"driveId": _SP_DRIVE_ID, "id": "root-1"},
+                        "grantedToV2": {"user": {"email": "bob@acme.test"}},
+                    },
+                ],
+            },
+            source_allow=frozenset({f"user:{_ALICE}"}),
+            expected=frozenset({f"user:{_ALICE}"}),
+        ),
+        AclCase(
+            label="organization link fails closed in v1",
+            raw={
+                "permissions": [
+                    {"roles": ["read"], "link": {"scope": "organization", "type": "view"}}
+                ]
+            },
+            source_allow=frozenset({f"user:{_ALICE}"}),
+            expected=frozenset(),
+        ),
+        AclCase(
+            label="SharePoint siteGroup fails closed in v1",
+            raw={
+                "permissions": [
+                    {
+                        "roles": ["read"],
+                        "grantedToV2": {"siteGroup": {"id": "5", "displayName": "Site Members"}},
+                    }
+                ]
+            },
+            source_allow=frozenset({f"user:{_ALICE}"}),
+            expected=frozenset(),
+        ),
+        AclCase(
+            label="expiring grant denies",
+            raw={
+                "permissions": [
+                    {
+                        "roles": ["read"],
+                        "expirationDateTime": "2030-01-01T00:00:00Z",
+                        "grantedToV2": {"user": {"email": "alice@acme.test"}},
+                    }
+                ]
+            },
+            source_allow=frozenset({f"user:{_ALICE}"}),
+            expected=frozenset(),
+        ),
+    ),
+)
+
+
 _HARNESSES: dict[str, ConnectorHarness] = {
     _WEB.name: _WEB,
     _GDRIVE.name: _GDRIVE,
@@ -6933,6 +7265,7 @@ _HARNESSES: dict[str, ConnectorHarness] = {
     _INTERCOM.name: _INTERCOM,
     _FIGMA.name: _FIGMA,
     _BITBUCKET.name: _BITBUCKET,
+    _SHAREPOINT.name: _SHAREPOINT,
 }
 
 

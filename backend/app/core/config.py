@@ -463,6 +463,14 @@ class Settings(PasswordHashingSettings):
     msteams_fetch_max_bytes: int = Field(
         default=20 * 1024 * 1024, ge=1, alias="MSTEAMS_FETCH_MAX_BYTES"
     )
+    # --- SharePoint Online connector (Issue #956, ADR-0019) ---
+    # Optional deployment-level Microsoft Entra ID OAuth 2.0 app registration.
+    sharepoint_oauth_client_id: str = Field(default="", alias="SHAREPOINT_OAUTH_CLIENT_ID")
+    sharepoint_oauth_client_secret: str = Field(default="", alias="SHAREPOINT_OAUTH_CLIENT_SECRET")
+    # Per-file download size cap for the SharePoint Online connector (bytes).
+    sharepoint_fetch_max_bytes: int = Field(
+        default=20 * 1024 * 1024, ge=1, alias="SHAREPOINT_FETCH_MAX_BYTES"
+    )
     # --- Cloud Object Storage connector (Issue #1161, ADR-0019) ---
     # Per-object download size cap for the S3-compatible bucket connector (bytes).
     s3_bucket_fetch_max_bytes: int = Field(
