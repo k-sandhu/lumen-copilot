@@ -5780,14 +5780,14 @@ class McpServerRepository(_TenantScopedRepository):
         return (await self._session.execute(stmt)).scalar_one_or_none()
 
     async def list_enabled_for_owner(self, owner_id: UUID) -> list[McpServer]:
-        """Every **enabled** server an owner registered in this tenant (INV-1/INV-2).
+        """Every **enabled, ready** server an owner registered in this tenant (INV-1/INV-2).
 
-        The read the tool bridge (#227) uses to resolve a run's MCP tools: tenant-
-        *and* owner-scoped and filtered to ``enabled`` in the SQL, so a disabled
-        server — or a foreign-tenant / non-owned one — never even loads, and thus
-        can never be offered or invoked in a chat run (the deny-by-default cross-
-        tenant/disabled fence lives here + one more time in the bridge). Ordered by
-        ``(created_at, id)`` for a stable resolution order.
+        The read the tool catalog, assistant allow-list validator, and runtime bridge
+        (#227, #575) use to resolve usable MCP tools: tenant-*and* owner-scoped and
+        filtered to ``enabled`` + ``status=ready`` in SQL, so a disabled, pending,
+        errored, foreign-tenant, or non-owned server never even loads, and thus can
+        never be listed, granted, offered, or invoked (fail-closed before any network
+        call). Ordered by ``(created_at, id)`` for a stable resolution order.
         """
         stmt = (
             select(models.McpServer)
@@ -5795,6 +5795,27 @@ class McpServerRepository(_TenantScopedRepository):
                 models.McpServer.tenant_id == self._tenant_id,
                 models.McpServer.owner_id == owner_id,
                 models.McpServer.enabled.is_(True),
+                models.McpServer.status == McpServerStatus.READY.value,
+            )
+            .order_by(models.McpServer.created_at.asc(), models.McpServer.id.asc())
+        )
+        rows = (await self._session.execute(stmt)).scalars().all()
+        return [_to_mcp_server(r) for r in rows]
+
+    async def list_enabled_for_tenant(self) -> list[McpServer]:
+        """Every **enabled, ready** server registered in this tenant (INV-1).
+
+        Used only by tenant-admin tool governance (``/admin/tool-policy``, gated by
+        ``Role.ADMIN`` / INV-5) so admins can inspect and govern discovered MCP tools
+        across their own tenant without crossing tenant boundaries. Ordered by
+        ``(created_at, id)`` for a stable resolution order.
+        """
+        stmt = (
+            select(models.McpServer)
+            .where(
+                models.McpServer.tenant_id == self._tenant_id,
+                models.McpServer.enabled.is_(True),
+                models.McpServer.status == McpServerStatus.READY.value,
             )
             .order_by(models.McpServer.created_at.asc(), models.McpServer.id.asc())
         )

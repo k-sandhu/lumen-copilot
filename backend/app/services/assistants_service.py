@@ -71,9 +71,8 @@ from app.domain.entities import (
 from app.services.audit import AuditSink, PermissionDeniedContext, audited_resource
 from app.services.autonomy_policy_service import AutonomyPolicyReader
 from app.services.tools.mcp_bridge import (
+    discovered_tool_metadata,
     is_mcp_tool_name,
-    namespaced_tool_name,
-    slug_for_server,
 )
 from app.services.tools.registry import registered_names
 
@@ -292,27 +291,15 @@ class AssistantsService:
             )
 
     async def _known_mcp_tool_names(self) -> set[str]:
-        """The namespaced MCP tool names the caller may grant (own registered servers).
+        """The namespaced MCP tool names the caller may grant (own enabled, ready servers).
 
-        Every discovered tool of every server this owner registered in this tenant,
-        namespaced ``mcp:<slug>:<tool>`` — including servers not currently ``enabled``
-        (a temporarily-disabled server's tools stay *nameable* in the builder; the
-        run-time resolver, not this configure-time check, is what refuses a disabled
-        server, so re-enabling it does not require re-editing the assistant). A
-        foreign-tenant/non-owned server is never listed, so its tools can never be
-        named (INV-1/INV-2).
+        Every discovered tool of every **enabled, ready** server this owner registered
+        in this tenant, namespaced ``mcp:<slug>:<tool>`` (#227, #575). Disabled,
+        pending, unhealthy, foreign-tenant, and non-owned servers are never listed, so
+        their tools are refused fail-closed at configure/publish time (INV-1/INV-2).
         """
-        servers = await self._mcp_servers.list_for_owner_page(self._owner_id, limit=_MAX_LIMIT)
-        names: set[str] = set()
-        for server in servers:
-            slug = slug_for_server(server)
-            for raw in server.discovered_tools:
-                if not isinstance(raw, dict):
-                    continue
-                raw_name = str(raw.get("name", "")).strip()
-                if raw_name:
-                    names.add(namespaced_tool_name(slug, raw_name))
-        return names
+        servers = await self._mcp_servers.list_enabled_for_owner(self._owner_id)
+        return {meta.name for meta in discovered_tool_metadata(servers)}
 
     def _validate_web_mode(self, scope: KnowledgeScope, tool_allowlist: tuple[str, ...]) -> None:
         """``web_search`` requires the ``web`` knowledge mode (422; #581).

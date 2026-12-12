@@ -33,10 +33,12 @@ native tool (INV-6). Arguments are schema-validated **before** the outbound call
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass
 from typing import Any
+from uuid import UUID
 
-from app.domain.entities import McpServer
+from app.domain.entities import McpServer, McpServerStatus
 from app.domain.tool_schema import validate_arguments
 from app.domain.tools import ERROR_BAD_ARGS, RiskTier, ToolHandlerResult
 from app.mcp import McpServerConfig, McpToolResult, McpTransport
@@ -205,23 +207,98 @@ def _definition_for(
     )
 
 
+@dataclass(frozen=True, slots=True)
+class McpToolMetadata:
+    """Catalog/governance metadata for one discovered tool on an enabled, ready server.
+
+    Shared by the tool catalog (``GET /tools``), admin tool policy
+    (``/admin/tool-policy``), and assistant allow-list validation (#575) so every
+    surface derives the exact same namespaced name, risk tier, and approval default
+    as :func:`tools_for_servers` without constructing runtime handlers or opening
+    connections.
+    """
+
+    name: str
+    raw_name: str
+    description: str
+    risk_tier: RiskTier
+    read_only: bool
+    requires_approval: bool
+    server_id: UUID
+    server_name: str
+
+
+def is_server_runnable(server: McpServer) -> bool:
+    """Whether ``server`` may contribute discovered tools (fail-closed).
+
+    Only an **enabled** server whose last health/discovery probe succeeded
+    (``status == ready``) contributes tools. Disabled, pending, and unhealthy
+    (``error``) servers are refused before any catalog projection or network call.
+    """
+    return server.enabled and server.status is McpServerStatus.READY
+
+
+def discovered_tool_metadata(servers: Sequence[McpServer]) -> list[McpToolMetadata]:
+    """Extract normalized, namespaced metadata for runnable servers' discovered tools.
+
+    Pure over the caller's tenant-/owner-scoped rows: enforces
+    :func:`is_server_runnable`, skips corrupt/nameless snapshot entries, maps
+    read-only tools to T0 (no approval) and all others to T2 (approval-gated),
+    deduplicates by namespaced name (first wins), and sorts deterministically by
+    namespaced ``name``.
+    """
+    found: dict[str, McpToolMetadata] = {}
+    for server in servers:
+        if not is_server_runnable(server):
+            continue
+        slug = slug_for_server(server)
+        for raw in server.discovered_tools:
+            if not isinstance(raw, dict):
+                continue
+            raw_name = str(raw.get("name", "")).strip()
+            if not raw_name:
+                continue
+            full_name = namespaced_tool_name(slug, raw_name)
+            if full_name in found:
+                continue
+            read_only = bool(raw.get("read_only", False))
+            raw_desc = raw.get("description")
+            description = (
+                raw_desc.strip()
+                if isinstance(raw_desc, str) and raw_desc.strip()
+                else f"{server.name}: {raw_name}"
+            )
+            found[full_name] = McpToolMetadata(
+                name=full_name,
+                raw_name=raw_name,
+                description=description,
+                risk_tier=RiskTier.T0 if read_only else RiskTier.T2,
+                read_only=read_only,
+                requires_approval=not read_only,
+                server_id=server.id,
+                server_name=server.name,
+            )
+    return [found[name] for name in sorted(found)]
+
+
 def tools_for_servers(
     servers: list[McpServer],
     invoker: McpInvoker,
 ) -> dict[str, ToolDefinition]:
     """The namespaced :class:`ToolDefinition` map for a set of registered servers.
 
-    Only **enabled** servers contribute (a disabled server's tools are never
-    offered or invokable — the enforcement is in this one place, ADR-0012 §6). Each
-    contributes the tools in its persisted ``discovered_tools`` snapshot, namespaced
-    ``mcp:<slug>:<tool>`` and risk-tiered. A duplicate namespaced name across the
-    set (impossible in practice — the slug is per-server) keeps the first, so the
-    map is well-formed. Pure over the passed rows + invoker, so the caller owns the
-    tenant scoping (it lists only the caller's own servers) — this never queries.
+    Only **enabled, ready** servers contribute (a disabled, pending, or unhealthy
+    server's tools are never offered or invokable — the enforcement is in this one
+    place, ADR-0012 §6, #575). Each contributes the tools in its persisted
+    ``discovered_tools`` snapshot, namespaced ``mcp:<slug>:<tool>`` and risk-tiered.
+    A duplicate namespaced name across the set (impossible in practice — the slug is
+    per-server) keeps the first, so the map is well-formed. Pure over the passed
+    rows + invoker, so the caller owns the tenant scoping (it lists only the
+    caller's own servers) — this never queries.
     """
     resolved: dict[str, ToolDefinition] = {}
     for server in servers:
-        if not server.enabled:
+        if not is_server_runnable(server):
             continue
         for raw in server.discovered_tools:
             if not isinstance(raw, dict):
@@ -236,7 +313,10 @@ def tools_for_servers(
 __all__ = [
     "MCP_TOOL_PREFIX",
     "McpInvoker",
+    "McpToolMetadata",
+    "discovered_tool_metadata",
     "is_mcp_tool_name",
+    "is_server_runnable",
     "namespaced_tool_name",
     "slug_for_server",
     "tools_for_servers",

@@ -81,22 +81,23 @@ def _to_wire(entries: list[ToolPolicyEntryView]) -> ToolCatalogResponse:
 
 @router.get("/tools", response_model=ToolCatalogResponse)
 async def list_tools(
-    _principal: CurrentUser,
+    principal: CurrentUser,
     session: DbSession,
     tenant_id: CurrentTenant,
 ) -> ToolCatalogResponse:
-    """Every registered tool with its risk tier and this tenant's effective policy.
+    """Every registered tool + caller's enabled, ready MCP tools with effective policy.
 
-    The assistant builder's source for its tool allow-list picker (issue #505): the
-    registry is the source of truth for *which* tools exist and their static
+    The assistant builder's source for its tool allow-list picker (issues #505, #575):
+    the static registry plus the caller's own enabled, ready MCP discoveries supply
     ``risk_tier``/``read_only``/``description``; the tenant's admin overrides (else
-    the tool's built-in defaults) supply ``enabled``/``requires_approval`` so the UI
+    each tool's built-in defaults) supply ``enabled``/``requires_approval`` so the UI
     can show a tool the admin disabled as **unavailable** rather than offering a
     checkbox whose selection would be refused at run time.
 
     Read-only and grants nothing — the governance write stays admin-only on
     ``PATCH /admin/tool-policy``, and the approval gate is unchanged. Requires a
-    valid bearer token (401 otherwise, INV-4); tenant-scoped (INV-1).
+    valid bearer token (401 otherwise, INV-4); tenant-scoped (INV-1) and owner-scoped
+    for private MCP servers (INV-2).
     """
     service = ToolPolicyService(session, tenant_id=tenant_id)
-    return _to_wire(await service.list_policy(include_dedicated=False))
+    return _to_wire(await service.list_catalog(owner_id=principal.user_id))
