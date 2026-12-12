@@ -547,6 +547,11 @@ class Settings(PasswordHashingSettings):
     asana_fetch_max_bytes: int = Field(
         default=20 * 1024 * 1024, ge=1, alias="ASANA_FETCH_MAX_BYTES"
     )
+    # --- Figma connector (Issue #1162, ADR-0019) ---
+    # Optional deployment-level Figma OAuth 2.0 app registration. Blank defaults
+    # allow deployments without Figma enabled to boot cleanly.
+    figma_oauth_client_id: str = Field(default="", alias="FIGMA_OAUTH_CLIENT_ID")
+    figma_oauth_client_secret: str = Field(default="", alias="FIGMA_OAUTH_CLIENT_SECRET")
     # --- GitHub connector (issue #1126, ADR-0019) ---
     # Optional deployment-level GitHub OAuth app registration. Blank defaults
     # allow deployments without GitHub enabled to boot cleanly.

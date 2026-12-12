@@ -45,6 +45,18 @@ from app.connectors.asana.connector import _encode_cursor as _encode_asana_curso
 from app.connectors.asana.connector import _hash_acl as _hash_asana_acl
 from app.connectors.base import AclMappingContext, ConnectorRun
 from app.connectors.dropbox.connector import _encode_cursor as _encode_dropbox_cursor
+from app.connectors.figma.connector import (
+    _encode_cursor as _encode_figma_cursor,
+)
+from app.connectors.figma.connector import (
+    _FileCursorEntry as _FigmaFileCursorEntry,
+)
+from app.connectors.figma.connector import (
+    _hash_permissions as _hash_figma_permissions,
+)
+from app.connectors.figma.connector import (
+    _ProjectCursorEntry as _FigmaProjectCursorEntry,
+)
 from app.connectors.gdrive.connector import _MY_DRIVE_CURSOR_TAG
 from app.connectors.github.connector import _encode_cursor as _encode_github_cursor
 from app.connectors.github.connector import _hash_acl as _hash_github_acl
@@ -6341,6 +6353,302 @@ _INTERCOM = _IntercomHarness(
 )
 
 
+# --- figma -------------------------------------------------------------------
+
+_FIGMA_TEAM_PERMS: dict[str, Any] = {
+    "members": [{"type": "user", "role": "editor", "email": "alice@acme.test"}]
+}
+_FIGMA_PROJ_PERMS: dict[str, Any] = {
+    "members": [{"type": "user", "role": "viewer", "email": "alice@acme.test"}]
+}
+_FIGMA_TEAM_HASH = _hash_figma_permissions(_FIGMA_TEAM_PERMS)
+_FIGMA_PROJ_HASH = _hash_figma_permissions(_FIGMA_PROJ_PERMS)
+
+
+class _FakeFigmaConformance:
+    """Minimal scriptable Figma REST v1 double for SDK conformance."""
+
+    def __init__(self) -> None:
+        self.fail_all = False
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        if self.fail_all:
+            return httpx.Response(500, json={"err": "figma is unwell"})
+        path = request.url.path
+        if path == "/v1/me":
+            return self._json({"id": "u-admin", "email": "admin@acme.test"})
+        if path == "/v1/teams/team-1/projects":
+            return self._json(
+                {
+                    "name": "Acme Design",
+                    "projects": [{"id": "proj-1", "name": "Design System"}],
+                }
+            )
+        if path == "/v1/teams/team-1/permissions":
+            return self._json(_FIGMA_TEAM_PERMS)
+        if path == "/v1/projects/proj-1/permissions":
+            return self._json(_FIGMA_PROJ_PERMS)
+        if path == "/v1/projects/proj-1/files":
+            ims = request.headers.get("If-Modified-Since")
+            if ims == "2020-01-01T00:00:00Z":
+                return httpx.Response(410, json={"err": "cursor expired"})
+            if ims == "2021-01-01T00:00:00Z":
+                return httpx.Response(500, json={"err": "transient figma fault"})
+            if ims == "2022-01-01T00:00:00Z":
+                # Malformed listing entry (missing key) -> PageIntegrity.INCOMPLETE.
+                return self._json({"name": "Design System", "files": [{"name": "Broken"}]})
+            return self._json(
+                {
+                    "name": "Design System",
+                    "files": [
+                        {
+                            "key": "file-conformance",
+                            "name": "Conformance Kit",
+                            "last_modified": "2026-07-18T10:30:00Z",
+                            "version": "102",
+                        }
+                    ],
+                }
+            )
+        if path == "/v1/files/file-conformance":
+            return self._json(
+                {
+                    "name": "Conformance Kit",
+                    "lastModified": "2026-07-18T10:30:00Z",
+                    "version": "102",
+                    "document": {
+                        "id": "0:0",
+                        "name": "Document",
+                        "type": "DOCUMENT",
+                        "children": [
+                            {
+                                "id": "1:1",
+                                "name": "Tokens",
+                                "type": "CANVAS",
+                                "children": [
+                                    {
+                                        "id": "2:1",
+                                        "name": "Palette",
+                                        "type": "FRAME",
+                                        "children": [
+                                            {
+                                                "id": "3:1",
+                                                "name": "Title",
+                                                "type": "TEXT",
+                                                "characters": "Figma conformance text",
+                                            }
+                                        ],
+                                    }
+                                ],
+                            }
+                        ],
+                    },
+                    "components": {"10:1": {"name": "Button", "description": "Primary CTA button"}},
+                }
+            )
+        if path == "/v1/files/file-conformance/comments":
+            return self._json(
+                {
+                    "comments": [
+                        {
+                            "id": "c-1",
+                            "message": "Approved for release.",
+                            "created_at": "2026-07-18T10:25:00Z",
+                            "user": {"handle": "Alice", "email": "alice@acme.test"},
+                        }
+                    ]
+                }
+            )
+        return httpx.Response(404, json={"err": f"unrouted: {path}"})  # pragma: no cover
+
+    @staticmethod
+    def _json(payload: dict[str, Any]) -> httpx.Response:
+        return httpx.Response(
+            200, content=json.dumps(payload), headers={"content-type": "application/json"}
+        )
+
+
+def _figma_cursor(
+    *,
+    since: str = "2026-07-18T10:00:00Z",
+    proj_hash: str = _FIGMA_PROJ_HASH,
+    files: dict[str, _FigmaFileCursorEntry] | None = None,
+) -> str:
+    file_map = (
+        files
+        if files is not None
+        else {
+            "file-conformance": _FigmaFileCursorEntry(
+                last_modified="2026-07-18T09:00:00Z", version="101"
+            ),
+            "file-removed": _FigmaFileCursorEntry(
+                last_modified="2026-07-18T08:00:00Z", version="99"
+            ),
+        }
+    )
+    return _encode_figma_cursor(
+        team_id="team-1",
+        since=since,
+        team_acl_hash=_FIGMA_TEAM_HASH,
+        projects={
+            "proj-1": _FigmaProjectCursorEntry(acl_hash=proj_hash, files=file_map),
+        },
+    )
+
+
+_FIGMA_ALICE = uuid.uuid4()
+_FIGMA_CTX = AclMappingContext(
+    email_to_user_id={"alice@acme.test": _FIGMA_ALICE},
+    evaluated_at=datetime(2026, 7, 18, tzinfo=UTC),
+)
+
+
+class _FigmaHarness(ConnectorHarness):
+    """Managed Figma connector harness over the real guarded client."""
+
+    @asynccontextmanager
+    async def run(self, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[ConnectorRun]:
+        async with self._client(monkeypatch, _FakeFigmaConformance()) as http:
+            yield ConnectorRun(http=http, acl_context=_FIGMA_CTX)
+
+    @asynccontextmanager
+    async def faulting_run(self, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[ConnectorRun]:
+        fake = _FakeFigmaConformance()
+        fake.fail_all = True
+        async with self._client(monkeypatch, fake) as http:
+            yield ConnectorRun(http=http, acl_context=_FIGMA_CTX)
+
+    @asynccontextmanager
+    async def _client(
+        self, monkeypatch: pytest.MonkeyPatch, fake: _FakeFigmaConformance
+    ) -> AsyncIterator[httpx.AsyncClient]:
+        from app.connectors.oauth import build_authenticated_client
+        from app.connectors.registry import get_connector
+
+        monkeypatch.setattr(net_egress, "resolve_safe_ip", lambda _host: "104.18.32.7")
+        monkeypatch.setattr(net_egress, "pin_url_to_ip", lambda url, _ip: url)
+        spec = get_connector("figma").oauth_spec()  # type: ignore[attr-defined]
+        client = build_authenticated_client(
+            spec,
+            access_token="figma-conformance-token",
+            timeout=5.0,
+            inner_transport=httpx.MockTransport(fake.handler),
+        )
+        try:
+            yield client
+        finally:
+            await client.aclose()
+
+
+_FIGMA = _FigmaHarness(
+    name="figma",
+    valid_config={"team_id": "team-1", "project_ids": ["proj-1"], "include_comments": True},
+    invalid_configs=(
+        {},
+        {"team_id": ""},
+        {"team_id": "../evil"},
+        {"team_id": "team-1", "project_ids": []},
+        {"team_id": "team-1", "project_ids": "proj-1"},
+        {"team_id": "team-1", "include_comments": "yes"},
+        {"team_id": "team-1", "unknown_key": True},
+    ),
+    sync_fault_code="figma_api_error",
+    changes_fault_code="figma_api_error",
+    start_cursor=_figma_cursor(),
+    expired_cursor="legacy-figma-cursor",
+    fault_cursor=_figma_cursor(since="2021-01-01T00:00:00Z"),
+    cascade_cursor=_figma_cursor(
+        since="2026-07-18T10:30:00Z",
+        proj_hash="stale-project-acl-hash",
+        files={
+            "file-conformance": _FigmaFileCursorEntry(
+                last_modified="2026-07-18T10:30:00Z", version="102"
+            )
+        },
+    ),
+    cascade_scope_id="project:proj-1",
+    incomplete_cursor=_figma_cursor(since="2022-01-01T00:00:00Z"),
+    acl_context=_FIGMA_CTX,
+    acl_cases=(
+        AclCase(
+            label="attested Figma project member maps to that user only",
+            raw={
+                "permissions": [
+                    {
+                        "type": "user",
+                        "role": "editor",
+                        "email": "alice@acme.test",
+                        "origin": "direct",
+                    },
+                    {
+                        "type": "user",
+                        "role": "viewer",
+                        "email": "bob@acme.test",
+                        "origin": "direct",
+                    },
+                ],
+                "direct_only": False,
+            },
+            source_allow=frozenset({f"user:{_FIGMA_ALICE}", "user:<bob-unattested>"}),
+            expected=frozenset({f"user:{_FIGMA_ALICE}"}),
+        ),
+        AclCase(
+            label="explicit link-public Figma file maps to tenant",
+            raw={
+                "permissions": [{"type": "anyone", "role": "viewer", "origin": "direct"}],
+                "direct_only": False,
+            },
+            source_allow=frozenset({"tenant"}),
+            expected=frozenset({"tenant"}),
+        ),
+        AclCase(
+            label="unexpanded Figma team grants nobody in v1",
+            raw={
+                "permissions": [
+                    {"type": "team", "role": "viewer", "name": "Design", "origin": "inherited"}
+                ],
+                "direct_only": False,
+            },
+            source_allow=frozenset({f"user:{_FIGMA_ALICE}"}),
+            expected=frozenset(),
+        ),
+        AclCase(
+            label="Figma org-wide and domain shares grant nobody in v1",
+            raw={
+                "permissions": [
+                    {"type": "org", "role": "viewer", "origin": "inherited"},
+                    {
+                        "type": "domain",
+                        "role": "viewer",
+                        "domain": "acme.test",
+                        "origin": "inherited",
+                    },
+                ],
+                "direct_only": False,
+            },
+            source_allow=frozenset({"tenant"}),
+            expected=frozenset(),
+        ),
+        AclCase(
+            label="invite-only project drops inherited team member",
+            raw={
+                "permissions": [
+                    {
+                        "type": "user",
+                        "role": "editor",
+                        "email": "alice@acme.test",
+                        "origin": "inherited",
+                    }
+                ],
+                "direct_only": True,
+            },
+            source_allow=frozenset(),
+            expected=frozenset(),
+        ),
+    ),
+)
+
+
 _HARNESSES: dict[str, ConnectorHarness] = {
     _WEB.name: _WEB,
     _GDRIVE.name: _GDRIVE,
@@ -6363,6 +6671,7 @@ _HARNESSES: dict[str, ConnectorHarness] = {
     _ASANA.name: _ASANA,
     _SERVICENOW.name: _SERVICENOW,
     _INTERCOM.name: _INTERCOM,
+    _FIGMA.name: _FIGMA,
 }
 
 
