@@ -38,6 +38,8 @@ from app.domain.entities import AuditOutcome, TenantToolPolicy
 from app.services.audit import AuditSink
 from app.services.tools.registry import all_tools, has_tool
 
+DATABASE_DRAFT_TOOL = "draft_database_query"
+
 
 @dataclass(frozen=True, slots=True)
 class EffectiveToolDecision:
@@ -134,7 +136,7 @@ class ToolPolicyService:
         self._tenant_id = tenant_id
         self._policies = TenantToolPolicyRepository(session, tenant_id)
 
-    async def list_policy(self) -> list[ToolPolicyEntryView]:
+    async def list_policy(self, *, include_dedicated: bool = True) -> list[ToolPolicyEntryView]:
         """The full per-tenant tool policy: one entry per registered tool.
 
         The registry is the source of truth for *which* tools exist and their
@@ -143,7 +145,10 @@ class ToolPolicyService:
         Tenant-scoped (INV-1).
         """
         overrides = {p.tool_name: p for p in await self._policies.list_all()}
-        return [self._entry(row, overrides) for row in _registry_rows()]
+        return [
+            self._entry(row, overrides)
+            for row in _registry_rows(include_dedicated=include_dedicated)
+        ]
 
     async def set_policy(
         self,
@@ -164,7 +169,7 @@ class ToolPolicyService:
         ``enabled`` is the admin pre-approval that lets the approval gate execute it
         (the ``run_python`` unlock). Returns the full resulting policy (a read-back).
         """
-        if not has_tool(tool_name):
+        if tool_name != DATABASE_DRAFT_TOOL and not has_tool(tool_name):
             # Deny-by-default: an unknown tool name cannot be stored (INV-8).
             raise ValidationError(f"Unknown tool: {tool_name!r}.", code="unknown_tool")
         await self._policies.upsert(
@@ -231,14 +236,14 @@ class _RegistryRow:
     description: str
 
 
-def _registry_rows() -> list[_RegistryRow]:
+def _registry_rows(*, include_dedicated: bool) -> list[_RegistryRow]:
     """The registry's static per-tool metadata rows, sorted by tool name.
 
     Localizes the registry read so :meth:`ToolPolicyService.list_policy` iterates a
     plain record rather than the adapter-bound ``ToolDefinition`` — the service stays
     free of the tool-platform's handler/schema surface.
     """
-    return [
+    rows = [
         _RegistryRow(
             tool_name=defn.name,
             risk_tier=defn.risk_tier.value,
@@ -248,9 +253,21 @@ def _registry_rows() -> list[_RegistryRow]:
         )
         for defn in all_tools()
     ]
+    if include_dedicated:
+        rows.append(
+            _RegistryRow(
+                tool_name=DATABASE_DRAFT_TOOL,
+                risk_tier="T0",
+                read_only=True,
+                requires_approval=False,
+                description="Draft a read-only SQL query in the Databases workspace.",
+            )
+        )
+    return sorted(rows, key=lambda row: row.tool_name)
 
 
 __all__ = [
+    "DATABASE_DRAFT_TOOL",
     "EffectiveToolDecision",
     "ToolPolicyEntryView",
     "ToolPolicyService",
