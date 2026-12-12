@@ -154,7 +154,7 @@
 }
 .lc-home[data-layout='start_task'] .lc-home__actions {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(11rem, 100%), 1fr));
 }
 .lc-home[data-layout='start_task'] .lc-home__action {
   min-height: 5rem;

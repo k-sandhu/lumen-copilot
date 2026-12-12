@@ -94,6 +94,7 @@ describe('Home', () => {
       'href',
       '/documents/doc-2',
     );
+    expect(screen.getByRole('link', { name: 'Open Tasks' })).toHaveAttribute('href', '/tasks');
     expect(panel('My uploads').queryByText('Shared plan.pdf')).not.toBeInTheDocument();
     const documentReads = fetch.mock.calls
       .map(([input]) => String(input))
@@ -163,6 +164,7 @@ describe('Home', () => {
     const { user } = mount();
     expect(await panel('My uploads').findByText('Notes.docx')).toBeVisible();
     await user.click(panel('My uploads').getByRole('button', { name: 'Next page' }));
+    expect(screen.getByRole('link', { name: 'Open Tasks' })).toHaveAttribute('href', '/tasks');
     expect(panel('My uploads').queryByText('Notes.docx')).not.toBeInTheDocument();
     expect(panel('New files').getByText('Shared plan.pdf')).toBeVisible();
     resolvePage(json({ items: [], next_cursor: null }));

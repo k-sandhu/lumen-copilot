@@ -1,0 +1,304 @@
+"""Exercise the strict profile through the runner using an in-memory daemon."""
+
+from __future__ import annotations
+
+import base64
+import io
+import tarfile
+import time
+from copy import deepcopy
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+from uuid import uuid4
+
+import pytest
+from test_engine import _Api, _Client, _Container, _Containers
+
+from lumen_sandbox_runner import hardened
+from lumen_sandbox_runner.engine import DockerSandboxEngine, RunnerError
+from lumen_sandbox_runner.models import EnsureSessionRequest, ExecuteRequest
+
+IMAGE = "sandbox-exec@sha256:" + "a" * 64
+IMAGE_ID = "sha256:" + "b" * 64
+
+
+class HardenedContainers(_Containers):
+    def create(self, image: str, **kwargs: object) -> _Container:
+        value = super().run(image, **kwargs)
+        value.attrs["Image"] = image
+        value.attrs["HostConfig"].update(
+            {
+                "NetworkMode": kwargs.get("network_mode"),
+                "Privileged": kwargs.get("privileged", False),
+                "CapDrop": kwargs.get("cap_drop"),
+                "SecurityOpt": kwargs.get("security_opt"),
+                "PidMode": "",
+                "IpcMode": kwargs.get("ipc_mode", "private"),
+                "Init": kwargs.get("init"),
+            }
+        )
+        value.attrs["Config"].update(
+            {
+                "User": kwargs.get("user"),
+                "Cmd": kwargs.get("command"),
+                "Env": [f"{key}={item}" for key, item in kwargs["environment"].items()],
+            }
+        )
+        value.attrs["Mounts"] = [
+            {"Type": "volume", "Driver": "local", "Destination": "/workspace", "RW": True}
+        ]
+        value.image = SimpleNamespace(id=IMAGE_ID, attrs={"RepoDigests": [IMAGE]})
+        value.status = "created"
+        return value
+
+    def run(self, image: str, **kwargs: object) -> _Container:
+        pytest.fail("the hardened profile must use create without the SDK's auto-pull path")
+
+
+class Daemon(_Client):
+    def __init__(self) -> None:
+        super().__init__()
+        self.containers = HardenedContainers()
+        self.api = _Api(self.containers)
+        self.inspection: dict[str, Any] = {
+            "ID": "dedicated-fixture",
+            "OSType": "linux",
+            "Labels": ["lumen.sandbox.execution.host=true"],
+            "Runtimes": {"runsc": {"path": "runsc"}},
+            "MemoryLimit": True,
+            "SwapLimit": True,
+            "PidsLimit": True,
+            "CpuCfsQuota": True,
+        }
+        self.images.present.add(IMAGE)
+        self.image = SimpleNamespace(
+            id=IMAGE_ID,
+            attrs={"RepoDigests": [IMAGE], "Os": "linux", "Config": {"Env": [], "Volumes": {}}},
+        )
+        self.images.get = lambda name: self.image if name == IMAGE else None
+
+    def info(self) -> dict[str, Any]:
+        return deepcopy(self.inspection)
+
+
+@pytest.fixture
+def daemon(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Daemon:
+    monkeypatch.setenv("SANDBOX_PROFILE", "hardened")
+    monkeypatch.setenv("SANDBOX_RUNTIME", "runsc")
+    monkeypatch.setenv("SANDBOX_IMAGE", IMAGE)
+    monkeypatch.setenv("SANDBOX_EXECUTION_DAEMON_ID", "dedicated-fixture")
+    monkeypatch.setenv("SANDBOX_DOCKER_HOST", "tcp://execution.fixture.test:2376")
+    for role in ("CA", "CERT", "KEY"):
+        path = tmp_path / role
+        path.touch()
+        monkeypatch.setenv(f"SANDBOX_DOCKER_{role}", str(path))
+    return Daemon()
+
+
+def session_request(**change: object) -> EnsureSessionRequest:
+    return EnsureSessionRequest.model_validate(
+        {
+            "generation": 1,
+            "profile": "hardened",
+            "image": IMAGE,
+            "container": {
+                "runtime": "runsc",
+                "cpus": 0.5,
+                "memory_bytes": 64 * 1024 * 1024,
+                "pids_limit": 40,
+                "scratch_bytes": 8 * 1024 * 1024,
+                "wall_clock_seconds": 2,
+                "output_bytes_cap": 64 * 1024,
+            },
+            **change,
+        }
+    )
+
+
+def execute_request(**change: object) -> ExecuteRequest:
+    return ExecuteRequest.model_validate(
+        {
+            "generation": 1,
+            "profile": "hardened",
+            "execution_id": uuid4(),
+            "container": session_request().container.model_dump(),
+            "code": "print('bounded synthetic result')",
+            **change,
+        }
+    )
+
+
+def test_hardened_runner_refuses_a_compatibility_request(daemon: Daemon) -> None:
+    engine = DockerSandboxEngine(daemon)
+    with pytest.raises(RunnerError, match="profile"):
+        engine.ensure(
+            uuid4(), EnsureSessionRequest(generation=1, image=IMAGE, container={"runtime": "runsc"})
+        )
+    assert not daemon.containers.run_kwargs
+
+
+@pytest.mark.parametrize(
+    "host", ["unix:///var/run/docker.sock", "tcp://localhost:2376", "tcp://127.0.0.1:2376"]
+)
+def test_hardened_profile_refuses_socket_or_loopback(
+    daemon: Daemon, monkeypatch: pytest.MonkeyPatch, host: str
+) -> None:
+    monkeypatch.setenv("SANDBOX_DOCKER_HOST", host)
+    with pytest.raises(RunnerError, match="enrolled remote daemon"):
+        DockerSandboxEngine(daemon)
+
+
+def test_hardened_client_uses_only_explicit_verified_mtls(
+    daemon: Daemon, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tls: dict[str, object] = {}
+    transport: dict[str, object] = {}
+
+    def tls_config(**kwargs: object) -> object:
+        tls.update(kwargs)
+        return tls
+
+    def docker_client(**kwargs: object) -> object:
+        transport.update(kwargs)
+        return daemon
+
+    monkeypatch.setenv("DOCKER_HOST", "unix:///var/run/docker.sock")
+    monkeypatch.setattr(hardened, "TLSConfig", tls_config)
+    monkeypatch.setattr(hardened, "DeadlineDockerClient", docker_client)
+    assert DockerSandboxEngine().ready()["profile"] == "hardened"
+    assert transport["base_url"] == "tcp://execution.fixture.test:2376"
+    assert transport["tls"] == tls
+    assert tls["verify"] is True
+    assert len(tls["client_cert"]) == 2
+    assert daemon.api.trust_env is False
+
+
+@pytest.mark.parametrize(
+    ("setting", "value"),
+    [
+        ("ID", "another-host"),
+        ("Labels", []),
+        ("Runtimes", {"runc": {"path": "runc"}}),
+        ("MemoryLimit", False),
+        ("PidsLimit", False),
+        ("CpuCfsQuota", False),
+    ],
+)
+def test_readiness_rejects_wrong_host_or_missing_controls(
+    daemon: Daemon, setting: str, value: object
+) -> None:
+    daemon.inspection[setting] = value
+    engine = DockerSandboxEngine(daemon)
+    with pytest.raises(RunnerError, match="hardened") as rejection:
+        engine.ready()
+    assert rejection.value.status_code == 503
+    assert not daemon.containers.run_kwargs
+
+
+def test_ready_requires_the_pinned_image_and_safe_metadata(daemon: Daemon) -> None:
+    engine = DockerSandboxEngine(daemon)
+    assert engine.ready() == {"status": "ready", "profile": "hardened"}
+    daemon.image.attrs["Config"]["Env"] = ["UNREVIEWED_VALUE=fixture"]
+    with pytest.raises(RunnerError, match="hardened"):
+        engine.ready()
+    assert not daemon.images.pulls
+
+
+def test_launch_inspects_controls_and_packages_cannot_reach_the_resolver(daemon: Daemon) -> None:
+    engine = DockerSandboxEngine(daemon)
+    session = uuid4()
+    engine.ensure(session, session_request())
+    opts = daemon.containers.run_kwargs[0]
+    assert opts["user"] == "1000:1000"
+    assert opts["network_mode"] == "none"
+    assert opts["read_only"] is True
+    assert opts["runtime"] == "runsc"
+    assert opts["privileged"] is False
+    assert opts["cap_drop"] == ["ALL"]
+    assert opts["volumes"] is None
+    assert len(opts["mounts"]) == 1
+    assert opts["init"] is False
+    with pytest.raises(RunnerError, match="package"):
+        engine.execute_existing(session, execute_request(packages=["sample-package"]))
+    assert daemon.containers.values[0].python_calls == 0
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("PidsLimit", 0), ("Runtime", "runc"), ("ReadonlyRootfs", False), ("NetworkMode", "bridge")],
+)
+def test_actual_runtime_and_bounds_are_rechecked_before_execution(
+    daemon: Daemon, field: str, value: object
+) -> None:
+    engine = DockerSandboxEngine(daemon)
+    session = uuid4()
+    engine.ensure(session, session_request())
+    container = daemon.containers.values[0]
+    container.attrs["HostConfig"][field] = value
+    with pytest.raises(RunnerError, match="hardened"):
+        engine.execute_existing(session, execute_request())
+    assert container.python_calls == 0
+    assert container.removed_volumes
+
+
+def test_hardened_staging_and_output_round_trip(daemon: Daemon) -> None:
+    engine = DockerSandboxEngine(daemon)
+    session = uuid4()
+    engine.ensure(session, session_request())
+    container = daemon.containers.values[0]
+    tar_members: dict[str, tarfile.TarInfo] = {}
+    staged: dict[str, bytes] = {}
+    original_put = container.put_archive
+
+    def record(path: str, data: bytes) -> bool:
+        with tarfile.open(fileobj=io.BytesIO(data), mode="r:*") as archive:
+            for item in archive:
+                tar_members[item.name] = item
+                if item.isfile():
+                    content = archive.extractfile(item)
+                    assert content is not None
+                    staged[item.name] = content.read()
+        return original_put(path, data)
+
+    container.put_archive = record
+    container.output_files = [("result.txt", 5)]
+    request = execute_request(
+        inputs=[{"ref_id": uuid4(), "dest_path": "sample.txt", "data_b64": "aGVsbG8="}]
+    )
+    result = engine.execute_existing(session, request)
+    assert result["status"] == "succeeded", result
+    assert staged["inputs/sample.txt"] == b"hello"
+    staged_input = tar_members["inputs/sample.txt"]
+    assert (staged_input.uid, staged_input.mode) == (0, 0o444)
+    assert tar_members[f".lumen/runs/{request.execution_id}/output"].uid == 1000
+    assert base64.b64decode(result["output_files"][0]["data_b64"]) == b"zzzzz"
+
+
+def test_startup_recovers_owned_hardened_workspaces_only(daemon: Daemon) -> None:
+    old = DockerSandboxEngine(daemon)
+    session = uuid4()
+    old.ensure(session, session_request())
+    orphan = daemon.containers.values[0]
+    outside = _Container({"lumen.sandbox.managed": "true"}, [])
+    daemon.containers.values.append(outside)
+    replacement = DockerSandboxEngine(daemon)
+    assert replacement.recover_hardened_sessions() == 1
+    assert orphan.removed_volumes
+    assert not outside.removed
+    assert replacement.recover_hardened_sessions() == 0
+
+
+def test_expired_execution_and_repeated_cleanup_remove_the_workspace(daemon: Daemon) -> None:
+    engine = DockerSandboxEngine(daemon)
+    session = uuid4()
+    engine.ensure(session, session_request())
+    container = daemon.containers.values[0]
+    request = execute_request(deadline_unix=time.time() - 1)
+    result = engine.execute_existing(session, request)
+    assert result["termination_reason"] == "sandbox_limit_wall_clock"
+    assert container.python_calls == 0
+    assert container.removed_volumes
+    daemon.inspection["Runtimes"] = {}
+    engine.cancel(session, request.generation, request.execution_id)
+    engine.cancel(session, request.generation, request.execution_id)

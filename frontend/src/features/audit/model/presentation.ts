@@ -33,6 +33,11 @@ export function kindForEventType(type: AuditEventType): AuditKind {
     case 'action.requested':
     case 'action.approved':
     case 'action.executed':
+    case 'task.create':
+    case 'task.update':
+    case 'task_list.create':
+    case 'task_list.invite':
+    case 'task_list.revoke':
       return 'action';
     default:
       // The taxonomy has 84 actions and only ever grows (#545), so an exhaustive
@@ -83,6 +88,15 @@ export function eventTypeLabel(type: AuditEventType): string {
     'action.requested': 'Action requested',
     'action.approved': 'Action approved',
     'action.executed': 'Action executed',
+    'task.create': 'Created task',
+    'task.index': 'Listed tasks',
+    'task.read': 'Viewed task',
+    'task.update': 'Updated task',
+    'task_list.create': 'Created task list',
+    'task_list.index': 'Listed task lists',
+    'task_list.invite': 'Granted task list access',
+    'task_list.read': 'Viewed task list',
+    'task_list.revoke': 'Revoked task list access',
   };
   return LABELS[type] ?? humanise(type);
 }

@@ -43,6 +43,20 @@ describe('kindForEventType', () => {
 });
 
 describe('eventTypeLabel', () => {
+  it.each([
+    ['task.create', 'Created task', 'action'],
+    ['task.index', 'Listed tasks', 'access'],
+    ['task.read', 'Viewed task', 'access'],
+    ['task.update', 'Updated task', 'action'],
+    ['task_list.create', 'Created task list', 'action'],
+    ['task_list.index', 'Listed task lists', 'access'],
+    ['task_list.invite', 'Granted task list access', 'action'],
+    ['task_list.read', 'Viewed task list', 'access'],
+    ['task_list.revoke', 'Revoked task list access', 'action'],
+  ] as const)('labels %s with its task operation and visual kind', (type, label, kind) => {
+    expect(eventTypeLabel(type)).toBe(label);
+    expect(kindForEventType(type)).toBe(kind);
+  });
   it('gives a human label for each event type', () => {
     expect(eventTypeLabel('permission.denied')).toBe('Permission denied');
     expect(eventTypeLabel('retrieval.query')).toBe('Retrieval');

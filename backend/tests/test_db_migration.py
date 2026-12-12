@@ -57,6 +57,9 @@ _MVP_TABLES = {
 # preferences/saved-search/recent tables (0009–0011, epic #144), and
 # tool_invocations (0013, issue #207 — the governed tool platform trace).
 _ALL_TABLES = _MVP_TABLES | {
+    "task_lists",
+    "task_list_members",
+    "work_tasks",
     "refresh_tokens",
     "sources",
     "grants",
@@ -198,7 +201,9 @@ def test_migration_chain_is_linear_single_head() -> None:
     one-element list is the offline form of the ``alembic heads`` == 1 acceptance.
     """
     script = ScriptDirectory.from_config(_alembic_config())
-    assert list(script.get_heads()) == ["0059_rls_sentinel"]
+    assert list(script.get_heads()) == ["0060_shared_tasks"]
+    tasks = script.get_revision("0060_shared_tasks")
+    assert tasks is not None and tasks.down_revision == "0059_rls_sentinel"
     guarded = script.get_revision("0059_rls_sentinel")
     assert guarded is not None and guarded.down_revision == "0058_home_layout"
     home_layout = script.get_revision("0058_home_layout")
@@ -1338,7 +1343,7 @@ async def test_live_upgrade_then_downgrade_round_trip() -> None:
         async with engine.connect() as conn:
             names = set(await conn.run_sync(lambda c: inspect(c).get_table_names()))
             assert await conn.scalar(text("SELECT version_num FROM alembic_version")) == (
-                "0059_rls_sentinel"
+                "0060_shared_tasks"
             )
             historical = (
                 await conn.execute(

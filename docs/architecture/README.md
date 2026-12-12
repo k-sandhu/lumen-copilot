@@ -40,5 +40,7 @@ For a dated visual walkthrough of the decisions, supersessions, and implementati
 | [0027](0027-llm-observability-phoenix-and-metrics.md) | LLM observability and ops metrics — OpenTelemetry → Arize Phoenix (self-hosted, ELv2 exception) + Prometheus/Grafana | Accepted |
 | [0029](0029-bounded-sandbox-sessions.md) | Bounded sandbox sessions by default — deployment ceilings, tenant narrowing, atomic accounting (amends 0020) | Proposed |
 | [0032](0032-hosted-web-search.md) | Optional hosted web search (amends 0014) | Proposed |
+| [0035](0035-direct-postgres.md) | Governed direct PostgreSQL reads | Accepted |
+| [0037](0037-governed-query-boundary.md) | Live database access across enterprise networks | Accepted |
 
 > The remaining `.claude/` harness work (OD-6 remainder) is tracked in [../specs/0001-open-decisions.md](../specs/0001-open-decisions.md). CI (OD-7) closed through #655 and ADR-0026. Each costly, non-obvious choice gets its own ADR before code lands.

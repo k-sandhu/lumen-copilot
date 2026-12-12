@@ -25,7 +25,7 @@ default; startup readiness rejects a runtime override that disagrees.
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 
 from sqlalchemy import (
@@ -33,6 +33,7 @@ from sqlalchemy import (
     BigInteger,
     Boolean,
     CheckConstraint,
+    Date,
     DateTime,
     ForeignKey,
     ForeignKeyConstraint,
@@ -1109,6 +1110,68 @@ class Grant(TenantScopedMixin, Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
+
+
+class TaskList(TenantScopedMixin, Base):
+    __tablename__ = "task_lists"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id", name="uq_task_list_scope"),
+        CheckConstraint("kind IN ('team','personal')", name="ck_list_kind"),
+        Index("ix_task_lists_page", "tenant_id", "created_at", "id"),
+    )
+
+    id: Mapped[uuid.UUID] = _pk()
+    name: Mapped[str] = mapped_column(String(100))
+    kind: Mapped[str] = mapped_column(String(8))
+    owner_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class TaskListMember(TenantScopedMixin, Base):
+    """The owner also has a row, so assignment always references the roster."""
+
+    __tablename__ = "task_list_members"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "list_id"], ["task_lists.tenant_id", "task_lists.id"], ondelete="CASCADE"
+        ),
+        UniqueConstraint("tenant_id", "list_id", "user_id", name="uq_task_roster_scope"),
+        Index("ix_task_member_lists", "tenant_id", "user_id", "list_id"),
+    )
+
+    id: Mapped[uuid.UUID] = _pk()
+    list_id: Mapped[uuid.UUID] = mapped_column(Uuid())
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+
+
+class WorkTask(TenantScopedMixin, TimestampMixin, Base):
+    __tablename__ = "work_tasks"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "list_id", "assignee_id"],
+            [
+                "task_list_members.tenant_id",
+                "task_list_members.list_id",
+                "task_list_members.user_id",
+            ],
+            ondelete="NO ACTION",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "list_id"], ["task_lists.tenant_id", "task_lists.id"], ondelete="CASCADE"
+        ),
+        Index("ix_work_tasks_page", "tenant_id", "list_id", "created_at", "id"),
+        Index("ix_work_tasks_mine", "tenant_id", "list_id", "assignee_id", "created_at", "id"),
+    )
+
+    id: Mapped[uuid.UUID] = _pk()
+    list_id: Mapped[uuid.UUID] = mapped_column(Uuid())
+    assignee_id: Mapped[uuid.UUID] = mapped_column(Uuid())
+    title: Mapped[str] = mapped_column(String(240))
+    notes: Mapped[str] = mapped_column(String(4000))
+    due_date: Mapped[date | None] = mapped_column(Date)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    version: Mapped[int] = mapped_column(Integer, default=1)
 
 
 class Group(TenantScopedMixin, TimestampMixin, Base):
