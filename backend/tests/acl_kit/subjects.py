@@ -31,6 +31,7 @@ from . import (
     salesforce,
     slack,
     synthetic,
+    zendesk,
 )
 from .subject import AclSubject
 
@@ -49,6 +50,7 @@ SUBJECTS: tuple[AclSubject, ...] = (
     salesforce.SUBJECT,
     slack.SUBJECT,
     synthetic.SUBJECT,
+    zendesk.SUBJECT,
 )
 
 # Ids pytest shows for each parametrization.

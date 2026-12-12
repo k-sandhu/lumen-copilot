@@ -455,6 +455,10 @@ ALLOWED_DEPLOYMENT_CONFIG: frozenset[str] = frozenset(
         "web_search_rate_window_seconds",
         "web_search_timeout_seconds",
         "web_user_agent",
+        "zendesk_fetch_max_bytes",
+        "zendesk_oauth_client_id",
+        "zendesk_oauth_client_secret",
+        "zendesk_oauth_subdomain",
     }
 )
 

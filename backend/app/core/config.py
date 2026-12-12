@@ -491,6 +491,28 @@ class Settings(PasswordHashingSettings):
     gitlab_fetch_max_bytes: int = Field(
         default=5 * 1024 * 1024, ge=1, alias="GITLAB_FETCH_MAX_BYTES"
     )
+    # --- Zendesk connector (Issue #1153, ADR-0019) ---
+    # Optional deployment-level Zendesk OAuth 2.0 app registration and pinned
+    # Zendesk subdomain (e.g. ``acme`` -> ``acme.zendesk.com``).
+    zendesk_oauth_subdomain: str = Field(default="", alias="ZENDESK_OAUTH_SUBDOMAIN")
+    zendesk_oauth_client_id: str = Field(default="", alias="ZENDESK_OAUTH_CLIENT_ID")
+    zendesk_oauth_client_secret: str = Field(default="", alias="ZENDESK_OAUTH_CLIENT_SECRET")
+    # Per-payload/attachment safety cap for the Zendesk connector (bytes).
+    zendesk_fetch_max_bytes: int = Field(
+        default=20 * 1024 * 1024, ge=1, alias="ZENDESK_FETCH_MAX_BYTES"
+    )
+
+    @field_validator("zendesk_oauth_subdomain")
+    @classmethod
+    def _validate_zendesk_oauth_subdomain(cls, value: str) -> str:
+        cleaned = value.strip().casefold()
+        if not cleaned:
+            return ""
+        if not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", cleaned):
+            raise ValueError(
+                "ZENDESK_OAUTH_SUBDOMAIN must be a single lowercase Zendesk subdomain label"
+            )
+        return cleaned
     # --- Notion connector (ADR-0019 §4, issue #1129) ---
     # Optional platform OAuth registration for Notion public integrations.
     # Blank defaults let local/deployed stacks without Notion configured boot cleanly.

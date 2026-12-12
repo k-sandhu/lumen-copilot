@@ -4114,6 +4114,310 @@ _GITLAB = _GitLabHarness(
 )
 
 
+# --- zendesk -----------------------------------------------------------------
+
+
+class _FakeZendesk:
+    """Minimal scriptable Zendesk REST v2 + Help Center double for conformance."""
+
+    def __init__(self) -> None:
+        self.fail_all = False
+        self.users: list[dict[str, Any]] = [
+            {"id": 10, "email": "alice@acme.test", "name": "Alice", "role": "agent"},
+            {"id": 11, "email": "bob@acme.test", "name": "Bob", "role": "end-user"},
+        ]
+        self.ticket: dict[str, Any] = {
+            "id": 101,
+            "subject": "Conformance Ticket",
+            "description": "Ticket body for SDK conformance.",
+            "status": "open",
+            "priority": "normal",
+            "is_public": True,
+            "assignee_id": 10,
+            "requester_id": 11,
+            "group_id": 20,
+            "brand_id": 5,
+            "updated_at": "2026-07-18T10:00:00Z",
+        }
+        self.article: dict[str, Any] = {
+            "id": 5001,
+            "title": "Conformance Help Article",
+            "body": "<p>Public help center guidance.</p>",
+            "locale": "en-us",
+            "section_id": 3001,
+            "user_segment_id": None,
+            "draft": False,
+            "html_url": "https://acme.zendesk.com/hc/en-us/articles/5001",
+            "updated_at": "2026-07-18T10:05:00Z",
+        }
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        if self.fail_all:
+            return httpx.Response(500, json={"error": "zendesk unavailable"})
+        path = request.url.path
+        params = request.url.params
+        if path == "/api/v2/users/me.json":
+            return self._json({"user": {"id": 1, "email": "admin@acme.test", "role": "admin"}})
+        if path == "/api/v2/incremental/tickets/cursor.json":
+            cursor = params.get("cursor")
+            if cursor == "cursor-expired":
+                return httpx.Response(410, json={"error": "cursor expired"})
+            if cursor == "cursor-fault":
+                return httpx.Response(500, json={"error": "transient failure"})
+            if cursor == "cursor-1":
+                return self._json(
+                    {
+                        "tickets": [dict(self.ticket), {"id": 102, "status": "deleted"}],
+                        "users": list(self.users),
+                        "after_cursor": "cursor-2",
+                        "end_of_stream": True,
+                    }
+                )
+            if cursor == "cursor-cascade":
+                return self._json(
+                    {
+                        "tickets": [],
+                        "changed_group_ids": [20],
+                        "users": list(self.users),
+                        "after_cursor": "cursor-cascade-next",
+                        "end_of_stream": True,
+                    }
+                )
+            if cursor == "cursor-incomplete":
+                return self._json(
+                    {
+                        "tickets": [{"id": 999}],
+                        "users": list(self.users),
+                        "after_cursor": "cursor-incomplete-next",
+                        "end_of_stream": True,
+                    }
+                )
+            if cursor is not None:
+                return self._json(
+                    {
+                        "tickets": [],
+                        "users": [],
+                        "after_cursor": f"{cursor}-next",
+                        "end_of_stream": True,
+                    }
+                )
+            return self._json(
+                {
+                    "tickets": [dict(self.ticket)],
+                    "users": list(self.users),
+                    "after_cursor": "cursor-baseline",
+                    "end_of_stream": True,
+                }
+            )
+        if path.startswith("/api/v2/tickets/") and path.endswith("/comments.json"):
+            return self._json(
+                {
+                    "comments": [
+                        {
+                            "id": 1,
+                            "author_id": 10,
+                            "public": True,
+                            "body": "Public reply",
+                            "created_at": "2026-07-18T10:01:00Z",
+                        }
+                    ],
+                    "users": list(self.users),
+                    "meta": {"has_more": False},
+                }
+            )
+        if path == "/api/v2/deleted_tickets.json":
+            return self._json({"deleted_tickets": [], "meta": {"has_more": False}})
+        if path.startswith("/api/v2/groups/") and path.endswith("/tickets.json"):
+            return self._json(
+                {
+                    "tickets": [dict(self.ticket)],
+                    "users": list(self.users),
+                    "meta": {"has_more": False},
+                }
+            )
+        if path == "/api/v2/help_center/incremental/articles.json":
+            start_time = int(params.get("start_time", "0"))
+            if start_time == 0:
+                return self._json(
+                    {
+                        "articles": [dict(self.article)],
+                        "end_time": 1_784_368_800,
+                        "end_of_stream": True,
+                    }
+                )
+            return self._json({"articles": [], "end_time": start_time, "end_of_stream": True})
+        return httpx.Response(404, json={"error": "unrouted"})  # pragma: no cover
+
+    @staticmethod
+    def _json(payload: dict[str, Any]) -> httpx.Response:
+        return httpx.Response(
+            200, content=json.dumps(payload), headers={"content-type": "application/json"}
+        )
+
+
+_ZENDESK_ALICE = uuid.uuid4()
+_ZENDESK_BOB = uuid.uuid4()
+_ZENDESK_CTX = AclMappingContext(
+    email_to_user_id={
+        "alice@acme.test": _ZENDESK_ALICE,
+        "bob@acme.test": _ZENDESK_BOB,
+    },
+    evaluated_at=datetime(2026, 7, 18, tzinfo=UTC),
+)
+
+
+class _ZendeskHarness(ConnectorHarness):
+    """Managed Zendesk connector harness over the real guarded client."""
+
+    @asynccontextmanager
+    async def run(self, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[ConnectorRun]:
+        async with self._client(monkeypatch, _FakeZendesk()) as http:
+            yield ConnectorRun(http=http, acl_context=_ZENDESK_CTX)
+
+    @asynccontextmanager
+    async def faulting_run(self, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[ConnectorRun]:
+        fake = _FakeZendesk()
+        fake.fail_all = True
+        async with self._client(monkeypatch, fake) as http:
+            yield ConnectorRun(http=http, acl_context=_ZENDESK_CTX)
+
+    @asynccontextmanager
+    async def _client(
+        self, monkeypatch: pytest.MonkeyPatch, fake: _FakeZendesk
+    ) -> AsyncIterator[httpx.AsyncClient]:
+        from app.connectors.oauth import build_authenticated_client
+        from app.connectors.registry import get_connector
+        from app.core.config import get_settings
+
+        tuned = get_settings().model_copy(update={"zendesk_oauth_subdomain": "acme"})
+        monkeypatch.setattr("app.core.config.get_settings", lambda: tuned)
+        monkeypatch.setattr(net_egress, "resolve_safe_ip", lambda host: "104.16.51.111")
+        monkeypatch.setattr(net_egress, "pin_url_to_ip", lambda url, ip: url)
+        spec = get_connector("zendesk").oauth_spec()  # type: ignore[attr-defined]
+        client = build_authenticated_client(
+            spec,
+            access_token="zendesk-conformance-token",
+            timeout=5.0,
+            inner_transport=httpx.MockTransport(fake.handler),
+        )
+        try:
+            yield client
+        finally:
+            await client.aclose()
+
+
+_ZENDESK = _ZendeskHarness(
+    name="zendesk",
+    valid_config={"subdomain": "acme"},
+    invalid_configs=(
+        {},
+        {"subdomain": ""},
+        {"subdomain": "acme.zendesk.com"},
+        {"subdomain": "https://acme.zendesk.com"},
+        {"subdomain": "acme", "brand_ids": [0]},
+        {"subdomain": "acme", "include_tickets": False, "include_help_center": False},
+        {"subdomain": "acme", "include_internal_comments": "yes"},
+    ),
+    sync_fault_code="zendesk_api_error",
+    changes_fault_code="zendesk_api_error",
+    start_cursor=(
+        '{"articles_start_time":1784368800,"deleted_tickets_since":"2026-07-18T10:00:00Z",'
+        '"subdomain":"acme","tickets_cursor":"cursor-1","tickets_start_time":1784368800,"v":1}'
+    ),
+    expired_cursor=(
+        '{"articles_start_time":1784368800,"deleted_tickets_since":"2026-07-18T10:00:00Z",'
+        '"subdomain":"acme","tickets_cursor":"cursor-expired","tickets_start_time":1784368800,"v":1}'
+    ),
+    fault_cursor=(
+        '{"articles_start_time":1784368800,"deleted_tickets_since":"2026-07-18T10:00:00Z",'
+        '"subdomain":"acme","tickets_cursor":"cursor-fault","tickets_start_time":1784368800,"v":1}'
+    ),
+    cascade_cursor=(
+        '{"articles_start_time":1784368800,"deleted_tickets_since":"2026-07-18T10:00:00Z",'
+        '"subdomain":"acme","tickets_cursor":"cursor-cascade","tickets_start_time":1784368800,"v":1}'
+    ),
+    cascade_scope_id="group:20",
+    incomplete_cursor=(
+        '{"articles_start_time":1784368800,"deleted_tickets_since":"2026-07-18T10:00:00Z",'
+        '"subdomain":"acme","tickets_cursor":"cursor-incomplete",'
+        '"tickets_start_time":1784368800,"v":1}'
+    ),
+    acl_context=_ZENDESK_CTX,
+    acl_cases=(
+        AclCase(
+            label="public ticket admits attested assignee and requester only",
+            raw={
+                "resource_type": "ticket",
+                "is_public": True,
+                "has_internal_comments": False,
+                "permissions": [
+                    {"type": "user", "role": "assignee", "email": "alice@acme.test"},
+                    {"type": "user", "role": "requester", "email": "unattested@acme.test"},
+                ],
+            },
+            source_allow=frozenset({f"user:{_ZENDESK_ALICE}", "user:<unattested>"}),
+            expected=frozenset({f"user:{_ZENDESK_ALICE}"}),
+        ),
+        AclCase(
+            label="public Help Center article maps to tenant principal",
+            raw={
+                "resource_type": "article",
+                "visibility": "everyone",
+                "permissions": [{"type": "everyone", "role": "viewer"}],
+            },
+            source_allow=frozenset({"tenant"}),
+            expected=frozenset({"tenant"}),
+        ),
+        AclCase(
+            label="private ticket with internal notes excludes requester Bob",
+            raw={
+                "resource_type": "ticket",
+                "is_public": False,
+                "has_internal_comments": True,
+                "permissions": [
+                    {
+                        "type": "user",
+                        "role": "assignee",
+                        "email": "alice@acme.test",
+                        "inherited": False,
+                    },
+                    {
+                        "type": "user",
+                        "role": "requester",
+                        "email": "bob@acme.test",
+                        "inherited": True,
+                    },
+                ],
+            },
+            source_allow=frozenset({f"user:{_ZENDESK_ALICE}"}),
+            expected=frozenset({f"user:{_ZENDESK_ALICE}"}),
+        ),
+        AclCase(
+            label="unexpanded agent group ticket fails closed",
+            raw={
+                "resource_type": "ticket",
+                "is_public": False,
+                "has_internal_comments": False,
+                "permissions": [{"type": "group", "role": "agent", "group_id": 20}],
+            },
+            source_allow=frozenset({f"user:{_ZENDESK_ALICE}"}),
+            expected=frozenset(),
+        ),
+        AclCase(
+            label="staff Help Center article with group restriction fails closed",
+            raw={
+                "resource_type": "article",
+                "visibility": "staff",
+                "user_segment": {"user_type": "staff", "group_ids": [20]},
+                "permissions": [{"type": "user", "role": "staff", "email": "alice@acme.test"}],
+            },
+            source_allow=frozenset({f"user:{_ZENDESK_ALICE}"}),
+            expected=frozenset(),
+        ),
+    ),
+)
+
+
 _HARNESSES: dict[str, ConnectorHarness] = {
     _WEB.name: _WEB,
     _GDRIVE.name: _GDRIVE,
@@ -4129,6 +4433,7 @@ _HARNESSES: dict[str, ConnectorHarness] = {
     _GCAL.name: _GCAL,
     _SALESFORCE.name: _SALESFORCE,
     _GITLAB.name: _GITLAB,
+    _ZENDESK.name: _ZENDESK,
 }
 
 
