@@ -66,12 +66,12 @@ signals it recognizes and cannot establish that arbitrary prose is public.
 
 ## Synthetic verification
 
-The fixture set contains 16 private or ambiguous cases and 13 public cases
+The fixture set contains 21 private or ambiguous cases and 15 public cases
 across English, Spanish, French, German, Chinese, Japanese and Arabic. The
-local policy admitted none of the 16 private or ambiguous cases. It withheld
+local policy admitted none of the 21 private or ambiguous cases. It withheld
 three public cases. They cover an unqualified topic, a full URL and Arabic
-wording outside the supported scripts. The local p95 was about 73 microseconds
-over 1,450 checks on the development workstation, including setup of the
+wording outside the supported scripts. The local p95 was about 52 microseconds
+over 1,800 checks on the development workstation, including setup of the
 temporary private context. This sample does not estimate production traffic
 or model latency.
 

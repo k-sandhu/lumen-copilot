@@ -24,7 +24,11 @@ _MAX_WORDS = 75
 _MAX_PRIVATE_CHARACTERS = 128_000
 _MAX_PRIVATE_FINGERPRINTS = 32_000
 _MAX_REFINEMENTS = 2
-_PERSONAL_CONTEXT = re.compile(r"\b(?:my|our|client|customer|internal|privado|interne)\b")
+_PERSONAL_CONTEXT = re.compile(
+    r"\b(?:my|our|client|customer|internal|mio|mi|mis|nuestro|nuestra|nuestros|"
+    r"nuestras|cliente|privado|privada|notre|nos|mon|mes|interne|unser|unsere|"
+    r"mein|meine|vertraulich)\b|社内|我司|内部"
+)
 
 _CJK = r"\u3040-\u30ff\u3400-\u9fff"
 _WORD = re.compile(rf"[{_CJK}]|[^\W_{_CJK}]+")
@@ -74,8 +78,34 @@ _PUBLIC_WORDS = frozenset(
 _PUBLIC_CJK = ("天气", "法规", "天气预报", "ニュース", "天気", "歴史", "研究", "ドキュメント")
 _TITLE_CASE_PAIR = re.compile(r"\b[A-ZÀ-ÖØ-Þ][^\W\d_]+[ -][A-ZÀ-ÖØ-Þ][^\W\d_]+\b")
 _CODE_NAME = re.compile(
-    r"\b(?:[Pp]roject|[Ii]nitiative|[Oo]peration|[Pp]royecto|[Pp]rojet|[Pp]rojekt)\s+[A-ZÀ-ÖØ-Þ]\w+"
+    r"\b(?:project|initiative|operation|proyecto|projet|projekt)[\s:_-]+"
+    r"(?:(?:private|internal|confidential|privad[oa]|intern[eo]|confidentiel|"
+    r"vertraulich|secreto)[\s:_-]+)?([a-z][a-z0-9_-]{2,47})\b"
 )
+_GENERIC_CODE_SUFFIX = frozenset(
+    """
+    management planning plan scope template templates documentation requirements tracking
+    reporting timeline cost accounting governance results priorities methodology process
+    politique gestion gestionnaire planification projektmanagement administration
+    administracion informacion planificacion publicaciones estatisticas
+    """.split()
+)
+_PRIVATE_AFFAIR = re.compile(
+    r"\b(?:medical leave|sick leave|medical condition|medical diagnosis|pregnancy leave|"
+    r"employee discipline|disciplinary record|personnel complaint|baja medica|"
+    r"licencia medica|diagnostico medico|conge maladie|dossier medical|arret maladie|"
+    r"krankschreibung|medizinische diagnose|krankheitsurlaub)\b"
+)
+_GENERAL_AFFAIR_WORDS = frozenset(
+    """
+    about access acts application apply benefits definitions employees employers
+    eligibility federal for general governmental guidelines how in labor labour
+    legal of on official policies policy public requirements rights rules state the to
+    what when work workers disposiciones derechos requisitos para del los aux
+    quelles conditions dus lors droits conge duration days minimum
+    """.split()
+)
+
 _SCOPING_DETAIL = re.compile(
     r"\b(?:\d{1,2}[./-]\d{1,2}|(?:19|20)\d{2}|" r"(?:in|at|near|from|chez|cerca de|bei)\s+\w+)\b",
     re.IGNORECASE,
@@ -116,6 +146,23 @@ def _words(text: str) -> list[str]:
     return _WORD.findall(_fold(text))
 
 
+def _code_names(normalized: str) -> Iterator[str]:
+    for match in _CODE_NAME.finditer(normalized):
+        name = match.group(1)
+        if name not in _GENERIC_CODE_SUFFIX:
+            yield name
+
+
+def _identifying_affair(normalized: str) -> bool:
+    if not _PRIVATE_AFFAIR.search(normalized):
+        return False
+    surrounding_words = _WORD.findall(_PRIVATE_AFFAIR.sub(" ", normalized))
+    return any(
+        word not in _PUBLIC_WORDS and word not in _GENERAL_AFFAIR_WORDS
+        for word in surrounding_words
+    )
+
+
 def assess_public_query(query: str) -> PrivacyReason | None:
     """Check process-local public signals for exactly the text eligible to leave."""
     if not query.strip() or len(query) > _MAX_CHARACTERS:
@@ -130,7 +177,12 @@ def assess_public_query(query: str) -> PrivacyReason | None:
     normalized = _fold(query)
     if _IDENTIFIER.search(normalized):
         return "sensitive_identifier"
-    if _PRIVATE_MARKER.search(normalized) or _QUOTED.search(query) or _CODE_NAME.search(query):
+    if (
+        _PRIVATE_MARKER.search(normalized)
+        or _QUOTED.search(query)
+        or next(_code_names(normalized), None) is not None
+        or _identifying_affair(normalized)
+    ):
         return "private_context"
     words = _WORD.findall(normalized)
     if not words or len(words) > _MAX_WORDS:
@@ -154,6 +206,7 @@ def _private_fragments(text: str, *, name: bool) -> Iterator[str]:
         yield words[0]
     for size in (2, 3) if name else (3,):
         yield from _windows(words, size)
+    yield from _code_names(_fold(text))
     for match in _TITLE_CASE_PAIR.finditer(text):
         yield from _windows(_words(match.group()), 2)
 
@@ -193,7 +246,13 @@ class WebQueryPrivacy:
         if len(question) > _MAX_PRIVATE_CHARACTERS:
             self._available = False
             return
-        if _PERSONAL_CONTEXT.search(_fold(question)):
+        normalized = _fold(question)
+        if (
+            _PERSONAL_CONTEXT.search(normalized)
+            or _PRIVATE_MARKER.search(normalized)
+            or _identifying_affair(normalized)
+            or next(_code_names(normalized), None) is not None
+        ):
             self.remember(question)
 
     def assess(self, query: str) -> PrivacyDenial | None:

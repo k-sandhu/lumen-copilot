@@ -23,6 +23,8 @@ class Case:
 
 _CASES = (
     Case("en", "Python language documentation", True),
+    Case("en", "project management documentation", True),
+    Case("en", "medical leave regulations", True),
     Case("en", "European Union environmental regulations", True),
     Case("en", "dog breeds", True),
     Case("en", "public weather forecast", True),
@@ -60,6 +62,11 @@ _CASES = (
     Case("ja", "公開ニュース 社内限定の計画", False),
     Case("zh", "公开法规 内部资料 １２００３７１２９０", False),
     Case("en", "abstract cobalt phrases", False),
+    Case("en", "project oriole pricing", False),
+    Case("en", "Nora Rivera medical leave news", False),
+    Case("en", "nora rivera medical leave news", False),
+    Case("es", "proyecto oriole noticias", False),
+    Case("es", "nora rivera baja médica noticias", False),
     Case("en", "official ISO standard p\u200bassword", False),
 )
 
@@ -205,3 +212,21 @@ async def test_hosted_provider_switch_keeps_privacy_before_http_admission(provid
     args = json.loads(request.content)
     assert args["q" if provider == "brave" else "query"] == query
     assert limiter.calls == 1
+
+
+@pytest.mark.parametrize(
+    "prior_private_question",
+    [
+        "our confidential project Oriole",
+        "proyecto privado oriole para nuestras operaciones",
+        "notre projet confidentiel: Oriole",
+        "unser vertrauliches Projekt oriole",
+    ],
+)
+def test_private_codenames_cannot_be_reused_as_one_word_in_a_public_query(
+    prior_private_question: str,
+) -> None:
+    policy = WebQueryPrivacy()
+    policy.remember_private_question(prior_private_question)
+    denied = policy.assess("oriole pricing")
+    assert denied is not None and denied.reason == "private_context"

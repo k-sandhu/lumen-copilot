@@ -1687,6 +1687,8 @@ class ChatRuntime:
             # Register the private context before the model can propose any web query.
             runner.remember_private_question(question_for_model)
             runner.remember_private_material(custom_instructions or "")
+            if assistant_config is not None:
+                runner.remember_private_material(assistant_config.private_instructions or "")
             runner.remember_private_material(summary or "")
             for evidence_line in evidence_lines:
                 runner.remember_private_material(evidence_line)
