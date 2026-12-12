@@ -273,6 +273,77 @@ describe('AppShell', () => {
     expect(within(dialog).getByText('Go to Audit log')).toBeInTheDocument();
   });
 
+  it.each([['member'], ['security']])(
+    'hides Admin from %s in the desktop rail and command palette (#356)',
+    async (role) => {
+      meRoles = [role];
+      const user = userEvent.setup();
+      renderShell();
+      await screen.findByText('Northwind');
+      const rail = screen.getByRole('navigation', { name: /primary/i });
+      expect(within(rail).queryByRole('link', { name: /^admin$/i })).toBeNull();
+      expect(within(rail).getByText('Search')).toBeInTheDocument();
+      await user.keyboard('{Control>}k{/Control}');
+      const dialog = await screen.findByRole('dialog', { name: /command palette/i });
+      expect(within(dialog).getByText('Go to Search')).toBeInTheDocument();
+      expect(within(dialog).queryByText('Go to Admin')).toBeNull();
+    },
+  );
+
+  it('hides Admin from a non-admin in the mobile navigation drawer (#356)', async () => {
+    mockNarrow(true);
+    meRoles = ['member'];
+    const user = userEvent.setup();
+    renderShell();
+    await screen.findByText('Northwind');
+    await user.click(screen.getByRole('button', { name: /toggle navigation rail/i }));
+    const drawer = screen.getByRole('dialog', { name: 'Navigation' });
+    expect(within(drawer).getByRole('link', { name: /^search$/i })).toBeInTheDocument();
+    expect(within(drawer).queryByRole('link', { name: /^admin$/i })).toBeNull();
+  });
+
+  it('never flashes Admin before the principal has resolved (#356)', () => {
+    meRoles = ['admin'];
+    renderShell();
+    const rail = screen.getByRole('navigation', { name: /primary/i });
+    expect(within(rail).queryByRole('link', { name: /^admin$/i })).toBeNull();
+  });
+
+  it('clears Admin navigation immediately on principal switch from admin to member (#356)', async () => {
+    meRoles = ['admin'];
+    const user = userEvent.setup();
+    renderShell();
+    const initialRail = screen.getByRole('navigation', { name: /primary/i });
+    expect(await within(initialRail).findByRole('link', { name: /^admin$/i })).toBeInTheDocument();
+
+    meRoles = ['member'];
+    act(() => setAccessToken('member-token', 'login'));
+
+    // Synchronously cleared before the next /auth/me resolves, and stays gone after.
+    const nextRail = screen.getByRole('navigation', { name: /primary/i });
+    expect(within(nextRail).queryByRole('link', { name: /^admin$/i })).toBeNull();
+    await screen.findByText('Northwind');
+    expect(within(nextRail).queryByRole('link', { name: /^admin$/i })).toBeNull();
+
+    await user.keyboard('{Control>}k{/Control}');
+    const dialog = await screen.findByRole('dialog', { name: /command palette/i });
+    expect(within(dialog).queryByText('Go to Admin')).toBeNull();
+  });
+
+  it('offers Admin in the rail and command palette for an admin (#356)', async () => {
+    meRoles = ['admin'];
+    const user = userEvent.setup();
+    renderShell();
+    const rail = screen.getByRole('navigation', { name: /primary/i });
+    expect(await within(rail).findByRole('link', { name: /^admin$/i })).toHaveAttribute(
+      'href',
+      '/admin',
+    );
+    await user.keyboard('{Control>}k{/Control}');
+    const dialog = await screen.findByRole('dialog', { name: /command palette/i });
+    expect(within(dialog).getByText('Go to Admin')).toBeInTheDocument();
+  });
+
   it('highlights the active route (aria-current)', async () => {
     meRoles = ['admin'];
     renderShell('/audit');

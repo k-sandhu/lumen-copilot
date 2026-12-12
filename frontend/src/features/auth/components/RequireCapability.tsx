@@ -18,6 +18,7 @@
  */
 import { useEffect, useId, useRef, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
+import { usePrincipalScopeKey } from '@/lib/usePrincipalScopeKey';
 import { Icon } from '@/ui';
 import { hasCapability, type Capability } from '../model/capabilities';
 import { useCurrentUser } from '../model/queries';
@@ -31,7 +32,14 @@ interface RequireCapabilityProps {
   children: ReactNode;
 }
 
-export function RequireCapability({
+export function RequireCapability(props: RequireCapabilityProps) {
+  // Remount synchronously on principal/tenant transitions (#356) so an active
+  // query observer can never hold onto the previous principal's roles or chrome.
+  const scope = usePrincipalScopeKey();
+  return <RequireCapabilityGate key={scope} {...props} />;
+}
+
+function RequireCapabilityGate({
   capability,
   resourceLabel,
   allowedLabel,

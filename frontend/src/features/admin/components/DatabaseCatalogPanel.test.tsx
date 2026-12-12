@@ -325,8 +325,12 @@ describe('Admin Database sources', () => {
     await waitFor(() =>
       expect(fetch.mock.calls.some(([url]) => String(url).endsWith('/auth/me'))).toBe(true),
     );
-    await screen.findByText(/no members/i);
+    await screen.findByRole('heading', {
+      level: 1,
+      name: /you don.t have access to the admin console/i,
+    });
     expect(screen.queryByRole('tab', { name: 'Database sources' })).not.toBeInTheDocument();
     expect(fetch.mock.calls.some(([url]) => String(url).includes(base))).toBe(false);
+    expect(fetch.mock.calls.some(([url]) => String(url).includes('/admin/'))).toBe(false);
   });
 });
