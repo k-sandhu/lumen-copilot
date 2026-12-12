@@ -89,6 +89,14 @@ class ArtifactListResponse(BaseModel):
 
 
 def _to_response(artifact: Artifact) -> ArtifactResponse:
+    run_id = artifact.run_id
+    if (
+        artifact.produced_by is ArtifactProducedBy.TOOL
+        and artifact.code_run_id is None
+        and artifact.tool_invocation_id is None
+    ):
+        # Unverified legacy tool artifacts may store a code-run ID in run_id.
+        run_id = None
     return ArtifactResponse(
         id=artifact.id,
         filename=artifact.filename,
@@ -98,7 +106,7 @@ def _to_response(artifact: Artifact) -> ArtifactResponse:
         produced_by=artifact.produced_by,
         created_at=artifact.created_at,
         session_id=artifact.session_id,
-        run_id=artifact.run_id,
+        run_id=run_id,
         tool_invocation_id=artifact.tool_invocation_id,
         code_run_id=artifact.code_run_id,
     )
