@@ -10027,7 +10027,7 @@ components:
         schedule_id:
           type: [string, "null"]
           format: uuid
-          description: The schedule that fired this run, or null for a manual/run-now run.
+          description: The associated schedule for a scheduled fire or Run now, if still present.
         assistant_id: { type: string, format: uuid }
         assistant_version_id:
           type: [string, "null"]
@@ -10069,6 +10069,10 @@ components:
           type: [string, "null"]
           format: date-time
           description: When the run started executing, or null while queued.
+        queue_timeout_at:
+          type: string
+          format: date-time
+          description: Worker pickup deadline, present while an initial manual schedule run is queued.
         finished_at:
           type: [string, "null"]
           format: date-time

@@ -480,8 +480,8 @@ async def run_schedule_now(
 
     The run row + audit commit with the request; the Celery task is enqueued
     **after-commit** so a broker outage never turns a successful run-now into a 500
-    nor rolls back the queued run (the run stays ``queued``; the pattern
-    ``enqueue_ingestion``/run-now use).
+    nor rolls back the queued run. The run's pickup deadline applies even if
+    publishing to the broker fails.
     """
     service = _build_service(
         session=session,

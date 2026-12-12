@@ -1999,6 +1999,7 @@ class Settings(PasswordHashingSettings):
     # (ADR-0015 §5).
     run_stale_after_seconds: int = Field(default=21600, alias="RUN_STALE_AFTER_SECONDS")
     run_reaper_interval_seconds: int = Field(default=900, alias="RUN_REAPER_INTERVAL_SECONDS")
+    run_queue_timeout_seconds: int = Field(default=120, gt=0, alias="RUN_QUEUE_TIMEOUT_SECONDS")
 
     @field_validator(
         "redbeat_lock_timeout_seconds",

@@ -18,7 +18,7 @@
  * scroll.
  */
 import { WorkspacePanel } from '@/components/workspacePanels/WorkspacePanel';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { Citation, Run } from '@/api';
 import { MarkdownView } from '@/lib/markdown';
@@ -77,9 +77,11 @@ function RunBody({ run, live }: { run: Run; live: boolean }) {
   const citations = run.citations ?? [];
   const flagged = isFailureOrEscalation(run.status);
   const cancelled = isCancelled(run);
+  const queueTimedOut = run.status === 'failed' && run.error?.code === 'queue_wait_timeout';
+  const queueDeadline = run.status === 'queued' ? run.queue_timeout_at : undefined;
   // Re-derived on every render; a non-terminal run polls every few seconds
   // (useRun), so the age stays current without a timer of its own.
-  const stall = runStallCue(run);
+  const stall = queueDeadline ? null : runStallCue(run);
   const selectedMediaSpan = selected
     ? validMediaTimeSpan(selected.time_start_ms, selected.time_end_ms)
     : null;
@@ -142,8 +144,12 @@ function RunBody({ run, live }: { run: Run; live: boolean }) {
               <Meta label="Started" value={formatDateTime(run.started_at)} />
               <Meta label="Finished" value={formatDateTime(run.finished_at)} />
               <Meta label="Duration" value={formatDuration(run.started_at, run.finished_at)} />
+              {queueTimedOut ? (
+                <Meta label="Queue wait" value={formatDuration(run.created_at, run.finished_at)} />
+              ) : null}
             </dl>
 
+            {queueDeadline ? <QueueWait createdAt={run.created_at} deadline={queueDeadline} /> : null}
             {/* A stuck run must not read as healthy (#376): an age-based cue. */}
             {stall ? (
               <p
@@ -176,14 +182,22 @@ function RunBody({ run, live }: { run: Run; live: boolean }) {
                 <Icon name={cancelled ? 'x' : 'alert-triangle'} className="shrink-0" />
                 {cancelled
                   ? 'This run was cancelled'
-                  : run.status === 'failed'
-                    ? 'This run failed'
-                    : 'This run was escalated — it needs a human'}
+                  : queueTimedOut
+                    ? 'This run timed out in the queue'
+                    : run.status === 'failed'
+                      ? 'This run failed'
+                      : 'This run was escalated — it needs a human'}
               </p>
               {run.error ? (
                 <>
                   <p className="text-sm">{run.error.message}</p>
-                  <p className="font-mono text-xs text-foreground-muted">code: {run.error.code}</p>
+                  {queueTimedOut ? (
+                    <Link to="/schedules" className="lc-btn-secondary mt-2">
+                      Back to schedules
+                    </Link>
+                  ) : (
+                    <p className="font-mono text-xs text-foreground-muted">code: {run.error.code}</p>
+                  )}
                 </>
               ) : (
                 <p className="text-sm text-foreground-muted">
@@ -334,6 +348,34 @@ function RunBody({ run, live }: { run: Run; live: boolean }) {
           )}
         </div>
       </WorkspacePanel>
+    </div>
+  );
+}
+
+function QueueWait({ createdAt, deadline }: { createdAt: string; deadline: string }) {
+  const [now, setNow] = useState(Date.now);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const elapsed = formatDuration(createdAt, new Date(now).toISOString());
+  return (
+    <div className="space-y-2 text-sm text-foreground-muted">
+      <p>
+        Queued for <span className="tabular-nums font-medium text-foreground">{elapsed}</span>
+      </p>
+      {now >= Date.parse(deadline) ? (
+        <p
+          role="status"
+          aria-label="Queue deadline passed"
+          className="rounded-lg border border-warn/50 bg-warn/10 p-3 text-warn"
+        >
+          No worker picked up this run before its deadline. Cancel the run or wait for its status
+          to update. Ask an administrator to check worker availability before trying again.
+        </p>
+      ) : null}
     </div>
   );
 }

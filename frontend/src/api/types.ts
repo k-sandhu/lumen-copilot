@@ -1970,6 +1970,7 @@ export interface Run {
   error?: RunError | null;
   /** When the run started executing, or null while queued. */
   started_at?: string | null;
+  queue_timeout_at?: string;
   /** When the run reached a terminal status, or null while not terminal. */
   finished_at?: string | null;
   created_at: string;

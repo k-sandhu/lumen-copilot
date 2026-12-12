@@ -434,6 +434,7 @@ ALLOWED_DEPLOYMENT_CONFIG: frozenset[str] = frozenset(
         "run_rate_backoff_seconds",
         "run_rate_max_per_window",
         "run_rate_window_seconds",
+        "run_queue_timeout_seconds",
         "run_reaper_interval_seconds",
         "run_retry_backoff_seconds",
         "run_stale_after_seconds",

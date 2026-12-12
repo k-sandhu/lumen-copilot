@@ -381,8 +381,7 @@ def configure_beat(settings: Settings | None = None) -> None:
                 "task": "lumen.sweep_expired_uploads",
                 "schedule": float(settings.upload_janitor_interval_seconds),
             },
-            # Stale-run reaper (#578): fails runs abandoned in ``running`` by
-            # a dead worker, exactly once, past RUN_STALE_AFTER_SECONDS.
+            # Reaps abandoned attempts and manual runs past their pickup deadline.
             "stale-run-reaper": {
                 "task": "lumen.reap_stale_runs",
                 "schedule": float(settings.run_reaper_interval_seconds),

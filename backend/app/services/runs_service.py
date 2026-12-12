@@ -319,8 +319,15 @@ async def execute_run(
             # Already claimed (a duplicate delivery) — do not re-run; report its state.
             return run.status
 
-        # Claim before any side effects, including preflight failure audits.
         started_at = datetime.now(UTC)
+        deadline = run_queue_deadline(run, settings.run_queue_timeout_seconds)
+        if deadline is not None and started_at >= deadline:
+            expired = await expire_manual_queue(
+                session, run, now=started_at, timeout_seconds=settings.run_queue_timeout_seconds
+            )
+            return expired.status if expired else await runs.get_status(run.id) or RunStatus.FAILED
+
+        # Claim before any execution side effects, including preflight failure audits.
         if run.started_at is not None:
             # The timestamp fences retry publication recovery. A coarse or
             # regressing clock must not give two claims the same identity.
@@ -681,6 +688,66 @@ async def _deliver_terminal_run(
         log.error("runs.delivery_failed", run_id=str(run.id), error_type=type(exc).__name__)
 
 
+QUEUE_TIMEOUT_ERROR = RunError(
+    code="queue_wait_timeout",
+    message="No worker picked up this run before its deadline. Ask an administrator to check "
+    "worker availability, then use Run now again.",
+)
+
+
+def run_queue_deadline(run: Run, timeout_seconds: int) -> datetime | None:
+    """The pickup deadline for a manual schedule run's initial queue wait."""
+    if (
+        run.status is not RunStatus.QUEUED
+        or run.trigger is not RunTrigger.MANUAL
+        or (run.schedule_id is None and run.delivery_snapshot is None)
+        or run.started_at is not None
+        or run.session_id is not None
+    ):
+        return None
+    # Postgres returns a timezone-aware value. Offline SQLite timestamps are UTC.
+    created_at = run.created_at
+    if created_at.tzinfo is None:
+        created_at = created_at.replace(tzinfo=UTC)
+    return created_at + timedelta(seconds=timeout_seconds)
+
+
+async def expire_manual_queue(
+    session: AsyncSession, run: Run, *, now: datetime, timeout_seconds: int
+) -> Run | None:
+    """Persist the timeout and its system audit in the caller's tenant transaction."""
+    expired = await RunRepository(session, run.tenant_id).fail_expired_manual_queue(
+        run.id,
+        owner_id=run.owner_id,
+        cutoff=now - timedelta(seconds=timeout_seconds),
+        finished_at=now,
+        error=QUEUE_TIMEOUT_ERROR,
+    )
+    if expired is None:
+        return None
+    audit = AuditSink(AuditEventRepository(session, run.tenant_id))
+    request_id = f"run-queue-timeout:{run.id}"
+    await audit.emit(
+        action=AuditAction.RUN_FINISHED,
+        actor=AuditActor.system(),
+        resource_type="run",
+        resource_id=str(run.id),
+        outcome=AuditOutcome.ALLOWED,
+        request_id=request_id,
+        source_ip="system",
+        metadata={"status": RunStatus.FAILED.value, "error_code": QUEUE_TIMEOUT_ERROR.code},
+    )
+    await _deliver_terminal_run(
+        session,
+        tenant_id=run.tenant_id,
+        run=expired,
+        audit=audit,
+        request_id=request_id,
+        source_ip="system",
+    )
+    return expired
+
+
 #: The typed reason a stale-run reap records — safe, never vendor text (#578).
 STALE_RUN_ERROR = RunError(
     code="stale_run_timeout",
@@ -978,6 +1045,15 @@ class RunsReadService:
         the run's assistant message (the shared citation chain, INV-3).
         """
         run = await self._runs.get(run_id)
+        if run is not None and run.owner_id == self._owner_id:
+            now = datetime.now(UTC)
+            timeout_seconds = get_settings().run_queue_timeout_seconds
+            deadline = run_queue_deadline(run, timeout_seconds)
+            if deadline is not None and now >= deadline:
+                expired = await expire_manual_queue(
+                    self._session, run, now=now, timeout_seconds=timeout_seconds
+                )
+                run = expired or await self._runs.get(run_id)
         if run is None or run.owner_id != self._owner_id:
             await self._denials.emit(
                 resource_type="run",
