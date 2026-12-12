@@ -141,6 +141,7 @@ export async function installJourneyScenario(page: Page, baseURL: string) {
       return json({
         default_model_id: MODEL,
         custom_instructions: null,
+        home_layout: 'ask_resume',
         updated_at: null,
       });
     if (path.endsWith('/search/suggest')) return json({ suggestions: [] });

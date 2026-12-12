@@ -1,7 +1,7 @@
 /**
  * Brand cell (issue #110) — the top-left identity of the shell: the tenant's
  * application logo (admin branding) when one is set, else the default sparkle
- * logo over the "Lumen / Copilot" wordmark. A link back to the Assistant home (`/`).
+ * logo over the "Lumen / Copilot" wordmark. A link back to Home (`/`).
  *
  * The per-tenant `logo_url` comes from the principal the app already loads
  * (GET /auth/me, via `useCurrentUser`) — the same source the tenant pill uses.

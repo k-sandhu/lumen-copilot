@@ -48,7 +48,7 @@ function renderRoutedShell(initialPath: string) {
                 </RouteGuard>
               }
             >
-              <Route path="/" element={<div>assistant screen</div>} />
+              <Route path="/" element={<div>home screen</div>} />
               <Route path="/search" element={<div>search screen</div>} />
               <Route path="*" element={<NotFoundPage />} />
             </Route>
@@ -82,6 +82,13 @@ describe('app router catch-all', () => {
     expect(children.at(-1)?.path).toBe('*');
   });
 
+  it('registers Home, Assistant, and exact document and conversation routes', () => {
+    const paths = router.routes[0]?.children?.map(({ path }) => path) ?? [];
+    expect(paths).toEqual(
+      expect.arrayContaining(['/', '/chat', '/c/:sessionId', '/documents/:documentId']),
+    );
+  });
+
   it('renders the not-found state inside the authenticated shell for an unknown URL', () => {
     renderRoutedShell('/this-page-does-not-exist');
 
@@ -95,7 +102,7 @@ describe('app router catch-all', () => {
   it('keeps known feature paths on their routed screen', () => {
     renderRoutedShell('/');
 
-    expect(screen.getByText('assistant screen')).toBeInTheDocument();
+    expect(screen.getByText('home screen')).toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 });

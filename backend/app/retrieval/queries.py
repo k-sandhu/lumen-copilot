@@ -37,6 +37,7 @@ from __future__ import annotations
 import json
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any, TypeVar
 from uuid import UUID
 
@@ -261,6 +262,56 @@ def _document_permitted(allow_set: AllowSet) -> ColumnElement[bool]:
             models.Document.acl_synced_at >= acl_freshness_floor(),
         ),
     )
+
+
+@dataclass(frozen=True, slots=True)
+class HomeDocumentRow:
+    """The three projected fields that may appear in a Home document feed."""
+
+    id: UUID
+    filename: str
+    created_at: datetime
+
+
+async def list_home_documents(
+    session: AsyncSession,
+    *,
+    allow_set: AllowSet,
+    uploads: bool,
+    before: tuple[datetime, UUID] | None,
+    limit: int,
+) -> list[HomeDocumentRow]:
+    """Project one keyset page of permitted READY documents without joining parents."""
+    document = models.Document
+    is_upload = and_(
+        document.owner_id == allow_set.grant_principal_id,
+        document.source_id.is_(None),
+    )
+    stmt = select(document.id, document.filename, document.created_at).where(
+        document.tenant_id == allow_set.tenant_id,
+        document.status == DocumentStatus.READY.value,
+        _document_permitted(allow_set),
+        is_upload if uploads else ~is_upload,
+    )
+    if before is not None:
+        created_at, document_id = before
+        stmt = stmt.where(
+            or_(
+                document.created_at < created_at,
+                and_(document.created_at == created_at, document.id < document_id),
+            )
+        )
+    rows = await session.execute(
+        stmt.order_by(document.created_at.desc(), document.id.desc()).limit(limit)
+    )
+    return [
+        HomeDocumentRow(
+            document_id,
+            filename,
+            created_at if created_at.tzinfo is not None else created_at.replace(tzinfo=UTC),
+        )
+        for document_id, filename, created_at in rows
+    ]
 
 
 async def get_permitted_document(

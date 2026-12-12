@@ -191,7 +191,13 @@ describe('DocumentPreviewBody', () => {
 
     await user.click(screen.getByRole('button', { name: /download original/i }));
 
-    await waitFor(() => expect(createDocumentAccessUrl).toHaveBeenCalledWith('doc-8', 'download'));
+    await waitFor(() =>
+      expect(createDocumentAccessUrl).toHaveBeenCalledWith(
+        'doc-8',
+        'download',
+        expect.any(AbortSignal),
+      ),
+    );
     expect(click).toHaveBeenCalledTimes(1);
   });
 
@@ -218,7 +224,11 @@ describe('DocumentPreviewBody', () => {
     await user.click(screen.getByRole('button', { name: /download original/i }));
 
     await waitFor(() =>
-      expect(createDocumentAccessUrl).toHaveBeenCalledWith('doc-media', 'download'),
+      expect(createDocumentAccessUrl).toHaveBeenCalledWith(
+        'doc-media',
+        'download',
+        expect.any(AbortSignal),
+      ),
     );
     expect(createDocumentAccessUrl).toHaveBeenNthCalledWith(
       1,
