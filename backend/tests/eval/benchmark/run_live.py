@@ -299,7 +299,7 @@ def _score_question(
         if question.answerable:
             outcome.retrieval_rank = _score_retrieval(state, question)
             outcome.retrieval_status = "completed"
-    except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError) as exc:
+    except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError, TimeoutError) as exc:
         outcome.status = outcome.retrieval_status = _failure(exc)
         outcome.error = f"search: {type(exc).__name__}"
         return outcome
@@ -533,8 +533,8 @@ def _write_reports(
         "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
     for task, stats in [("Overall", accounting["overall"]), *accounting["per_task"].items()]:
-        value = stats["success"]["value"]
-        display = f"{value:.1%}" if value is not None else "unmeasured"
+        success = stats["success"]["value"]
+        display = f"{success:.1%}" if success is not None else "unmeasured"
         lines.append(
             f"| {task} | {stats['requested']} | {stats['attempted']} | {stats['unrun']}"
             f" | {stats['completed']} | {stats['refused']} | {stats['timed_out']}"
@@ -574,7 +574,7 @@ def _prepare_corpus(state: RunState, *, collection: str, skip_upload: bool) -> N
         return
     _upload_corpus(state)
     _wait_for_ingestion(state)
-    counts = defaultdict(int)
+    counts: dict[str, int] = defaultdict(int)
     for upload in state.uploads:
         counts[upload.status] += 1
     print(f"\ningestion: {dict(counts)}")

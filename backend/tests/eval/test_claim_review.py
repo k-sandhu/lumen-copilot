@@ -8,11 +8,11 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
+from tests.eval.claim_review import Assessment, BlindPacket, Capture, HoldoutCase, Verdict
 
-def _fixture() -> tuple:
+
+def _fixture() -> tuple[HoldoutCase, Capture]:
     from tests.eval.claim_review import (
-        Capture,
-        HoldoutCase,
         ObservedPassage,
         Passage,
         RequiredClaim,
@@ -46,8 +46,10 @@ def _fixture() -> tuple:
     return case, capture
 
 
-def _review(packet: object, reviewer: str, label: str, citations: tuple[str, ...]) -> object:
-    from tests.eval.claim_review import Assessment, ClaimLabel, packet_digest
+def _review(
+    packet: BlindPacket, reviewer: str, label: Verdict, citations: tuple[str, ...]
+) -> Assessment:
+    from tests.eval.claim_review import ClaimLabel, packet_digest
 
     return Assessment(
         packet_id=packet.packet_id,

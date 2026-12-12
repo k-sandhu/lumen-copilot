@@ -102,7 +102,7 @@ async def test_live_eval_meets_thresholds() -> None:
     aggregate metrics clear the live thresholds. The schema is dropped in teardown
     so the live run never pollutes app data.
     """
-    settings = Settings()  # type: ignore[call-arg]  # reads real env / .env
+    settings = Settings()  # reads real env / .env
     gateway = LLMGateway(settings)
     model = settings.llm_model
 

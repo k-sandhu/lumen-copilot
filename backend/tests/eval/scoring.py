@@ -100,6 +100,7 @@ def score_item(question: GoldenQuestion, observed: ObservedAnswer) -> ItemScore:
             citation_correct=correct,
             retrieved=retrieved,
             execution_status=status,
+            retrieval_status=observed.retrieval_status,
         )
     # Unanswerable: a correct refusal cites nothing and reads as a refusal.
     correct_refusal = len(observed.citations) == 0 and status == "refused"
@@ -110,6 +111,7 @@ def score_item(question: GoldenQuestion, observed: ObservedAnswer) -> ItemScore:
         citation_correct=correct_refusal,
         retrieved=True,
         execution_status=status,
+        retrieval_status=observed.retrieval_status,
     )
 
 

@@ -190,9 +190,11 @@ def compare_runs(baseline: AccountingReport, candidate: AccountingReport) -> dic
     if baseline["overall"]["ungraded"] or candidate["overall"]["ungraded"]:
         raise ValueError("cannot compare runs with ungraded attempts")
     gained = sum(
-        not item["successful"] and after[qid]["successful"] for qid, item in before.items()
+        not item["successful"] and after[qid]["successful"] is True for qid, item in before.items()
     )
-    lost = sum(item["successful"] and not after[qid]["successful"] for qid, item in before.items())
+    lost = sum(
+        item["successful"] is True and not after[qid]["successful"] for qid, item in before.items()
+    )
     return {
         "compared_attempts": len(before),
         "complete_coverage": baseline["overall"]["complete_coverage"],

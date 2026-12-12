@@ -122,7 +122,7 @@ def _packets(
     return packets
 
 
-def _review_index[T: (Assessment, Adjudication)](
+def _review_index[T: Assessment | Adjudication](
     items: tuple[T, ...], packets: dict[str, BlindPacket]
 ) -> dict[str, T]:
     known = {packet.packet_id: packet for packet in packets.values()}

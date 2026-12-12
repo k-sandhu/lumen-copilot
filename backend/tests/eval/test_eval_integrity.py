@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import cast
 
 import httpx
 import pytest
 
+from tests.eval.accounting import AccountingReport
 from tests.eval.benchmark import run_live
 from tests.eval.benchmark.bank import load_questions
+from tests.eval.benchmark.client import ApiClient
 
 
 def test_reconcile_counts_every_requested_case_and_freezes_comparison() -> None:
@@ -72,6 +75,20 @@ def test_reconcile_counts_every_requested_case_and_freezes_comparison() -> None:
         CaseResult("time", "timed_out", True)
 
 
+def test_live_search_timeout_is_an_attempt(monkeypatch: pytest.MonkeyPatch) -> None:
+    question = next(q for q in load_questions() if q.answerable)
+
+    def timed_out(*args: object) -> None:
+        raise TimeoutError("search deadline")
+
+    monkeypatch.setattr(run_live, "_score_retrieval", timed_out)
+    with httpx.Client() as client:
+        state = run_live.RunState(api=ApiClient(client, "http://fake", "", ""))
+        outcome = run_live._score_question(state, question, model="fake", skip_chat=False)
+    assert outcome.status == outcome.retrieval_status == "timed_out"
+    assert outcome.answer_status == "unrun"
+
+
 def test_live_timeout_keeps_the_retrieval_observation(monkeypatch: pytest.MonkeyPatch) -> None:
     question = next(q for q in load_questions() if q.answerable)
     monkeypatch.setattr(run_live, "_score_retrieval", lambda *_args: 1)
@@ -81,23 +98,25 @@ def test_live_timeout_keeps_the_retrieval_observation(monkeypatch: pytest.Monkey
 
     monkeypatch.setattr(run_live, "_ask_chat", timed_out)
     with httpx.Client() as client:
-        state = run_live.RunState(api=run_live.ApiClient(client, "http://fake", "", ""))
+        state = run_live.RunState(api=ApiClient(client, "http://fake", "", ""))
         outcome = run_live._score_question(state, question, model="fake", skip_chat=False)
     summary = run_live._aggregate([outcome], [question], skip_chat=False)
     assert summary["errors"] == 1
-    assert summary["retrieval_stage"]["hit_at_10"]["value"] == 1
-    assert summary["accounting"]["overall"]["timed_out"] == 1
-    assert summary["accounting"]["overall"]["success"]["value"] == 0
+    stage = summary["retrieval_stage"]
+    assert isinstance(stage, dict) and stage["hit_at_10"]["value"] == 1
+    overall = cast(AccountingReport, summary["accounting"])["overall"]
+    assert overall["timed_out"] == 1
+    assert overall["success"]["value"] == 0
     assert summary["semantic_grading"] == "unmeasured"
 
 
 def test_live_only_rejects_unknown_empty_and_duplicate_ids(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    def unexpected_login(_api: run_live.ApiClient) -> None:
+    def unexpected_login(_api: ApiClient) -> None:
         pytest.fail("invalid selection reached API setup")
 
-    monkeypatch.setattr(run_live.ApiClient, "login", unexpected_login)
+    monkeypatch.setattr(ApiClient, "login", unexpected_login)
     for selection in ("unknown", ", ", "bm-001,bm-001"):
         with pytest.raises(SystemExit) as error:
             run_live.main(["--only", selection])
@@ -111,12 +130,13 @@ def test_live_http_error_cannot_earn_refusal_credit() -> None:
         return httpx.Response(503, request=request)
 
     with httpx.Client(transport=httpx.MockTransport(respond)) as client:
-        state = run_live.RunState(api=run_live.ApiClient(client, "http://fake", "", ""))
+        state = run_live.RunState(api=ApiClient(client, "http://fake", "", ""))
         outcome = run_live._score_question(state, question, model="fake", skip_chat=False)
     summary = run_live._aggregate([outcome], [question], skip_chat=False)
-    assert summary["accounting"]["overall"]["failed"] == 1
-    assert summary["accounting"]["overall"]["refused"] == 0
-    assert summary["accounting"]["overall"]["successful"] == 0
+    overall = cast(AccountingReport, summary["accounting"])["overall"]
+    assert overall["failed"] == 1
+    assert overall["refused"] == 0
+    assert overall["successful"] == 0
 
 
 def test_main_records_every_unrun_case_after_setup_failure(
@@ -127,7 +147,7 @@ def test_main_records_every_unrun_case_after_setup_failure(
         return httpx.Response(503, request=request)
 
     client = httpx.Client(transport=httpx.MockTransport(deny))
-    monkeypatch.setattr(run_live.httpx, "Client", lambda **_kwargs: client)
+    monkeypatch.setattr(httpx, "Client", lambda **_kwargs: client)
     monkeypatch.setattr(run_live, "corpus_dir", lambda: tmp_path)
     assert run_live.main(["--only", "bm-001", "--skip-upload"]) == 2
     (path,) = (tmp_path / "_results").glob("*/summary.json")

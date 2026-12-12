@@ -67,6 +67,7 @@ class ObservedAnswer:
     answer_text: str
     asked_by: UUID
     execution_status: CaseStatus = "completed"
+    retrieval_status: CaseStatus = "completed"
 
 
 # A short list of phrases that mark an honest "I couldn't find it" answer. An
@@ -201,6 +202,7 @@ class ItemScore:
     citation_correct: bool
     retrieved: bool  # recall; only meaningful for answerable items
     execution_status: CaseStatus = "completed"
+    retrieval_status: CaseStatus = "completed"
 
 
 @dataclass(frozen=True, slots=True)
