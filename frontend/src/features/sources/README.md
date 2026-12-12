@@ -7,7 +7,7 @@ a sync-health **StatusDot**, an indexed count, the permission
 (**PermissionPill**), and the last-synced (**FreshnessPill**). An **Add
 source** flow pastes a public URL (the `web` connector — zero source-side
 setup) or, for a **tenant admin**, configures the managed **Google Drive**
-connector (My Drive / a folder / a Shared Drive) and hands the browser to
+connector (My Drive, a Drive folder or a Shared Drive) and hands the browser to
 Google's consent screen. Each card can re-sync or be removed; a managed card
 adds the ADR-0019 §5 health surface and the **Connect / Reauthorize** actions.
 

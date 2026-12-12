@@ -62,6 +62,8 @@ describe('SearchFilters', () => {
   it('lists the caller’s collections with their document counts', () => {
     renderFilters({}, [result('upload', 'document')]);
     const nav = screen.getByRole('navigation', { name: /search filters/i });
+    expect(within(nav).getByText('Space', { exact: true })).toBeInTheDocument();
+    expect(within(nav).getByRole('checkbox', { name: 'All spaces' })).toBeInTheDocument();
     const row = within(nav).getByRole('checkbox', { name: /finance/i });
     expect(row).toHaveTextContent('Finance');
     expect(row).toHaveTextContent('4');

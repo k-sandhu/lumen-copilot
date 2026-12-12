@@ -53,7 +53,7 @@ describe('DocumentList', () => {
     const table = screen.getByRole('table');
     expect(within(table).getByText('Ready')).toBeInTheDocument();
     // Column headers reflect the wireframe columns.
-    for (const col of ['Name', 'Collection', 'Visibility', 'Owner', 'Updated', 'Status']) {
+    for (const col of ['Name', 'Space', 'Visibility', 'Owner', 'Updated', 'Status']) {
       expect(within(table).getByRole('columnheader', { name: col })).toBeInTheDocument();
     }
   });
@@ -73,6 +73,7 @@ describe('DocumentList', () => {
     await screen.findByText('msa.pdf');
     const table = screen.getByRole('table');
     // Collection column shows the selected collection's name.
+    expect(within(table).getByRole('columnheader', { name: 'Space' })).toBeInTheDocument();
     expect(within(table).getByText('Contracts')).toBeInTheDocument();
     // Owner column reads "You" for the current user's own document.
     expect(within(table).getByText('You')).toBeInTheDocument();
@@ -115,6 +116,7 @@ describe('DocumentList', () => {
     expect(url).not.toContain('collection_id');
     const table = screen.getByRole('table', { name: 'All documents' });
     // Each row names ITS OWN collection, not the (absent) selected one.
+    expect(within(table).getByRole('columnheader', { name: 'Space' })).toBeInTheDocument();
     expect(within(table).getByText('Contracts')).toBeInTheDocument();
     expect(within(table).getByText('Research')).toBeInTheDocument();
   });
@@ -123,7 +125,7 @@ describe('DocumentList', () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse({ items: [], next_cursor: null }));
     renderWithQuery(<DocumentList onOpen={() => {}} />);
     expect(await screen.findByText(/no documents yet/i)).toBeInTheDocument();
-    expect(screen.queryByText(/this collection is empty/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/this space is empty/i)).not.toBeInTheDocument();
   });
 
   it('captions a collection-scoped table with the collection name', async () => {
@@ -151,7 +153,7 @@ describe('DocumentList', () => {
   it('shows the EMPTY state for a collection with no documents', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse({ items: [], next_cursor: null }));
     renderWithQuery(<DocumentList collectionId="col-1" onOpen={() => {}} />);
-    expect(await screen.findByText(/this collection is empty/i)).toBeInTheDocument();
+    expect(await screen.findByText(/this space is empty/i)).toBeInTheDocument();
   });
 
   it('shows a failed document’s error inline (AC-4)', async () => {
@@ -258,7 +260,7 @@ describe('DocumentList', () => {
     renderWithQuery(<DocumentList collectionId="col-1" onOpen={() => {}} />);
 
     // Wait for the initial (unfiltered) empty render so the query has settled.
-    await screen.findByText(/this collection is empty/i);
+    await screen.findByText(/this space is empty/i);
 
     await user.click(screen.getByRole('button', { name: 'Failed' }));
     await user.type(screen.getByLabelText(/filter documents by filename/i), 'msa');

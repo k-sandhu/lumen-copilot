@@ -75,7 +75,7 @@ export function DocumentsPanel() {
           className="flex w-full min-w-0 items-center justify-between gap-2 rounded-md border border-border bg-surface px-3 py-2 text-left text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
         >
           <span className="min-w-0 truncate">
-            <span className="font-medium">Choose collection</span>
+            <span className="font-medium">Choose space</span>
             {`: ${scopeLabel}`}
           </span>
           <span aria-hidden="true" className="shrink-0">
@@ -86,13 +86,13 @@ export function DocumentsPanel() {
       {/* Left: collections sidebar — independently scrollable */}
       <aside
         id={collectionPanelId}
-        aria-label="Document collections"
+        aria-label="Document spaces"
         className={cn(
           'h-64 max-h-[50%] w-full shrink-0 flex-col border-b border-border md:flex md:h-full md:max-h-none md:w-72 md:border-b-0 md:border-r',
           collectionsOpen ? 'flex' : 'hidden',
         )}
       >
-        <ErrorBoundary label="Collections">
+        <ErrorBoundary label="Spaces">
           <CollectionsSidebar
             selectedId={effectiveId}
             onSelect={(id) => {
@@ -135,7 +135,7 @@ export function DocumentsPanel() {
           ) : (
             <ScrollArea viewportClassName="p-6">
               <p className="text-sm text-foreground-muted">
-                Create a collection in Collections to start uploading and organizing documents.
+                Create a space in Spaces to start uploading and organizing documents.
               </p>
             </ScrollArea>
           )}

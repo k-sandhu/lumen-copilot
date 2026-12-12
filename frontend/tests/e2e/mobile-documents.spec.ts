@@ -96,7 +96,7 @@ for (const width of [354, 390, 1440]) {
     });
     if (width < 768) {
       expect(measurement.main).toBeGreaterThan(width * 0.9);
-      const choose = page.getByRole('button', { name: /Choose collection/ });
+      const choose = page.getByRole('button', { name: /Choose space/ });
       await expect(choose).toHaveAttribute('aria-expanded', 'false');
       await choose.focus();
       await choose.press('Enter');
@@ -116,7 +116,13 @@ for (const width of [354, 390, 1440]) {
       await expect(page.getByRole('button', { name: /^Policies/ })).toBeVisible();
       expect(measurement.main).toBeGreaterThan(600);
       expect(measurement.outer - measurement.main).toBeCloseTo(288, 0);
+      const policies = page.getByRole('button', { name: /^Policies/ });
+      await policies.focus();
+      await policies.press('Enter');
     }
+    await expect.poll(() => requests.at(-1)?.searchParams.get('collection_id')).toBe(
+      width < 768 ? 'col-2' : 'col-1',
+    );
     expect(measurement.page).toBeLessThanOrEqual(width);
     if (width < 768) {
       const name = page.getByText(filename, { exact: true });

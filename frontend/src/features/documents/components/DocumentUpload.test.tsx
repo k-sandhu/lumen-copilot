@@ -12,6 +12,7 @@ import {
 } from '@/api';
 import { DocumentUpload } from './DocumentUpload';
 import { useUploadStore } from '../model/uploadStore';
+import { uploadErrorMessage } from '../model/useUploadDocuments';
 
 const sampleDoc: Document = {
   id: 'doc-1',
@@ -38,9 +39,15 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe('DocumentUpload', () => {
+  it('uses Space terminology when an upload target disappears', () => {
+    expect(uploadErrorMessage(new ApiError('Collection not found.', 404))).toBe(
+      'That space or upload session is no longer available.',
+    );
+  });
+
   it('is disabled with guidance when no collection is selected', () => {
     renderWithQuery(<DocumentUpload collectionId={undefined} />);
-    expect(screen.getByText(/select a collection to upload/i)).toBeInTheDocument();
+    expect(screen.getByText(/select a space to upload/i)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /choose files/i })).not.toBeInTheDocument();
   });
 
@@ -51,7 +58,7 @@ describe('DocumentUpload', () => {
     });
     renderWithQuery(<DocumentUpload collectionId={undefined} />);
     // The drop zone still needs a target collection…
-    expect(screen.getByText(/select a collection to upload/i)).toBeInTheDocument();
+    expect(screen.getByText(/select a space to upload/i)).toBeInTheDocument();
     // …but switching to "All documents" never hides in-flight uploads.
     expect(screen.getByText('a.pdf')).toBeInTheDocument();
     expect(screen.getByText('b.pdf')).toBeInTheDocument();

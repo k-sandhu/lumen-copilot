@@ -150,7 +150,8 @@ export function SourcesPanel() {
         <div className="min-w-0">
           <h1 className="text-base font-semibold">Sources</h1>
           <p className="mt-0.5 text-sm text-foreground-muted">
-            Connected systems Lumen reads from — source permissions are mirrored, never widened.
+            Connected systems Lumen reads from. Synced documents appear in Spaces with source
+            permissions applied.
           </p>
         </div>
         <button

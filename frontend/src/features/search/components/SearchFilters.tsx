@@ -56,9 +56,9 @@ export function SearchFilters({
   return (
     <nav aria-label="Search filters" className="space-y-6 text-sm">
       {/* --- Collection scope (server param: collection_id) --- */}
-      <FilterGroup title="Collection">
+      <FilterGroup title="Space">
         <FilterRow
-          label="All collections"
+          label="All spaces"
           active={state.collectionId === undefined}
           onClick={() => onChange({ ...state, collectionId: undefined })}
         />

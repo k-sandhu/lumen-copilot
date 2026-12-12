@@ -1,6 +1,6 @@
 /**
  * KnowledgeModeChips (#89): the grounding-scope trust signal on the composer.
- * "Company sources" is the default; "Selected sources" is disabled until a
+ * "Company sources" is the default; "Selected spaces" is disabled until a
  * collection scope is supplied (we never imply an unwired capability), and the
  * group is keyboard-accessible.
  */
@@ -16,23 +16,26 @@ describe('KnowledgeModeChips', () => {
       'aria-pressed',
       'true',
     );
-    expect(screen.getByRole('button', { name: /selected sources/i })).toHaveAttribute(
+    expect(screen.getByRole('button', { name: /selected spaces/i })).toHaveAttribute(
       'aria-pressed',
       'false',
     );
   });
 
-  it('disables "Selected sources" until a collection scope is available', () => {
+  it('disables "Selected spaces" until a space scope is available', () => {
     render(<KnowledgeModeChips value="company" onChange={() => {}} />);
-    expect(screen.getByRole('button', { name: /selected sources/i })).toBeDisabled();
+    const selected = screen.getByRole('button', { name: /selected spaces/i });
+    expect(selected).toBeDisabled();
+    expect(selected).toHaveAttribute('title', 'Choose a space to narrow the answer');
   });
 
-  it('enables "Selected sources" and changes mode when a scope is available', async () => {
+  it('enables "Selected spaces" and changes mode when a scope is available', async () => {
     const onChange = vi.fn();
     const user = userEvent.setup();
     render(<KnowledgeModeChips value="company" onChange={onChange} selectedAvailable />);
-    const selected = screen.getByRole('button', { name: /selected sources/i });
+    const selected = screen.getByRole('button', { name: /selected spaces/i });
     expect(selected).not.toBeDisabled();
+    expect(selected).toHaveAttribute('title', 'Restrict the answer to specific spaces');
     await user.click(selected);
     expect(onChange).toHaveBeenCalledWith('selected');
   });
@@ -40,6 +43,7 @@ describe('KnowledgeModeChips', () => {
   it('disables the whole group while streaming', () => {
     render(<KnowledgeModeChips value="company" onChange={() => {}} selectedAvailable disabled />);
     expect(screen.getByRole('button', { name: /company sources/i })).toBeDisabled();
-    expect(screen.getByRole('button', { name: /selected sources/i })).toBeDisabled();
+    const selected = screen.getByRole('button', { name: /selected spaces/i });
+    expect(selected).toBeDisabled();
   });
 });

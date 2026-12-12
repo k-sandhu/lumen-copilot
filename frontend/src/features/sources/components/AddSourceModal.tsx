@@ -138,7 +138,7 @@ export function AddSourceModal({ open, onClose, isAdmin = false }: AddSourceModa
     if (mode === 'folder') {
       const folder = folderId.trim();
       if (!folder) {
-        setClientError('Enter the Drive folder id to sync.');
+        setClientError('Enter the Drive folder ID to sync.');
         folderIdRef.current?.focus();
         return null;
       }
@@ -301,8 +301,8 @@ export function AddSourceModal({ open, onClose, isAdmin = false }: AddSourceModa
                     <ScopeOption
                       checked={mode === 'folder'}
                       disabled={submitting}
-                      label="A folder"
-                      description="One Drive folder (optionally inside a Shared Drive)"
+                      label="A Drive folder"
+                      description="One folder in My Drive or a Shared Drive"
                       onSelect={() => {
                         setMode('folder');
                         setClientError(null);
@@ -327,7 +327,7 @@ export function AddSourceModal({ open, onClose, isAdmin = false }: AddSourceModa
                   <>
                     <div>
                       <label htmlFor={`${titleId}-folder`} className="mb-1 block text-xs font-medium">
-                        Folder id
+                        Drive folder ID
                       </label>
                       <input
                         ref={folderIdRef}
@@ -413,7 +413,7 @@ export function AddSourceModal({ open, onClose, isAdmin = false }: AddSourceModa
               <p id={hintId} className="mt-1.5 text-xs text-foreground-muted">
                 {kind === 'web'
                   ? 'http:// and https:// links only.'
-                  : "Find the id in the folder or Shared Drive's URL. After Google consent the first sync starts automatically."}
+                  : "Find the ID in the Drive folder or Shared Drive URL. After Google consent the first sync starts automatically."}
               </p>
             )}
           </div>

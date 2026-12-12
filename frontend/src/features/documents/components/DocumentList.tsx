@@ -202,8 +202,8 @@ function ListBody({
         {filtered
           ? 'No documents match these filters.'
           : scoped
-            ? 'This collection is empty. Upload files above to get started.'
-            : 'No documents yet. Choose a collection to upload files into it.'}
+            ? 'This space is empty. Upload files above to get started.'
+            : 'No documents yet. Choose a space to upload files.'}
       </p>
     );
   }
@@ -216,7 +216,7 @@ function ListBody({
             ? 'All documents'
             : collectionName
               ? `Documents in ${collectionName}`
-              : 'Documents in this collection'}
+              : 'Documents in this space'}
         </caption>
         <thead>
           <tr className="border-b border-border bg-surface-muted/50 text-xs uppercase tracking-wide text-foreground-muted">
@@ -224,7 +224,7 @@ function ListBody({
               Name
             </th>
             <th scope="col" className="px-3 py-2 font-medium">
-              Collection
+              Space
             </th>
             <th scope="col" className="px-3 py-2 font-medium">
               Visibility
