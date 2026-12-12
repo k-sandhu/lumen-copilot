@@ -55,6 +55,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from sqlalchemy.sql.elements import ColumnElement
 
+from app.core.errors import NotFoundError, ValidationError
 from app.core.logging import get_logger
 from app.db import models
 from app.domain.answer_limits import AnswerLimitKind, parse_limit_kind
@@ -87,6 +88,7 @@ from app.domain.entities import (
     GrantRole,
     Group,
     GroupKind,
+    HomeLayout,
     KnowledgeMode,
     KnowledgeScope,
     LlmProvider,
@@ -428,6 +430,7 @@ def _to_user_preferences(row: models.UserPreference) -> UserPreferences:
         custom_instructions=row.custom_instructions,
         created_at=row.created_at,
         updated_at=row.updated_at,
+        home_layout=HomeLayout(row.home_layout) if row.home_layout is not None else None,
     )
 
 
@@ -1161,43 +1164,38 @@ class UserRepository(_TenantScopedRepository):
 
 
 class UserPreferenceRepository(_TenantScopedRepository):
-    """A user's account preferences within one tenant (spec 0005, epic #144).
-
-    A per-user singleton keyed by ``(tenant_id, user_id)``. ``get`` returns
-    ``None`` for a user who has never set a preference — the service maps that to
-    the implicit server-default state **without** writing (read-before-write).
-    ``set_default_model`` is the lazy upsert: it creates the row on first write,
-    else updates it. Tenant-scoped (INV-1): a foreign-tenant/other-user row is
-    invisible, so one user can never read or clobber another's preferences.
-    """
+    """One preferences row per tenant and authenticated account (spec 0005)."""
 
     async def get(self, user_id: UUID) -> UserPreferences | None:
-        stmt = select(models.UserPreference).where(
-            models.UserPreference.tenant_id == self._tenant_id,
-            models.UserPreference.user_id == user_id,
+        """Read the account's preferences without creating a default row."""
+        preference = models.UserPreference
+        stmt = (
+            select(preference)
+            .join(
+                models.User,
+                and_(
+                    models.User.id == preference.user_id,
+                    models.User.tenant_id == preference.tenant_id,
+                ),
+            )
+            .where(preference.tenant_id == self._tenant_id, preference.user_id == user_id)
         )
         row = (await self._session.execute(stmt)).scalar_one_or_none()
         return _to_user_preferences(row) if row is not None else None
 
     async def set_default_model(self, user_id: UUID, default_model: str | None) -> UserPreferences:
-        """Upsert the user's default-model override (``None`` clears it).
-
-        A thin wrapper over :meth:`update` that touches only ``default_model``,
-        leaving ``custom_instructions`` unchanged (the ``_UNSET`` sentinel). Kept as
-        a named method because ``PATCH /preferences`` and the chat session-create path
-        both set the default model directly.
-        """
+        """Set or clear only the account's default-model override."""
         return await self.update(user_id, default_model=default_model)
 
     async def set_custom_instructions(
         self, user_id: UUID, custom_instructions: str | None
     ) -> UserPreferences:
-        """Upsert the user's custom instructions (``None`` clears them).
-
-        A thin wrapper over :meth:`update` that touches only ``custom_instructions``,
-        leaving ``default_model`` unchanged.
-        """
+        """Set or clear only the account's custom instructions."""
         return await self.update(user_id, custom_instructions=custom_instructions)
+
+    async def set_home_layout(self, user_id: UUID, home_layout: str | None) -> UserPreferences:
+        """Set the selected Home layout, or clear it to use the default."""
+        return await self.update(user_id, home_layout=home_layout)
 
     async def update(
         self,
@@ -1205,38 +1203,56 @@ class UserPreferenceRepository(_TenantScopedRepository):
         *,
         default_model: str | None | _Unset = _UNSET,
         custom_instructions: str | None | _Unset = _UNSET,
+        home_layout: str | None | _Unset = _UNSET,
     ) -> UserPreferences:
-        """Lazy upsert of the user's preferences row (the ``(tenant_id, user_id)`` singleton).
-
-        Tri-state per field: pass a value (incl. ``None`` to clear) to set it, or omit
-        it (``_UNSET``) to leave it unchanged. Creates the row on first write, else
-        updates the existing one, and returns the persisted state. Tenant-scoped
-        (INV-1): a foreign-tenant/other-user row is invisible, so one user can never
-        read or clobber another's preferences.
-        """
-        stmt = select(models.UserPreference).where(
-            models.UserPreference.tenant_id == self._tenant_id,
-            models.UserPreference.user_id == user_id,
+        """Atomically set the supplied fields, keeping omitted preferences intact."""
+        if not isinstance(home_layout, _Unset) and home_layout is not None:
+            try:
+                home_layout = HomeLayout(home_layout).value
+            except ValueError:
+                raise ValidationError("Unknown Home layout.", code="invalid_home_layout") from None
+        fields = {
+            key: value
+            for key, value in {
+                "default_model": default_model,
+                "custom_instructions": custom_instructions,
+                "home_layout": home_layout,
+            }.items()
+            if not isinstance(value, _Unset)
+        }
+        # INSERT from the scoped user prevents fabricating a preference for a
+        # foreign account. On conflict, write only the submitted columns, even
+        # when two clients create their first preferences at the same time.
+        dialect = self._session.get_bind().dialect.name
+        insert = pg_insert if dialect == "postgresql" else sqlite_insert
+        stmt = insert(models.UserPreference).from_select(
+            ["tenant_id", "user_id", *fields],
+            select(
+                models.User.tenant_id, models.User.id, *(literal(v) for v in fields.values())
+            ).where(models.User.tenant_id == self._tenant_id, models.User.id == user_id),
         )
-        row = (await self._session.execute(stmt)).scalar_one_or_none()
-        if row is None:
-            row = models.UserPreference(
-                tenant_id=self._tenant_id,
-                user_id=user_id,
-                default_model=None if isinstance(default_model, _Unset) else default_model,
-                custom_instructions=(
-                    None if isinstance(custom_instructions, _Unset) else custom_instructions
+        key = ["tenant_id", "user_id"]
+        if fields:
+            columns = models.UserPreference.__table__.c
+            stmt = stmt.on_conflict_do_update(
+                index_elements=key,
+                set_={**fields, "updated_at": func.now()},
+                where=or_(
+                    *(columns[name].is_distinct_from(value) for name, value in fields.items())
                 ),
             )
-            self._session.add(row)
         else:
-            if not isinstance(default_model, _Unset):
-                row.default_model = default_model
-            if not isinstance(custom_instructions, _Unset):
-                row.custom_instructions = custom_instructions
-        await self._session.flush()
-        await self._session.refresh(row)
-        return _to_user_preferences(row)
+            stmt = stmt.on_conflict_do_nothing(index_elements=key)
+        returning = stmt.returning(models.UserPreference).execution_options(populate_existing=True)
+        row = (await self._session.execute(returning)).scalar_one_or_none()
+        if row is not None:
+            return _to_user_preferences(row)
+        # A no-op writes nothing, including updated_at. Distinguish it from an
+        # absent or foreign user without falling back to an unscoped lookup.
+        current = await self.get(user_id)
+        if current is None:
+            raise NotFoundError("User not found.")
+        return current
 
 
 class RefreshTokenRepository(_TenantScopedRepository):

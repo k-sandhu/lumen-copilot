@@ -88,7 +88,7 @@ async def test_live_limit_http_reload_audit_isolation_and_migration(
         async with engine.connect() as connection:
             assert (
                 await connection.scalar(text("SELECT version_num FROM alembic_version"))
-                == "0057_message_history_index"
+                == "0058_home_layout"
             )
             assert (
                 await connection.scalar(
