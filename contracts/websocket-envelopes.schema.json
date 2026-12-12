@@ -272,10 +272,26 @@
         "reason": { "type": "string", "enum": ["user_cancelled", "timeout", "stream_aborted"] }
       }
     },
+    "ToolPayloadMeta": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Server-authored redaction and truncation metadata for a bounded tool payload (#599).",
+      "required": ["redacted", "truncated"],
+      "properties": {
+        "redacted": { "type": "boolean" },
+        "redactedFields": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "truncated": { "type": "boolean" },
+        "originalBytes": { "type": "integer", "minimum": 0 },
+        "retainedBytes": { "type": "integer", "minimum": 0 }
+      }
+    },
     "ChatToolCall": {
       "type": "object",
       "additionalProperties": false,
-      "description": "`event.data` for name=tool_call — the agent invoked a governed tool (CC-6 #24 / CC-7 #207). Surfaced so the UI can show 'searching…'. Every call is permission-filtered + allow-list-checked + audited via the tool registry (INV-2/INV-6).",
+      "description": "`event.data` for name=tool_call — the agent invoked a governed tool (CC-6 #24 / CC-7 #207). Surfaced so the UI can show 'searching…'. Every call is permission-filtered + allow-list-checked + audited via the tool registry (INV-2/INV-6). Arguments are server-redacted and bounded before emission (#599).",
       "required": ["callId", "tool", "args"],
       "properties": {
         "callId": { "type": "string" },
@@ -283,7 +299,8 @@
           "type": "string",
           "description": "The registered tool name (CC-7 #207 — the tool set is open-ended). Task-shaped corpus tools: search_passages = hybrid semantic+lexical passage search; find_documents = permission-filtered discovery by title, filename, source path, or metadata with pagination and filters; read_document = bounded complete-passage read. Legacy names remain registered for compatibility: search_text, search_documents, list_documents, and get_document."
         },
-        "args": { "type": "object", "description": "Tool arguments (shape per tool)." }
+        "args": { "type": "object", "description": "Server-redacted, bounded tool arguments (shape per tool)." },
+        "argsMeta": { "$ref": "#/$defs/ToolPayloadMeta" }
       }
     },
     "ChatApprovalRequest": {
@@ -366,7 +383,11 @@
         "hitCount": { "type": "integer", "minimum": 0 },
         "summary": { "type": "string", "description": "Optional human-readable result summary." },
         "ok": { "type": "boolean", "description": "Whether the tool succeeded. Absent ⇒ treat as ok (back-compat). Additive (CC-7 #207)." },
-        "error": { "type": "string", "description": "Typed error code when ok=false (e.g. tool_not_permitted, approval_denied, tool_error, tool_timeout). Additive (CC-7 #207)." }
+        "error": { "type": "string", "description": "Typed error code when ok=false (e.g. tool_not_permitted, approval_denied, tool_error, tool_timeout). Additive (CC-7 #207)." },
+        "deniedReason": { "type": "string", "description": "Typed governance refusal sub-reason when ok=false (#502, #599)." },
+        "durationMs": { "type": "integer", "minimum": 0, "description": "Wall-clock execution time in milliseconds. Additive (#599)." },
+        "payload": { "type": "object", "description": "Bounded, server-redacted structured result metadata (e.g. code run id, artifact ids, MCP structured output). Additive (#599)." },
+        "payloadMeta": { "$ref": "#/$defs/ToolPayloadMeta" }
       }
     },
     "AnswerLimit": {

@@ -37,6 +37,7 @@ from app.api.deps import (
 )
 from app.db.repositories import CitationView
 from app.domain.entities import Run, RunStatus, RunStep, RunTrigger
+from app.domain.tool_step_detail import ToolPayloadDetail, ToolStepDetail, ToolStepReference
 from app.services.runs_service import (
     RunControlResult,
     RunDetail,
@@ -61,6 +62,52 @@ class RunErrorResponse(BaseModel):
     message: str
 
 
+class ToolPayloadDetailResponse(BaseModel):
+    """``#/components/schemas/ToolPayloadDetail`` — bounded, redacted tool I/O (#599)."""
+
+    model_config = {"extra": "forbid"}
+
+    state: str
+    data: dict[str, object] | None = None
+    summary: str | None = None
+    redacted: bool
+    redacted_fields: list[str] | None = None
+    truncated: bool
+    original_bytes: int | None = None
+    retained_bytes: int | None = None
+
+
+class ToolStepReferenceResponse(BaseModel):
+    """``#/components/schemas/ToolStepReference`` — typed artifact/code-run link (#599)."""
+
+    model_config = {"extra": "forbid"}
+
+    kind: str
+    id: str
+    label: str | None = None
+
+
+class ToolStepDetailResponse(BaseModel):
+    """``#/components/schemas/ToolStepDetail`` — typed tool step inspection contract (#599)."""
+
+    model_config = {"extra": "forbid"}
+
+    tool: str
+    call_id: str | None = None
+    phase: str
+    status: str
+    duration_ms: int | None = None
+    risk_tier: str | None = None
+    requires_approval: bool | None = None
+    hit_count: int | None = None
+    error: str | None = None
+    denied_reason: str | None = None
+    summary: str | None = None
+    arguments: ToolPayloadDetailResponse | None = None
+    result: ToolPayloadDetailResponse | None = None
+    references: list[ToolStepReferenceResponse] | None = None
+
+
 class RunStepResponse(BaseModel):
     """``#/components/schemas/RunStep`` — one ordered transcript step."""
 
@@ -69,6 +116,7 @@ class RunStepResponse(BaseModel):
     seq: int
     kind: str
     payload: dict[str, object] | None = None
+    tool_detail: ToolStepDetailResponse | None = None
     created_at: datetime
 
 
@@ -142,11 +190,56 @@ class RunRerouteRequest(BaseModel):
 # --- Serialisation helpers --------------------------------------------------
 
 
-def _step_to_response(step: RunStep) -> RunStepResponse:
+def _tool_payload_to_response(detail: ToolPayloadDetail) -> ToolPayloadDetailResponse:
+    return ToolPayloadDetailResponse(
+        state=detail.state.value,
+        data=detail.data,
+        summary=detail.summary,
+        redacted=detail.redacted,
+        redacted_fields=list(detail.redacted_fields) if detail.redacted_fields else None,
+        truncated=detail.truncated,
+        original_bytes=detail.original_bytes,
+        retained_bytes=detail.retained_bytes,
+    )
+
+
+def _tool_ref_to_response(ref: ToolStepReference) -> ToolStepReferenceResponse:
+    return ToolStepReferenceResponse(kind=ref.kind, id=ref.id, label=ref.label)
+
+
+def _tool_detail_to_response(detail: ToolStepDetail) -> ToolStepDetailResponse:
+    return ToolStepDetailResponse(
+        tool=detail.tool,
+        call_id=detail.call_id,
+        phase=detail.phase.value,
+        status=detail.status.value,
+        duration_ms=detail.duration_ms,
+        risk_tier=detail.risk_tier,
+        requires_approval=detail.requires_approval,
+        hit_count=detail.hit_count,
+        error=detail.error,
+        denied_reason=detail.denied_reason,
+        summary=detail.summary,
+        arguments=(
+            _tool_payload_to_response(detail.arguments) if detail.arguments is not None else None
+        ),
+        result=_tool_payload_to_response(detail.result) if detail.result is not None else None,
+        references=(
+            [_tool_ref_to_response(r) for r in detail.references] if detail.references else None
+        ),
+    )
+
+
+def _step_to_response(
+    step: RunStep,
+    *,
+    tool_detail: ToolStepDetail | None = None,
+) -> RunStepResponse:
     return RunStepResponse(
         seq=step.seq,
         kind=step.kind.value,
         payload=step.payload,
+        tool_detail=_tool_detail_to_response(tool_detail) if tool_detail is not None else None,
         created_at=step.created_at,
     )
 
@@ -177,6 +270,7 @@ def _run_to_response(
     *,
     steps: list[RunStep] | None = None,
     citations: list[CitationView] | None = None,
+    tool_details: dict[int, ToolStepDetail] | None = None,
 ) -> RunResponse:
     """Project a run to the wire; ``steps``/``citations`` present only on the detail.
 
@@ -193,7 +287,14 @@ def _run_to_response(
         inputs=run.inputs or None,
         summary=run.summary,
         message_id=run.message_id,
-        steps=[_step_to_response(s) for s in steps] if steps is not None else None,
+        steps=(
+            [
+                _step_to_response(s, tool_detail=(tool_details or {}).get(s.seq))
+                for s in steps
+            ]
+            if steps is not None
+            else None
+        ),
         citations=(
             [_citation_to_response(c) for c in citations] if citations is not None else None
         ),
@@ -216,7 +317,12 @@ def _list_to_response(page: RunPage) -> RunListResponse:
 
 
 def _detail_to_response(detail: RunDetail) -> RunResponse:
-    return _run_to_response(detail.run, steps=detail.steps, citations=detail.citations)
+    return _run_to_response(
+        detail.run,
+        steps=detail.steps,
+        citations=detail.citations,
+        tool_details=detail.tool_details,
+    )
 
 
 def _build_service(

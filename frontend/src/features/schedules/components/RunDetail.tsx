@@ -23,7 +23,7 @@ import { Link } from 'react-router-dom';
 import type { Citation, Run } from '@/api';
 import { MarkdownView } from '@/lib/markdown';
 import { validMediaTimeSpan } from '@/lib/mediaTime';
-import { CitationChip, Icon, RetrievalTrace, SourceInspector, StatusDot } from '@/ui';
+import { CitationChip, Icon, SourceInspector, StatusDot } from '@/ui';
 import { useRun } from '../model/queries';
 import {
   RUN_STATUS_LABEL,
@@ -37,9 +37,10 @@ import {
   isTerminal,
   runStallCue,
 } from '../model/presentation';
-import { assembleAnswer, citationToPassage, toTranscript, traceSummary } from '../model/transcript';
+import { assembleAnswer, citationToPassage } from '../model/transcript';
 import { EscalationActions } from './EscalationActions';
 import { RunCancelControl } from './RunCancelControl';
+import { RunTranscriptViewer } from './RunTranscriptViewer';
 import { ErrorState, SkeletonRows } from './StateViews';
 import { DocumentPreviewBody } from '@/components/DocumentPreviewBody';
 
@@ -73,7 +74,6 @@ function RunBody({ run, live }: { run: Run; live: boolean }) {
   const [selected, setSelected] = useState<Citation | null>(null);
 
   const answer = useMemo(() => assembleAnswer(run.steps), [run.steps]);
-  const transcript = useMemo(() => toTranscript(run.steps), [run.steps]);
   const citations = run.citations ?? [];
   const flagged = isFailureOrEscalation(run.status);
   const cancelled = isCancelled(run);
@@ -204,18 +204,11 @@ function RunBody({ run, live }: { run: Run; live: boolean }) {
             </WorkspacePanel>
           ) : null}
 
-          {/* Transcript trace (tool calls / citations) via the kit RetrievalTrace. */}
+          {/* Transcript trace with expandable structured tool I/O (#599). */}
           <WorkspacePanel workspace="runs" panel="transcript" label="Run transcript">
             <section className="lc-surface-card space-y-3 p-5">
               <h2 className="text-sm font-semibold tracking-tight">Transcript</h2>
-              <RetrievalTrace
-                summary={traceSummary(run.steps, run.citations)}
-                defaultOpen={transcript.length > 0}
-                steps={transcript.map((t) => ({
-                  label: t.detail ? `${t.label} — ${firstLine(t.detail)}` : t.label,
-                  excluded: t.kind === 'error',
-                }))}
-              />
+              <RunTranscriptViewer steps={run.steps} citations={run.citations} />
             </section>
           </WorkspacePanel>
 
@@ -345,9 +338,4 @@ function Meta({ label, value }: { label: string; value: string }) {
       <dd className="font-medium text-foreground">{value}</dd>
     </div>
   );
-}
-
-function firstLine(text: string): string {
-  const line = text.split('\n')[0] ?? '';
-  return line.length > 80 ? `${line.slice(0, 80)}…` : line;
 }

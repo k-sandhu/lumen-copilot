@@ -94,6 +94,7 @@ from app.domain.entities import AuditOutcome, AutonomyLevel, MessageRole
 from app.domain.llm import ChatMessage, Role, StreamEvent, TokenUsage, ToolCall, ToolSpec
 from app.domain.retrieval import RetrievedPassage
 from app.domain.summary import redact_summary_names
+from app.domain.tool_step_detail import sanitize_tool_payload, scrub_inline_secrets
 from app.domain.tools import ApprovalMode, ToolResult, narrow_approval_mode
 from app.llm import LLMGateway, LlmProviderError
 from app.llm.calls import begin_call
@@ -3723,14 +3724,27 @@ class ChatRuntime:
         return [done[i] for i in range(len(calls))]
 
     async def _publish_tool_call(self, state: _StreamState, call: ToolCall) -> None:
-        """Surface one requested call on the stream (the dispatch half of the trace)."""
+        """Surface one requested call on the stream (the dispatch half of the trace).
+
+        Arguments are server-redacted and bounded before emission (#599) so raw
+        secrets and full file/document bodies never travel on the stream or land
+        in persisted ``run_steps``.
+        """
+        sanitized = sanitize_tool_payload(call.arguments, tool_name=call.name)
+        data: dict[str, object] = {
+            "callId": call.id,
+            "tool": call.name,
+            "args": sanitized.data if sanitized.data is not None else {},
+        }
+        if sanitized.redacted or sanitized.truncated:
+            data["argsMeta"] = sanitized.to_meta_dict()
         await self._publish(
             state,
             envelopes.event(
                 state.stream_id,
                 await self._next_seq(state),
                 name="tool_call",
-                data={"callId": call.id, "tool": call.name, "args": call.arguments},
+                data=data,
             ),
         )
 
@@ -3738,20 +3752,32 @@ class ChatRuntime:
         self, state: _StreamState, call: ToolCall, result: ToolResult
     ) -> None:
         """Surface one completed call's outcome on the stream (correlated by ``callId``)."""
+        data: dict[str, object] = {
+            "callId": call.id,
+            "tool": call.name,
+            "hitCount": result.hit_count,
+            "ok": result.ok,
+            "durationMs": max(0, int(result.duration_ms)),
+        }
+        if isinstance(result.summary, str):
+            scrubbed_summary, _ = scrub_inline_secrets(result.summary)
+            data["summary"] = scrubbed_summary
+        if result.error:
+            data["error"] = result.error
+        if result.denied_reason:
+            data["deniedReason"] = result.denied_reason
+        if result.payload:
+            sanitized = sanitize_tool_payload(result.payload, tool_name=call.name)
+            data["payload"] = sanitized.data if sanitized.data is not None else {}
+            if sanitized.redacted or sanitized.truncated:
+                data["payloadMeta"] = sanitized.to_meta_dict()
         await self._publish(
             state,
             envelopes.event(
                 state.stream_id,
                 await self._next_seq(state),
                 name="tool_result",
-                data={
-                    "callId": call.id,
-                    "tool": call.name,
-                    "hitCount": result.hit_count,
-                    "summary": result.summary,
-                    "ok": result.ok,
-                    **({"error": result.error} if result.error else {}),
-                },
+                data=data,
             ),
         )
 

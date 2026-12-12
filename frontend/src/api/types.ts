@@ -1922,11 +1922,51 @@ export interface RunError {
  */
 export type RunStepKind = 'delta' | 'tool_call' | 'tool_result' | 'citation' | 'error';
 
+export type ToolPayloadState = 'present' | 'empty' | 'missing' | 'redacted' | 'truncated';
+
+/** Bounded, server-redacted structured payload for a tool call's arguments or result (#599). */
+export interface ToolPayloadDetail {
+  state: ToolPayloadState;
+  data?: Record<string, unknown>;
+  summary?: string | null;
+  redacted: boolean;
+  redacted_fields?: string[];
+  truncated: boolean;
+  original_bytes?: number | null;
+  retained_bytes?: number | null;
+}
+
+/** Typed, UUID-verified navigation reference extracted from a safe tool result (#599). */
+export interface ToolStepReference {
+  kind: 'artifact' | 'code_run';
+  id: string;
+  label?: string | null;
+}
+
+/** Typed, server-redacted inspection contract for `tool_call` and `tool_result` steps (#599). */
+export interface ToolStepDetail {
+  tool: string;
+  call_id?: string | null;
+  phase: 'call' | 'result';
+  status: 'called' | 'ok' | 'failed' | 'denied';
+  duration_ms?: number | null;
+  risk_tier?: 'T0' | 'T1' | 'T2' | 'T3' | null;
+  requires_approval?: boolean | null;
+  hit_count?: number | null;
+  error?: string | null;
+  denied_reason?: string | null;
+  summary?: string | null;
+  arguments?: ToolPayloadDetail | null;
+  result?: ToolPayloadDetail | null;
+  references?: ToolStepReference[];
+}
+
 /**
  * One ordered step of a run's persisted transcript (ADR-0015 §2), the durable
  * equivalent of a WS envelope. `seq` is monotonic per run. `payload` carries the
  * envelope `data` (tool args/results, delta text, or citation fields), typed per
- * `kind`.
+ * `kind`. `tool_detail` carries the typed, server-redacted inspection contract
+ * for `tool_call` and `tool_result` steps (#599).
  */
 export interface RunStep {
   /** Monotonic per-run sequence — the transcript ordering (matches the WS seq). */
@@ -1934,6 +1974,8 @@ export interface RunStep {
   kind: RunStepKind;
   /** The step data (the envelope `data`), typed per `kind`. */
   payload?: Record<string, unknown>;
+  /** Typed, server-redacted inspection detail on `tool_call`/`tool_result` steps (#599). */
+  tool_detail?: ToolStepDetail | null;
   created_at: string;
 }
 
@@ -2235,11 +2277,21 @@ export type ChatTool =
   | 'read_conversation'
   | 'web_search';
 
+/** Server-authored redaction and truncation metadata for a bounded tool payload (#599). */
+export interface ToolPayloadMeta {
+  redacted: boolean;
+  redactedFields?: string[];
+  truncated: boolean;
+  originalBytes?: number;
+  retainedBytes?: number;
+}
+
 /** `event.data` for name=tool_call — the agent invoked a retrieval tool. */
 export interface ChatToolCall {
   callId: string;
   tool: ChatTool;
   args: Record<string, unknown>;
+  argsMeta?: ToolPayloadMeta;
 }
 
 /** `event.data` for name=tool_result — outcome of a tool_call. */
@@ -2252,6 +2304,13 @@ export interface ChatToolResult {
   ok?: boolean;
   /** Typed error code when ok=false (e.g. tool_not_permitted, tool_error). */
   error?: string;
+  /** Typed governance refusal sub-reason when ok=false (#502, #599). */
+  deniedReason?: string;
+  /** Wall-clock execution time in milliseconds (#599). */
+  durationMs?: number;
+  /** Bounded, server-redacted structured result metadata (#599). */
+  payload?: Record<string, unknown>;
+  payloadMeta?: ToolPayloadMeta;
 }
 
 /**

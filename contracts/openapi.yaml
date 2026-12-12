@@ -9986,6 +9986,121 @@ components:
         `error` (a failure step).
       enum: [delta, tool_call, tool_result, citation, error]
 
+    ToolPayloadState:
+      type: string
+      description: >
+        Explicit server-classified state of a tool step's structured input or
+        result payload (#599). Distinguishes present, empty, missing, redacted,
+        and truncated so the UI never guesses or conflates them.
+      enum: [present, empty, missing, redacted, truncated]
+
+    ToolPayloadDetail:
+      type: object
+      additionalProperties: false
+      description: >
+        Bounded, server-redacted structured payload for a tool call's arguments
+        or result (#599). Raw secrets and full document/file bodies are redacted
+        server-side before persistence and serialization; truncation records
+        explicit pre- and post-truncation UTF-8 byte counts.
+      required: [state, redacted, truncated]
+      properties:
+        state: { $ref: "#/components/schemas/ToolPayloadState" }
+        data:
+          type: object
+          additionalProperties: true
+          description: Bounded, server-redacted structured object when present/empty/redacted/truncated; absent when missing.
+        summary:
+          type: [string, "null"]
+          description: Short safe summary of this payload when available.
+        redacted:
+          type: boolean
+          description: True when one or more sensitive fields or document bodies were redacted server-side.
+        redacted_fields:
+          type: array
+          description: Safe field paths that were redacted (names only, never values).
+          items: { type: string }
+        truncated:
+          type: boolean
+          description: True when the payload exceeded depth, item, string, or byte bounds.
+        original_bytes:
+          type: [integer, "null"]
+          minimum: 0
+          description: UTF-8 byte size of the redacted payload before truncation.
+        retained_bytes:
+          type: [integer, "null"]
+          minimum: 0
+          description: UTF-8 byte size of the retained structured payload.
+
+    ToolStepReference:
+      type: object
+      additionalProperties: false
+      description: Typed, UUID-verified navigation reference extracted from a safe tool result (#599).
+      required: [kind, id]
+      properties:
+        kind:
+          type: string
+          enum: [artifact, code_run]
+        id:
+          type: string
+          format: uuid
+        label:
+          type: [string, "null"]
+
+    ToolStepDetail:
+      type: object
+      additionalProperties: false
+      description: >
+        Typed, server-redacted inspection contract for `tool_call` and
+        `tool_result` run steps (#599). Carries tool identity, correlation id,
+        outcome status, timing, risk/approval metadata, bounded safe arguments
+        and result payloads, and typed artifact/code-run references.
+      required: [tool, phase, status]
+      properties:
+        tool:
+          type: string
+          description: Registered or namespaced tool identifier.
+        call_id:
+          type: [string, "null"]
+          description: Correlation id pairing `tool_call` with its matching `tool_result`.
+        phase:
+          type: string
+          enum: [call, result]
+        status:
+          type: string
+          enum: [called, ok, failed, denied]
+        duration_ms:
+          type: [integer, "null"]
+          minimum: 0
+        risk_tier:
+          type: [string, "null"]
+          enum: [T0, T1, T2, T3, null]
+        requires_approval:
+          type: [boolean, "null"]
+        hit_count:
+          type: [integer, "null"]
+          minimum: 0
+        error:
+          type: [string, "null"]
+          description: Stable typed error code when status is failed or denied.
+        denied_reason:
+          type: [string, "null"]
+          description: Typed governance sub-reason when status is denied (#502).
+        summary:
+          type: [string, "null"]
+          description: Short safe one-line summary for collapsed transcript display.
+        arguments:
+          oneOf:
+            - { $ref: "#/components/schemas/ToolPayloadDetail" }
+            - { type: "null" }
+        result:
+          oneOf:
+            - { $ref: "#/components/schemas/ToolPayloadDetail" }
+            - { type: "null" }
+        references:
+          type: array
+          description: Typed artifact/code-run references for direct navigation.
+          items: { $ref: "#/components/schemas/ToolStepReference" }
+
     RunStep:
       type: object
       additionalProperties: false
@@ -9994,7 +10109,9 @@ components:
         the durable equivalent of a WS envelope. `seq` is monotonic per run — the
         same ordering guarantee as the WS `seq`. `payload` carries the envelope
         `data` (tool args/results, delta text, or citation fields), typed per
-        `kind`.
+        `kind` and server-redacted/bounded for tool steps (#599). `tool_detail`
+        provides the typed inspection contract on `tool_call` and `tool_result`
+        steps.
       required: [seq, kind, created_at]
       properties:
         seq:
@@ -10006,6 +10123,11 @@ components:
           type: object
           additionalProperties: true
           description: The step data (the envelope `data`), typed per `kind`.
+        tool_detail:
+          oneOf:
+            - { $ref: "#/components/schemas/ToolStepDetail" }
+            - { type: "null" }
+          description: Typed, server-redacted tool inspection detail on `tool_call`/`tool_result` steps (#599).
         created_at: { type: string, format: date-time }
 
     Run:

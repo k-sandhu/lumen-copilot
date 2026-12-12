@@ -33,7 +33,7 @@ from __future__ import annotations
 
 import base64
 import binascii
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
@@ -70,6 +70,11 @@ from app.domain.entities import (
     ScheduleDelivery,
 )
 from app.domain.escalation import classify_terminal, is_transient, normalize_reason
+from app.domain.tool_step_detail import (
+    ToolStepDetail,
+    build_tool_step_detail,
+    sanitize_step_payload,
+)
 from app.llm import LLMGateway
 from app.observability import observe_headless_run
 from app.retrieval.permissions import AllowSet
@@ -81,6 +86,7 @@ from app.services.citation_access import audit_withholding, resolve_permitted_do
 from app.services.models_service import is_allowed_model
 from app.services.run_delivery_service import deliver_run
 from app.services.run_sink import RunTranscriptSink
+from app.services.tools.registry import UnknownToolError, get_tool
 
 log = get_logger(__name__)
 
@@ -175,6 +181,7 @@ class RunDetail:
     run: Run
     steps: list[RunStep]
     citations: list[CitationView]
+    tool_details: dict[int, ToolStepDetail] = field(default_factory=dict)
 
 
 # --- Enqueue (manual trigger / run-now) -------------------------------------
@@ -889,6 +896,59 @@ def _step_document_id(step: RunStep) -> UUID | None:
         return None
 
 
+def _lookup_tool_metadata(
+    tool_name: str | None,
+) -> tuple[str | None, bool | None, dict[str, object] | None]:
+    """Resolve registered tool governance metadata + schema for detail projection (#599).
+
+    Unknown or dynamic/historical tool names degrade cleanly to ``None`` — never
+    crashing a run-detail read.
+    """
+    if not tool_name:
+        return None, None, None
+    try:
+        definition = get_tool(tool_name)
+    except UnknownToolError:
+        return None, None, None
+    return (
+        definition.risk_tier.value,
+        definition.requires_approval,
+        dict(definition.json_schema),
+    )
+
+
+def _sanitize_and_project_tool_step(step: RunStep) -> tuple[RunStep, ToolStepDetail | None]:
+    """Server-redact + bound a tool step's payload and build its typed ``ToolStepDetail`` (#599).
+
+    Defense-in-depth at read time: even legacy ``run_steps`` rows persisted before
+    write-time sanitization are redacted and bounded before leaving the server.
+    Non-tool steps pass through untouched.
+    """
+    if step.kind not in (RunStepKind.TOOL_CALL, RunStepKind.TOOL_RESULT):
+        return step, None
+    raw_payload = dict(step.payload) if isinstance(step.payload, dict) else {}
+    tool_name: str | None = None
+    for key in ("tool", "name", "tool_name"):
+        candidate = raw_payload.get(key)
+        if isinstance(candidate, str) and candidate.strip():
+            tool_name = candidate.strip()
+            break
+    risk_tier, requires_approval, json_schema = _lookup_tool_metadata(tool_name)
+    sanitized_payload = sanitize_step_payload(
+        step.kind,
+        raw_payload,
+        json_schema=json_schema,
+    )
+    detail = build_tool_step_detail(
+        kind=step.kind,
+        payload=sanitized_payload,
+        risk_tier=risk_tier,
+        requires_approval=requires_approval,
+        json_schema=json_schema,
+    )
+    return replace(step, payload=sanitized_payload), detail
+
+
 def _redact_step(step: RunStep, permitted: set[UUID]) -> RunStep:
     """Blank a citation step's disclosing fields when the reader lost access (#554).
 
@@ -904,9 +964,9 @@ def _redact_step(step: RunStep, permitted: set[UUID]) -> RunStep:
     if document_id is None or document_id in permitted:
         return step
     payload = dict(step.payload)
-    for field in ("snippet", "documentName", "text"):
-        if field in payload:
-            payload[field] = ""
+    for field_name in ("snippet", "documentName", "text"):
+        if field_name in payload:
+            payload[field_name] = ""
     payload["redacted"] = True
     return replace(step, payload=payload)
 
@@ -1018,7 +1078,22 @@ class RunsReadService:
             request_id=self._request_id,
             source_ip=self._source_ip,
         )
-        return RunDetail(run=run, steps=redacted_steps, citations=citations)
+        # Central server-side redaction, bounding, and typed detail projection
+        # for tool_call / tool_result steps (#599). Runs after citation withholding
+        # so tool redaction does not skew document-withholding counts.
+        projected_steps: list[RunStep] = []
+        tool_details: dict[int, ToolStepDetail] = {}
+        for step in redacted_steps:
+            projected, detail = _sanitize_and_project_tool_step(step)
+            projected_steps.append(projected)
+            if detail is not None:
+                tool_details[projected.seq] = detail
+        return RunDetail(
+            run=run,
+            steps=projected_steps,
+            citations=citations,
+            tool_details=tool_details,
+        )
 
     @staticmethod
     def _cited_document_ids(citations: list[CitationView], steps: list[RunStep]) -> set[UUID]:

@@ -303,4 +303,123 @@ describe('RunDetail', () => {
     expect(await screen.findByText(/this run was cancelled/i)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^cancel run$/i })).not.toBeInTheDocument();
   });
+
+  it('expands structured tool inputs and results instead of truncating to "{" (#599)', async () => {
+    const codeRunId = '11111111-2222-3333-4444-555555555555';
+    const artifactId = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+    const withToolIo: Run = {
+      ...SUCCEEDED,
+      id: 'r-tool-io',
+      steps: [
+        {
+          seq: 1,
+          kind: 'tool_call',
+          payload: {
+            callId: 'c-1',
+            tool: 'run_python',
+            args: {
+              code: 'print(42)',
+              options: { region: 'EMEA', api_key: '[REDACTED]' },
+            },
+          },
+          tool_detail: {
+            tool: 'run_python',
+            call_id: 'c-1',
+            phase: 'call',
+            status: 'called',
+            risk_tier: 'T2',
+            requires_approval: true,
+            summary: 'code, options',
+            arguments: {
+              state: 'redacted',
+              data: {
+                code: 'print(42)',
+                options: { region: 'EMEA', api_key: '[REDACTED]' },
+              },
+              redacted: true,
+              redacted_fields: ['options.api_key'],
+              truncated: false,
+              original_bytes: 72,
+              retained_bytes: 72,
+            },
+          },
+          created_at: '2026-07-02T08:00:05Z',
+        },
+        {
+          seq: 2,
+          kind: 'tool_result',
+          payload: {
+            callId: 'c-1',
+            tool: 'run_python',
+            ok: true,
+            hitCount: 0,
+            durationMs: 325,
+            summary: 'Python exited 0',
+            payload: {
+              runId: codeRunId,
+              exitCode: 0,
+              artifactIds: [artifactId],
+            },
+          },
+          tool_detail: {
+            tool: 'run_python',
+            call_id: 'c-1',
+            phase: 'result',
+            status: 'ok',
+            duration_ms: 325,
+            risk_tier: 'T2',
+            requires_approval: true,
+            hit_count: 0,
+            summary: 'Python exited 0',
+            result: {
+              state: 'truncated',
+              data: {
+                runId: codeRunId,
+                exitCode: 0,
+                artifactIds: [artifactId],
+                notes: 'trimmed… [TRUNCATED]',
+              },
+              redacted: false,
+              truncated: true,
+              original_bytes: 14200,
+              retained_bytes: 2048,
+            },
+            references: [
+              { kind: 'code_run', id: codeRunId, label: 'Code run' },
+              { kind: 'artifact', id: artifactId, label: 'Artifact' },
+            ],
+          },
+          created_at: '2026-07-02T08:00:06Z',
+        },
+        { seq: 3, kind: 'delta', payload: { text: 'Computed 42.' }, created_at: '2026-07-02T08:00:07Z' },
+      ],
+    };
+
+    getRun.mockResolvedValue(withToolIo);
+    const user = userEvent.setup();
+    render('r-tool-io');
+
+    expect(await screen.findByText(/computed 42\./i)).toBeInTheDocument();
+    // Never silently truncate JSON to a lone opening brace.
+    expect(screen.queryByText(/Called run_python — \{$/)).not.toBeInTheDocument();
+
+    // Expand the tool step disclosure to inspect structured inputs and results.
+    const toggle = screen.getByRole('button', { name: /run_python/i });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+
+    // Inspectable nested JSON, explicit redaction + truncation indicators, timing, correlation, and artifact link.
+    const region = screen.getByRole('region', { name: /details for run_python/i });
+    expect(within(region).getByText(/325 ms/i)).toBeInTheDocument();
+    expect(within(region).getByText(/c-1/)).toBeInTheDocument();
+    expect(within(region).getByText(/sensitive fields redacted server-side/i)).toBeInTheDocument();
+    expect(within(region).getByText(/options\.api_key/)).toBeInTheDocument();
+    expect(within(region).getByText(/2,048 of 14,200 bytes/i)).toBeInTheDocument();
+    expect(within(region).getByText(/"region": "EMEA"/)).toBeInTheDocument();
+    expect(within(region).getByRole('link', { name: /artifact/i })).toHaveAttribute(
+      'href',
+      `/artifacts?artifact=${artifactId}`,
+    );
+  });
 });

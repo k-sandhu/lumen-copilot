@@ -39,6 +39,7 @@ from uuid import UUID
 from app.db.repositories import RunRepository, RunStepRepository
 from app.domain.entities import RunError, RunStatus, RunStepKind
 from app.domain.escalation import TOOL_FAILURE_REASON, is_denied_or_unavailable_tool_error
+from app.domain.tool_step_detail import sanitize_step_payload
 from app.realtime.backplane import Backplane, StreamOwner, is_terminal
 
 # The WS envelope ``type`` / ``event name`` set → the durable ``RunStepKind``. A
@@ -288,11 +289,16 @@ class RunTranscriptSink:
             payload = env.get("data")
             if env.get("type") == "error":
                 payload = env.get("problem")
+            step_payload: dict[str, object] = payload if isinstance(payload, dict) else {}
+            if kind in (RunStepKind.TOOL_CALL, RunStepKind.TOOL_RESULT):
+                # Central server-side redaction & bounding before persistence (#599):
+                # raw secrets and full document bodies never land in run_steps.
+                step_payload = sanitize_step_payload(kind, step_payload)
             await steps.add(
                 run_id=run_id,
                 seq=seq,
                 kind=kind,
-                payload=payload if isinstance(payload, dict) else {},
+                payload=step_payload,
             )
 
 
