@@ -469,6 +469,19 @@ class Settings(PasswordHashingSettings):
     # Optional deployment-level Google OAuth 2.0 app registration for Calendar.
     gcal_oauth_client_id: str = Field(default="", alias="GCAL_OAUTH_CLIENT_ID")
     gcal_oauth_client_secret: str = Field(default="", alias="GCAL_OAUTH_CLIENT_SECRET")
+    # --- Salesforce connector (Issue #1152, ADR-0019) ---
+    # Optional deployment-level Salesforce Connected App OAuth 2.0 registration.
+    salesforce_oauth_client_id: str = Field(default="", alias="SALESFORCE_OAUTH_CLIENT_ID")
+    salesforce_oauth_client_secret: str = Field(default="", alias="SALESFORCE_OAUTH_CLIENT_SECRET")
+    # Optional pinned Salesforce org My Domain / instance host (bare lowercase
+    # hostname ending in ``.salesforce.com``, e.g. ``acme.my.salesforce.com``)
+    # added to the connector's pinned egress allowlist alongside
+    # ``login.salesforce.com``.
+    salesforce_instance_host: str = Field(default="", alias="SALESFORCE_INSTANCE_HOST")
+    # Per-record body/payload size cap for the Salesforce connector (bytes).
+    salesforce_fetch_max_bytes: int = Field(
+        default=20 * 1024 * 1024, ge=1, alias="SALESFORCE_FETCH_MAX_BYTES"
+    )
     # --- Notion connector (ADR-0019 §4, issue #1129) ---
     # Optional platform OAuth registration for Notion public integrations.
     # Blank defaults let local/deployed stacks without Notion configured boot cleanly.

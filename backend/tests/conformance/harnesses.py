@@ -3494,6 +3494,317 @@ _GCAL = _GcalHarness(
 )
 
 
+# --- salesforce --------------------------------------------------------------
+
+
+class _FakeSalesforce:
+    """Minimal scriptable Salesforce REST/SOQL double for SDK conformance."""
+
+    def __init__(self) -> None:
+        self.fail_all = False
+        self.users: list[dict[str, Any]] = [
+            {"Id": "005000000000001AAA", "Email": "alice@acme.test", "IsActive": True},
+            {"Id": "005000000000002AAA", "Email": "bob@acme.test", "IsActive": True},
+        ]
+        self.account: dict[str, Any] = {
+            "Id": "001000000000001AAA",
+            "Name": "Acme Corp",
+            "Industry": "Technology",
+            "Description": "Enterprise account",
+            "OwnerId": "005000000000001AAA",
+            "Owner": {"Email": "alice@acme.test", "IsActive": True},
+            "SystemModstamp": "2026-07-18T10:05:00.000+0000",
+        }
+        self.opportunity: dict[str, Any] = {
+            "Id": "006000000000001AAA",
+            "Name": "Acme Annual Renewal",
+            "StageName": "Negotiation",
+            "Amount": 125000,
+            "AccountId": "001000000000001AAA",
+            "Account": {"Name": "Acme Corp"},
+            "OwnerId": "005000000000001AAA",
+            "Owner": {"Email": "alice@acme.test", "IsActive": True},
+            "SystemModstamp": "2026-07-18T10:06:00.000+0000",
+        }
+        self.account_shares: list[dict[str, Any]] = [
+            {
+                "AccountId": "001000000000001AAA",
+                "UserOrGroupId": "005000000000001AAA",
+                "AccountAccessLevel": "All",
+                "RowCause": "Owner",
+            },
+            {
+                "AccountId": "001000000000001AAA",
+                "UserOrGroupId": "00G000000000001AAA",
+                "AccountAccessLevel": "Read",
+                "RowCause": "Rule",
+            },
+        ]
+        self.opp_shares: list[dict[str, Any]] = [
+            {
+                "OpportunityId": "006000000000001AAA",
+                "UserOrGroupId": "005000000000001AAA",
+                "OpportunityAccessLevel": "All",
+                "RowCause": "Owner",
+            }
+        ]
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        if self.fail_all:
+            return httpx.Response(500, json=[{"errorCode": "SERVER_ERROR", "message": "down"}])
+        path = request.url.path
+        params = request.url.params
+        if path.endswith("/services/oauth2/userinfo"):
+            return self._json({"email": "admin@acme.test"})
+        if path.endswith("/deleted/"):
+            start = params.get("start", "")
+            if start.startswith("2020-01-01"):
+                return httpx.Response(
+                    400,
+                    json=[
+                        {
+                            "errorCode": "INVALID_REPLICATION_DATE",
+                            "message": "startDate older than 30 days",
+                        }
+                    ],
+                )
+            if start.startswith("2021-01-01"):
+                return httpx.Response(
+                    500, json=[{"errorCode": "SERVER_ERROR", "message": "transient"}]
+                )
+            if start.startswith("2026-07-18T10:00") and "/Opportunity/" in path:
+                return self._json(
+                    {
+                        "deletedRecords": [
+                            {
+                                "id": "006000000000099AAA",
+                                "deletedDate": "2026-07-18T10:04:00.000+0000",
+                            }
+                        ]
+                    }
+                )
+            return self._json({"deletedRecords": []})
+        if path.endswith("/query"):
+            soql = params.get("q", "")
+            if "FROM User " in soql:
+                return self._json({"done": True, "records": self.users})
+            if "FROM AccountShare " in soql:
+                return self._json({"done": True, "records": self.account_shares})
+            if "FROM OpportunityShare " in soql:
+                return self._json({"done": True, "records": self.opp_shares})
+            if "FROM Account" in soql:
+                if "SystemModstamp >= 2026-07-18T11:00:00Z" in soql:
+                    return self._json({"done": True, "records": [dict(self.account)]})
+                if "SystemModstamp >= 2026-07-18T12:00:00Z" in soql:
+                    return self._json({"done": True, "records": [{"Id": "001000000000088AAA"}]})
+                if "SystemModstamp >=" in soql:
+                    return self._json({"done": True, "records": []})
+                return self._json({"done": True, "records": [dict(self.account)]})
+            if "FROM Opportunity" in soql:
+                if "AccountId = '001000000000001AAA'" in soql:
+                    return self._json({"done": True, "records": [dict(self.opportunity)]})
+                if "SystemModstamp >= 2026-07-18T10:00:00Z" in soql:
+                    return self._json({"done": True, "records": [dict(self.opportunity)]})
+                if "SystemModstamp >=" in soql:
+                    return self._json({"done": True, "records": []})
+                return self._json({"done": True, "records": [dict(self.opportunity)]})
+            return self._json({"done": True, "records": []})
+        return httpx.Response(404, json={"error": "unrouted"})  # pragma: no cover
+
+    @staticmethod
+    def _json(payload: dict[str, Any]) -> httpx.Response:
+        return httpx.Response(
+            200, content=json.dumps(payload), headers={"content-type": "application/json"}
+        )
+
+
+_SALESFORCE_ALICE = uuid.uuid4()
+_SALESFORCE_BOB = uuid.uuid4()
+_SALESFORCE_CTX = AclMappingContext(
+    email_to_user_id={
+        "alice@acme.test": _SALESFORCE_ALICE,
+        "bob@acme.test": _SALESFORCE_BOB,
+    },
+    evaluated_at=datetime(2026, 7, 18, tzinfo=UTC),
+)
+
+
+class _SalesforceHarness(ConnectorHarness):
+    """Managed Salesforce connector harness over the real guarded client."""
+
+    @asynccontextmanager
+    async def run(self, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[ConnectorRun]:
+        async with self._client(monkeypatch, _FakeSalesforce()) as http:
+            yield ConnectorRun(http=http, acl_context=_SALESFORCE_CTX)
+
+    @asynccontextmanager
+    async def faulting_run(self, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[ConnectorRun]:
+        fake = _FakeSalesforce()
+        fake.fail_all = True
+        async with self._client(monkeypatch, fake) as http:
+            yield ConnectorRun(http=http, acl_context=_SALESFORCE_CTX)
+
+    @asynccontextmanager
+    async def _client(
+        self, monkeypatch: pytest.MonkeyPatch, fake: _FakeSalesforce
+    ) -> AsyncIterator[httpx.AsyncClient]:
+        from app.connectors.oauth import build_authenticated_client
+        from app.connectors.registry import get_connector
+
+        monkeypatch.setattr(net_egress, "resolve_safe_ip", lambda host: "13.108.246.34")
+        monkeypatch.setattr(net_egress, "pin_url_to_ip", lambda url, ip: url)
+        spec = get_connector("salesforce").oauth_spec()  # type: ignore[attr-defined]
+        client = build_authenticated_client(
+            spec,
+            access_token="salesforce-conformance-token",
+            timeout=5.0,
+            inner_transport=httpx.MockTransport(fake.handler),
+        )
+        try:
+            yield client
+        finally:
+            await client.aclose()
+
+
+_SALESFORCE = _SalesforceHarness(
+    name="salesforce",
+    valid_config={
+        "instance_url": "https://login.salesforce.com",
+        "objects": ["Account", "Opportunity"],
+    },
+    invalid_configs=(
+        {},
+        {"instance_url": ""},
+        {"instance_url": "http://acme.my.salesforce.com"},
+        {"instance_url": "https://evil.example.com"},
+        {"instance_url": "https://acme.salesforce.com.evil.com"},
+        {"instance_url": "https://user:pass@acme.my.salesforce.com"},
+        {"instance_url": "https://acme.my.salesforce.com", "objects": []},
+        {"instance_url": "https://acme.my.salesforce.com", "objects": ["Account OR 1=1"]},
+        {"instance_url": "https://acme.my.salesforce.com", "api_version": "../v60"},
+        {"instance_url": "https://acme.my.salesforce.com", "lightning_url": "https://evil.com"},
+    ),
+    sync_fault_code="salesforce_api_error",
+    changes_fault_code="salesforce_api_error",
+    start_cursor='{"v":1,"objects":{"Account":"2026-07-18T10:00:00Z","Opportunity":"2026-07-18T10:00:00Z"}}',
+    expired_cursor='{"v":1,"objects":{"Account":"2020-01-01T00:00:00Z","Opportunity":"2020-01-01T00:00:00Z"}}',
+    fault_cursor='{"v":1,"objects":{"Account":"2021-01-01T00:00:00Z","Opportunity":"2021-01-01T00:00:00Z"}}',
+    cascade_cursor='{"v":1,"objects":{"Account":"2026-07-18T11:00:00Z","Opportunity":"2026-07-18T11:00:00Z"}}',
+    cascade_scope_id="account:001000000000001AAA",
+    incomplete_cursor='{"v":1,"objects":{"Account":"2026-07-18T12:00:00Z","Opportunity":"2026-07-18T12:00:00Z"}}',
+    acl_context=_SALESFORCE_CTX,
+    acl_cases=(
+        AclCase(
+            label="attested owner/share user maps to that user only",
+            raw={
+                "grants": [
+                    {
+                        "principal_type": "user",
+                        "email": "alice@acme.test",
+                        "access_level": "Owner",
+                        "row_cause": "Owner",
+                        "direct": True,
+                    },
+                    {
+                        "principal_type": "user",
+                        "email": "unattested@acme.test",
+                        "access_level": "Read",
+                        "row_cause": "Manual",
+                        "direct": True,
+                    },
+                ]
+            },
+            source_allow=frozenset({f"user:{_SALESFORCE_ALICE}", "user:<unattested>"}),
+            expected=frozenset({f"user:{_SALESFORCE_ALICE}"}),
+        ),
+        AclCase(
+            label="public knowledge base maps to tenant principal",
+            raw={
+                "grants": [
+                    {
+                        "principal_type": "public",
+                        "access_level": "Read",
+                        "row_cause": "PublicKnowledgeBase",
+                        "direct": True,
+                    }
+                ]
+            },
+            source_allow=frozenset({"tenant"}),
+            expected=frozenset({"tenant"}),
+        ),
+        AclCase(
+            label="unexpanded role/territory/group sharing rules fail closed",
+            raw={
+                "grants": [
+                    {
+                        "principal_type": "role",
+                        "principal_id": "00E000000000001AAA",
+                        "access_level": "Read",
+                        "row_cause": "Rule",
+                        "direct": False,
+                    },
+                    {
+                        "principal_type": "territory",
+                        "principal_id": "0MI000000000001AAA",
+                        "access_level": "Read",
+                        "row_cause": "Territory",
+                        "direct": False,
+                    },
+                    {
+                        "principal_type": "group",
+                        "principal_id": "00G000000000001AAA",
+                        "access_level": "Read",
+                        "row_cause": "Rule",
+                        "direct": False,
+                    },
+                ]
+            },
+            source_allow=frozenset({f"user:{_SALESFORCE_ALICE}"}),
+            expected=frozenset(),
+        ),
+        AclCase(
+            label="private note ignores inherited parent shares and admits direct owner only",
+            raw={
+                "inherited_disabled": True,
+                "grants": [
+                    {
+                        "principal_type": "user",
+                        "email": "alice@acme.test",
+                        "access_level": "Owner",
+                        "row_cause": "Owner",
+                        "direct": True,
+                    },
+                    {
+                        "principal_type": "user",
+                        "email": "bob@acme.test",
+                        "access_level": "Read",
+                        "row_cause": "ImplicitParent",
+                        "direct": False,
+                    },
+                ],
+            },
+            source_allow=frozenset({f"user:{_SALESFORCE_ALICE}"}),
+            expected=frozenset({f"user:{_SALESFORCE_ALICE}"}),
+        ),
+        AclCase(
+            label="domain-only portal share grants nobody in v1",
+            raw={
+                "grants": [
+                    {
+                        "principal_type": "domain",
+                        "domain": "acme.test",
+                        "access_level": "Read",
+                        "direct": True,
+                    }
+                ]
+            },
+            source_allow=frozenset({"tenant"}),
+            expected=frozenset(),
+        ),
+    ),
+)
+
+
 _HARNESSES: dict[str, ConnectorHarness] = {
     _WEB.name: _WEB,
     _GDRIVE.name: _GDRIVE,
@@ -3507,6 +3818,7 @@ _HARNESSES: dict[str, ConnectorHarness] = {
     _MSTEAMS.name: _MSTEAMS,
     _S3_BUCKET.name: _S3_BUCKET,
     _GCAL.name: _GCAL,
+    _SALESFORCE.name: _SALESFORCE,
 }
 
 
