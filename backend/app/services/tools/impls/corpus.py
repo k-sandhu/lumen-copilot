@@ -230,6 +230,7 @@ async def _search(args: dict[str, Any], ctx: ToolContext) -> ToolHandlerResult:
                 k=min(int(args.get("k") or ctx.default_k), 20, ctx.max_k),
                 collection_ids=filters["collection_ids"],
                 document_ids=filters["document_ids"],
+                **({"rerank": args["rerank"]} if "rerank" in args else {}),
                 **({"source_ids": filters["source_ids"]} if "source_ids" in filters else {}),
             )
     except ValidationError as exc:
@@ -424,13 +425,20 @@ TOOLS = (
             "query": {
                 "type": "string",
                 "minLength": 1,
-                "description": "A short topical query; required.",
+                "description": (
+                    "A short topical query. Use separate queries or combined terms as needed."
+                ),
             },
             "k": {
                 "type": "integer",
                 "minimum": 1,
                 "maximum": 20,
                 "description": "Passage count 1–20; default 6, reduced when context is tight.",
+            },
+            "rerank": {
+                "type": "boolean",
+                "default": True,
+                "description": "Rerank results by default. Set false to keep hybrid order.",
             },
             **_FILTERS,
         },

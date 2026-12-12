@@ -198,6 +198,7 @@ async def _search_text(args: dict[str, Any], ctx: ToolContext) -> ToolHandlerRes
         k=k,
         collection_ids=ctx.collection_ids,
         document_ids=ctx.document_ids,
+        **({"rerank": args["rerank"]} if "rerank" in args else {}),
         **({"source_ids": ctx.source_ids} if ctx.source_ids is not None else {}),
     )
     if not passages:
@@ -401,7 +402,7 @@ TOOLS: tuple[ToolDefinition, ...] = (
                 "query": {
                     "type": "string",
                     "minLength": 1,
-                    "description": "The natural-language search query.",
+                    "description": ("A query. Use separate queries or combine terms as needed."),
                 },
                 "k": {
                     "type": "integer",
@@ -412,6 +413,11 @@ TOOLS: tuple[ToolDefinition, ...] = (
                     "minimum": 1,
                     "maximum": _MAX_K,
                     "default": 6,
+                },
+                "rerank": {
+                    "type": "boolean",
+                    "default": True,
+                    "description": "Rerank results by default. Set false to keep hybrid order.",
                 },
             },
             "required": ["query"],

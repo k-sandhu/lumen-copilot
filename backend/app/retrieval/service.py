@@ -48,22 +48,37 @@ from __future__ import annotations
 import asyncio
 import re
 from collections.abc import Sequence
+from dataclasses import replace
 from datetime import datetime
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.principal import Principal
+from app.core.errors import AppError
+from app.core.logging import get_logger
 from app.db.repositories import GrantRepository, GroupRepository, MessageRepository
 from app.domain.discovery import DocumentPage, DocumentRead
 from app.domain.entities import Message
 from app.domain.retrieval import DocumentMatch, DocumentResolution, DocumentText, RetrievedPassage
 from app.llm import LLMGateway
+from app.llm.ranking import RankingGateway
 from app.observability import observe_retrieval
 from app.retrieval import discovery, queries
 from app.retrieval.fusion import rrf_score
 from app.retrieval.permissions import AllowSet
+from app.retrieval.ranking import (
+    MAX_RERANK_CANDIDATES,
+    MAX_RERANK_PASSAGE_CHARS,
+    MAX_RERANK_QUERY_CHARS,
+    MAX_RERANK_SECONDS,
+    InvalidRankingScores,
+    order_by_relevance,
+    unique_passages,
+)
 from app.search import OpenSearchStore, SearchAllowFilter, get_search_store
+
+log = get_logger(__name__)
 
 # Hard ceilings so a hostile/large ``k`` cannot turn into an unbounded scan.
 # ``MAX_K`` is public so callers that paginate over ``search`` (e.g. the search
@@ -135,10 +150,20 @@ class RetrievalService:
         *,
         gateway: LLMGateway,
         store: OpenSearchStore | None = None,
+        rerank_gateway: RankingGateway | None = None,
+        rerank_timeout: float = MAX_RERANK_SECONDS,
+        rerank_candidates: int = MAX_RERANK_CANDIDATES,
     ) -> None:
         self._session = session
         self._gateway = gateway
         self._store = store
+        self._rerank_gateway = rerank_gateway
+        if not 0 < rerank_timeout <= MAX_RERANK_SECONDS:
+            raise ValueError("Rerank timeout must be positive and at most one second.")
+        self._rerank_timeout = rerank_timeout
+        if not 2 <= rerank_candidates <= MAX_RERANK_CANDIDATES:
+            raise ValueError("Rerank candidate count must be between two and twenty.")
+        self._rerank_candidates = rerank_candidates
         # Retain the snapshot field for additive compatibility with evidence
         # read-back; it never authorizes a later read in an agent answer.
         self._allow_set_cache: dict[UUID, AllowSet] = {}
@@ -504,17 +529,12 @@ class RetrievalService:
         collection_ids: list[UUID] | None = None,
         document_ids: list[UUID] | None = None,
         source_ids: list[UUID] | None = None,
+        rerank: bool = True,
     ) -> list[RetrievedPassage]:
-        """Agent tool ``search_text``: hybrid passage search (delegates to :meth:`search`).
-
-        The LLM-callable form of the core search. Identical permission guarantee
-        (INV-2): a call as user A returns only user A's permitted passages, with
-        source + offsets for citation. Same signature shape as the ``ChatToolCall``
-        ``args`` (``query``, ``k``, optional ``collection_ids``). ``document_ids``
-        is the runtime-threaded pinned-document narrowing (spec 0007 #429) — it
-        rides the ``ToolContext``, never model arguments.
-        """
-        return await self.search(
+        """Run the agent's query once and optionally reorder its permitted results."""
+        if collection_ids == [] or document_ids == [] or source_ids == []:
+            return []
+        passages = await self.search(
             principal=principal,
             query=query,
             k=k,
@@ -522,6 +542,45 @@ class RetrievalService:
             document_ids=document_ids,
             source_ids=source_ids,
         )
+        gateway = self._rerank_gateway
+        if not rerank or len(passages) < 2 or len(query) > MAX_RERANK_QUERY_CHARS:
+            return passages
+        if gateway is None:
+            log.debug("retrieval.rerank_skipped", reason="unconfigured")
+            return passages
+
+        async def current_evidence(items: list[RetrievedPassage]) -> list[RetrievedPassage]:
+            current = await self.read_passages(
+                principal=principal,
+                chunk_ids=[p.chunk_id for p in items],
+                collection_ids=collection_ids,
+                document_ids=document_ids,
+                source_ids=source_ids,
+            )
+            by_chunk = {p.chunk_id: p for p in current}
+            return [p for p in items if by_chunk.get(p.chunk_id) == replace(p, score=0.0)]
+
+        # A group revocation can race the engine request. Refresh membership
+        # and exact evidence at the scoring boundary before handing off text.
+        ordered = unique_passages(await current_evidence(passages))
+        if len(ordered) < 2:
+            return ordered
+        candidates = ordered[: self._rerank_candidates]
+        batch = tuple(p.text[:MAX_RERANK_PASSAGE_CHARS] for p in candidates)
+        try:
+            async with asyncio.timeout(self._rerank_timeout):
+                scores = await gateway.rerank(query, batch)
+            ordered = order_by_relevance(candidates, scores) + ordered[self._rerank_candidates :]
+        except TimeoutError:
+            log.info("retrieval.rerank_fallback", reason="timeout")
+        except InvalidRankingScores:
+            log.info("retrieval.rerank_fallback", reason="invalid_scores")
+        except AppError:
+            log.info("retrieval.rerank_fallback", reason="gateway_error")
+
+        # A grant or source revision can change while the scorer is in flight.
+        # Use the same read-back for ranked results and the original-order fallback.
+        return await current_evidence(ordered)
 
     async def search_documents(
         self,
