@@ -48,9 +48,11 @@ from app.domain.llm import Role as LlmRole
 from app.domain.retrieval import DocumentMatch, DocumentText, RetrievedPassage
 from app.domain.summary import RollingSummary, serialize_summary
 from app.domain.tools import (
+    APPROVAL_SCOPE_POLICY_AUTO_APPROVE,
     ERROR_NOT_FOUND,
     ERROR_TOOL_ERROR,
     ERROR_TOOL_TIMEOUT,
+    ApprovalMode,
     RiskTier,
     ToolHandlerResult,
 )
@@ -943,6 +945,8 @@ def _sandbox_runtime(
     retrieval: object,
     backplane: InMemoryBackplane,
     sandbox_factory: object,
+    approval_mode: ApprovalMode = ApprovalMode.AUTO_APPROVE,
+    interactive: bool = True,
 ) -> ChatRuntime:
     return ChatRuntime(
         sessionmaker=ctx.sessionmaker,
@@ -954,22 +958,37 @@ def _sandbox_runtime(
         default_max_tool_turns=4,
         retrieval_factory=lambda _session: retrieval,  # type: ignore[arg-type,return-value]
         sandbox_factory=sandbox_factory,  # type: ignore[arg-type]
+        approval_mode=approval_mode,
+        interactive=interactive,
     )
 
 
 async def test_run_python_seam_wired_when_allowed_but_gated_by_approval(ctx: _Ctx) -> None:
-    """The seam is wired when a run offers run_python — but INV-7 still gates it.
+    """Seam wiring for run_python: gated under confirm_writes, runs under auto_approve.
 
-    ``run_python`` is a T2 tool: the governed runner routes it through the approval
-    gate BEFORE the handler runs, and the chat runtime wires the fail-closed default
-    (``DenyAllApprovalGate`` — no in-session approval flow ships yet, F-ADMIN-TOOLS).
-    So the seam is BUILT (run_python is in the allow-list) yet the call is
-    **approval_denied** and the seam's ``submit`` is never reached — the consequential
-    action does not execute without a recorded approval (the negative AC).
+    ``run_python`` is a T2 tool routed through the approval gate BEFORE the handler runs.
+    Per ADR-0044:
+    * When approval gating is enabled (``confirm_writes``) without a recorded tenant
+      pre-approval or interactive approver, the seam is BUILT (``run_python`` is in the
+      allow-list) yet the call is **approval_denied** and the seam's ``submit`` is never
+      reached (INV-7 negative AC).
+    * Under the default ``auto_approve`` posture, the seam is built and executes cleanly
+      without blocking, recording a durable ``policy_auto_approve`` audit event.
     """
+    from app.db.repositories import AuditEventRepository
+    from app.domain.audit import AuditAction
     from app.services.assistant_runtime import AssistantRunConfig
     from app.services.prompts import GROUNDED_SYSTEM_PROMPT
 
+    # An assistant config whose allow-list grants run_python (admin/assistant-gated).
+    assistant_config = AssistantRunConfig(
+        system_prompt=GROUNDED_SYSTEM_PROMPT,
+        allowed=frozenset({"run_python"}),
+        collection_ids=None,
+        model=None,
+    )
+
+    # 1. Explicit confirm_writes posture (non-interactive, no pre-approval): fail-closed (INV-7).
     seam_holder: dict[str, _FakeSeam] = {}
 
     def _factory(sandbox_ctx: object) -> object:
@@ -995,8 +1014,6 @@ async def test_run_python_seam_wired_when_allowed_but_gated_by_approval(ctx: _Ct
     backplane = InMemoryBackplane()
     stream_id = uuid.uuid4().hex
 
-    import asyncio
-
     consumer = asyncio.create_task(_drain(backplane, stream_id))
     await asyncio.sleep(0)
     runtime = _sandbox_runtime(
@@ -1005,13 +1022,8 @@ async def test_run_python_seam_wired_when_allowed_but_gated_by_approval(ctx: _Ct
         retrieval=_FakeRetrieval([]),
         backplane=backplane,
         sandbox_factory=_factory,
-    )
-    # An assistant config whose allow-list grants run_python (admin/assistant-gated).
-    assistant_config = AssistantRunConfig(
-        system_prompt=GROUNDED_SYSTEM_PROMPT,
-        allowed=frozenset({"run_python"}),
-        collection_ids=None,
-        model=None,
+        approval_mode=ApprovalMode.CONFIRM_WRITES,
+        interactive=False,
     )
     await runtime.run(
         stream_id=stream_id,
@@ -1026,7 +1038,7 @@ async def test_run_python_seam_wired_when_allowed_but_gated_by_approval(ctx: _Ct
 
     # The seam was BUILT (run_python was in the allow-list) — the wiring is present.
     assert "seam" in seam_holder
-    # ...but the approval gate blocked the call, so the seam's submit was NOT reached
+    # ...but confirm_writes blocked the call, so the seam's submit was NOT reached
     # (INV-7: no unapproved consequential action executes).
     assert seam_holder["seam"].submissions == []
     # The tool_result event reports the governance denial the model reads.
@@ -1034,6 +1046,68 @@ async def test_run_python_seam_wired_when_allowed_but_gated_by_approval(ctx: _Ct
     assert any(
         e["data"]["tool"] == "run_python" and e["data"]["ok"] is False  # type: ignore[index]
         for e in tool_results
+    )
+
+    # 2. Default auto_approve posture (ADR-0044): seam executes cleanly without blocking.
+    auto_seam_holder: dict[str, _FakeSeam] = {}
+
+    def _auto_factory(sandbox_ctx: object) -> object:
+        seam = _FakeSeam(sandbox_ctx)
+        auto_seam_holder["seam"] = seam
+        return seam
+
+    auto_gateway = _ScriptedGateway(
+        [
+            [
+                StreamEvent(
+                    tool_calls=(
+                        ToolCall(id="c2", name="run_python", arguments={"code": "print(1)"}),
+                    ),
+                    finish_reason="tool_calls",
+                )
+            ],
+            [StreamEvent(text="The output was hi."), StreamEvent(finish_reason="stop")],
+        ]
+    )
+    auto_backplane = InMemoryBackplane()
+    auto_stream_id = uuid.uuid4().hex
+    auto_consumer = asyncio.create_task(_drain(auto_backplane, auto_stream_id))
+    await asyncio.sleep(0)
+    auto_runtime = _sandbox_runtime(
+        ctx,
+        gateway=auto_gateway,
+        retrieval=_FakeRetrieval([]),
+        backplane=auto_backplane,
+        sandbox_factory=_auto_factory,
+    )
+    await auto_runtime.run(
+        stream_id=auto_stream_id,
+        session_id=ctx.session_id,
+        question="compute 1",
+        model="anthropic/claude-opus-4.8",
+        history=[],
+        collection_ids=None,
+        assistant_config=assistant_config,
+    )
+    auto_envs = await asyncio.wait_for(auto_consumer, timeout=2.0)
+
+    assert "seam" in auto_seam_holder
+    assert auto_seam_holder["seam"].submissions == ["print(1)"]
+    auto_tool_results = [
+        e for e in auto_envs if e["type"] == "event" and e.get("name") == "tool_result"
+    ]
+    assert any(
+        e["data"]["tool"] == "run_python" and e["data"]["ok"] is True  # type: ignore[index]
+        for e in auto_tool_results
+    )
+    async with ctx.sessionmaker() as verify:
+        events = await AuditEventRepository(verify, ctx.tenant_id).list_recent(limit=50)
+    assert any(
+        e.action == AuditAction.TOOL_INVOKED.value
+        and e.metadata.get("tool") == "run_python"
+        and e.metadata.get("approval_scope") == APPROVAL_SCOPE_POLICY_AUTO_APPROVE
+        and e.metadata.get("approval_mode") == ApprovalMode.AUTO_APPROVE.value
+        for e in events
     )
 
 
