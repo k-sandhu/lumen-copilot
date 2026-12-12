@@ -41,6 +41,8 @@ import httpx
 import pytest
 
 import app.net.egress as net_egress
+from app.connectors.asana.connector import _encode_cursor as _encode_asana_cursor
+from app.connectors.asana.connector import _hash_acl as _hash_asana_acl
 from app.connectors.base import AclMappingContext, ConnectorRun
 from app.connectors.dropbox.connector import _encode_cursor as _encode_dropbox_cursor
 from app.connectors.gdrive.connector import _MY_DRIVE_CURSOR_TAG
@@ -5291,6 +5293,273 @@ _BOX = _BoxHarness(
 )
 
 
+# --- asana -------------------------------------------------------------------
+
+
+class _FakeAsana:
+    """Minimal scriptable Asana REST v1.0 double for SDK conformance."""
+
+    def __init__(self) -> None:
+        self.fail_all = False
+        self.project: dict[str, Any] = {
+            "gid": "proj-1",
+            "name": "Conformance Project",
+            "notes": "Project overview.",
+            "privacy_setting": "private_to_members",
+            "public": False,
+            "archived": False,
+            "permalink_url": "https://app.asana.com/0/proj-1/list",
+            "modified_at": "2026-07-18T10:00:00Z",
+            "workspace": {"gid": "ws-1", "name": "Acme Workspace"},
+        }
+        self.memberships: list[dict[str, Any]] = [
+            {
+                "gid": "mem-alice",
+                "member": {
+                    "gid": "u-alice",
+                    "name": "Alice",
+                    "email": "alice@acme.test",
+                    "resource_type": "user",
+                },
+                "access_level": "editor",
+            }
+        ]
+        self.tasks: dict[str, dict[str, Any]] = {
+            "task-1": {
+                "gid": "task-1",
+                "name": "Conformance Task",
+                "notes": "Task details.",
+                "completed": False,
+                "modified_at": "2026-07-18T10:05:00Z",
+                "permalink_url": "https://app.asana.com/0/proj-1/task-1/f",
+                "followers": [],
+            }
+        }
+        self.events_pages: dict[str, dict[str, Any]] = {
+            "tok-1": {
+                "data": [
+                    {"action": "changed", "resource": {"gid": "task-1", "resource_type": "task"}},
+                    {
+                        "action": "deleted",
+                        "resource": {"gid": "task-gone", "resource_type": "task"},
+                    },
+                ],
+                "sync": "tok-2",
+                "has_more": False,
+            },
+            "tok-cascade": {
+                "data": [
+                    {
+                        "action": "changed",
+                        "resource": {"gid": "proj-1", "resource_type": "project_membership"},
+                    }
+                ],
+                "sync": "tok-cascade-next",
+                "has_more": False,
+            },
+            "tok-incomplete": {
+                "data": [{"action": "changed", "resource": {"gid": "", "resource_type": "task"}}],
+                "sync": "tok-incomplete-next",
+                "has_more": False,
+            },
+        }
+        self.expired_tokens: set[str] = {"tok-expired"}
+        self.fault_tokens: set[str] = {"tok-fault"}
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        if self.fail_all:
+            return httpx.Response(500, json={"errors": [{"message": "asana unavailable"}]})
+        path = request.url.path
+        params = request.url.params
+        if path == "/api/1.0/users/me":
+            return self._json({"data": {"gid": "me-1", "email": "admin@acme.test"}})
+        if path == "/api/1.0/workspaces/ws-1":
+            return self._json({"data": {"gid": "ws-1", "name": "Acme Workspace"}})
+        if path == "/api/1.0/projects/proj-1":
+            return self._json({"data": dict(self.project)})
+        if path == "/api/1.0/projects/proj-1/project_memberships":
+            return self._json({"data": list(self.memberships), "next_page": None})
+        if path == "/api/1.0/projects/proj-1/tasks":
+            return self._json({"data": list(self.tasks.values()), "next_page": None})
+        if path == "/api/1.0/tasks/task-1":
+            return self._json({"data": dict(self.tasks["task-1"])})
+        if path.endswith("/stories"):
+            return self._json({"data": [], "next_page": None})
+        if path.endswith("/attachments"):
+            return self._json({"data": [], "next_page": None})
+        if path == "/api/1.0/events":
+            tok = params.get("sync")
+            if tok is None:
+                return httpx.Response(
+                    412,
+                    content=json.dumps({"errors": [{"message": "sync"}], "sync": "tok-baseline"}),
+                    headers={"content-type": "application/json"},
+                )
+            if tok in self.expired_tokens:
+                return httpx.Response(412, json={"errors": [{"message": "expired"}]})
+            if tok in self.fault_tokens:
+                return httpx.Response(500, json={"errors": [{"message": "transient"}]})
+            page = self.events_pages.get(tok)
+            if page is None:
+                page = {"data": [], "sync": f"{tok}-next", "has_more": False}
+            return self._json(page)
+        return httpx.Response(404, json={"errors": [{"message": "unrouted"}]})  # pragma: no cover
+
+    @staticmethod
+    def _json(payload: dict[str, Any]) -> httpx.Response:
+        return httpx.Response(
+            200, content=json.dumps(payload), headers={"content-type": "application/json"}
+        )
+
+
+_ASANA_PROJECT_ACL_HASH = _hash_asana_acl(
+    {
+        "privacy_setting": "private_to_members",
+        "public": False,
+        "permissions": [
+            {
+                "type": "user",
+                "role": "editor",
+                "email": "alice@acme.test",
+                "inherited": False,
+            }
+        ],
+    }
+)
+
+
+def _asana_cursor(token: str, *, acl_hash: str = _ASANA_PROJECT_ACL_HASH) -> str:
+    return _encode_asana_cursor(
+        workspace_gid="ws-1",
+        since="2026-07-18T10:00:00Z",
+        projects={
+            "proj-1": {
+                "sync_token": token,
+                "acl_hash": acl_hash,
+                "task_gids": ["task-1"],
+            }
+        },
+    )
+
+
+class _AsanaHarness(ConnectorHarness):
+    """Managed Asana connector harness over the real guarded client."""
+
+    @asynccontextmanager
+    async def run(self, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[ConnectorRun]:
+        async with self._client(monkeypatch, _FakeAsana()) as http:
+            yield ConnectorRun(http=http, acl_context=_GDRIVE_CTX)
+
+    @asynccontextmanager
+    async def faulting_run(self, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[ConnectorRun]:
+        fake = _FakeAsana()
+        fake.fail_all = True
+        async with self._client(monkeypatch, fake) as http:
+            yield ConnectorRun(http=http, acl_context=_GDRIVE_CTX)
+
+    @asynccontextmanager
+    async def _client(
+        self, monkeypatch: pytest.MonkeyPatch, fake: _FakeAsana
+    ) -> AsyncIterator[httpx.AsyncClient]:
+        from app.connectors.oauth import build_authenticated_client
+        from app.connectors.registry import get_connector
+
+        monkeypatch.setattr(net_egress, "resolve_safe_ip", lambda host: "52.22.14.1")
+        monkeypatch.setattr(net_egress, "pin_url_to_ip", lambda url, ip: url)
+        spec = get_connector("asana").oauth_spec()  # type: ignore[attr-defined]
+        client = build_authenticated_client(
+            spec,
+            access_token="asana-conformance-token",
+            timeout=5.0,
+            inner_transport=httpx.MockTransport(fake.handler),
+        )
+        try:
+            yield client
+        finally:
+            await client.aclose()
+
+
+_ASANA = _AsanaHarness(
+    name="asana",
+    valid_config={"workspace_gid": "ws-1", "project_gids": ["proj-1"]},
+    invalid_configs=(
+        {},
+        {"workspace_gid": ""},
+        {"workspace_gid": "../evil"},
+        {"workspace_gid": "ws-1", "project_gids": []},
+        {"workspace_gid": "ws-1", "project_gids": ["bad/gid"]},
+        {"workspace_gid": "ws-1", "include_comments": "yes"},
+        {"workspace_gid": "ws-1", "unknown": True},
+    ),
+    sync_fault_code="asana_api_error",
+    changes_fault_code="asana_api_error",
+    start_cursor=_asana_cursor("tok-1"),
+    expired_cursor=_asana_cursor("tok-expired"),
+    fault_cursor=_asana_cursor("tok-fault"),
+    cascade_cursor=_asana_cursor("tok-cascade"),
+    cascade_scope_id="project:proj-1",
+    incomplete_cursor=_asana_cursor("tok-incomplete"),
+    acl_context=_GDRIVE_CTX,
+    acl_cases=(
+        AclCase(
+            label="attested private project member maps to that user only",
+            raw={
+                "privacy_setting": "private_to_members",
+                "public": False,
+                "permissions": [
+                    {"type": "user", "role": "editor", "email": "alice@acme.test"},
+                    {"type": "user", "role": "editor", "email": "bob@acme.test"},
+                ],
+            },
+            source_allow=frozenset({f"user:{_ALICE}", "user:<bob-unattested>"}),
+            expected=frozenset({f"user:{_ALICE}"}),
+        ),
+        AclCase(
+            label="public workspace project maps to the tenant principal",
+            raw={
+                "privacy_setting": "public_to_workspace",
+                "public": True,
+                "permissions": [{"type": "anyone", "role": "viewer"}],
+            },
+            source_allow=frozenset({"tenant"}),
+            expected=frozenset({"tenant"}),
+        ),
+        AclCase(
+            label="private project denies contradictory anyone wildcard",
+            raw={
+                "privacy_setting": "private_to_members",
+                "public": False,
+                "permissions": [{"type": "anyone", "role": "viewer"}],
+            },
+            source_allow=frozenset(),
+            expected=frozenset(),
+        ),
+        AclCase(
+            label="unexpanded team grants nobody",
+            raw={
+                "privacy_setting": "private_to_team",
+                "public": False,
+                "permissions": [{"type": "team", "role": "editor", "name": "eng"}],
+            },
+            source_allow=frozenset({f"user:{_ALICE}"}),
+            expected=frozenset(),
+        ),
+        AclCase(
+            label="task follower intersection narrows public project to attested follower",
+            raw={
+                "privacy_setting": "public_to_workspace",
+                "public": True,
+                "permissions": [{"type": "anyone", "role": "viewer"}],
+                "restrict_to_followers": True,
+                "task_followers": [{"type": "user", "role": "viewer", "email": "alice@acme.test"}],
+            },
+            source_allow=frozenset({f"user:{_ALICE}"}),
+            expected=frozenset({f"user:{_ALICE}"}),
+        ),
+    ),
+)
+
+
 _HARNESSES: dict[str, ConnectorHarness] = {
     _WEB.name: _WEB,
     _GDRIVE.name: _GDRIVE,
@@ -5310,6 +5579,7 @@ _HARNESSES: dict[str, ConnectorHarness] = {
     _HUBSPOT.name: _HUBSPOT,
     _DROPBOX.name: _DROPBOX,
     _BOX.name: _BOX,
+    _ASANA.name: _ASANA,
 }
 
 
