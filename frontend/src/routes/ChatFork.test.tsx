@@ -121,7 +121,9 @@ function LocationProbe() {
 }
 
 function mount(path: string) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, staleTime: 5_000 } },
+  });
   const user = userEvent.setup();
   render(
     <QueryClientProvider client={client}>
@@ -235,6 +237,7 @@ describe('Fork a completed answer', () => {
     });
     mount(forkPath);
     await screen.findByRole('button', { name: 'Open conversation context' });
+    expect(screen.queryByRole('link', { name: 'Go to original answer' })).toBeNull();
     await act(async () => resolveHistory(json({ status: 404, title: 'Not found' }, 404)));
     expect(await screen.findByText("This chat isn't available.")).toBeVisible();
     expect(screen.queryByRole('link', { name: 'Go to original answer' })).toBeNull();
