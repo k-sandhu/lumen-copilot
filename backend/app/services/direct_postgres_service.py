@@ -129,7 +129,7 @@ class DirectPostgresService:
         try:
             if selected_view is not None and parse_query(statement).view != selected_view:
                 raise NotFoundError("Direct data source is unavailable.")
-            result, reauthorize = await self._query(
+            result, reauthorize, deadline = await self._query(
                 principal, connection, statement, parameters, limit, cursor, operation_id
             )
         except (ConflictError, DependencyError) as control:
@@ -156,8 +156,15 @@ class DirectPostgresService:
             await self._record(principal, AuditOutcome.ERROR, started, reason="cancelled")
             raise
         await self._record(
-            principal, AuditOutcome.ALLOWED, started, result=result, authorize=reauthorize
+            principal,
+            AuditOutcome.ALLOWED,
+            started,
+            result=result,
+            authorize=reauthorize,
+            deadline=deadline,
         )
+        if asyncio.get_running_loop().time() >= deadline:
+            raise DependencyError("Database query timed out.", code="direct_query_timeout")
         return result
 
     async def _query(
@@ -169,7 +176,7 @@ class DirectPostgresService:
         limit: int | None,
         cursor: str | None,
         operation_id: UUID | None,
-    ) -> tuple[DirectQueryPage, Callable[[], Awaitable[None]]]:
+    ) -> tuple[DirectQueryPage, Callable[[], Awaitable[None]], float]:
         loop = asyncio.get_running_loop()
         admission_time = loop.time()
         if (
@@ -271,7 +278,7 @@ class DirectPostgresService:
                 rows.truncated or rows.has_more,
                 continuation,
             )
-            return page, reauthorize
+            return page, reauthorize, deadline
 
     async def _read_governed(
         self,
@@ -402,6 +409,7 @@ class DirectPostgresService:
         reason: str | None = None,
         result: DirectQueryPage | None = None,
         authorize: Callable[[], Awaitable[None]] | None = None,
+        deadline: float | None = None,
     ) -> None:
         metadata: dict[str, object] = {"duration_ms": round(1000 * (time.monotonic() - started))}
         if reason is not None:
@@ -419,7 +427,9 @@ class DirectPostgresService:
                 del metadata["connection"]
                 del metadata["view"]
                 metadata["view_digest"] = self._governor.digest(result.evidence.view)
-            settlement = asyncio.create_task(self._governor.settle(outcome, metadata, authorize))
+            settlement = asyncio.create_task(
+                self._governor.settle(outcome, metadata, authorize, deadline=deadline)
+            )
             try:
                 await asyncio.shield(settlement)
             except asyncio.CancelledError:

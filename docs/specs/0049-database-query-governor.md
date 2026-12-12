@@ -44,6 +44,7 @@ Use these stable Problem codes without details from the source.
 | 409 | `database_operation_conflict` | Duplicate or pre-stopped token |
 | 409 | `database_stopped` | Operation cancelled or fenced by pause |
 | 503 | `direct_query_busy` | No queue or early cancellation capacity |
+| 503 | `direct_query_timeout` | Query deadline passed before a page could be released |
 | 503 | `database_daily_limit` | UTC day quota exhausted |
 | 503 | `database_cleanup_pending` | Result withheld until termination is established |
 
@@ -59,8 +60,9 @@ request, pagination or retry. Refuse busy or exhausted work before opening
 a remote connection. Queue only a bounded number of waiters. Never hold
 a row lock, leased application connection for admission, or source
 connection while queued. A single monotonic budget spans queue, connection,
-inspection, execution and read-back. Persist the absolute deadline for
-recovery. Pending cleanup consumes capacity.
+inspection, execution, read-back and final authorization. Expiry withholds
+the page. Cleanup and terminal recording still run after expiry. Persist
+the absolute deadline for recovery. Pending cleanup consumes capacity.
 
 Apply the tightest row, byte and duration budgets from all three scopes.
 Existing operator configuration bounds the source. Conservative default
@@ -103,9 +105,12 @@ uncacheable.
 Before remote work, reserve an opaque per-execution session identity.
 Cancel in-flight PostgreSQL statements through the driver. Roll back,
 retire the connection and verify the session has gone before returning
-capacity. If remote cleanup or local settlement cannot be established,
-withhold all rows, retain capacity and reconcile by identity under the
-same tenant and target generation. Never signal an unrelated backend.
+capacity. A connection startup fault may occur after a source session
+has opened. Check for its disappearance even when the driver returned
+no connection object. If remote cleanup or local settlement cannot be
+established, withhold all rows, retain capacity and reconcile by
+identity under the same tenant and target generation. Never signal an
+unrelated backend.
 No assumed success on lease timeout. Emit one content-free terminal
 audit in the settlement transaction, even across repeated Stop requests
 or a lost commit acknowledgment. Reconcile expired and abandoned work

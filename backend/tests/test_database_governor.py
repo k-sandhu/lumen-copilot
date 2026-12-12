@@ -2,6 +2,7 @@
 
 import asyncio
 from datetime import UTC, datetime, timedelta
+from time import monotonic
 from uuid import uuid4
 
 import pytest
@@ -345,3 +346,98 @@ async def test_lost_commit_acknowledgment_cannot_publish_or_duplicate_audit(
         )
         audits = result.all()
     assert len(audits) == 1 and "content withheld" not in str(audits)
+
+
+@pytest.mark.parametrize("fault", [TimeoutError, OSError])
+async def test_driver_startup_failure_requires_remote_disappearance(
+    app, client, sessionmaker, monkeypatch, fault
+):
+    headers = await configure(app, client)
+    settings = app.dependency_overrides[get_settings_dep]()
+    target = settings.direct_postgres_targets[0].model_copy(
+        update={"max_concurrency": 1, "max_queue": 0}
+    )
+    app.dependency_overrides[get_settings_dep] = lambda: settings.model_copy(
+        update={"direct_postgres_targets": (target,)}
+    )
+    operation = uuid4()
+    started = []
+    proof = []
+
+    async def failed_start(self, target, name, deadline):
+        started.append(name)
+        raise fault("opaque startup fault")
+
+    async def observe(self, target, name, deadline, **kwargs):
+        proof.append(name)
+        return False
+
+    monkeypatch.setattr(PostgresConnector, "_open", failed_start)
+    monkeypatch.setattr(PostgresConnector, "_observe_disappearance", observe)
+    response = await client.post(
+        BASE + "query", headers=headers, json={**QUERY, "operation_id": str(operation)}
+    )
+    assert response.status_code == 503 and response.json()["code"] == "database_cleanup_pending"
+    assert proof == started and len(proof) == 1
+    assert (await client.post(BASE + "query", headers=headers, json=QUERY)).json()["code"] == (
+        "direct_query_busy"
+    )
+    assert (
+        await client.post(BASE + "cancel", headers=headers, json={"operation_id": str(operation)})
+    ).json() == {"status": "requested"}
+    async with sessionmaker() as db:
+        result = await db.execute(
+            text(
+                "SELECT q.state, a.resource_id FROM query_leases q LEFT JOIN audit_events a "
+                "ON replace(a.resource_id, '-', '') = q.id "
+                "WHERE q.operation=:operation"
+            ),
+            {"operation": operation.hex},
+        )
+        assert result.one() == ("pending", None)
+
+
+async def test_expired_final_authorization_withholds_page_and_records_timeout(
+    app, client, sessionmaker, monkeypatch
+):
+    headers = await configure(app, client)
+    settings = app.dependency_overrides[get_settings_dep]()
+    target = settings.direct_postgres_targets[0].model_copy(update={"timeout_seconds": 0.4})
+    app.dependency_overrides[get_settings_dep] = lambda: settings.model_copy(
+        update={"direct_postgres_targets": (target,)}
+    )
+    in_settlement = False
+    checked = False
+    original_settle = QueryGovernor.settle
+
+    async def read(self, **kwargs):
+        return RowPage((("fixture row past deadline",),), has_more=False)
+
+    async def settle(self, outcome, *args, **kwargs):
+        nonlocal in_settlement
+        in_settlement = True
+        return await original_settle(self, outcome, *args, **kwargs)
+
+    async def memberships(self, user_id):
+        nonlocal checked
+        if in_settlement:
+            checked = True
+            await asyncio.sleep(2)
+        return frozenset()
+
+    monkeypatch.setattr(PostgresConnector, "rows", read)
+    monkeypatch.setattr(GroupRepository, "group_ids_for_user", memberships)
+    monkeypatch.setattr(QueryGovernor, "settle", settle)
+    started = monotonic()
+    answer = await client.post(BASE + "query", headers=headers, json=QUERY)
+    assert checked
+    assert answer.status_code == 503 and answer.json()["code"] == "direct_query_timeout"
+    assert "fixture row past deadline" not in answer.text
+    assert monotonic() - started < 1.5
+    async with sessionmaker() as db:
+        result = await db.execute(
+            text("SELECT outcome, metadata FROM audit_events WHERE resource_type='direct_postgres'")
+        )
+        audit = result.one()
+    assert audit.outcome == "error" and "direct_query_timeout" in audit.metadata
+    assert "fixture row past deadline" not in audit.metadata

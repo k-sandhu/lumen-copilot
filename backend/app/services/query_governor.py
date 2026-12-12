@@ -299,29 +299,56 @@ class QueryGovernor:
         outcome: AuditOutcome,
         metadata: dict[str, object],
         authorize: Callable[[], Awaitable[None]] | None = None,
+        *,
+        deadline: float | None = None,
+    ) -> None:
+        try:
+            await self._settle(outcome, metadata, authorize, deadline)
+        except TimeoutError:
+            if deadline is None:
+                raise
+            # The expired transaction must unwind before writing its terminal
+            # audit. An interrupted SQL statement can invalidate that transaction.
+            await self._settle(AuditOutcome.ERROR, {"reason": "direct_query_timeout"})
+            raise DependencyError(
+                "Database query timed out.", code="direct_query_timeout"
+            ) from None
+
+    async def _settle(
+        self,
+        outcome: AuditOutcome,
+        metadata: dict[str, object],
+        authorize: Callable[[], Awaitable[None]] | None = None,
+        deadline: float | None = None,
     ) -> None:
         assert self.lease is not None
         reject: AppError | None = None
         async with self.store.transaction():
-            row = await self.store.find(self.owner, self.lease.operation)
-            if row is None or row.id != self.lease.id or row.state == "settled":
-                raise stopped()
-            if metadata.get("reason") == "database_cleanup_pending":
-                await self.store.transition(row, "pending")
-                return
-            if outcome == AuditOutcome.ALLOWED:
-                try:
-                    await self._check(row, "active")
-                    if await self.users.get(self.owner, refresh=True) is None:
-                        raise NotFoundError()
-                    if authorize is not None:
-                        await authorize()
-                except AppError as exc:
-                    reject = exc
-                    outcome = AuditOutcome.DENIED if exc.status < 500 else AuditOutcome.ERROR
-                    metadata = {"reason": exc.code}
-            if metadata.get("reason") == "cancelled":
-                metadata["reason"] = "database_stopped"
-            await self._finish(row, outcome, metadata)
+            loop = asyncio.get_running_loop()
+            async with asyncio.timeout_at(deadline):
+                if deadline is not None and loop.time() >= deadline:
+                    raise TimeoutError()
+                row = await self.store.find(self.owner, self.lease.operation)
+                if row is None or row.id != self.lease.id or row.state == "settled":
+                    raise stopped()
+                if metadata.get("reason") == "database_cleanup_pending":
+                    await self.store.transition(row, "pending")
+                    return
+                if outcome == AuditOutcome.ALLOWED:
+                    try:
+                        await self._check(row, "active")
+                        if await self.users.get(self.owner, refresh=True) is None:
+                            raise NotFoundError()
+                        if authorize is not None:
+                            await authorize()
+                    except AppError as exc:
+                        reject = exc
+                        outcome = AuditOutcome.DENIED if exc.status < 500 else AuditOutcome.ERROR
+                        metadata = {"reason": exc.code}
+                if metadata.get("reason") == "cancelled":
+                    metadata["reason"] = "database_stopped"
+                await self._finish(row, outcome, metadata)
+                if deadline is not None and loop.time() >= deadline:
+                    raise TimeoutError()
         if reject is not None:
             raise reject

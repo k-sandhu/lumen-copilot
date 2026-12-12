@@ -24,10 +24,11 @@ from app.auth.principal import Principal
 from app.core.config import get_settings
 from app.core.direct_postgres_settings import DirectPostgresTarget
 from app.db.models import QueryLease
-from app.db.repositories import TenantRepository, UserRepository
+from app.db.repositories import GroupRepository, TenantRepository, UserRepository
 from app.db.tenant_context import bind_tenant
-from app.domain.entities import Role
+from app.domain.entities import AuditOutcome, Role
 from app.main import create_app
+from app.services.query_governor import QueryGovernor
 from tests import test_direct_postgres_live as pg
 from tests.test_database_workspace_api import BASE, QUERY
 from tests.test_db_migration import _alembic_config
@@ -347,7 +348,55 @@ async def test_database_governor_across_real_pools_and_source_sessions(
                     during_pause.cancel()
                     await asyncio.gather(during_pause, return_exceptions=True)
 
+            # Interrupt a real application SQL statement within final grants
+            # and require successful terminal accounting in a fresh transaction.
+            final_check_entered = False
+            expires = uuid4()
+            settings = settings.model_copy(
+                update={
+                    "direct_postgres_targets": (
+                        a,
+                        b.model_copy(update={"timeout_seconds": 0.8}),
+                    )
+                }
+            )
+            original_memberships = GroupRepository.group_ids_for_user
+            original_settle = QueryGovernor.settle
+            finalizing = False
+
+            async def mark_finalization(self, outcome, *args, **kwargs):
+                nonlocal finalizing
+                finalizing = outcome == AuditOutcome.ALLOWED
+                return await original_settle(self, outcome, *args, **kwargs)
+
+            async def delay_memberships(self, user_id):
+                nonlocal final_check_entered
+                if finalizing and user_id == user_b.id:
+                    final_check_entered = True
+                    await self._session.execute(text("SELECT pg_sleep(2)"))
+                return await original_memberships(self, user_id)
+
+            with monkeypatch.context() as patch:
+                patch.setattr(QueryGovernor, "settle", mark_finalization)
+                patch.setattr(GroupRepository, "group_ids_for_user", delay_memberships)
+                late = await query(expires, "other")
+            assert final_check_entered
+            assert late.status_code == 503 and late.json()["code"] == "direct_query_timeout"
+            assert "99.0000" not in late.text
+            assert (await stop(expires, auth_b)).json() == {"status": "settled"}
+
             async with elevated() as session:
+                expired = (
+                    await session.execute(
+                        text(
+                            "SELECT a.outcome, a.metadata FROM query_leases q JOIN audit_events a "
+                            "ON a.resource_id=q.id::text WHERE q.operation=:operation"
+                        ),
+                        {"operation": expires},
+                    )
+                ).one()
+                assert expired.outcome == "error"
+                assert expired.metadata["reason"] == "direct_query_timeout"
                 terminal = (
                     await session.execute(
                         text(

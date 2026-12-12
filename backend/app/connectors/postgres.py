@@ -281,12 +281,9 @@ class PostgresConnector:
             await transaction.start()
             return await self._read_page(connection, target, view, query, row_limit)
         finally:
-            owner = asyncio.current_task()
-            # A cancelled handshake may reach the source before asyncpg
-            # returns a connection object.
-            needs_proof = execution_id is not None and (
-                connection is not None or (owner is not None and owner.cancelling() > 0)
-            )
+            # A timeout or transport fault can follow startup dispatch even if
+            # asyncpg never returned a connection object.
+            needs_proof = execution_id is not None
             if connection is not None or needs_proof:
                 cleanup = asyncio.create_task(
                     self._cleanup(target, name, source, needs_proof, connection, transaction)
