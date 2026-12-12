@@ -25,6 +25,7 @@ from app.api.deps import (
     CurrentTenant,
     CurrentUser,
     DbSession,
+    DurableAuditTransactionsDep,
     ObjectStoreDep,
     SettingsDep,
     extract_request_id,
@@ -128,13 +129,16 @@ async def login(
     response: Response,
     session: DbSession,
     settings: SettingsDep,
+    durable_audit: DurableAuditTransactionsDep,
 ) -> TokenResponse:
     """Exchange email + password for an access token (sets refresh cookie).
 
     Invalid credentials → a generic 401 with no account-existence disclosure
-    (the service raises ``InvalidCredentialsError``; spec 0004 §2.3).
+    (the service raises ``InvalidCredentialsError``; spec 0004 §2.3). Failed
+    attempts for existing accounts commit ``auth.login_failed`` through the
+    independent durable audit provider so the 401 rollback never drops them.
     """
-    service = AuthService(session, settings)
+    service = AuthService(session, settings, durable_audit=durable_audit)
     tokens = await service.login(
         email=body.email,
         password=body.password,

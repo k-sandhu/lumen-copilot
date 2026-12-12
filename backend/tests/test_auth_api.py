@@ -20,21 +20,31 @@ from __future__ import annotations
 import asyncio
 import threading
 import uuid
-from collections.abc import AsyncIterator, Iterator
-from typing import cast
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from pathlib import Path
+from typing import Any, cast
 
 import pytest
 import pytest_asyncio
 from fastapi import Depends, FastAPI, Request
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
 
-from app.api.deps import AuditSinkFactoryValue, get_db_session, require_roles
+from app.api.deps import (
+    AuditSinkFactoryValue,
+    get_db_session,
+    get_durable_audit_transactions_dep,
+    require_roles,
+)
 from app.auth import Principal, hash_password, hashing
+from app.db import models
+from app.db.audit_transactions import DurableAuditTransactions
 from app.db.repositories import TenantRepository, UserRepository
 from app.domain.entities import Role
 from app.main import create_app
+from tests._audit_helpers import RecordingDurableAuditTransactions
 from tests._db_helpers import copy_sqlite_schema
 
 import app.db.models  # noqa: F401  isort: skip — register tables on Base.metadata
@@ -378,3 +388,267 @@ async def test_unknown_account_login_does_not_stall_the_event_loop(
     assert resp.status_code == 401
     assert resp.json().get("detail", "") == "Invalid email or password."
     assert probe.released_by_loop is True
+
+
+# --- Audit durability: failed login (#354, spec 0004 §2.4 / INV-1/4/6) -----
+
+
+async def _build_durable_auth_app(
+    tmp_path: Path,
+) -> tuple[
+    FastAPI,
+    async_sessionmaker[AsyncSession],
+    DurableAuditTransactions,
+    dict[str, uuid.UUID],
+    Callable[[], Awaitable[None]],
+]:
+    """Two-engine WAL SQLite app reproducing production's durable audit pool."""
+    db_url = f"sqlite+aiosqlite:///{tmp_path / 'auth_api_durable.db'}"
+    caller_engine = create_async_engine(db_url)
+    audit_engine = create_async_engine(db_url)
+    durable_audit = DurableAuditTransactions(audit_engine, operation_timeout_seconds=5.0)
+    async with caller_engine.begin() as conn:
+        await conn.execute(text("PRAGMA journal_mode=WAL"))
+        await conn.run_sync(copy_sqlite_schema)
+    factory = async_sessionmaker(bind=caller_engine, expire_on_commit=False)
+
+    async with factory() as seed:
+        tenant_a = await TenantRepository(seed).create(name="Acme")
+        tenant_b = await TenantRepository(seed).create(name="Globex")
+        dev_user = await UserRepository(seed, tenant_a.id).create(
+            email=_DEV_EMAIL,
+            password_hash=hash_password(_DEV_PASSWORD),
+            roles=[Role.MEMBER],
+        )
+        await UserRepository(seed, tenant_a.id).create(
+            email="admin@acme.test",
+            password_hash=hash_password(_DEV_PASSWORD),
+            roles=[Role.ADMIN],
+        )
+        zero_role_user = await UserRepository(seed, tenant_a.id).create(
+            email="inactive@acme.test",
+            password_hash=hash_password(_DEV_PASSWORD),
+            roles=[],
+        )
+        await UserRepository(seed, tenant_b.id).create(
+            email="admin@globex.test",
+            password_hash=hash_password(_DEV_PASSWORD),
+            roles=[Role.ADMIN],
+        )
+        await seed.commit()
+
+    application = create_app()
+
+    async def _override_session() -> AsyncIterator[AsyncSession]:
+        async with factory() as session:
+            yield session
+
+    application.dependency_overrides[get_db_session] = _override_session
+    application.dependency_overrides[get_durable_audit_transactions_dep] = lambda: durable_audit
+
+    async def _cleanup() -> None:
+        application.dependency_overrides.clear()
+        await durable_audit.dispose()
+        await caller_engine.dispose()
+
+    ids = {
+        "tenant_a": tenant_a.id,
+        "tenant_b": tenant_b.id,
+        "dev_user": dev_user.id,
+        "zero_role_user": zero_role_user.id,
+    }
+    return application, factory, durable_audit, ids, _cleanup
+
+
+async def test_login_wrong_password_persists_durable_auth_login_failed_in_audit_api(
+    tmp_path: Path,
+) -> None:
+    """Issue #354 repro: failed login returns 401 AND appears in GET /api/v1/audit."""
+    application, factory, _, ids, cleanup = await _build_durable_auth_app(tmp_path)
+    submitted_secret = "super-secret-wrong-pw-354!"
+    try:
+        async with AsyncClient(
+            transport=ASGITransport(app=application, client=("203.0.113.42", 54321)),
+            base_url="https://test",
+        ) as ac:
+            failed = await ac.post(
+                "/api/v1/auth/login",
+                json={"email": _DEV_EMAIL, "password": submitted_secret},
+                headers={"X-Request-ID": "req-354-fail"},
+            )
+            assert failed.status_code == 401
+            assert failed.json().get("detail") == "Invalid email or password."
+
+            # Tenant A admin queries GET /api/v1/audit?limit=50 (the #354 repro).
+            admin_login = await ac.post(
+                "/api/v1/auth/login",
+                json={"email": "admin@acme.test", "password": _DEV_PASSWORD},
+            )
+            assert admin_login.status_code == 200
+            admin_token = admin_login.json()["access_token"]
+
+            audit_resp = await ac.get(
+                "/api/v1/audit",
+                params={"limit": 50},
+                headers={"Authorization": f"Bearer {admin_token}"},
+            )
+            assert audit_resp.status_code == 200
+            failed_events = [
+                item
+                for item in audit_resp.json()["items"]
+                if item["event_type"] == "auth.login_failed"
+            ]
+            assert len(failed_events) == 1
+            evt = failed_events[0]
+            assert evt["decision"] == "denied"
+            assert evt["tenant_id"] == str(ids["tenant_a"])
+            assert evt["actor"] == str(ids["dev_user"])
+            assert evt["resource_id"] == str(ids["dev_user"])
+            raw = evt["provenance"]["raw"]
+            assert raw == {"email": _DEV_EMAIL, "reason": "invalid_credentials"}
+            assert submitted_secret not in str(evt)
+
+            # Tenant B admin must NEVER see Tenant A's failed login (INV-1).
+            b_login = await ac.post(
+                "/api/v1/auth/login",
+                json={"email": "admin@globex.test", "password": _DEV_PASSWORD},
+            )
+            assert b_login.status_code == 200
+            b_audit = await ac.get(
+                "/api/v1/audit",
+                params={"limit": 50},
+                headers={"Authorization": f"Bearer {b_login.json()['access_token']}"},
+            )
+            assert b_audit.status_code == 200
+            assert not any(
+                item["event_type"] == "auth.login_failed" for item in b_audit.json()["items"]
+            )
+
+        # Verify normalized source_origin / source_ip + request_id in DB.
+        async with factory() as verify:
+            rows = (
+                (
+                    await verify.execute(
+                        select(models.AuditEvent).where(
+                            models.AuditEvent.action == "auth.login_failed"
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+        assert len(rows) == 1
+        assert rows[0].source_origin == "client"
+        assert rows[0].source_ip == "203.0.113.42"
+        assert rows[0].request_id == "req-354-fail"
+    finally:
+        await cleanup()
+
+
+async def test_login_wrong_password_without_client_peer_records_unknown_origin(
+    tmp_path: Path,
+) -> None:
+    """AF_UNIX / socket-bound proxy (request.client is None) satisfies CHECK constraint."""
+    application, factory, _, ids, cleanup = await _build_durable_auth_app(tmp_path)
+
+    async def strip_client_asgi(scope: dict[str, Any], receive: Any, send: Any) -> None:
+        patched = {**scope, "client": None}
+        await application(patched, receive, send)
+
+    try:
+        async with AsyncClient(
+            transport=ASGITransport(app=strip_client_asgi),  # type: ignore[arg-type]
+            base_url="https://test",
+        ) as ac:
+            resp = await ac.post(
+                "/api/v1/auth/login",
+                json={"email": _DEV_EMAIL, "password": "wrong"},
+                headers={"X-Request-ID": "req-354-unix"},
+            )
+            assert resp.status_code == 401
+            assert resp.json().get("detail") == "Invalid email or password."
+
+        async with factory() as verify:
+            row = (
+                await verify.execute(
+                    select(models.AuditEvent).where(models.AuditEvent.action == "auth.login_failed")
+                )
+            ).scalar_one()
+        assert row.tenant_id == ids["tenant_a"]
+        assert row.source_origin == "unknown"
+        assert row.source_ip is None
+        assert row.request_id == "req-354-unix"
+    finally:
+        await cleanup()
+
+
+async def test_login_unknown_email_returns_identical_401_and_writes_no_audit_event(
+    tmp_path: Path,
+) -> None:
+    """Unknown email → generic 401, zero audit rows fabricated (INV-1 / INV-4 / INV-6)."""
+    application, factory, _, _, cleanup = await _build_durable_auth_app(tmp_path)
+    try:
+        async with AsyncClient(
+            transport=ASGITransport(app=application),
+            base_url="https://test",
+        ) as ac:
+            resp = await ac.post(
+                "/api/v1/auth/login",
+                json={"email": "ghost@nowhere.test", "password": "wrong"},
+            )
+            assert resp.status_code == 401
+            assert resp.json().get("detail") == "Invalid email or password."
+
+        async with factory() as verify:
+            rows = (await verify.execute(select(models.AuditEvent))).scalars().all()
+        assert rows == []
+    finally:
+        await cleanup()
+
+
+async def test_login_wrong_password_for_user_with_no_roles_audits_cleanly(
+    tmp_path: Path,
+) -> None:
+    """A zero-role account failing login returns generic 401 and audits cleanly."""
+    application, factory, _, ids, cleanup = await _build_durable_auth_app(tmp_path)
+    try:
+        async with AsyncClient(
+            transport=ASGITransport(app=application, client=("198.51.100.9", 443)),
+            base_url="https://test",
+        ) as ac:
+            resp = await ac.post(
+                "/api/v1/auth/login",
+                json={"email": "inactive@acme.test", "password": "wrong"},
+            )
+            assert resp.status_code == 401
+            assert resp.json().get("detail") == "Invalid email or password."
+
+        async with factory() as verify:
+            row = (
+                await verify.execute(
+                    select(models.AuditEvent).where(models.AuditEvent.action == "auth.login_failed")
+                )
+            ).scalar_one()
+        assert row.tenant_id == ids["tenant_a"]
+        assert row.actor_id == ids["zero_role_user"]
+        assert row.source_origin == "client"
+        assert row.source_ip == "198.51.100.9"
+        assert row.event_metadata == {
+            "email": "inactive@acme.test",
+            "reason": "invalid_credentials",
+        }
+    finally:
+        await cleanup()
+
+
+async def test_login_wrong_password_propagates_durable_audit_failure_inv6(
+    client: AsyncClient,
+    durable_audit_ledger: RecordingDurableAuditTransactions,
+) -> None:
+    """INV-6: a durable audit sink failure must propagate, never return an unaudited 401."""
+    durable_audit_ledger.fail_with = RuntimeError("audit database unavailable")
+    with pytest.raises(RuntimeError, match="audit database unavailable"):
+        await client.post(
+            "/api/v1/auth/login",
+            json={"email": _DEV_EMAIL, "password": "wrong"},
+        )
