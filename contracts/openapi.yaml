@@ -82,6 +82,214 @@ security:
   - bearerAuth: []
 
 paths:
+  /task-lists:
+    get:
+      tags: [tasks]
+      operationId: listTaskLists
+      summary: Page my personal and shared lists, newest first.
+      parameters:
+        - {name: cursor, in: query, schema: {type: string, minLength: 1, maxLength: 512}}
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: OK
+          headers:
+            Cache-Control:
+              required: true
+              schema: {type: string, const: "private, no-store"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/TaskListPage"}
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+    post:
+      tags: [tasks]
+      operationId: createTaskList
+      summary: Create an owner-only personal list or an initially empty team list.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/TaskListCreate"}
+      responses:
+        "201":
+          description: Created
+          headers:
+            Cache-Control:
+              required: true
+              schema: {type: string, const: "private, no-store"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/TaskListSummary"}
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+  /task-lists/{listId}:
+    parameters:
+      - {name: listId, in: path, required: true, schema: {type: string, format: uuid}}
+    get:
+      tags: [tasks]
+      operationId: getTaskList
+      summary: Read a current list and roster, including the owner.
+      responses:
+        "200":
+          description: OK
+          headers:
+            Cache-Control:
+              required: true
+              schema: {type: string, const: "private, no-store"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/TaskListDetail"}
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+  /task-lists/{listId}/members:
+    parameters:
+      - {name: listId, in: path, required: true, schema: {type: string, format: uuid}}
+    post:
+      tags: [tasks]
+      operationId: inviteTaskMember
+      summary: As owner, add an existing tenant account to the entire team list.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/TaskMemberInvite"}
+      responses:
+        "200":
+          description: OK
+          headers:
+            Cache-Control:
+              required: true
+              schema: {type: string, const: "private, no-store"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/TaskListDetail"}
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+  /task-lists/{listId}/members/{memberId}:
+    parameters:
+      - {name: listId, in: path, required: true, schema: {type: string, format: uuid}}
+      - $ref: "#/components/parameters/MemberId"
+    delete:
+      tags: [tasks]
+      operationId: removeTaskMember
+      summary: As owner, revoke membership and take over all affected tasks atomically.
+      parameters:
+        - {name: version, in: query, required: true, schema: {type: integer, minimum: 1}}
+      responses:
+        "200":
+          description: OK
+          headers:
+            Cache-Control:
+              required: true
+              schema: {type: string, const: "private, no-store"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/TaskListDetail"}
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+  /task-lists/{listId}/tasks:
+    parameters:
+      - {name: listId, in: path, required: true, schema: {type: string, format: uuid}}
+    get:
+      tags: [tasks]
+      operationId: listWorkTasks
+      summary: Page tasks in one accessible list, newest first.
+      parameters:
+        - {name: cursor, in: query, schema: {type: string, minLength: 1, maxLength: 512}}
+        - $ref: "#/components/parameters/Limit"
+        - {name: mine, in: query, schema: {type: boolean, default: false}}
+        - name: status
+          in: query
+          schema: {type: string, enum: [open, done, all], default: all}
+      responses:
+        "200":
+          description: OK
+          headers:
+            Cache-Control:
+              required: true
+              schema: {type: string, const: "private, no-store"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/WorkTaskPage"}
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+    post:
+      tags: [tasks]
+      operationId: createWorkTask
+      summary: Assign to self by default. Only owners may assign to another member.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/WorkTaskCreate"}
+      responses:
+        "201":
+          description: Created
+          headers:
+            Cache-Control:
+              required: true
+              schema: {type: string, const: "private, no-store"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/WorkTask"}
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+  /task-lists/{listId}/tasks/{taskId}:
+    parameters:
+      - {name: listId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: taskId, in: path, required: true, schema: {type: string, format: uuid}}
+    get:
+      tags: [tasks]
+      operationId: getWorkTask
+      summary: Open a task in its original list.
+      responses:
+        "200":
+          description: OK
+          headers:
+            Cache-Control:
+              required: true
+              schema: {type: string, const: "private, no-store"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/WorkTask"}
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+    patch:
+      tags: [tasks]
+      operationId: updateWorkTask
+      summary: Edit as owner or current assignee. Only owners may change assignment.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/WorkTaskUpdate"}
+      responses:
+        "200":
+          description: OK
+          headers:
+            Cache-Control:
+              required: true
+              schema: {type: string, const: "private, no-store"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/WorkTask"}
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationError" }
   /health:
     get:
       operationId: getHealth
@@ -3422,6 +3630,100 @@ components:
       schema: { type: string, format: uuid }
 
   schemas:
+    TaskListCreate:
+      type: object
+      additionalProperties: false
+      required: [name, kind]
+      properties:
+        name: {type: string, minLength: 1, maxLength: 100, pattern: '\S'}
+        kind: {type: string, enum: [personal, team]}
+    TaskListSummary:
+      type: object
+      additionalProperties: false
+      required: [id, name, kind, owner_id, version, created_at]
+      properties:
+        id: {type: string, format: uuid}
+        name: {type: string, minLength: 1, maxLength: 100, pattern: '\S'}
+        kind: {type: string, enum: [personal, team]}
+        owner_id: {type: string, format: uuid}
+        version: {type: integer, minimum: 1}
+        created_at: {type: string, format: date-time}
+    TaskListPage:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor]
+      properties:
+        items: {type: array, maxItems: 100, items: {$ref: "#/components/schemas/TaskListSummary"}}
+        next_cursor: {type: [string, "null"], minLength: 1, maxLength: 512}
+    TaskMember:
+      type: object
+      additionalProperties: false
+      required: [id, email]
+      properties:
+        id: {type: string, format: uuid}
+        email: {type: string, maxLength: 320, format: email}
+    TaskListDetail:
+      type: object
+      additionalProperties: false
+      required: [id, name, kind, owner_id, version, created_at, members]
+      properties:
+        id: {type: string, format: uuid}
+        name: {type: string, minLength: 1, maxLength: 100, pattern: '\S'}
+        kind: {type: string, enum: [personal, team]}
+        owner_id: {type: string, format: uuid}
+        version: {type: integer, minimum: 1}
+        created_at: {type: string, format: date-time}
+        members: {type: array, minItems: 1, maxItems: 100, items: {$ref: "#/components/schemas/TaskMember"}}
+    TaskMemberInvite:
+      type: object
+      additionalProperties: false
+      required: [email, version]
+      properties:
+        email: {type: string, format: email, maxLength: 320}
+        version: {type: integer, minimum: 1}
+    WorkTaskCreate:
+      type: object
+      additionalProperties: false
+      required: [title]
+      properties:
+        title: {type: string, minLength: 1, maxLength: 240, pattern: '\S'}
+        notes: {type: string, maxLength: 4000}
+        assignee_id: {type: string, format: uuid}
+        due_date: {type: [string, "null"], format: date}
+    WorkTaskUpdate:
+      type: object
+      additionalProperties: false
+      required: [version]
+      minProperties: 2
+      properties:
+        version: {type: integer, minimum: 1}
+        title: {type: string, minLength: 1, maxLength: 240, pattern: '\S'}
+        notes: {type: string, maxLength: 4000}
+        assignee_id: {type: string, format: uuid}
+        due_date: {type: [string, "null"], format: date}
+        done: {type: boolean}
+    WorkTask:
+      type: object
+      additionalProperties: false
+      required: [id, list_id, title, notes, assignee_id, due_date, version, completed_at, created_at, updated_at]
+      properties:
+        id: {type: string, format: uuid}
+        list_id: {type: string, format: uuid}
+        title: {type: string, minLength: 1, maxLength: 240, pattern: '\S'}
+        notes: {type: string, maxLength: 4000}
+        assignee_id: {type: string, format: uuid}
+        due_date: {type: [string, "null"], format: date}
+        version: {type: integer, minimum: 1}
+        completed_at: {type: [string, "null"], format: date-time}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+    WorkTaskPage:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor]
+      properties:
+        items: {type: array, maxItems: 100, items: {$ref: "#/components/schemas/WorkTask"}}
+        next_cursor: {type: [string, "null"], minLength: 1, maxLength: 512}
     HealthStatus:
       type: object
       additionalProperties: false
@@ -7524,6 +7826,11 @@ components:
       bearerFormat: JWT
 
 tags:
+  - name: tasks
+    description: >-
+      Personal and team lists (spec 0042). Current members see all tasks.
+      The immutable owner controls membership and assignment. Versioned
+      changes reject stale edits. List access grants no source or run access.
   - name: health
     description: Liveness & readiness probes.
   - name: auth
