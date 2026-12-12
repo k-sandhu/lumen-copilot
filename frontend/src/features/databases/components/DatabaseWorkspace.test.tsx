@@ -1,13 +1,20 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { ApiError, listDatabaseSources, planDatabaseQuery, runDatabaseQuery } from '@/api';
+import {
+  ApiError,
+  cancelDatabaseQuery,
+  listDatabaseSources,
+  planDatabaseQuery,
+  runDatabaseQuery,
+} from '@/api';
 import { WorkspacePanelPreferences } from '@/components/workspacePanels/WorkspacePanelPreferences';
 import { resetPrincipalScopedState } from '@/lib/principalScopedState';
 import { DatabaseWorkspace } from './DatabaseWorkspace';
 
 vi.mock('@/api', async (load) => ({
   ...(await load<typeof import('@/api')>()),
+  cancelDatabaseQuery: vi.fn(),
   listDatabaseSources: vi.fn(),
   planDatabaseQuery: vi.fn(),
   runDatabaseQuery: vi.fn(),
@@ -19,6 +26,7 @@ const statement = 'SELECT amount FROM sales WHERE amount > :threshold';
 const parameters = { threshold: '1.0000' };
 const exactNumber = '9007199254740993.0000';
 const when = '2026-12-11T18:30:00Z';
+const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const evidence = {
   id: '39584dd7-447c-432b-8297-2582e7b4af7a',
   connection,
@@ -92,6 +100,7 @@ beforeEach(() => {
   vi.mocked(listDatabaseSources).mockResolvedValue(catalog);
   vi.mocked(planDatabaseQuery).mockResolvedValue({ connection, view, statement, parameters });
   vi.mocked(runDatabaseQuery).mockResolvedValue(page);
+  vi.mocked(cancelDatabaseQuery).mockResolvedValue({ status: 'requested' });
 });
 
 describe('DatabaseWorkspace', () => {
@@ -119,7 +128,13 @@ describe('DatabaseWorkspace', () => {
     const table = await screen.findByRole('table', { name: 'Query results' });
     expect(table).toHaveTextContent(exactNumber);
     expect(runDatabaseQuery).toHaveBeenCalledWith(
-      { connection, view, statement: localDraft, parameters: {} },
+      {
+        connection,
+        view,
+        statement: localDraft,
+        parameters: {},
+        operation_id: expect.stringMatching(uuid),
+      },
       expect.any(AbortSignal),
     );
     expect(screen.getByText('24 ms')).toBeInTheDocument();
@@ -159,12 +174,21 @@ describe('DatabaseWorkspace', () => {
     await user.click(await screen.findByRole('button', { name: 'Next page' }));
     expect(await screen.findByRole('cell', { name: 'NULL' })).toBeInTheDocument();
     expect(runDatabaseQuery).toHaveBeenLastCalledWith(
-      { connection, view, statement, parameters, cursor: page.next_cursor },
+      {
+        connection,
+        view,
+        statement,
+        parameters,
+        cursor: page.next_cursor,
+        operation_id: expect.stringMatching(uuid),
+      },
       expect.any(AbortSignal),
     );
+    const calls = vi.mocked(runDatabaseQuery).mock.calls;
+    expect(calls[0]?.[0].operation_id).not.toBe(calls[1]?.[0].operation_id);
   });
 
-  it('aborts on Stop and ignores a late result', async () => {
+  it('aborts the read, sends an independent Stop request, and ignores a late page', async () => {
     let resolve = (_: typeof page) => {};
     vi.mocked(runDatabaseQuery).mockImplementationOnce(
       () =>
@@ -176,10 +200,90 @@ describe('DatabaseWorkspace', () => {
     const user = await typeQuery();
     await user.click(screen.getByRole('button', { name: 'Run query' }));
     await user.click(screen.getByRole('button', { name: 'Stop' }));
-    expect(vi.mocked(runDatabaseQuery).mock.calls[0]?.[1]?.aborted).toBe(true);
-    resolve(page);
-    expect(await screen.findByText('Query stopped.')).toBeInTheDocument();
+    const [query, signal] = vi.mocked(runDatabaseQuery).mock.calls[0]!;
+    expect(signal.aborted).toBe(true);
+    expect(query.operation_id).toMatch(uuid);
+    expect(cancelDatabaseQuery).toHaveBeenCalledWith(
+      { operation_id: query.operation_id },
+      expect.any(AbortSignal),
+    );
+    const stopSignal = vi.mocked(cancelDatabaseQuery).mock.calls[0]![1];
+    expect(stopSignal).not.toBe(signal);
+    expect(stopSignal.aborted).toBe(false);
+    await act(async () => resolve(page));
+    expect(
+      await screen.findByText('Stop requested. The query may still be ending.'),
+    ).toBeInTheDocument();
     expect(screen.queryByRole('table', { name: 'Query results' })).not.toBeInTheDocument();
+  });
+
+  it('shows a terminal acknowledgement without asserting which outcome won', async () => {
+    vi.mocked(runDatabaseQuery).mockImplementationOnce(() => new Promise(() => {}));
+    vi.mocked(cancelDatabaseQuery).mockResolvedValueOnce({ status: 'settled' });
+    mountWorkspace();
+    const user = await typeQuery();
+    await user.click(screen.getByRole('button', { name: 'Run query' }));
+    await user.click(screen.getByRole('button', { name: 'Stop' }));
+    expect(await screen.findByText('Query ended. No results were shown.')).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'SQL statement' })).toHaveFocus();
+  });
+
+  it('reports an unconfirmed Stop without showing source diagnostics', async () => {
+    vi.mocked(runDatabaseQuery).mockImplementationOnce(() => new Promise(() => {}));
+    vi.mocked(cancelDatabaseQuery).mockRejectedValueOnce(
+      new ApiError('synthetic remote detail', 503),
+    );
+    mountWorkspace();
+    const user = await typeQuery();
+    await user.click(screen.getByRole('button', { name: 'Run query' }));
+    await user.click(screen.getByRole('button', { name: 'Stop' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Could not confirm the query ended.',
+    );
+    expect(screen.queryByText('synthetic remote detail')).not.toBeInTheDocument();
+    expect(runDatabaseQuery).toHaveBeenCalledTimes(1);
+    expect(cancelDatabaseQuery).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('button', { name: 'Run query' })).toBeEnabled();
+  });
+
+  it('ends the wait for a missing Stop acknowledgement without retrying', async () => {
+    vi.mocked(runDatabaseQuery).mockImplementationOnce(() => new Promise(() => {}));
+    vi.mocked(cancelDatabaseQuery).mockImplementationOnce(() => new Promise(() => {}));
+    mountWorkspace();
+    const user = await typeQuery();
+    await user.click(screen.getByRole('button', { name: 'Run query' }));
+    vi.useFakeTimers();
+    try {
+      fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
+      expect(screen.getByText('Sending Stop request…')).toBeInTheDocument();
+      act(() => vi.advanceTimersByTime(5_000));
+      expect(screen.getByRole('alert')).toHaveTextContent('Could not confirm the query ended.');
+      expect(screen.getByRole('button', { name: 'Run query' })).toBeEnabled();
+      expect(vi.mocked(cancelDatabaseQuery).mock.calls[0]?.[1].aborted).toBe(true);
+      expect(cancelDatabaseQuery).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('drops Stop acknowledgements after switching accounts', async () => {
+    let acknowledge = (_: { status: 'settled' }) => {};
+    vi.mocked(runDatabaseQuery).mockImplementationOnce(() => new Promise(() => {}));
+    vi.mocked(cancelDatabaseQuery).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          acknowledge = resolve;
+        }),
+    );
+    mountWorkspace();
+    const user = await typeQuery();
+    await user.click(screen.getByRole('button', { name: 'Run query' }));
+    await user.click(screen.getByRole('button', { name: 'Stop' }));
+    act(resetPrincipalScopedState);
+    expect(vi.mocked(cancelDatabaseQuery).mock.calls[0]?.[1].aborted).toBe(true);
+    await act(async () => acknowledge({ status: 'settled' }));
+    expect(screen.queryByText('Query ended. No results were shown.')).not.toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'SQL statement' })).toHaveValue('');
   });
 
   it('clears results before checking current permissions on focus', async () => {

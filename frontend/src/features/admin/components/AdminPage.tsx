@@ -37,6 +37,7 @@ import { SandboxGovernancePanel } from './SandboxGovernancePanel';
 import { AutonomyGovernancePanel } from './AutonomyGovernancePanel';
 import { DataMinimizationPanel } from './DataMinimizationPanel';
 import { BrandingPanel } from './BrandingPanel';
+import { DatabaseControlsPanel } from './DatabaseControlsPanel';
 
 const TAB_PREFIX = 'admin';
 
@@ -50,7 +51,8 @@ type TabId =
   | 'sandbox'
   | 'autonomy'
   | 'data'
-  | 'branding';
+  | 'branding'
+  | 'database-controls';
 
 const TABS: AdminTab[] = [
   { id: 'members', label: 'Members & roles', icon: 'user' },
@@ -64,6 +66,10 @@ const TABS: AdminTab[] = [
   { id: 'branding', label: 'Branding', icon: 'sparkles' },
   { id: 'data', label: 'Data minimization', icon: 'lock' },
 ];
+const ALL_TABS: AdminTab[] = [
+  ...TABS,
+  { id: 'database-controls', label: 'Database controls', icon: 'database' },
+];
 
 const PANELS: Record<TabId, { label: string; render: () => ReactNode }> = {
   members: { label: 'Members', render: () => <MembersPanel /> },
@@ -76,13 +82,17 @@ const PANELS: Record<TabId, { label: string; render: () => ReactNode }> = {
   autonomy: { label: 'Autonomy cap', render: () => <AutonomyGovernancePanel /> },
   branding: { label: 'Branding', render: () => <BrandingPanel /> },
   data: { label: 'Data minimization', render: () => <DataMinimizationPanel /> },
+  'database-controls': { label: 'Database controls', render: () => <DatabaseControlsPanel /> },
 };
 
 export function AdminPage() {
   const [active, setActive] = useState<TabId>('members');
-  const panel = PANELS[active];
-  const ids = adminTabIds(TAB_PREFIX, active);
-  const canArrange = useCurrentUser().data?.roles.includes('admin') ?? false;
+  const currentUser = useCurrentUser();
+  const canArrange = currentUser.data?.roles.includes('admin') ?? false;
+  const canControlDatabases = currentUser.isSuccess && canArrange;
+  const selected = active === 'database-controls' && !canControlDatabases ? 'members' : active;
+  const panel = PANELS[selected];
+  const ids = adminTabIds(TAB_PREFIX, selected);
   const content = <ErrorBoundary label={panel.label}>{panel.render()}</ErrorBoundary>;
 
   return (
@@ -91,14 +101,14 @@ export function AdminPage() {
         <div className="mx-auto flex max-w-4xl flex-col gap-6">
           <AdminHeader />
           <AdminTabs
-            tabs={TABS}
-            value={active}
+            tabs={canControlDatabases ? ALL_TABS : TABS}
+            value={selected}
             onChange={(id) => setActive(id as TabId)}
             idPrefix={TAB_PREFIX}
           />
           <div role="tabpanel" id={ids.panel} aria-labelledby={ids.tab} tabIndex={0}>
             {canArrange ? (
-              <WorkspacePanel workspace="admin" panel={active} label={panel.label}>
+              <WorkspacePanel workspace="admin" panel={selected} label={panel.label}>
                 {content}
               </WorkspacePanel>
             ) : (
