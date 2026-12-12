@@ -376,6 +376,8 @@ ALLOWED_DEPLOYMENT_CONFIG: frozenset[str] = frozenset(
         "jira_oauth_client_secret",
         "jwt_algorithm",
         "jwt_issuer",
+        "knowledge_min_approval_posture",
+        "knowledge_proposal_ttl_seconds",
         "linear_oauth_client_id",
         "linear_oauth_client_secret",
         "llm_embed_cache_max_entries",

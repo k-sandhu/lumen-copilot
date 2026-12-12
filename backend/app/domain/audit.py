@@ -338,6 +338,21 @@ class AuditAction(str, enum.Enum):
     SCIM_USER_DEPROVISIONED = "scim.user_deprovisioned"
     SCIM_GROUP_SYNCED = "scim.group_synced"
     SCIM_GROUP_DELETED = "scim.group_deleted"
+    # Knowledge Factory signal ledger, proposals, policy, and versioned promotion
+    # (ADR-0046 §7, issue #1099). Additive to spec 0004 §2.4 — deny-by-default is
+    # preserved. Content-free metadata only (IDs, hashes, target kinds, scopes,
+    # outcomes — never raw restricted passages, prompt text, or secrets).
+    KNOWLEDGE_POLICY_UPDATED = "knowledge.policy.updated"
+    KNOWLEDGE_FLAG_CREATED = "knowledge.flag.created"
+    KNOWLEDGE_FLAG_TRIAGED = "knowledge.flag.triaged"
+    KNOWLEDGE_CURATOR_STARTED = "knowledge.curator.started"
+    KNOWLEDGE_CURATOR_FINISHED = "knowledge.curator.finished"
+    KNOWLEDGE_PROPOSAL_CREATED = "knowledge.proposal.created"
+    KNOWLEDGE_PROPOSAL_STAGED = "knowledge.proposal.staged"
+    KNOWLEDGE_PROPOSAL_DECIDED = "knowledge.proposal.decided"
+    KNOWLEDGE_PROPOSAL_PROMOTED = "knowledge.proposal.promoted"
+    KNOWLEDGE_PROPOSAL_INVALIDATED = "knowledge.proposal.invalidated"
+    KNOWLEDGE_PROPOSAL_ROLLED_BACK = "knowledge.proposal.rolled_back"
     # Reserved for the write tiers (T2+) — see spec 0004 §2.5.
     ACTION_REQUESTED = "action.requested"
     ACTION_APPROVED = "action.approved"

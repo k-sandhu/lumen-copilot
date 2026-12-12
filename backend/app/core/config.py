@@ -1339,6 +1339,17 @@ class Settings(PasswordHashingSettings):
         le=900,
         alias="APPROVAL_INTERACTIVE_TTL_SECONDS",
     )
+    # Knowledge Factory governance posture floor & proposal TTL (ADR-0046 §4.2, #1099).
+    knowledge_min_approval_posture: ApprovalMode = Field(
+        default=ApprovalMode.AUTO_APPROVE,
+        alias="KNOWLEDGE_MIN_APPROVAL_POSTURE",
+    )
+    knowledge_proposal_ttl_seconds: int = Field(
+        default=86_400,
+        ge=300,
+        le=604_800,
+        alias="KNOWLEDGE_PROPOSAL_TTL_SECONDS",
+    )
     chat_max_model_calls_per_answer: int = Field(
         default=23, ge=1, le=200, alias="CHAT_MAX_MODEL_CALLS_PER_ANSWER"
     )

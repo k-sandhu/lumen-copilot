@@ -2964,3 +2964,444 @@ class ActionApproval(TenantScopedMixin, Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
+
+
+# --- Knowledge Factory (ADR-0046, #1099) ------------------------------------
+
+
+class KnowledgeFactoryPolicy(TenantScopedMixin, TimestampMixin, Base):
+    """Per-tenant Knowledge Factory approval posture and governance controls."""
+
+    __tablename__ = "knowledge_factory_policy"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", name="uq_kf_policy_tenant"),
+        CheckConstraint(
+            "approval_posture IN ('auto_approve', 'confirm_writes', 'confirm_all')",
+            name="ck_kf_policy_approval_posture",
+        ),
+        CheckConstraint("k_anonymity_min_users >= 2", name="ck_kf_policy_k_anonymity_min"),
+        CheckConstraint(
+            "curator_max_proposals_per_run >= 1 AND curator_max_proposals_per_run <= 100",
+            name="ck_kf_policy_curator_max_proposals",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = _pk()
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    approval_posture: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="auto_approve"
+    )
+    target_overrides: Mapped[dict[str, str]] = mapped_column(_JSON, nullable=False, default=dict)
+    scope_overrides: Mapped[dict[str, str]] = mapped_column(_JSON, nullable=False, default=dict)
+    require_approval_for_rollback: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False
+    )
+    disable_skill_on_root_revocation: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False
+    )
+    k_anonymity_min_users: Mapped[int] = mapped_column(Integer, nullable=False, default=3)
+    curator_max_proposals_per_run: Mapped[int] = mapped_column(Integer, nullable=False, default=10)
+    updated_by: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+
+
+class KnowledgeProposal(TenantScopedMixin, TimestampMixin, Base):
+    """Unified proposal envelope and canonical-hash state machine (ADR-0046 §4)."""
+
+    __tablename__ = "knowledge_proposals"
+    __table_args__ = (
+        Index("ix_kp_tenant_status_created", "tenant_id", "status", "created_at"),
+        Index("ix_kp_tenant_target", "tenant_id", "target_kind", "target_id"),
+        Index("ix_kp_tenant_dedup", "tenant_id", "dedup_key"),
+        CheckConstraint(
+            "target_kind IN ("
+            "'tenant_skill', 'knowledge_hub', 'process_hub', 'sql_catalog_entry', 'org_memory')",
+            name="ck_kp_target_kind",
+        ),
+        CheckConstraint(
+            "operation IN ('create', 'update', 'deprecate', 'reverify')",
+            name="ck_kp_operation",
+        ),
+        CheckConstraint(
+            "status IN ("
+            "'draft', 'staged', 'pending_approval', 'approved', 'promoted', "
+            "'rejected', 'expired', 'invalidated', 'withdrawn', 'rolled_back', 'superseded')",
+            name="ck_kp_status",
+        ),
+        CheckConstraint(
+            "audience_scope IN ('personal', 'collection', 'space', 'org')",
+            name="ck_kp_audience_scope",
+        ),
+        CheckConstraint("source IN ('curator', 'manual')", name="ck_kp_source"),
+        CheckConstraint("length(payload_hash) = 64", name="ck_kp_payload_hash_len"),
+        CheckConstraint("length(dedup_key) = 64", name="ck_kp_dedup_key_len"),
+    )
+
+    id: Mapped[uuid.UUID] = _pk()
+    target_kind: Mapped[str] = mapped_column(String(32), nullable=False)
+    target_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    base_revision: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    operation: Mapped[str] = mapped_column(String(16), nullable=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="draft")
+    audience_scope: Mapped[str] = mapped_column(String(16), nullable=False)
+    scope_ref: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    audience_revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    summary: Mapped[str] = mapped_column(String(1000), nullable=False, default="")
+    exact_diff: Mapped[dict[str, object]] = mapped_column(_JSON, nullable=False)
+    author_consent_refs: Mapped[list[dict[str, object]]] = mapped_column(
+        _JSON, nullable=False, default=list
+    )
+    eval_gate_digest: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    eval_passed: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    requires_human_resolution: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    conflict_markers: Mapped[list[str]] = mapped_column(_JSON, nullable=False, default=list)
+    source: Mapped[str] = mapped_column(String(16), nullable=False, default="manual")
+    dedup_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    nonce: Mapped[str] = mapped_column(String(64), nullable=False)
+    payload_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    requester_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    promoted_version_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
+    promoted_revision: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    invalidation_reason: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class KnowledgeFlag(TenantScopedMixin, TimestampMixin, Base):
+    """Audience-safe runtime and manual knowledge gap signal ledger (ADR-0046 §2)."""
+
+    __tablename__ = "knowledge_flags"
+    __table_args__ = (
+        Index("ix_kf_tenant_status_created", "tenant_id", "status", "created_at"),
+        Index("ix_kf_tenant_scope_category", "tenant_id", "audience_scope", "category"),
+        CheckConstraint(
+            "category IN ("
+            "'missing_definition', 'stale_source', 'conflicting_sources', "
+            "'unclear_procedure', 'sql_catalog_gap', 'skill_gap')",
+            name="ck_kf_category",
+        ),
+        CheckConstraint(
+            "severity IN ('low', 'medium', 'high', 'critical')",
+            name="ck_kf_severity",
+        ),
+        CheckConstraint("source IN ('tool', 'manual')", name="ck_kf_source"),
+        CheckConstraint(
+            "audience_scope IN ('personal', 'collection', 'space', 'org')",
+            name="ck_kf_audience_scope",
+        ),
+        CheckConstraint(
+            "status IN ("
+            "'open', 'triaged', 'assigned', 'linked_to_proposal', 'resolved', 'dismissed')",
+            name="ck_kf_status",
+        ),
+        CheckConstraint(
+            "(audience_scope = 'personal' AND collection_scope_id IS NULL "
+            "AND space_scope_id IS NULL) OR "
+            "(audience_scope = 'collection' AND collection_scope_id IS NOT NULL "
+            "AND space_scope_id IS NULL) OR "
+            "(audience_scope = 'space' AND space_scope_id IS NOT NULL "
+            "AND collection_scope_id IS NULL) OR "
+            "(audience_scope = 'org' AND collection_scope_id IS NULL "
+            "AND space_scope_id IS NULL)",
+            name="ck_kf_scope_target",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = _pk()
+    category: Mapped[str] = mapped_column(String(32), nullable=False)
+    severity: Mapped[str] = mapped_column(String(16), nullable=False, default="medium")
+    summary: Mapped[str] = mapped_column(String(280), nullable=False)
+    subject_key: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    resource_refs: Mapped[list[dict[str, str]]] = mapped_column(_JSON, nullable=False, default=list)
+    source: Mapped[str] = mapped_column(String(16), nullable=False, default="manual")
+    audience_scope: Mapped[str] = mapped_column(String(16), nullable=False)
+    collection_scope_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("collections.id", ondelete="CASCADE"),
+        nullable=True,
+    )
+    space_scope_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
+    group_scope_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("groups.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    raised_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    assigned_to_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    session_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("chat_sessions.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    message_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
+    run_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("runs.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    assistant_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("assistants.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="open")
+    linked_proposal_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("knowledge_proposals.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    triage_note: Mapped[str | None] = mapped_column(String(500), nullable=True)
+
+
+class KnowledgeProposalProvenance(TenantScopedMixin, Base):
+    """Typed, revision-pinned root references cited by a proposal (ADR-0046 §4.4)."""
+
+    __tablename__ = "knowledge_proposal_provenance"
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id",
+            "proposal_id",
+            "root_kind",
+            "root_id",
+            name="uq_kp_provenance_proposal_root",
+        ),
+        Index("ix_kp_provenance_tenant_root", "tenant_id", "root_kind", "root_id"),
+        CheckConstraint(
+            "root_kind IN ("
+            "'document', 'collection', 'sql_view', 'skill', "
+            "'knowledge_hub', 'process_hub', 'source')",
+            name="ck_kp_provenance_root_kind",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = _pk()
+    proposal_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("knowledge_proposals.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    root_kind: Mapped[str] = mapped_column(String(32), nullable=False)
+    root_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    root_revision: Mapped[str] = mapped_column(String(128), nullable=False)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class KnowledgeProposalDecision(TenantScopedMixin, Base):
+    """Single-use human or policy-recorded proposal decision bound to payload_hash."""
+
+    __tablename__ = "knowledge_proposal_decisions"
+    __table_args__ = (
+        Index("ix_kp_decisions_tenant_proposal", "tenant_id", "proposal_id"),
+        Index(
+            "uq_kp_decisions_single_consumed",
+            "tenant_id",
+            "proposal_id",
+            unique=True,
+            postgresql_where=text("consumed_at IS NOT NULL"),
+            sqlite_where=text("consumed_at IS NOT NULL"),
+        ),
+        CheckConstraint(
+            "decision IN ('approved', 'rejected')",
+            name="ck_kp_decisions_decision",
+        ),
+        CheckConstraint(
+            "approval_scope IN ('human_review', 'tenant_auto_approve_policy')",
+            name="ck_kp_decisions_approval_scope",
+        ),
+        CheckConstraint("length(payload_hash) = 64", name="ck_kp_decisions_hash_len"),
+    )
+
+    id: Mapped[uuid.UUID] = _pk()
+    proposal_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("knowledge_proposals.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    decision: Mapped[str] = mapped_column(String(16), nullable=False)
+    approval_scope: Mapped[str] = mapped_column(String(32), nullable=False)
+    decider_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    policy_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("knowledge_factory_policy.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    authorizing_admin_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    payload_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    reason: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class KnowledgeVersion(TenantScopedMixin, Base):
+    """Immutable promoted knowledge snapshot supporting deterministic 1-click rollback."""
+
+    __tablename__ = "knowledge_versions"
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id",
+            "target_kind",
+            "target_id",
+            "version",
+            name="uq_kv_tenant_target_version",
+        ),
+        Index("ix_kv_tenant_target", "tenant_id", "target_kind", "target_id"),
+        Index(
+            "uq_kv_single_active",
+            "tenant_id",
+            "target_kind",
+            "target_id",
+            unique=True,
+            postgresql_where=text("is_active = true"),
+            sqlite_where=text("is_active = 1"),
+        ),
+        CheckConstraint(
+            "target_kind IN ("
+            "'tenant_skill', 'knowledge_hub', 'process_hub', 'sql_catalog_entry', 'org_memory')",
+            name="ck_kv_target_kind",
+        ),
+        CheckConstraint(
+            "audience_scope IN ('personal', 'collection', 'space', 'org')",
+            name="ck_kv_audience_scope",
+        ),
+        CheckConstraint("version >= 1", name="ck_kv_version_positive"),
+        CheckConstraint("length(payload_hash) = 64", name="ck_kv_payload_hash_len"),
+    )
+
+    id: Mapped[uuid.UUID] = _pk()
+    target_kind: Mapped[str] = mapped_column(String(32), nullable=False)
+    target_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    audience_scope: Mapped[str] = mapped_column(String(16), nullable=False)
+    scope_ref: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    payload: Mapped[dict[str, object]] = mapped_column(_JSON, nullable=False)
+    payload_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    provenance_roots: Mapped[list[dict[str, str]]] = mapped_column(
+        _JSON, nullable=False, default=list
+    )
+    proposal_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("knowledge_proposals.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    rolled_back_from_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    stale_provenance: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    withheld: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class TenantSkillVersion(TenantScopedMixin, Base):
+    """Immutable tenant-scoped skill snapshot (ADR-0046 §5.1)."""
+
+    __tablename__ = "tenant_skill_versions"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "skill_id", "version", name="uq_tsv_tenant_skill_version"),
+        Index("ix_tsv_tenant_skill", "tenant_id", "skill_id"),
+        CheckConstraint("version >= 1", name="ck_tsv_version_positive"),
+        CheckConstraint(
+            "audience_scope IN ('personal', 'collection', 'space', 'org')",
+            name="ck_tsv_audience_scope",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = _pk()
+    skill_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    audience_scope: Mapped[str] = mapped_column(String(16), nullable=False)
+    scope_ref: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    family: Mapped[str] = mapped_column(String(32), nullable=False)
+    triggers: Mapped[list[str]] = mapped_column(_JSON, nullable=False, default=list)
+    input: Mapped[list[str]] = mapped_column(_JSON, nullable=False, default=list)
+    output: Mapped[list[str]] = mapped_column(_JSON, nullable=False, default=list)
+    example: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    required_tools: Mapped[list[str]] = mapped_column(_JSON, nullable=False, default=list)
+    evidence: Mapped[list[str]] = mapped_column(_JSON, nullable=False, default=list)
+    instructions: Mapped[list[str]] = mapped_column(_JSON, nullable=False, default=list)
+    test_fixtures: Mapped[list[dict[str, object]]] = mapped_column(
+        _JSON, nullable=False, default=list
+    )
+    provenance_roots: Mapped[list[dict[str, str]]] = mapped_column(
+        _JSON, nullable=False, default=list
+    )
+    proposal_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("knowledge_proposals.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    created_by: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class TenantSkillPointer(TenantScopedMixin, Base):
+    """Mutable environment pointer (draft/staged/active) into tenant_skill_versions."""
+
+    __tablename__ = "tenant_skill_pointers"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "skill_id", "env", name="uq_tsp_tenant_skill_env"),
+        Index("ix_tsp_tenant_skill", "tenant_id", "skill_id"),
+        CheckConstraint("env IN ('draft', 'staged', 'active')", name="ck_tsp_env"),
+        CheckConstraint("version >= 1", name="ck_tsp_version_positive"),
+    )
+
+    id: Mapped[uuid.UUID] = _pk()
+    skill_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    env: Mapped[str] = mapped_column(String(16), nullable=False)
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    stale_provenance: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    disabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    proposal_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("knowledge_proposals.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    updated_by: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )

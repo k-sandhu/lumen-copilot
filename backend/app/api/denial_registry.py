@@ -546,6 +546,73 @@ DIRECT_RESOURCE_DENIAL_GUARDS = (
         "bot_policy.update",
         "require_roles",
     ),
+    # Knowledge Factory (ADR-0046, #1099).
+    DenialGuardRoute(
+        "GET",
+        "/api/v1/knowledge/flags/{flag_id}",
+        "KnowledgeFactoryService",
+        "knowledge.flag.read",
+    ),
+    DenialGuardRoute(
+        "PATCH",
+        "/api/v1/knowledge/flags/{flag_id}",
+        "KnowledgeFactoryService",
+        "knowledge.flag.triage",
+    ),
+    DenialGuardRoute(
+        "GET",
+        "/api/v1/knowledge/proposals/{proposal_id}",
+        "KnowledgeFactoryService",
+        "knowledge.proposal.read",
+    ),
+    DenialGuardRoute(
+        "POST",
+        "/api/v1/knowledge/proposals/{proposal_id}/stage",
+        "KnowledgeFactoryService",
+        "knowledge.proposal.stage",
+    ),
+    DenialGuardRoute(
+        "POST",
+        "/api/v1/knowledge/proposals/{proposal_id}/submit",
+        "KnowledgeFactoryService",
+        "knowledge.proposal.submit",
+    ),
+    DenialGuardRoute(
+        "POST",
+        "/api/v1/knowledge/proposals/{proposal_id}/decisions",
+        "KnowledgeFactoryService",
+        "knowledge.proposal.decide",
+    ),
+    DenialGuardRoute(
+        "POST",
+        "/api/v1/knowledge/proposals/{proposal_id}/promote",
+        "KnowledgeFactoryService",
+        "knowledge.proposal.promote",
+    ),
+    DenialGuardRoute(
+        "POST",
+        "/api/v1/knowledge/proposals/{proposal_id}/rollback",
+        "KnowledgeFactoryService",
+        "knowledge.proposal.rollback",
+    ),
+    DenialGuardRoute(
+        "GET",
+        "/api/v1/skills/{skill_id}",
+        "KnowledgeFactoryService",
+        "knowledge.skill.read",
+    ),
+    DenialGuardRoute(
+        "GET",
+        "/api/v1/skills/{skill_id}/versions",
+        "KnowledgeFactoryService",
+        "knowledge.skill.versions.read",
+    ),
+    DenialGuardRoute(
+        "POST",
+        "/api/v1/skills/{skill_id}/rollback",
+        "KnowledgeFactoryService",
+        "knowledge.skill.rollback",
+    ),
 )
 
 

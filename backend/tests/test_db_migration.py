@@ -117,6 +117,15 @@ _ALL_TABLES = _MVP_TABLES | {
     "native_auth_codes",
     # 0069, #501 (ADR-0044) — unified interactive HITL action approvals.
     "action_approvals",
+    # 0072, #1099 (ADR-0046) — Knowledge Factory signal ledger, proposals, versions & skills.
+    "knowledge_factory_policy",
+    "knowledge_proposals",
+    "knowledge_flags",
+    "knowledge_proposal_provenance",
+    "knowledge_proposal_decisions",
+    "knowledge_versions",
+    "tenant_skill_versions",
+    "tenant_skill_pointers",
 }
 
 
@@ -216,7 +225,9 @@ def test_migration_chain_is_linear_single_head() -> None:
     one-element list is the offline form of the ``alembic heads`` == 1 acceptance.
     """
     script = ScriptDirectory.from_config(_alembic_config())
-    assert list(script.get_heads()) == ["0072_run_delivery_idempotency"]
+    assert list(script.get_heads()) == ["0073_knowledge_factory"]
+    kf = script.get_revision("0073_knowledge_factory")
+    assert kf is not None and kf.down_revision == "0072_run_delivery_idempotency"
     delivery_idem = script.get_revision("0072_run_delivery_idempotency")
     assert delivery_idem is not None and delivery_idem.down_revision == "0071_saml_idp_columns"
     saml_idp = script.get_revision("0071_saml_idp_columns")
@@ -542,6 +553,40 @@ def test_offline_native_desktop_auth_migration_round_trips(
     assert "drop column token_family_id" in down
     assert "drop column device_id" in down
     assert "drop column client_kind" in down
+
+
+def test_offline_knowledge_factory_migration_round_trips(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """0073 creates all 8 RLS-protected Knowledge Factory tables and reverses cleanly (#1099)."""
+    from alembic import command
+
+    kf_tables = (
+        "knowledge_factory_policy",
+        "knowledge_proposals",
+        "knowledge_flags",
+        "knowledge_proposal_provenance",
+        "knowledge_proposal_decisions",
+        "knowledge_versions",
+        "tenant_skill_versions",
+        "tenant_skill_pointers",
+    )
+    cfg = _alembic_config("postgresql+asyncpg://u:p@localhost/db")
+    command.upgrade(cfg, "0072_run_delivery_idempotency:0073_knowledge_factory", sql=True)
+    up = capsys.readouterr().out.lower()
+    assert "nullif(nullif(current_setting('app.tenant_id', true), ''), 'bypass')::uuid" in up
+    for table in kf_tables:
+        assert f"create table {table}" in up
+        assert f"alter table {table} enable row level security" in up
+        assert f"alter table {table} force row level security" in up
+        assert f"create policy rls_{table} on {table}" in up
+
+    command.downgrade(cfg, "0073_knowledge_factory:0072_run_delivery_idempotency", sql=True)
+    down = capsys.readouterr().out.lower()
+    for table in kf_tables:
+        assert f"drop policy if exists rls_{table} on {table}" in down
+        assert f"alter table {table} disable row level security" in down
+        assert f"drop table {table}" in down
 
 
 def test_offline_retrieval_indexes_migration_round_trips(
