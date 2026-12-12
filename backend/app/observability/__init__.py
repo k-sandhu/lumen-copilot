@@ -23,6 +23,7 @@ from app.observability.telemetry import (
     instruments,
     is_configured,
     shutdown_telemetry,
+    without_content_capture,
 )
 from app.observability.turns import (
     observe_headless_run,
@@ -50,4 +51,5 @@ __all__ = [
     "retrieval_document_attributes",
     "session_attributes",
     "shutdown_telemetry",
+    "without_content_capture",
 ]

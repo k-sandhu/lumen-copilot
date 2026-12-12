@@ -1061,7 +1061,7 @@ describe('useChatStream — suggestions window lifetime (FE2-3)', () => {
 });
 
 describe('#574 server cancellation acknowledgement', () => {
-  it('keeps the partial and socket while Stop is pending, then settles once', async () => {
+  it('keeps the socket while Stop is pending and clears the rolled-back answer on acknowledgement', async () => {
     const h = harness();
     let resolveCancel!: (value: unknown) => void;
     const cancelRequest = vi.fn(
@@ -1104,7 +1104,7 @@ describe('#574 server cancellation acknowledgement', () => {
     await act(async () => {
       resolveCancel({ stream_id: SID, status: 'cancelled' });
     });
-    expect(result.current.text).toBe('Partial');
+    expect(result.current.text).toBe('');
     expect(result.current.phase).toBe('cancelled');
     expect(result.current.stopping).toBe(false);
     expect(h.get().closed).toBe(true);
@@ -1281,7 +1281,7 @@ describe('#574 confirmed HTTP terminal fallback', () => {
         });
       });
       expect(result.current.phase).toBe(type);
-      expect(result.current.text).toBe('Partial');
+      expect(result.current.text).toBe(type === 'cancelled' ? '' : 'Partial');
       expect(result.current.stopping).toBe(false);
       expect(result.current.problem?.code ?? null).toBe(
         type === 'error' ? 'provider_failed' : null,

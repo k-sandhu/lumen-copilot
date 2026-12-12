@@ -87,13 +87,12 @@ export interface UseChatStreamOptions {
   onDone?: () => void;
   /**
    * Called once the server settles the stream as cancelled (#574). The
-   * caller reloads history so the persisted partial replaces the live bubble.
+   * caller reloads history so the persisted stopped turn replaces the live bubble.
    */
   onCancelled?: () => void;
   /**
    * The server cancel request (#574). Injectable for tests; defaults to
-   * POST /chat/streams/{id}/cancel. The socket stays open until its terminal
-   * so the partial and persisted answer agree.
+   * POST /chat/streams/{id}/cancel. The socket stays open while Stop is pending.
    */
   cancelRequest?: (streamId: string) => Promise<unknown>;
 }
@@ -478,7 +477,7 @@ export function useChatStream({
         // this envelope — folded through the pure reducer in a SINGLE dispatch so
         // ordering is exact (AC-3) and no extra render is introduced. A retract
         // (#488) folds right after its buffered deltas, clearing them in the same
-        // commit, so speculative text never lands after the retraction.
+        // commit, so discarded text never lands after the retraction.
         const buffered = pendingRef.current;
         pendingRef.current = [];
         cancelScheduledFlush();

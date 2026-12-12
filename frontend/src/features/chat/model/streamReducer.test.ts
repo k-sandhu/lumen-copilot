@@ -652,11 +652,20 @@ describe('answer_retract (speculative streaming, #488)', () => {
     expect(s.text).toBe('The answer is 42.');
   });
 
-  it('leaves other side-band state untouched (only clears the answer text)', () => {
-    let s = fold(initialStreamState, start(0), toolCall(1, 'c1'), delta(2, 'spec'));
-    s = reduceStream(s, answerRetract(3));
+  it('clears both kinds of uncommitted citations while retaining tool activity', () => {
+    let s = fold(
+      initialStreamState,
+      start(0),
+      toolCall(1, 't1'),
+      delta(2, 'uncommitted text'),
+      citation(3, 'c1'),
+      webCitation(4, 'w1', 'https://example.com/a'),
+    );
+    s = reduceStream(s, answerRetract(5));
     expect(s.text).toBe('');
-    expect(s.tools).toHaveLength(1); // tool activity is not a speculative delta
+    expect(s.citations).toEqual([]);
+    expect(s.webCitations).toEqual([]);
+    expect(s.tools).toHaveLength(1);
     expect(s.phase).toBe('streaming');
   });
 
@@ -670,7 +679,7 @@ describe('answer_retract (speculative streaming, #488)', () => {
   });
 });
 
-it('#574 freezes a cancelled partial with its citation and tool activity', () => {
+it('clears uncommitted text and citations on Stop even without the retraction', () => {
   let state = reduceStream(initialStreamState, start(0));
   state = reduceStream(state, delta(1, 'Partial'));
   state = reduceStream(state, citation(2, 'c1'));
@@ -688,8 +697,8 @@ it('#574 freezes a cancelled partial with its citation and tool activity', () =>
     data: { messageId: 'm', finishReason: 'cancelled', citationCount: 0 },
   });
   expect(stopped.phase).toBe('cancelled');
-  expect(stopped.text).toBe('Partial');
-  expect(stopped.citations).toEqual(state.citations);
+  expect(stopped.text).toBe('');
+  expect(stopped.citations).toEqual([]);
   expect(stopped.tools).toEqual(state.tools);
   expect(reduceStream(stopped, delta(5, 'late'))).toBe(stopped);
   expect(terminateWithDisconnect(stopped)).toBe(stopped);
