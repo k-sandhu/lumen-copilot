@@ -23,6 +23,7 @@ function AccountWorkspace() {
   const { onResultVisibility } = db;
   const [resultPanelHidden, setResultPanelHidden] = useState(false);
   const sql = useRef<HTMLTextAreaElement>(null);
+  const focusAfterStop = useRef(false);
   const viewAvailable = db.selectedView !== undefined;
   const busy = db.pending !== null;
   const canRun = viewAvailable && db.statement.trim() !== '' && !resultPanelHidden && !busy;
@@ -36,9 +37,15 @@ function AccountWorkspace() {
   );
 
   useEffect(() => {
-    if (db.notice?.startsWith('Draft ready.') || db.notice === 'Query stopped.')
+    if (db.pending !== null) return;
+    if (
+      db.notice?.startsWith('Draft ready.') ||
+      (focusAfterStop.current && document.activeElement === document.body)
+    ) {
       sql.current?.focus();
-  }, [db.notice]);
+    }
+    focusAfterStop.current = false;
+  }, [db.notice, db.pending]);
 
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -234,8 +241,15 @@ function AccountWorkspace() {
                 >
                   Run query
                 </button>
-                {busy && (
-                  <button type="button" className="db-workspace__button" onClick={db.stop}>
+                {(db.pending === 'planning' || db.pending === 'querying') && (
+                  <button
+                    type="button"
+                    className="db-workspace__button"
+                    onClick={() => {
+                      focusAfterStop.current = true;
+                      void db.stop();
+                    }}
+                  >
                     Stop
                   </button>
                 )}
@@ -251,7 +265,9 @@ function AccountWorkspace() {
                 ? 'Drafting query…'
                 : db.pending === 'querying'
                   ? 'Running query…'
-                  : db.notice}
+                  : db.pending === 'stopping'
+                    ? 'Sending Stop request…'
+                    : db.notice}
             </div>
             {db.error && (
               <p role="alert" className="db-workspace__error">

@@ -96,6 +96,8 @@ export function useChatSession(sessionId: string | null) {
     queryKey: chatKeys.session(sessionId ?? '∅'),
     queryFn: ({ signal }) => getChatSession(sessionId as string, signal),
     enabled: sessionId !== null,
+    // Session models can change in another tab while this query is cached.
+    refetchOnMount: 'always',
     // A 404 is a definitive answer (missing or not the caller's — #380 shows the
     // "not available" state for it); retrying only delays that. Every other
     // error keeps the client's default retry policy.
@@ -144,7 +146,16 @@ export function useUpdateSession() {
   const qc = useQueryClient();
   return useMutation<ChatSession, unknown, { sessionId: string; body: ChatSessionUpdate }>({
     mutationFn: ({ sessionId, body }) => updateChatSession(sessionId, body),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: chatKeys.sessions() }),
+    onSuccess: async (session, { sessionId, body }) => {
+      if (body.model && session.id === sessionId) {
+        // A response to a read started before this write cannot win the race.
+        await qc.cancelQueries({ queryKey: chatKeys.session(sessionId), exact: true });
+        qc.setQueryData<ChatSession>(chatKeys.session(sessionId), (old) =>
+          old ? { ...old, model: session.model } : old,
+        );
+      }
+      void qc.invalidateQueries({ queryKey: chatKeys.sessions() });
+    },
   });
 }
 

@@ -279,6 +279,11 @@ def litellm_max_input_tokens(model: str) -> int | None:
     ``max_tokens=8192``), so using it as the input budget would floor the window
     and falsely refuse even a trivial prompt as ``context_too_large``.
     """
+    from app.core.config import DIRECT_CHAT_CATALOG
+
+    if model in DIRECT_CHAT_CATALOG:
+        return 64000
+
     try:
         import litellm  # lazy — inside the guard so an import failure degrades
 
@@ -631,7 +636,14 @@ def fit_transcript(
     # and re-fetchable by id, so dropping the bulky re-sent copy loses no
     # grounding). Same strict cost-reduction guard as the reactive path, and the
     # newest tool group is never touched. Opt-in (off in the pure assembler).
-    if cfg.proactive_compaction_enabled and cited_snippets:
+    # Gemini tool signatures are scoped to the exact prior transcript. Rewriting
+    # the prefix after a signed turn invalidates its next function response.
+    signed_prefix = 0
+    if model.startswith("direct/google/"):
+        signed_prefix = max(
+            (i + 1 for i, message in enumerate(working) if message.tool_calls), default=0
+        )
+    if not signed_prefix and cfg.proactive_compaction_enabled and cited_snippets:
         total, proactively_compacted = _compact_superseded_tool_results(
             working,
             costs,
@@ -663,7 +675,7 @@ def fit_transcript(
     # re-review) AND a historical tool group can still be shed when doing so would
     # fit (#424 final re-review) — not skipped into an avoidable refusal. If the
     # history region is empty, stop and let the refusal below fire.
-    while total > budget:
+    while total > budget and not signed_prefix:
         span = _oldest_sheddable_span(working, tail_start)
         if span is None:
             break
@@ -686,7 +698,7 @@ def fit_transcript(
         total, compacted = _compact_oldest_tool_results(
             working,
             costs,
-            tail_start=tail_start,
+            tail_start=max(tail_start, signed_prefix),
             budget=budget,
             total=total,
             count=count,

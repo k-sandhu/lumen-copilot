@@ -99,6 +99,45 @@ def _pk() -> Mapped[uuid.UUID]:
     return mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
 
 
+class QueryControl(TenantScopedMixin, Base):
+    """Administrator pause switch. Revision fences old operations across resume."""
+
+    __tablename__ = "query_controls"
+    __table_args__ = (UniqueConstraint("tenant_id", "source", name="uq_query_control"),)
+    id: Mapped[uuid.UUID] = _pk()
+    source: Mapped[str] = mapped_column(String(48))
+    paused: Mapped[bool] = mapped_column(Boolean)
+    revision: Mapped[int] = mapped_column(BigInteger)
+
+
+class QueryLease(TenantScopedMixin, Base):
+    """Content-free work reservation. Pending counts against concurrency until proved gone."""
+
+    __tablename__ = "query_leases"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "owner_id", "operation", name="uq_query_operation"),
+        Index("ix_query_usage", "tenant_id", "started_at"),
+        Index("ix_query_pending", "tenant_id", "state", "deadline"),
+        CheckConstraint(
+            "state IN ('early','waiting','active','stopping','pending','settled')",
+            name="ck_query_lease_state",
+        ),
+    )
+    id: Mapped[uuid.UUID] = _pk()
+    owner_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True))
+    operation: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True))
+    source: Mapped[str] = mapped_column(String(48))
+    generation: Mapped[int] = mapped_column(BigInteger)
+    revision: Mapped[int] = mapped_column(BigInteger)
+    state: Mapped[str] = mapped_column(String(12))
+    deadline: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    request_id: Mapped[str] = mapped_column(String(128))
+    source_ip: Mapped[str] = mapped_column(String(64))
+    statement_digest: Mapped[str] = mapped_column(String(64))
+    parameters_digest: Mapped[str] = mapped_column(String(64))
+
+
 class Tenant(TimestampMixin, Base):
     """A customer boundary — the root every ``tenant_id`` references."""
 

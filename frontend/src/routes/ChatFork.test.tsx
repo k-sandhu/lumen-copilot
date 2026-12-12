@@ -86,6 +86,12 @@ function fixture(override?: Override) {
         roles: ['member'],
         tenant_id: sourceId,
       });
+    if (path === '/models')
+      return json({
+        items: [
+          { id: source.model, label: 'Fixture', provider: 'test', tier: 'fast', is_default: true },
+        ],
+      });
     if (path === '/chat/sessions') return json({ items: [source], next_cursor: null });
     if (path === sourceApi) return json(source);
     if (path === forkApi) return json(fork);
@@ -311,7 +317,7 @@ describe('Fork a completed answer', () => {
     expect(await screen.findByText(copied.content)).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Load more history' }));
     expect(await screen.findByText(later.content)).toBeVisible();
-    await user.click(screen.getByRole('button', { name: source.title, exact: true }));
+    await user.click(screen.getByRole('button', { name: source.title }));
     await waitFor(() =>
       expect(screen.getByTestId('current-location')).toHaveTextContent(sourcePath),
     );
@@ -321,7 +327,7 @@ describe('Fork a completed answer', () => {
     for (const marker of [copied.content, later.content])
       expect(screen.queryByText(marker)).not.toBeInTheDocument();
     await act(async () => verify(json({ status: 404, title: 'Not found' }, 404)));
-    expect(await screen.findByText('This conversation is unavailable.')).toBeVisible();
+    expect(await screen.findByText("This chat isn't available.")).toBeVisible();
     for (const marker of [copied.content, later.content])
       expect(screen.queryByText(marker)).not.toBeInTheDocument();
   });

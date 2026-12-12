@@ -654,7 +654,9 @@
 /* native model <select> styled as a subtle bar control */
 .lc-modelpicker {
   height: calc(30px * max(var(--fs), var(--space)));
-  max-width: calc(190px * var(--fs));
+  min-width: 0;
+  max-width: min(100%, calc(236px * var(--fs)));
+  text-overflow: ellipsis;
   padding: 0 calc(8px * var(--space));
   border-radius: var(--r-sm);
   border: 1px solid var(--border);

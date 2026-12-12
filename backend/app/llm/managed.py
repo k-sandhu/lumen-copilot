@@ -24,6 +24,7 @@ from app.core.managed_model_settings import (
 from app.llm.provider_http import provider_session
 
 if TYPE_CHECKING:
+    from app.llm.direct import DirectTransport
     from app.llm.managed_vertex import VertexTransport
 
 _VERTEX_STS_URL = "https://sts.googleapis.com/v1/token"
@@ -51,6 +52,10 @@ async def provider_await[T](call: Awaitable[T], *, managed: bool) -> T:
     if not managed:
         return await call
     for name in (
+        "httpx",
+        "httpcore.http11",
+        "httpcore.http2",
+        "httpcore.connection",
         "LiteLLM",
         "LiteLLM Router",
         "openai._base_client",
@@ -95,11 +100,17 @@ class ManagedDispatch:
     options: dict[str, Any] = field(repr=False)
     stream_usage_flag: bool = False
     vertex: VertexTransport | None = field(default=None, repr=False)
+    direct: DirectTransport | None = field(default=None, repr=False)
 
 
 def provider_completion(managed: ManagedDispatch | None, **kwargs: Any) -> Awaitable[Any]:
     import litellm
 
+    if managed is not None and managed.direct is not None:
+        kwargs.pop("num_retries", None)
+        kwargs.pop("logger_fn", None)
+        kwargs.pop("stream_options", None)
+        return managed.direct.completion(**kwargs)
     if managed is not None and managed.vertex is not None:
         kwargs.pop("num_retries", None)
         kwargs.pop("logger_fn", None)

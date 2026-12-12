@@ -148,6 +148,8 @@ function installFetch() {
     const method = (init?.method ?? 'GET').toUpperCase();
     if (url.includes('/models')) return Promise.resolve(json(MODELS));
     if (url.endsWith('/chat/sessions') && method === 'GET') return Promise.resolve(json(SESSIONS));
+    if (url.endsWith('/chat/sessions/sess-1') && method === 'GET')
+      return Promise.resolve(json(SESSIONS.items[0]));
     if (url.includes('/messages') && method === 'POST')
       return Promise.resolve(json(sendResponse, 202));
     if (url.includes('/messages') && method === 'GET') return Promise.resolve(json(MESSAGES));

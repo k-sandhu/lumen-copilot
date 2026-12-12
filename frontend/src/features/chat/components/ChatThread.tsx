@@ -299,6 +299,7 @@ interface LiveTurnProps {
   onOpenCitation: (citation: UiCitation, meta?: SourceMeta) => void;
   onSendText: ((text: string) => void) | undefined;
   onRetryStream: () => void;
+  retryDisabled: boolean;
 }
 
 /**
@@ -313,6 +314,7 @@ const LiveTurn = memo(function LiveTurn({
   onOpenCitation,
   onSendText,
   onRetryStream,
+  retryDisabled,
 }: LiveTurnProps) {
   const liveCitations: UiCitation[] = [
     ...live.citations.map(fromWsCitation),
@@ -377,7 +379,12 @@ const LiveTurn = memo(function LiveTurn({
       {live.phase === 'error' && (
         <div role="alert" className="lc-thread__banner">
           <p>{live.problem?.detail ?? live.problem?.title ?? 'The answer stream failed.'}</p>
-          <button type="button" onClick={onRetryStream} className="lc-confirm__btn self-start">
+          <button
+            type="button"
+            onClick={onRetryStream}
+            disabled={retryDisabled}
+            className="lc-confirm__btn self-start"
+          >
             Retry
           </button>
         </div>
@@ -575,6 +582,7 @@ export function ChatThread({
             onOpenCitation={onOpenCitation}
             onSendText={onSendText}
             onRetryStream={onRetryStream}
+            retryDisabled={sendBusy}
           />
         )}
 
