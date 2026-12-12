@@ -19,7 +19,7 @@ export function NotFoundPage() {
             to="/"
             className="mt-3 inline-block text-sm text-accent underline underline-offset-2"
           >
-            Back to assistant
+            Back to Home
           </Link>
         </div>
       </div>

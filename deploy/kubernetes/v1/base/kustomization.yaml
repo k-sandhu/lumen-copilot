@@ -1,0 +1,46 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: lumen
+resources: [namespace.yaml, services.yaml, deployments.yaml, scaling.yaml, migration.yaml, network-policies.yaml, external-secrets.yaml]
+configMapGenerator:
+  - name: lumen-settings
+    literals:
+      - "ENVIRONMENT=production"
+      - "S3_ENDPOINT_URL=https://s3.data.example.invalid"
+      - "S3_PUBLIC_ENDPOINT_URL=https://objects.example.invalid"
+      - "S3_BUCKET=lumen-example"
+      - "AWS_DEFAULT_REGION=us-east-1"
+      - "AWS_EC2_METADATA_DISABLED=true"
+      - "S3_CORS_ALLOWED_ORIGINS=https://lumen.example.invalid"
+      - "S3_CORS_MANAGED_EXTERNALLY=true"
+      - "S3_INCOMPLETE_MULTIPART_CLEANUP_MANAGED_EXTERNALLY=true"
+      - "OPENSEARCH_URL=https://search.data.example.invalid"
+      - "OPENSEARCH_INDEX=lumen-chunks-v2"
+      - "CONNECTOR_OAUTH_REDIRECT_BASE_URL=https://lumen.example.invalid"
+      - "CONNECTOR_OAUTH_FRONTEND_RETURN_URL=https://lumen.example.invalid/sources"
+      - "HTTPS_PROXY=http://proxy.egress.example.invalid:3128"
+      - "NO_PROXY=s3.data.example.invalid,objects.example.invalid,search.data.example.invalid"
+      - "WEB_SEARCH_ENABLED=false"
+      - "SANDBOX_ENABLED=false"
+      - "TELEMETRY_ENABLED=false"
+      - "AUDIT_DB_POOL_SIZE=2"
+      - "CHAT_SHUTDOWN_GRACE_SECONDS=20"
+      - "REDBEAT_LOCK_TIMEOUT_SECONDS=90"
+    options:
+      labels:
+        app.kubernetes.io/part-of: lumen
+        lumen.dev/phase: foundation
+  - name: lumen-release
+    files:
+      - release.py
+    options:
+      labels:
+        app.kubernetes.io/part-of: lumen
+        lumen.dev/phase: foundation
+  - name: lumen-edge
+    files:
+      - edge.nginx
+    options:
+      labels:
+        app.kubernetes.io/part-of: lumen
+        lumen.dev/phase: foundation

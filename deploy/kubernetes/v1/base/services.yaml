@@ -1,0 +1,36 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: lumen-api
+  labels:
+    app.kubernetes.io/part-of: lumen
+    lumen.dev/phase: foundation
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: lumen-api
+    app.kubernetes.io/part-of: lumen
+  ports:
+    - name: http
+      port: 8000
+      targetPort: http
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: lumen-frontend
+  labels:
+    app.kubernetes.io/part-of: lumen
+    lumen.dev/phase: foundation
+spec:
+  type: LoadBalancer
+  allocateLoadBalancerNodePorts: false
+  selector:
+    app.kubernetes.io/name: lumen-frontend
+    app.kubernetes.io/part-of: lumen
+  loadBalancerSourceRanges:
+    - 198.51.100.0/24
+  ports:
+    - name: https
+      port: 443
+      targetPort: https

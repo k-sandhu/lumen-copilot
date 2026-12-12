@@ -11,7 +11,7 @@
  *   success → the searchable/filterable card grid
  *
  * "Start chat" is the critical flow (AC-2): POST /chat/sessions with the
- * assistant_id, then open that session in the chat store and navigate to `/`. A
+ * assistant_id, then open that session in the chat store and navigate to its conversation URL. A
  * 404/422 from create-session surfaces inline on the originating card (not a
  * crash — AC-5). Only a published assistant offers an enabled Start (the shared
  * `startAvailability` policy, #600); a 422 `assistant_not_published` means the
@@ -22,6 +22,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { ApiError, createChatSession } from '@/api';
 import type { Assistant, AssistantStatus } from '@/api';
 import { useChatStore } from '@/features/chat/controls';
+import { chatSessionPath } from '@/features/chat/launch';
 import { ScrollArea } from '@/components/ScrollArea';
 import { Icon } from '@/ui';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
@@ -70,7 +71,7 @@ export function AssistantLibrary() {
         // (#581): the chat view hydrates it from the session response, which
         // carries the PINNED version's effective scope.
         useChatStore.getState().openSession(session.id);
-        navigate('/');
+        navigate(chatSessionPath(session.id));
       },
       onError: (error) => {
         setStartError({
@@ -186,11 +187,7 @@ function startChatErrorMessage(error: unknown): string {
   return base;
 }
 
-function filterAssistants(
-  items: Assistant[],
-  search: string,
-  status: StatusFilter,
-): Assistant[] {
+function filterAssistants(items: Assistant[], search: string, status: StatusFilter): Assistant[] {
   const q = search.trim().toLowerCase();
   return items.filter((a) => {
     if (status !== 'all' && a.status !== status) return false;
@@ -222,17 +219,18 @@ function Body({
   if (query.isPending) return <LoadingGrid />;
   if (query.isError) {
     return (
-      <ErrorState error={query.error} onRetry={() => void query.refetch()} busy={query.isFetching} />
+      <ErrorState
+        error={query.error}
+        onRetry={() => void query.refetch()}
+        busy={query.isFetching}
+      />
     );
   }
   if (items.length === 0) return <EmptyState />;
   if (filtered.length === 0) return <NoMatches />;
 
   return (
-    <ul
-      aria-label="Assistants"
-      className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3"
-    >
+    <ul aria-label="Assistants" className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
       {filtered.map((assistant) => (
         <li key={assistant.id} className="min-w-0">
           <AssistantCard

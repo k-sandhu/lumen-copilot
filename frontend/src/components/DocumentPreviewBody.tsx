@@ -33,6 +33,7 @@ import {
   fetchDocumentText,
   type DocumentAccessUrl,
 } from '@/api';
+import { usePrincipalAbortScope } from '@/lib/usePrincipalAbortScope';
 import { MediaTranscriptPlayer } from './MediaTranscriptPlayer';
 
 /** OOXML office MIME types a browser cannot render natively. */
@@ -63,6 +64,8 @@ export interface DocumentPreviewBodyProps {
   mimeType?: string | undefined;
   /** Media citation target; seeks after metadata loads and never autoplays. */
   initialTimeMs?: number | undefined;
+  /** Report whether protected preview content is ready or access is unavailable. */
+  onAccessResult?: (result: 'ready' | 'unavailable') => void;
 }
 
 type PreviewState =
@@ -80,15 +83,20 @@ export function DocumentPreviewBody({
   filename,
   mimeType,
   initialTimeMs,
+  onAccessResult,
 }: DocumentPreviewBodyProps) {
+  const scope = usePrincipalAbortScope(documentId);
   const [state, setState] = useState<PreviewState>({ kind: 'loading' });
   const [downloadError, setDownloadError] = useState<string | null>(null);
   // Bumping retries the load (errors stay actionable, never dead ends).
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
-    let cancelled = false;
+    const principal = scope.current?.signal;
+    if (!principal || principal.aborted) return;
     const abort = new AbortController();
+    const cancel = () => abort.abort();
+    principal.addEventListener('abort', cancel, { once: true });
     setState({ kind: 'loading' });
 
     const toState = async (): Promise<PreviewState> => {
@@ -101,6 +109,7 @@ export function DocumentPreviewBody({
       // Mint a JSON access capability; browser bytes then flow directly from
       // storage (including native media Range requests).
       const access = await createDocumentAccessUrl(documentId, 'preview', abort.signal);
+      abort.signal.throwIfAborted();
       if (TEXT_PREVIEW_MIME_TYPES.has(access.mime_type)) {
         const text = await fetchDocumentText(documentId, abort.signal);
         return { kind: 'text', text: text.text, truncated: text.truncated };
@@ -120,17 +129,15 @@ export function DocumentPreviewBody({
 
     toState()
       .then((next) => {
-        if (cancelled) return;
+        if (abort.signal.aborted) return;
         setState(next);
+        onAccessResult?.('ready');
       })
       .catch((error: unknown) => {
-        if (cancelled) return;
-        if (error instanceof ApiError && error.status === 404) {
-          setState({ kind: 'gone' });
-          return;
-        }
-        if (error instanceof ApiError && error.status === 409) {
-          setState({ kind: 'processing' });
+        if (abort.signal.aborted) return;
+        if (isUnavailable(error)) {
+          setState({ kind: error.status === 404 ? 'gone' : 'processing' });
+          onAccessResult?.('unavailable');
           return;
         }
         // A text-extraction failure still leaves the original bytes downloadable
@@ -145,15 +152,18 @@ export function DocumentPreviewBody({
       });
 
     return () => {
-      cancelled = true;
+      principal.removeEventListener('abort', cancel);
       abort.abort();
     };
-  }, [documentId, mimeType, attempt]);
+  }, [documentId, mimeType, attempt, onAccessResult, scope]);
 
   const downloadOriginal = useCallback(async () => {
+    const signal = scope.current?.signal;
+    if (!signal || signal.aborted) return;
     setDownloadError(null);
     try {
-      const access = await createDocumentAccessUrl(documentId, 'download');
+      const access = await createDocumentAccessUrl(documentId, 'download', signal);
+      if (signal.aborted) return;
       const anchor = document.createElement('a');
       anchor.href = access.url;
       anchor.download = access.filename || filename;
@@ -162,11 +172,13 @@ export function DocumentPreviewBody({
       anchor.click();
       anchor.remove();
     } catch (error) {
+      if (signal.aborted) return;
+      if (isUnavailable(error)) onAccessResult?.('unavailable');
       setDownloadError(
         error instanceof ApiError ? error.displayMessage : 'Could not start the download.',
       );
     }
-  }, [documentId, filename]);
+  }, [documentId, filename, onAccessResult, scope]);
 
   if (state.kind === 'loading') {
     return (
@@ -321,6 +333,10 @@ export function DocumentPreviewBody({
       ) : null}
     </div>
   );
+}
+
+function isUnavailable(error: unknown): error is ApiError {
+  return error instanceof ApiError && (error.status === 404 || error.status === 409);
 }
 
 function isAudioMime(mime: string): boolean {

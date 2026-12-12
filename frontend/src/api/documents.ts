@@ -99,7 +99,7 @@ export function listDocuments(
 
 /** Get one document's metadata (incl. ingestion status). */
 export function getDocument(id: string, signal?: AbortSignal): Promise<Document> {
-  return request<Document>(`/documents/${id}`, { signal });
+  return request<Document>(`/documents/${encodeURIComponent(id)}`, { cache: 'no-store', signal });
 }
 
 /** Delete a document and its chunks/embeddings (204). */
@@ -174,8 +174,9 @@ export function createDocumentAccessUrl(
   purpose: DocumentAccessPurpose,
   signal?: AbortSignal,
 ): Promise<DocumentAccessUrl> {
-  return requestV2<DocumentAccessUrl>(`/documents/${documentId}/access-url`, {
+  return requestV2<DocumentAccessUrl>(`/documents/${encodeURIComponent(documentId)}/access-url`, {
     method: 'POST',
+    cache: 'no-store',
     json: { purpose },
     signal,
   });
@@ -207,5 +208,8 @@ export function fetchDocumentTranscript(
  * (`document_not_ready`); both surface as typed ApiErrors via the client.
  */
 export function fetchDocumentText(id: string, signal?: AbortSignal): Promise<DocumentText> {
-  return request<DocumentText>(`/documents/${id}/text`, { signal });
+  return request<DocumentText>(`/documents/${encodeURIComponent(id)}/text`, {
+    cache: 'no-store',
+    signal,
+  });
 }

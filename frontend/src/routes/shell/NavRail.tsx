@@ -19,6 +19,7 @@ import { buildRailGroups, type RailLink } from './navModel';
 
 function isActive(pathname: string, to: string): boolean {
   if (to === '/') return pathname === '/';
+  if (to === '/chat' && pathname.startsWith('/c/')) return true;
   return pathname === to || pathname.startsWith(`${to}/`);
 }
 

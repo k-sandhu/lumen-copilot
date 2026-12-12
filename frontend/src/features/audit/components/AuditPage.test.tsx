@@ -85,7 +85,10 @@ describe('AuditPage role gate (#363)', () => {
     });
     expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
     await waitFor(() => expect(heading).toHaveFocus());
-    expect(screen.getByRole('link', { name: /back to assistant/i })).toHaveAttribute('href', '/');
+    expect(screen.getByRole('link', { name: /back to assistant/i })).toHaveAttribute(
+      'href',
+      '/chat',
+    );
     expectNoAuditChrome();
     // The deep-link filters are never echoed into the wrong-role UI.
     expect(screen.queryByText(/someone@acme\.test/)).toBeNull();

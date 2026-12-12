@@ -8,14 +8,16 @@
  * `min-h-0` lets the panel own its own scroll regions (independent panes) inside
  * the shell main.
  */
+import { useLocation } from 'react-router-dom';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { DocumentsPanel } from '@/features/documents';
 
 export function DocumentsRoute() {
+  const { hash } = useLocation();
   return (
     <div className="min-h-0 flex-1 bg-surface text-foreground">
       <ErrorBoundary label="Documents">
-        <DocumentsPanel />
+        <DocumentsPanel focusUpload={hash === '#upload'} />
       </ErrorBoundary>
     </div>
   );
