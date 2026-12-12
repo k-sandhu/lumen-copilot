@@ -62,3 +62,30 @@ reindex does not reparse. Existing chunks and historical citation offsets are
 never rewritten by inspection. Future structured parser evaluation must compare
 these heuristic diagnostics with labeled content coverage rather than using
 absence of warnings as an accuracy score.
+
+## Collection ingestion diagnostics (#964)
+
+An authenticated administrator may inspect an owned collection. Enforce the
+same tenant, owner and document read checks as collection and document GETs
+before counting, timing or ranking. Return 401 without identity, 403 for a
+non-admin, 404 for absent or invisible collections and 422 for invalid filters.
+Audit successful reads as `collection.ingestion_diagnostics_viewed` with the
+collection ID only. Record access denials through the standard guards.
+
+Filter the current snapshot by exact MIME type and creation interval [since,
+until). Count waiting (pending and processing), processed (ready), failed and
+cancelled separately. Retry count uses claims after the first, including
+explicit reprocessing. The document ID and attempt number identify a generation.
+Report nearest-rank p50, p95 and max milliseconds with sample counts for
+completed or failed documents and each measured stage. End-to-end latency
+includes queue and retry time from creation to terminal update. Freeze this
+duration on new terminal writes. Legacy updated_at is an estimate and can
+include later edits. Ignore missing, inverted and unmeasurable durations.
+
+Keep only the latest attempt's measurements in existing ingestion metadata
+under the terminal write fence. No checkpoint history or cancellation controls
+are introduced here (#669). Group failures by allowlisted stage and category.
+Rank timed files and failures independently by descending latency, UUID ascending
+on ties and untimed failures last. Never return source content, raw errors,
+metadata or credentials. Verify with a timed retry, cancellation, unknown and
+missing samples, hidden mirrored files, bounded lists and durable audit read-back.

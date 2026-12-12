@@ -63,6 +63,7 @@ class AuditAction(str, enum.Enum):
     TASK_READ = "task.read"
     TASK_INDEX = "task.index"
     COLLECTION_CREATED = "collection.created"
+    COLLECTION_INGESTION_DIAGNOSTICS_VIEWED = "collection.ingestion_diagnostics_viewed"
     # A collection delete must remain visible even when it was empty (issue
     # #579). Per-document cascade events cannot prove that the collection
     # itself was removed, so this is additive to the §2.4 taxonomy.

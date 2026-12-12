@@ -22,8 +22,8 @@ from datetime import datetime
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Query, Request, Response, status
-from pydantic import BaseModel, Field, model_validator
+from fastapi import APIRouter, Depends, Query, Request, Response, status
+from pydantic import AwareDatetime, BaseModel, Field, model_validator
 
 from app.api.deps import (
     AuditSinkFactory,
@@ -32,8 +32,11 @@ from app.api.deps import (
     DbSession,
     ObjectStoreDep,
     authenticated_denial_context,
+    require_roles,
 )
 from app.core.errors import NotFoundError
+from app.domain.entities import Role
+from app.domain.ingestion_diagnostics import IngestionDiagnostics
 from app.services.collections_service import (
     CollectionPage,
     CollectionsService,
@@ -238,6 +241,59 @@ async def get_collection(
     if view is None:
         raise NotFoundError("Collection not found.")
     return _to_response(view)
+
+
+class IngestionFilters(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    limit: int = Field(default=10, ge=1, le=100)
+    since: AwareDatetime | None = None
+    until: AwareDatetime | None = None
+    mime_type: str | None = Field(
+        default=None, max_length=255, pattern=r"^[A-Za-z0-9.+_-]+/[A-Za-z0-9.+_-]+$"
+    )
+
+    @model_validator(mode="after")
+    def valid_interval(self) -> IngestionFilters:
+        if self.since is not None and self.until is not None and self.since >= self.until:
+            raise ValueError("since must precede until")
+        return self
+
+
+@router.get(
+    "/{collection_id}/ingestion-diagnostics",
+    dependencies=[Depends(require_roles(Role.ADMIN))],
+    operation_id="getCollectionIngestionDiagnostics",
+)
+async def get_ingestion_diagnostics(
+    collection_id: UUID,
+    filters: Annotated[IngestionFilters, Query()],
+    request: Request,
+    session: DbSession,
+    principal: CurrentUser,
+    tenant_id: CurrentTenant,
+    make_audit_sink: AuditSinkFactory,
+    object_store: ObjectStoreDep,
+) -> IngestionDiagnostics:
+    """Inspect the latest ingestion of readable documents in an owned collection."""
+    service = _build_service(
+        session=session,
+        principal=principal,
+        tenant_id=tenant_id,
+        make_audit_sink=make_audit_sink,
+        object_store=object_store,
+        request=request,
+    )
+    report = await service.ingestion_diagnostics(
+        collection_id,
+        limit=filters.limit,
+        since=filters.since,
+        until=filters.until,
+        mime_type=filters.mime_type,
+    )
+    if report is None:
+        raise NotFoundError("Collection not found.")
+    return report
 
 
 @router.patch(

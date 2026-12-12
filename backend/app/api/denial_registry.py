@@ -250,6 +250,13 @@ DIRECT_RESOURCE_DENIAL_GUARDS = (
         "POST", "/api/v1/code-runs/{code_run_id}/cancel", "SandboxSessionService", "code_run.cancel"
     ),
     DenialGuardRoute(
+        "GET",
+        "/api/v1/collections/{collection_id}/ingestion-diagnostics",
+        "CollectionsService",
+        "collection.ingestion_diagnostics",
+        "require_roles",
+    ),
+    DenialGuardRoute(
         "GET", "/api/v1/collections/{collection_id}", "CollectionsService", "collection.read"
     ),
     DenialGuardRoute(
