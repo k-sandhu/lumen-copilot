@@ -1,0 +1,76 @@
+# Strict default-deny NetworkPolicies for hardened sandbox isolation (Issue #1066 AC-2, ADR-0038 §2).
+# Blocks all egress from sandbox execution pods: internet, DNS (UDP/TCP 53), RFC-1918,
+# Kubernetes API server, Lumen services (Postgres/Redis/OpenSearch/MinIO), and cloud IMDS
+# (169.254.169.254, 169.254.170.2, fd00:ec2::254). Zero pod-to-pod lateral movement.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sandbox-default-deny
+  namespace: lumen-sandboxes
+  labels:
+    app.kubernetes.io/part-of: lumen
+    lumen.dev/phase: foundation
+    lumen.dev/policy-scope: sandbox-default-deny
+  annotations:
+    lumen.dev/denied-egress: "all-internet,dns,rfc1918,k8s-api,lumen-services,169.254.169.254,169.254.170.2,fd00:ec2::254"
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress: []
+  egress: []
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sandbox-execution-isolation
+  namespace: lumen-sandboxes
+  labels:
+    app.kubernetes.io/part-of: lumen
+    lumen.dev/phase: foundation
+    lumen.dev/policy-scope: sandbox-execution
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: sandbox-execution
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress: []
+  egress: []
+---
+# Allow ONLY authorized Lumen control-plane services to reach the explicitly labeled
+# sandbox controller (lumen-sandbox-runner) in the control-plane `lumen` namespace.
+# Execution pods in `lumen-sandboxes` remain completely network-isolated.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sandbox-controller-ingress
+  namespace: lumen
+  labels:
+    app.kubernetes.io/part-of: lumen
+    lumen.dev/phase: foundation
+    lumen.dev/policy-scope: sandbox-controller
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: lumen-sandbox-runner
+      lumen.dev/role: sandbox-controller
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: lumen
+          podSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/name
+                operator: In
+                values:
+                  - lumen-api
+                  - lumen-worker
+      ports:
+        - protocol: TCP
+          port: 8090
