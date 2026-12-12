@@ -17,6 +17,7 @@
  * (right), each in a min-h-0 flex cell so long transcripts never force whole-page
  * scroll.
  */
+import { WorkspacePanel } from '@/components/workspacePanels/WorkspacePanel';
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { Citation, Run } from '@/api';
@@ -101,9 +102,9 @@ function RunBody({ run, live }: { run: Run; live: boolean }) {
   }, [run.inputs]);
 
   return (
-    <div className="grid h-full min-h-0 grid-cols-1 lg:grid-cols-[minmax(0,1fr)_360px]">
+    <div className="flex h-full min-h-0 flex-col overflow-auto lg:flex-row lg:overflow-hidden">
       {/* --- Run body (independently scrollable) --- */}
-      <div className="min-h-0 overflow-y-auto px-5 py-6">
+      <div className="min-h-0 min-w-0 flex-auto px-5 py-6 lg:flex-1 lg:overflow-y-auto">
         <div className="mx-auto max-w-2xl space-y-6">
           <header className="space-y-2">
             <Link
@@ -185,84 +186,103 @@ function RunBody({ run, live }: { run: Run; live: boolean }) {
           ) : null}
 
           {run.summary ? (
-            <section className="space-y-1">
-              <h2 className="text-sm font-medium">Summary</h2>
-              <p className="text-sm text-foreground-muted">{run.summary}</p>
-            </section>
+            <WorkspacePanel workspace="runs" panel="summary" label="Run summary">
+              <section className="space-y-1">
+                <h2 className="text-sm font-medium">Summary</h2>
+                <p className="text-sm text-foreground-muted">{run.summary}</p>
+              </section>
+            </WorkspacePanel>
           ) : null}
 
           {/* Transcript trace (tool calls / citations) via the kit RetrievalTrace. */}
-          <section className="space-y-2">
-            <h2 className="text-sm font-medium">Transcript</h2>
-            <RetrievalTrace
-              summary={traceSummary(run.steps, run.citations)}
-              defaultOpen={transcript.length > 0}
-              steps={transcript.map((t) => ({
-                label: t.detail ? `${t.label} — ${firstLine(t.detail)}` : t.label,
-                excluded: t.kind === 'error',
-              }))}
-            />
-          </section>
+          <WorkspacePanel workspace="runs" panel="transcript" label="Run transcript">
+            <section className="space-y-2">
+              <h2 className="text-sm font-medium">Transcript</h2>
+              <RetrievalTrace
+                summary={traceSummary(run.steps, run.citations)}
+                defaultOpen={transcript.length > 0}
+                steps={transcript.map((t) => ({
+                  label: t.detail ? `${t.label} — ${firstLine(t.detail)}` : t.label,
+                  excluded: t.kind === 'error',
+                }))}
+              />
+            </section>
+          </WorkspacePanel>
 
           {/* The assistant's answer — rendered, never raw. */}
-          <section className="space-y-2">
-            <h2 className="text-sm font-medium">Output</h2>
-            {answer ? (
-              <MarkdownView className="text-sm">{answer}</MarkdownView>
-            ) : run.status === 'queued' ? (
-              <p className="text-sm text-foreground-muted">
-                Waiting for a worker to start this run — no output yet.
-              </p>
-            ) : run.status === 'running' ? (
-              <p className="text-sm text-foreground-muted">The run is still producing output…</p>
-            ) : (
-              <p className="text-sm text-foreground-muted">This run produced no text output.</p>
-            )}
+          <WorkspacePanel workspace="runs" panel="output" label="Run output">
+            <section className="space-y-2">
+              <h2 className="text-sm font-medium">Output</h2>
+              {answer ? (
+                <MarkdownView className="text-sm">{answer}</MarkdownView>
+              ) : run.status === 'queued' ? (
+                <p className="text-sm text-foreground-muted">
+                  Waiting for a worker to start this run — no output yet.
+                </p>
+              ) : run.status === 'running' ? (
+                <p className="text-sm text-foreground-muted">The run is still producing output…</p>
+              ) : (
+                <p className="text-sm text-foreground-muted">This run produced no text output.</p>
+              )}
 
-            {citations.length > 0 ? (
-              <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                <span className="text-xs text-foreground-muted">Citations:</span>
-                {citations.map((c, i) => {
-                  const span = validMediaTimeSpan(c.time_start_ms, c.time_end_ms);
-                  return (
-                    <CitationChip
-                      key={c.id}
-                      index={i + 1}
-                      sourceTitle={c.document_name}
-                      {...(span ? { timeStartMs: span.startMs } : {})}
-                      active={selected?.id === c.id}
-                      onClick={() => setSelected(c)}
-                    />
-                  );
-                })}
-              </div>
-            ) : null}
-          </section>
+              {citations.length > 0 ? (
+                <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                  <span className="text-xs text-foreground-muted">Citations:</span>
+                  {citations.map((c, i) => {
+                    const span = validMediaTimeSpan(c.time_start_ms, c.time_end_ms);
+                    return (
+                      <CitationChip
+                        key={c.id}
+                        index={i + 1}
+                        sourceTitle={c.document_name}
+                        {...(span ? { timeStartMs: span.startMs } : {})}
+                        active={selected?.id === c.id}
+                        onClick={() => setSelected(c)}
+                      />
+                    );
+                  })}
+                </div>
+              ) : null}
+            </section>
+          </WorkspacePanel>
 
           {/* Output artifacts (structured outputs). */}
           {outputsText ? (
-            <section className="space-y-2">
-              <h2 className="text-sm font-medium">Output artifacts</h2>
-              <pre className="lc-pre overflow-x-auto rounded-md border border-border bg-surface-muted p-3 text-xs">
-                {outputsText}
-              </pre>
-            </section>
+            <WorkspacePanel workspace="runs" panel="artifacts" label="Output artifacts">
+              <section className="space-y-2">
+                <h2 className="text-sm font-medium">Output artifacts</h2>
+                <pre className="lc-pre overflow-x-auto rounded-md border border-border bg-surface-muted p-3 text-xs">
+                  {outputsText}
+                </pre>
+              </section>
+            </WorkspacePanel>
           ) : null}
 
           {/* Inputs snapshot. */}
           {inputsText ? (
-            <section className="space-y-2">
-              <h2 className="text-sm font-medium">Inputs</h2>
-              <pre className="lc-pre overflow-x-auto rounded-md border border-border bg-surface-muted p-3 text-xs">
-                {inputsText}
-              </pre>
-            </section>
+            <WorkspacePanel workspace="runs" panel="inputs" label="Run inputs">
+              <section className="space-y-2">
+                <h2 className="text-sm font-medium">Inputs</h2>
+                <pre className="lc-pre overflow-x-auto rounded-md border border-border bg-surface-muted p-3 text-xs">
+                  {inputsText}
+                </pre>
+              </section>
+            </WorkspacePanel>
           ) : null}
         </div>
       </div>
 
       {/* --- Source inspector pane (independently scrollable) --- */}
-      <aside className="hidden min-h-0 overflow-y-auto border-l border-border bg-surface lg:block">
+      <WorkspacePanel
+        as="aside"
+        workspace="runs"
+        panel="source"
+        label="Run source"
+        widthEdge="start"
+        initialWidth={360}
+        maxWideWidth={0.4}
+        className="min-h-0 border-l border-border bg-surface"
+      >
         <div className="p-4">
           {selected ? (
             <>
@@ -288,27 +308,7 @@ function RunBody({ run, live }: { run: Run; live: boolean }) {
             </div>
           )}
         </div>
-      </aside>
-
-      {/* Mobile citation inspector (no side pane) — a dismissible panel. */}
-      {selected ? (
-        <div className="border-t border-border bg-surface p-4 lg:hidden">
-          <SourceInspector
-            title={selected.document_name}
-            passage={citationToPassage(selected)}
-            onClose={() => setSelected(null)}
-          />
-          {selectedMediaSpan ? (
-            <div className="mt-3 h-[28rem] overflow-hidden rounded-md border border-border">
-              <DocumentPreviewBody
-                documentId={selected.document_id}
-                filename={selected.document_name}
-                initialTimeMs={selectedMediaSpan.startMs}
-              />
-            </div>
-          ) : null}
-        </div>
-      ) : null}
+      </WorkspacePanel>
     </div>
   );
 }

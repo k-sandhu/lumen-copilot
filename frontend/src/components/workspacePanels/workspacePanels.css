@@ -1,0 +1,190 @@
+.lc-workspace-panel {
+  position: relative;
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  min-inline-size: 0;
+  min-block-size: 0;
+  inline-size: var(--lc-panel-width, var(--lc-panel-default-width, 100%));
+  block-size: var(--lc-panel-height, var(--lc-panel-default-height, auto));
+  max-inline-size: min(100%, var(--lc-panel-limit-width, 100%));
+  max-block-size: var(--lc-panel-limit-height, calc(100dvh - 4.5rem));
+  isolation: isolate;
+}
+
+.lc-workspace-panel--organizer {
+  --lc-panel-default-width: 288px;
+  --lc-panel-default-height: 100%;
+}
+
+@media (max-width: 767px) {
+  .lc-workspace-panel--organizer {
+    --lc-panel-default-width: 100%;
+    --lc-panel-default-height: 16rem;
+  }
+  .lc-workspace-panel--organizer[data-open='false'] {
+    display: none;
+  }
+}
+
+.lc-workspace-panel--fill {
+  --lc-panel-default-height: 100%;
+}
+
+.lc-workspace-panel[data-panel-hidden='true'] {
+  inline-size: fit-content;
+  block-size: auto;
+  max-inline-size: 100%;
+  max-block-size: none;
+}
+
+.lc-workspace-panel__tools {
+  display: flex;
+  min-inline-size: 0;
+  min-block-size: 2rem;
+  flex: 0 0 auto;
+  justify-content: flex-end;
+  gap: 0.2rem;
+  padding: 0.15rem 0.55rem;
+  border-block-end: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.lc-workspace-panel__tools button {
+  display: inline-flex;
+  min-inline-size: 1.8rem;
+  min-block-size: 1.8rem;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  padding-inline: 0.4rem;
+  border-radius: var(--r-sm, 0.3rem);
+  color: var(--text-muted);
+  font-size: 0.8rem;
+  overflow-wrap: anywhere;
+}
+
+.lc-workspace-panel__tools button:disabled {
+  opacity: 0.5;
+}
+.lc-workspace-panel__tools button:not(:disabled):hover {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+.lc-workspace-panel__tools button:focus-visible,
+.lc-workspace-panel__handle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.lc-workspace-panel__body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-inline-size: 0;
+  min-block-size: 0;
+  overflow: auto;
+}
+
+.lc-workspace-panel__body[hidden] {
+  display: none !important;
+}
+
+.lc-workspace-panel__handle {
+  position: absolute;
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  touch-action: none;
+  user-select: none;
+}
+
+.lc-workspace-panel__handle::after {
+  border-radius: 999px;
+  background: var(--border-strong);
+  content: '';
+}
+
+.lc-workspace-panel__handle:hover::after,
+.lc-workspace-panel__handle:focus-visible::after {
+  background: var(--accent);
+}
+
+.lc-workspace-panel__handle--width {
+  inset-block-start: max(2rem, 40%);
+  inset-inline-end: 0;
+  inline-size: 1rem;
+  block-size: 2.5rem;
+  cursor: ew-resize;
+}
+
+.lc-workspace-panel__handle--width::after {
+  inline-size: 0.2rem;
+  block-size: 1.2rem;
+}
+
+.lc-workspace-panel[data-width-edge='start'] .lc-workspace-panel__handle--width {
+  inset-inline-start: 0;
+  inset-inline-end: auto;
+}
+
+.lc-workspace-panel__handle--height {
+  inset-block-end: 0;
+  inset-inline-start: calc(50% - 1.25rem);
+  inline-size: 2.5rem;
+  block-size: 1rem;
+  cursor: ns-resize;
+}
+
+.lc-workspace-panel__handle--height::after {
+  inline-size: 1.2rem;
+  block-size: 0.2rem;
+}
+
+@media (pointer: coarse) {
+  .lc-workspace-panel__tools button {
+    min-inline-size: 2.5rem;
+    min-block-size: 2.5rem;
+  }
+
+  .lc-workspace-panel__handle--width {
+    inline-size: 1.5rem;
+  }
+
+  .lc-workspace-panel__handle--height {
+    block-size: 1.5rem;
+  }
+}
+
+.lc-workspace-drawer {
+  position: fixed;
+  z-index: 60;
+  inset: 0;
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-end;
+  background: var(--backdrop);
+}
+
+.lc-workspace-drawer[data-minimized='true'] {
+  inset: auto 1rem 1rem auto;
+  inset-inline-end: 1rem;
+  inset-inline-start: auto;
+  max-inline-size: calc(100% - 2rem);
+  background: transparent;
+}
+
+.lc-workspace-drawer__backdrop {
+  position: absolute;
+  inset: 0;
+  background: transparent;
+}
+.lc-workspace-panel--drawer {
+  --lc-panel-default-height: 100%;
+  overflow: hidden;
+  border-inline-start: 1px solid var(--border);
+  border-block-end: 1px solid var(--border);
+  background: var(--surface);
+  box-shadow: var(--shadow-lg);
+}

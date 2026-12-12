@@ -25,7 +25,8 @@
 }
 .lc-chat__subrail {
   flex: none;
-  width: calc(264px * var(--space));
+  --lc-panel-default-width: calc(264px * var(--space));
+  --lc-panel-default-height: 100%;
   min-height: 0;
   border-right: 1px solid var(--border);
   background: color-mix(in srgb, var(--surface) 45%, transparent);
@@ -39,7 +40,8 @@
 }
 .lc-chat__inspector {
   flex: none;
-  width: min(92vw, calc(440px * var(--space)));
+  --lc-panel-default-width: min(92vw, calc(440px * var(--space)));
+  --lc-panel-default-height: 100%;
   min-height: 0;
   border-left: 1px solid var(--border);
   background: var(--surface);
@@ -1162,7 +1164,8 @@
     top: 0;
     left: 0;
     bottom: 0;
-    width: min(86vw, calc(300px * var(--space)));
+    --lc-panel-default-width: min(86vw, calc(300px * var(--space)));
+    visibility: hidden;
     z-index: 75;
     background: var(--surface);
     box-shadow: var(--shadow-lg);
@@ -1170,6 +1173,7 @@
     transition: transform var(--dur-2) var(--ease);
   }
   .lc-chat__subrail[data-open='true'] {
+    visibility: visible;
     transform: translateX(0);
   }
   .lc-chat__subrail-scrim {
@@ -1200,7 +1204,7 @@
     position: fixed;
     inset: 0 0 0 auto;
     z-index: 70;
-    width: min(94vw, calc(440px * var(--space)));
+    --lc-panel-default-width: min(94vw, calc(440px * var(--space)));
     box-shadow: var(--shadow-lg);
   }
   .lc-chat__scrim {

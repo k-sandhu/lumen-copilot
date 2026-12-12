@@ -51,9 +51,7 @@ it('lands on the All documents scope, not an arbitrary first collection (#383)',
   expect(screen.getByRole('heading', { level: 2, name: 'All documents' })).toBeInTheDocument();
   // Uploads still need an explicit target collection.
   expect(screen.getByText('Upload target: none')).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: /Choose space/ })).toHaveTextContent(
-    'All documents',
-  );
+  expect(screen.getByRole('button', { name: /Choose space/ })).toHaveTextContent('All documents');
   const allRow = screen.getByRole('button', { name: 'All documents' });
   expect(allRow).toHaveAttribute('aria-current', 'true');
 
@@ -79,11 +77,14 @@ it('offers a labelled disclosure and preserves selection/upload target with focu
   expect(trigger).toHaveAttribute('aria-expanded', 'false');
   expect(trigger).toHaveTextContent('All documents');
   const panel = document.getElementById(trigger.getAttribute('aria-controls')!);
-  expect(panel).toHaveClass('hidden', 'md:flex');
+  expect(panel).toHaveAttribute('data-open', 'false');
   expect(panel).toHaveAccessibleName('Document spaces');
-  expect(screen.queryByRole('button', { name: /new folder|create folder/i })).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole('button', { name: /new folder|create folder/i }),
+  ).not.toBeInTheDocument();
   await user.click(trigger);
   expect(trigger).toHaveAttribute('aria-expanded', 'true');
+  expect(panel).toHaveAttribute('data-open', 'true');
   await user.click(screen.getByRole('button', { name: /^Other/ }));
   expect(trigger).toHaveFocus();
   expect(trigger).toHaveAttribute('aria-expanded', 'false');

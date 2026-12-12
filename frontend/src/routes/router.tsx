@@ -3,6 +3,7 @@ import { RouteGuard } from '@/features/auth';
 import { featureRoutes } from './discovery';
 import { NotFoundPage } from './NotFoundPage';
 import { AppShell } from './shell';
+import { WorkspaceLayoutScope } from './shell/WorkspaceLayoutScope';
 
 /**
  * Router — a single LAYOUT route (issue #110) wraps EVERY authenticated screen in
@@ -29,7 +30,9 @@ export const router = createBrowserRouter([
   {
     element: (
       <RouteGuard>
-        <AppShell />
+        <WorkspaceLayoutScope>
+          <AppShell />
+        </WorkspaceLayoutScope>
       </RouteGuard>
     ),
     children: [

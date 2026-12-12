@@ -12,12 +12,11 @@
  * success states are all handled; a not-permitted document (INV-2 → 404) shows a
  * clear message.
  */
-import { useRef } from 'react';
+import { WorkspaceDrawer } from '@/components/workspacePanels/WorkspaceDrawer';
 import type { Document } from '@/api';
 import { DocumentPreviewBody } from '@/components/DocumentPreviewBody';
 import { StatusBadge } from '@/components/StatusBadge';
 import { SourceInspector, StatusDot, type SourcePassage } from '@/ui';
-import { useFocusTrap } from '@/lib/useFocusTrap';
 import {
   documentStatusPresentation,
   formatBytes,
@@ -44,129 +43,105 @@ const INGEST_TONE: Record<IngestStep['state'], 'ok' | 'sync' | 'muted' | 'danger
 };
 
 export function DocumentViewer({ doc, citedPassage, onClose }: DocumentViewerProps) {
-  const dialogRef = useRef<HTMLDivElement>(null);
-  const closeRef = useRef<HTMLButtonElement>(null);
-
-  // Move focus to the Close button on open, trap Tab inside the drawer, restore
-  // focus on close; Escape dismisses. The component is mounted only while open,
-  // so the trap is always active (open=true).
-  useFocusTrap(true, dialogRef, onClose, { initialFocus: closeRef });
-
   const steps = ingestSteps(doc);
 
   return (
-    <div
-      ref={dialogRef}
-      role="dialog"
-      aria-modal="true"
-      aria-label={`Document: ${doc.filename}`}
-      className="fixed inset-0 z-50 flex justify-end bg-black/50"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+    <WorkspaceDrawer
+      workspace="spaces"
+      panel="document-drawer"
+      label="Document viewer"
+      dialogName={`Document: ${doc.filename}`}
+      closeLabel="Close viewer"
+      onClose={onClose}
     >
-      <div className="flex h-full w-full max-w-[34rem] flex-col overflow-hidden border-l border-border bg-surface shadow-xl">
-        <header className="flex shrink-0 items-center gap-3 border-b border-border px-4 py-3">
-          <span className="rounded bg-surface-muted px-1.5 py-0.5 text-[10px] font-semibold text-foreground-muted">
-            {fileKind(doc)}
-          </span>
-          <div className="min-w-0">
-            <h2 className="truncate text-sm font-semibold">{doc.filename}</h2>
-            <p className="text-[11px] text-foreground-muted">
-              {fileKind(doc)} · {formatBytes(doc.size_bytes)}
-            </p>
-          </div>
-          <button
-            ref={closeRef}
-            type="button"
-            onClick={onClose}
-            aria-label="Close viewer"
-            className="ml-auto shrink-0 rounded-md border border-border px-2.5 py-1 text-xs hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-          >
-            Close
-          </button>
-        </header>
-
-        <div className="min-h-0 flex-1 overflow-y-auto">
-          {/* Metadata grid */}
-          <dl className="grid grid-cols-2 gap-3 border-b border-border p-4 text-sm">
-            <Meta label="Type" value={fileKind(doc)} />
-            <Meta label="Size" value={formatBytes(doc.size_bytes)} />
-            <Meta label="Chunks" value={doc.status === 'ready' ? String(doc.chunk_count) : '—'} />
-            <Meta label="Status" value={<StatusLine doc={doc} />} />
-          </dl>
-
-          {/* Ingestion trace (parse → chunk → embed → ready) */}
-          <section aria-label="Ingestion" className="border-b border-border p-4">
-            <p className="mb-2 text-[11px] font-medium uppercase tracking-wide text-foreground-muted">
-              Ingestion
-            </p>
-            <ul className="flex flex-col gap-1.5">
-              {steps.map((step) => (
-                <li key={step.key} className="flex items-center gap-2 text-sm">
-                  <StatusDot
-                    tone={INGEST_TONE[step.state]}
-                    title={`${step.label}: ${step.state}`}
-                  />
-                  <span
-                    className={
-                      step.state === 'pending' || step.state === 'unknown'
-                        ? 'text-foreground-muted'
-                        : step.state === 'failed'
-                          ? 'text-danger'
-                          : 'text-foreground'
-                    }
-                  >
-                    {step.label}
-                  </span>
-                </li>
-              ))}
-            </ul>
-            {doc.status === 'failed' && doc.error && (
-              <p role="alert" className="mt-2 rounded bg-danger/10 px-2 py-1 text-xs text-danger">
-                {doc.error}
-              </p>
-            )}
-          </section>
-
-          {doc.extraction_diagnostics && (
-            <DocumentDiagnostics diagnostics={doc.extraction_diagnostics} />
-          )}
-
-          {/* Cited passage, when opened from a citation */}
-          {citedPassage && (
-            <section aria-label="Cited passage" className="border-b border-border p-4">
-              <p className="mb-2 text-[11px] font-medium uppercase tracking-wide text-foreground-muted">
-                Cited passage
-              </p>
-              <SourceInspector title={doc.filename} passage={citedPassage} />
-            </section>
-          )}
-
-          {/* Preview (shared signed media/PDF, extracted text, and download body) */}
-          <section aria-label="Preview" className="p-4">
-            <p className="mb-2 text-[11px] font-medium uppercase tracking-wide text-foreground-muted">
-              Preview
-            </p>
-            <div className="h-[28rem] overflow-hidden rounded-md border border-border bg-surface-muted/40">
-              {doc.status === 'ready' ? (
-                <DocumentPreviewBody
-                  documentId={doc.id}
-                  filename={doc.filename}
-                  mimeType={doc.mime_type}
-                />
-              ) : (
-                <div className="flex h-full items-center justify-center p-6 text-center">
-                  <span className="text-sm text-foreground-muted">
-                    Preview is available once ingestion completes.
-                  </span>
-                </div>
-              )}
-            </div>
-          </section>
+      {' '}
+      <header className="flex shrink-0 items-center gap-3 border-b border-border px-4 py-3">
+        <span className="rounded bg-surface-muted px-1.5 py-0.5 text-[10px] font-semibold text-foreground-muted">
+          {fileKind(doc)}
+        </span>
+        <div className="min-w-0">
+          <h2 className="truncate text-sm font-semibold">{doc.filename}</h2>
+          <p className="text-[11px] text-foreground-muted">
+            {fileKind(doc)} · {formatBytes(doc.size_bytes)}
+          </p>
         </div>
+      </header>
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        {/* Metadata grid */}
+        <dl className="grid grid-cols-2 gap-3 border-b border-border p-4 text-sm">
+          <Meta label="Type" value={fileKind(doc)} />
+          <Meta label="Size" value={formatBytes(doc.size_bytes)} />
+          <Meta label="Chunks" value={doc.status === 'ready' ? String(doc.chunk_count) : '—'} />
+          <Meta label="Status" value={<StatusLine doc={doc} />} />
+        </dl>
+
+        {/* Ingestion trace (parse → chunk → embed → ready) */}
+        <section aria-label="Ingestion" className="border-b border-border p-4">
+          <p className="mb-2 text-[11px] font-medium uppercase tracking-wide text-foreground-muted">
+            Ingestion
+          </p>
+          <ul className="flex flex-col gap-1.5">
+            {steps.map((step) => (
+              <li key={step.key} className="flex items-center gap-2 text-sm">
+                <StatusDot tone={INGEST_TONE[step.state]} title={`${step.label}: ${step.state}`} />
+                <span
+                  className={
+                    step.state === 'pending' || step.state === 'unknown'
+                      ? 'text-foreground-muted'
+                      : step.state === 'failed'
+                        ? 'text-danger'
+                        : 'text-foreground'
+                  }
+                >
+                  {step.label}
+                </span>
+              </li>
+            ))}
+          </ul>
+          {doc.status === 'failed' && doc.error && (
+            <p role="alert" className="mt-2 rounded bg-danger/10 px-2 py-1 text-xs text-danger">
+              {doc.error}
+            </p>
+          )}
+        </section>
+
+        {doc.extraction_diagnostics && (
+          <DocumentDiagnostics diagnostics={doc.extraction_diagnostics} />
+        )}
+
+        {/* Cited passage, when opened from a citation */}
+        {citedPassage && (
+          <section aria-label="Cited passage" className="border-b border-border p-4">
+            <p className="mb-2 text-[11px] font-medium uppercase tracking-wide text-foreground-muted">
+              Cited passage
+            </p>
+            <SourceInspector title={doc.filename} passage={citedPassage} />
+          </section>
+        )}
+
+        {/* Preview (shared signed media/PDF, extracted text, and download body) */}
+        <section aria-label="Preview" className="p-4">
+          <p className="mb-2 text-[11px] font-medium uppercase tracking-wide text-foreground-muted">
+            Preview
+          </p>
+          <div className="h-[28rem] overflow-hidden rounded-md border border-border bg-surface-muted/40">
+            {doc.status === 'ready' ? (
+              <DocumentPreviewBody
+                documentId={doc.id}
+                filename={doc.filename}
+                mimeType={doc.mime_type}
+              />
+            ) : (
+              <div className="flex h-full items-center justify-center p-6 text-center">
+                <span className="text-sm text-foreground-muted">
+                  Preview is available once ingestion completes.
+                </span>
+              </div>
+            )}
+          </div>
+        </section>
       </div>
-    </div>
+    </WorkspaceDrawer>
   );
 }
 

@@ -1,5 +1,6 @@
 import { useId, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { WorkspacePanel } from '@/components/workspacePanels/WorkspacePanel';
 import { Icon, type IconName } from '@/ui';
 import { useActivityPage, type ActivityFeed } from '../model/queries';
 
@@ -54,7 +55,13 @@ export function ActivityPanel({ feed, iteration }: { feed: ActivityFeed; iterati
   }
 
   return (
-    <section className="lc-home-feed" aria-labelledby={headingId}>
+    <WorkspacePanel
+      workspace="home"
+      panel={feed}
+      label={details.title}
+      className="lc-home-feed"
+      aria-labelledby={headingId}
+    >
       <h2 id={headingId} ref={heading} tabIndex={-1}>
         <Icon name={details.icon} />
         {details.title}
@@ -113,6 +120,6 @@ export function ActivityPanel({ feed, iteration }: { feed: ActivityFeed; iterati
           )}
         </div>
       )}
-    </section>
+    </WorkspacePanel>
   );
 }
