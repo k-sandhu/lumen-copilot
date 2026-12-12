@@ -129,7 +129,7 @@ def credentials(monkeypatch: pytest.MonkeyPatch) -> None:
         AsyncMock(return_value={"aws_region_name": "us-west-2", "aws_session_token": "fixture"}),
     )
     monkeypatch.setattr(ManagedCredentials, "azure_token", AsyncMock(return_value="fixture"))
-    monkeypatch.setattr(ManagedCredentials, "vertex_credentials", AsyncMock(return_value="fixture"))
+    monkeypatch.setattr(ManagedCredentials, "vertex_token", AsyncMock(return_value="fixture"))
 
 
 @pytest.mark.parametrize(
@@ -142,12 +142,6 @@ def credentials(monkeypatch: pytest.MonkeyPatch) -> None:
             "us-west-2",
         ),
         ("managed-azure/primary", "azure/fixture-chat", "api_version", "2024-10-21"),
-        (
-            "managed-vertex-ai/primary",
-            "vertex_ai/gemini-2.0-flash-001",
-            "vertex_location",
-            "us-central1",
-        ),
     ],
 )
 async def test_managed_chat_uses_only_its_native_route(
@@ -226,7 +220,12 @@ async def test_managed_tool_stream_returns_usage_tools_and_closes(
         ]
     )
     mock = AsyncMock(return_value=stream)
-    monkeypatch.setattr(litellm, "acompletion", mock)
+    if model.startswith("managed-vertex-ai/"):
+        from app.llm.managed_vertex import VertexTransport
+
+        monkeypatch.setattr(VertexTransport, "completion", mock)
+    else:
+        monkeypatch.setattr(litellm, "acompletion", mock)
     events = [
         event
         async for event in LLMGateway(configured).stream_tools(
@@ -306,6 +305,10 @@ async def test_embedding_requires_exact_verified_fingerprint(
     credentials: None,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    import json
+
+    import httpx
+
     from app.core.managed_model_settings import ManagedModelSetting
 
     route = ManagedModelSetting(
@@ -329,18 +332,42 @@ async def test_embedding_requires_exact_verified_fingerprint(
     other_route = route.model_copy(update={"deployment": "gemini-embedding-002"})
     other = active.model_copy(update={"llm_managed_models": (other_route,)})
     vector = [1.0] + [0.0] * 2047
-    mock = AsyncMock(return_value=SimpleNamespace(data=[{"embedding": vector, "index": 0}]))
-    monkeypatch.setattr(litellm, "aembedding", mock)
+    requests = []
+
+    async def fake_vertex(self, request: httpx.Request, **kwargs):
+        requests.append(request)
+        return httpx.Response(
+            200,
+            request=request,
+            json={
+                "predictions": [
+                    {
+                        "embeddings": {
+                            "values": vector,
+                            "statistics": {
+                                "token_count": 4,
+                                "truncated": False,
+                            },
+                        }
+                    }
+                ]
+            },
+        )
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", fake_vertex)
     with pytest.raises(AppError) as unverified:
         await LLMGateway(other, embedding_verified=lambda fp: fp == fingerprint).embed(["fixture"])
     assert unverified.value.code == "managed_embedding_unverified"
-    mock.assert_not_awaited()
+    assert requests == []
     [actual] = await LLMGateway(active, embedding_verified=lambda fp: fp == fingerprint).embed(
         ["fixture"]
     )
     assert actual.vector == vector
-    assert mock.call_args.kwargs["dimensions"] == 2048
-    assert mock.call_args.kwargs["model"] == "vertex_ai/gemini-embedding-001"
+    [request] = requests
+    assert request.url.host == "us-central1-aiplatform.googleapis.com"
+    assert request.url.path.endswith("/gemini-embedding-001:predict")
+    assert request.headers["Authorization"] == "Bearer fixture"
+    assert json.loads(request.content)["parameters"]["output_dimensionality"] == 2048
 
 
 @pytest.mark.parametrize(
@@ -353,7 +380,6 @@ async def test_embedding_requires_exact_verified_fingerprint(
             "api_base",
             "https://fixture-azure.openai.azure.com",
         ),
-        ("managed-vertex-ai/primary", "vertex_chat_completion", "vertex_location", "us-central1"),
     ],
 )
 async def test_pinned_litellm_chooses_the_expected_provider_adapter(
@@ -506,7 +532,7 @@ def test_vertex_uses_only_trusted_external_account_file(
         "credential_source": {"file": str(token)},
     }
     config.write_text(json.dumps(value), encoding="utf-8")
-    assert json.loads(_vertex_external_account(config)) == value
+    assert _vertex_external_account(config) == value
     value["token_url"] = "https://wrong.example/token"
     config.write_text(json.dumps(value), encoding="utf-8")
     with pytest.raises(ValueError, match="external-account"):
@@ -576,3 +602,234 @@ async def test_managed_route_reports_latency_under_public_route_id(
         assert "Fixture question." not in str(span.attributes)
     finally:
         shutdown_telemetry()
+
+
+async def test_vertex_federates_with_scopes_and_refreshes_mounted_oidc(
+    configured: Settings,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Probe the locked provider adapter and real google-auth STS request offline."""
+    import json
+    import logging
+    from urllib.parse import parse_qs
+
+    import httpx
+    from google.auth.transport.requests import Request
+    from litellm.main import vertex_chat_completion
+
+    subject = tmp_path / "subject.txt"
+    subject.write_text("first-fixture-subject", encoding="utf-8")
+    credential_file = tmp_path / "vertex-wif.json"
+    credential_file.write_text(
+        json.dumps(
+            {
+                "type": "external_account",
+                "audience": "//iam.googleapis.com/projects/123/locations/global/"
+                "workloadIdentityPools/fixture/providers/fixture",
+                "subject_token_type": "urn:ietf:params:oauth:token-type:jwt",
+                "token_url": "https://sts.googleapis.com/v1/token",
+                "credential_source": {"file": str(subject)},
+            }
+        ),
+        encoding="utf-8",
+    )
+    settings = configured.model_copy(update={"llm_managed_vertex_credential_file": credential_file})
+    subjects = []
+    auth_headers = []
+
+    def fake_sts(self, url, method="GET", body=None, **kwargs):
+        assert (method, url) == ("POST", "https://sts.googleapis.com/v1/token")
+        params = parse_qs(body.decode())
+        assert params["scope"] == ["https://www.googleapis.com/auth/cloud-platform"]
+        subjects.extend(params["subject_token"])
+        return SimpleNamespace(
+            status=200,
+            data=json.dumps(
+                {
+                    "access_token": f"fixture-access-token-{len(subjects)}",
+                    "token_type": "Bearer",
+                    "expires_in": 45 if len(subjects) == 1 else 3600,
+                }
+            ).encode(),
+        )
+
+    async def fake_vertex(self, request: httpx.Request, **kwargs):
+        assert request.url.host == "us-central1-aiplatform.googleapis.com"
+        assert request.url.path.endswith("/gemini-2.0-flash-001:generateContent")
+        assert "/projects/fixture-project/locations/us-central1/" in request.url.path
+        auth_headers.append(request.headers["Authorization"])
+        logging.getLogger("LiteLLM").debug(
+            "Sensitive provider header %s", request.headers["Authorization"]
+        )
+        return httpx.Response(
+            200,
+            request=request,
+            json={
+                "candidates": [
+                    {
+                        "content": {"parts": [{"text": "Scoped Vertex reply."}], "role": "model"},
+                        "finishReason": "STOP",
+                    }
+                ],
+                "usageMetadata": {
+                    "promptTokenCount": 4,
+                    "candidatesTokenCount": 3,
+                    "totalTokenCount": 7,
+                },
+            },
+        )
+
+    # A prior legacy call's SDK-global token must not authorize managed traffic.
+    monkeypatch.setattr(vertex_chat_completion, "access_token", "bad-global-access-token")
+    monkeypatch.setattr(Request, "__call__", fake_sts)
+    monkeypatch.setattr(httpx.AsyncClient, "send", fake_vertex)
+    caplog.set_level(logging.DEBUG, logger="LiteLLM")
+    gateway = LLMGateway(settings)
+    first = await gateway.chat(_MESSAGES, model="managed-vertex-ai/primary")
+    subject.write_text("rotated-fixture-subject", encoding="utf-8")
+    second = await gateway.chat(_MESSAGES, model="managed-vertex-ai/primary")
+    assert first.content == second.content == "Scoped Vertex reply."
+    assert subjects == ["first-fixture-subject", "rotated-fixture-subject"]
+    assert auth_headers == ["Bearer fixture-access-token-1", "Bearer fixture-access-token-2"]
+    assert "fixture-access-token" not in caplog.text
+
+
+async def test_vertex_native_stream_tools_reports_usage_and_closes_response(
+    configured: Settings, credentials: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import json
+
+    import httpx
+
+    class FixtureStream(httpx.AsyncByteStream):
+        closed = False
+
+        async def __aiter__(self):
+            payload = {
+                "candidates": [
+                    {
+                        "content": {
+                            "role": "model",
+                            "parts": [
+                                {
+                                    "functionCall": {
+                                        "name": "search_text",
+                                        "args": {"query": "budget"},
+                                    }
+                                }
+                            ],
+                        },
+                        "finishReason": "STOP",
+                    }
+                ],
+                "usageMetadata": {
+                    "promptTokenCount": 5,
+                    "candidatesTokenCount": 3,
+                    "totalTokenCount": 8,
+                },
+            }
+            yield f"data: {json.dumps(payload)}\n\n".encode()
+
+        async def aclose(self):
+            self.closed = True
+
+    body = FixtureStream()
+
+    async def fake_vertex(self, request: httpx.Request, *, stream: bool, **kwargs):
+        assert stream
+        assert request.url.host == "us-central1-aiplatform.googleapis.com"
+        assert request.url.path.endswith("/gemini-2.0-flash-001:streamGenerateContent")
+        assert request.headers["Authorization"] == "Bearer fixture"
+        assert "search_text" in json.dumps(json.loads(request.content)["tools"])
+        return httpx.Response(200, request=request, stream=body)
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", fake_vertex)
+    events = [
+        event
+        async for event in LLMGateway(configured).stream_tools(
+            _MESSAGES,
+            model="managed-vertex-ai/primary",
+            tools=[
+                ToolSpec(
+                    name="search_text",
+                    description="Find fixture text.",
+                    parameters={
+                        "type": "object",
+                        "properties": {"query": {"type": "string"}},
+                        "required": ["query"],
+                    },
+                )
+            ],
+        )
+    ]
+    assert events[-1].tool_calls[0].arguments == {"query": "budget"}
+    assert events[-1].usage.total_tokens == 8
+    assert body.closed
+
+
+@pytest.mark.parametrize(("status", "retryable"), [(403, False), (429, True), (None, True)])
+async def test_vertex_provider_error_does_not_expose_original_body(
+    configured: Settings,
+    credentials: None,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    status: int | None,
+    retryable: bool,
+) -> None:
+    import httpx
+
+    from app.llm import LlmProviderError
+
+    attempts = []
+
+    async def fake_vertex(self, request: httpx.Request, **kwargs):
+        attempts.append(request)
+        if status is None:
+            raise httpx.ConnectError("private fixture detail", request=request)
+        return httpx.Response(
+            status, request=request, json={"error": {"message": "private fixture detail"}}
+        )
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", fake_vertex)
+    with pytest.raises(LlmProviderError) as err:
+        await LLMGateway(configured).chat(_MESSAGES, model="managed-vertex-ai/primary")
+    assert err.value.retryable is retryable
+    assert len(attempts) == 1
+    assert "private fixture detail" not in str(err.value)
+    assert "private fixture detail" not in caplog.text
+
+
+async def test_vertex_abandoned_stream_closes_the_wire_response(
+    configured: Settings, credentials: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import asyncio
+    import json
+
+    import httpx
+
+    class FixtureStream(httpx.AsyncByteStream):
+        closed = False
+
+        async def __aiter__(self):
+            chunk = {"candidates": [{"content": {"parts": [{"text": "First fixture response."}]}}]}
+            yield f"data: {json.dumps(chunk)}\n\n".encode()
+            await asyncio.Future()
+
+        async def aclose(self):
+            self.closed = True
+
+    body = FixtureStream()
+
+    async def fake_vertex(self, request: httpx.Request, **kwargs):
+        return httpx.Response(200, request=request, stream=body)
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", fake_vertex)
+    output = LLMGateway(configured).stream(_MESSAGES, model="managed-vertex-ai/primary")
+    try:
+        async with asyncio.timeout(5):
+            assert (await anext(output)).delta == "First fixture response."
+    finally:
+        await output.aclose()
+    assert body.closed

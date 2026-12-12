@@ -1,6 +1,6 @@
 """Thin async gateway over LiteLLM.
 
-This is the **only** importer of ``litellm`` (ADR-0004). It exposes ``chat`` /
+The ``app.llm`` boundary owns every LiteLLM import (ADR-0004). It exposes ``chat`` /
 ``stream`` / ``embed`` over domain types from ``app.domain.llm`` and never
 leaks a vendor object upward. Notable behaviours:
 
@@ -13,7 +13,7 @@ leaks a vendor object upward. Notable behaviours:
   on use rather than crashing the process — the backend boots LLM-less.
 * **Vendor errors never escape.** Every LiteLLM exception is mapped to a typed
   :class:`AppError` (``DependencyError`` / ``ValidationError``); the original
-  vendor exception is chained for logs but never reaches the caller (AC-7).
+  vendor exception is suppressed before logging or returning the mapped error.
 * **Config-driven.** Model ids, the per-request timeout, and the provider key
   come from :class:`Settings` only — switching ``LLM_MODEL`` or the provider is
   a config change, no code change (AC-4).
@@ -71,6 +71,8 @@ from app.llm.managed import (
     managed_dispatch,
     managed_route,
     provider_await,
+    provider_completion,
+    provider_embedding,
     provider_stream,
 )
 from app.llm.provider_http import install_provider_session
@@ -255,7 +257,7 @@ def _apply_cache_directives(wire: list[dict[str, Any]], family: str | None) -> l
     return wire
 
 
-def _map_vendor_error(exc: Exception) -> AppError:
+def _map_vendor_error(exc: Exception, managed: ManagedDispatch | None = None) -> AppError:
     """Map a LiteLLM/provider exception to a typed :class:`AppError`.
 
     The mapping keys off the LiteLLM exception class (all descend from
@@ -280,6 +282,19 @@ def _map_vendor_error(exc: Exception) -> AppError:
 
     vendor = type(exc).__name__
     detail = f"The model provider is unavailable ({vendor})."
+
+    if managed is not None and managed.vertex is not None:
+        from app.llm.managed_vertex import vertex_response_status
+
+        status = vertex_response_status(exc)
+        if status in {400, 404}:
+            return ValidationError("The Vertex model request was rejected.", code="llm_bad_request")
+        if status is not None:
+            return LlmProviderError(
+                detail,
+                retryable=status in {408, 429} or 500 <= status < 600,
+                retry_after_seconds=_retry_after_hint(exc) if status == 429 else None,
+            )
 
     # Request-shaped faults the caller could fix -> 422. ContextWindowExceeded
     # and UnsupportedParams subclass BadRequestError, so the base catches them.
@@ -639,8 +654,6 @@ class LLMGateway:
             managed.options if managed else self._credentials(api_key=api_key, api_base=api_base)
         )
         wire_model = managed.model if managed else model_id
-        import litellm  # lazy: no network/import cost until first use
-
         install_provider_session()  # #854: pooled, loop-scoped keep-alive
 
         # The LLM span (ADR-0027) is handed domain messages and non-secret
@@ -654,7 +667,8 @@ class LLMGateway:
         try:
             wire_messages = self._to_wire_messages(messages)
             response = await provider_await(
-                litellm.acompletion(
+                provider_completion(
+                    managed,
                     model=wire_model,
                     messages=wire_messages,
                     stream=False,
@@ -669,7 +683,7 @@ class LLMGateway:
             )
             mark_dispatched()
         except Exception as exc:  # noqa: BLE001 — mapped to a typed AppError
-            mapped = _map_vendor_error(exc)
+            mapped = _map_vendor_error(exc, managed)
             call.fail(mapped)
             raise mapped from None
         except BaseException as exc:  # cancellation: recorded on the span, re-raised
@@ -732,8 +746,6 @@ class LLMGateway:
             managed.options if managed else self._credentials(api_key=api_key, api_base=api_base)
         )
         wire_model = managed.model if managed else model_id
-        import litellm  # lazy
-
         install_provider_session()  # #854: pooled, loop-scoped keep-alive
 
         call = LlmCall(
@@ -745,7 +757,8 @@ class LLMGateway:
         try:
             wire_messages = self._to_wire_messages(messages)
             response = await provider_await(
-                litellm.acompletion(
+                provider_completion(
+                    managed,
                     model=wire_model,
                     messages=wire_messages,
                     stream=True,
@@ -762,9 +775,10 @@ class LLMGateway:
                 ),
                 managed=managed is not None,
             )
-            mark_dispatched()
+            if managed is None or managed.vertex is None:
+                mark_dispatched()
         except Exception as exc:  # noqa: BLE001 — mapped to a typed AppError
-            mapped = _map_vendor_error(exc)
+            mapped = _map_vendor_error(exc, managed)
             call.fail(mapped)
             raise mapped from None
         except BaseException as exc:  # cancellation: recorded on the span, re-raised
@@ -808,7 +822,7 @@ class LLMGateway:
             call.abandon()
             raise
         except Exception as exc:  # noqa: BLE001 — mid-stream provider fault
-            mapped = exc if isinstance(exc, AppError) else _map_vendor_error(exc)
+            mapped = exc if isinstance(exc, AppError) else _map_vendor_error(exc, managed)
             call.fail(mapped)
             if mapped is exc:
                 raise
@@ -819,7 +833,7 @@ class LLMGateway:
         finally:
             # Cancellable: close the provider stream on break / cancel / error so
             # the upstream HTTP connection is released and no task lingers.
-            await _aclose(response)
+            await provider_await(_aclose(response), managed=managed is not None)
         call.succeed(content="".join(parts))
 
     @overload
@@ -916,8 +930,6 @@ class LLMGateway:
             managed.options if managed else self._credentials(api_key=api_key, api_base=api_base)
         )
         wire_model = managed.model if managed else model_id
-        import litellm  # lazy
-
         install_provider_session()  # #854: pooled, loop-scoped keep-alive
 
         # ``tool_choice`` is optional: only send it when set so the default turn
@@ -989,7 +1001,8 @@ class LLMGateway:
             )
             wire_tool_specs = self._to_wire_tools(provider_tools)
             response = await provider_await(
-                litellm.acompletion(
+                provider_completion(
+                    managed,
                     model=wire_model,
                     messages=wire_messages,
                     **(
@@ -1011,9 +1024,10 @@ class LLMGateway:
                 ),
                 managed=managed is not None,
             )
-            mark_dispatched()
+            if managed is None or managed.vertex is None:
+                mark_dispatched()
         except Exception as exc:  # noqa: BLE001 — mapped to a typed AppError
-            mapped = _map_vendor_error(exc)
+            mapped = _map_vendor_error(exc, managed)
             call.fail(mapped)
             raise mapped from None
         except BaseException as exc:  # cancellation: recorded on the span, re-raised
@@ -1080,7 +1094,7 @@ class LLMGateway:
             call.abandon()
             raise
         except Exception as exc:  # noqa: BLE001 — mid-stream provider fault
-            mapped = exc if isinstance(exc, AppError) else _map_vendor_error(exc)
+            mapped = exc if isinstance(exc, AppError) else _map_vendor_error(exc, managed)
             call.fail(mapped)
             if mapped is exc:
                 raise
@@ -1089,7 +1103,7 @@ class LLMGateway:
             call.fail(exc)
             raise
         finally:
-            closed = await _aclose(response)
+            closed = await provider_await(_aclose(response), managed=managed is not None)
             if closure is not None:
                 closure.closed = closed
 
@@ -1155,8 +1169,6 @@ class LLMGateway:
         managed = await self._managed_request(
             model_id, "embedding", api_key=api_key, api_base=api_base
         )
-        import litellm  # lazy
-
         install_provider_session()  # #854: pooled, loop-scoped keep-alive
 
         # OpenRouter embeddings ride its OpenAI-compatible endpoint (#32): send
@@ -1224,7 +1236,8 @@ class LLMGateway:
             else:
                 credentials = {**managed.options, "max_retries": 0}
             response = await provider_await(
-                litellm.aembedding(
+                provider_embedding(
+                    managed,
                     model=managed.model if managed else model_id,
                     input=list(inputs),
                     logger_fn=_provider_call_event,
@@ -1235,7 +1248,7 @@ class LLMGateway:
             )
             mark_dispatched()
         except Exception as exc:  # noqa: BLE001 — mapped to a typed AppError
-            raise _map_vendor_error(exc) from None
+            raise _map_vendor_error(exc, managed) from None
 
         vectors = _ordered_embedding_vectors(
             getattr(response, "data", None),

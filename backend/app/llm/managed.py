@@ -10,8 +10,10 @@ import time
 from collections.abc import AsyncIterable, AsyncIterator, Awaitable, Callable
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import urlsplit
 
 from app.core.config import Settings
@@ -21,6 +23,10 @@ from app.core.managed_model_settings import (
     ManagedModelSetting,
 )
 
+if TYPE_CHECKING:
+    from app.llm.managed_vertex import VertexTransport
+
+_VERTEX_SCOPE = "https://www.googleapis.com/auth/cloud-platform"
 _AZURE_SCOPE = "https://cognitiveservices.azure.com/.default"
 _AWS_WORKLOAD_METHODS = {
     "web_identity": "assume-role-with-web-identity",
@@ -47,7 +53,12 @@ async def provider_await[T](call: Awaitable[T], *, managed: bool) -> T:
         "LiteLLM",
         "LiteLLM Router",
         "openai._base_client",
+        "botocore.auth",
         "botocore.credentials",
+        "botocore.endpoint",
+        "aiobotocore.auth",
+        "aiobotocore.endpoint",
+        "google.auth.transport.requests",
         "azure.core.pipeline.policies.http_logging_policy",
     ):
         logging.getLogger(name).addFilter(_LOG_FILTER)
@@ -81,12 +92,39 @@ class ManagedDispatch:
     model: str
     options: dict[str, Any] = field(repr=False)
     stream_usage_flag: bool = False
+    vertex: VertexTransport | None = field(default=None, repr=False)
+
+
+def provider_completion(managed: ManagedDispatch | None, **kwargs: Any) -> Awaitable[Any]:
+    import litellm
+
+    if managed is not None and managed.vertex is not None:
+        kwargs.pop("num_retries", None)
+        kwargs.pop("logger_fn", None)
+        return managed.vertex.completion(**kwargs)
+    return cast(Awaitable[Any], litellm.acompletion(**kwargs))
+
+
+def provider_embedding(managed: ManagedDispatch | None, **kwargs: Any) -> Awaitable[Any]:
+    import litellm
+
+    if managed is not None and managed.vertex is not None:
+        kwargs.pop("max_retries", None)
+        kwargs.pop("logger_fn", None)
+        return managed.vertex.embedding(**kwargs)
+    return cast(Awaitable[Any], litellm.aembedding(**kwargs))
 
 
 @dataclass(frozen=True, slots=True)
 class _AzureToken:
     value: str = field(repr=False)
     expires_on: int
+
+
+@dataclass(frozen=True, slots=True)
+class _VertexToken:
+    value: str = field(repr=False)
+    expires_at: datetime
 
 
 class ManagedCredentials:
@@ -97,6 +135,8 @@ class ManagedCredentials:
         self._aws_sessions: dict[str, Any] = {}
         self._azure_token: _AzureToken | None = None
         self._azure_lock = asyncio.Lock()
+        self._vertex_token: _VertexToken | None = None
+        self._vertex_lock = asyncio.Lock()
 
     async def aws_options(self, region: str) -> dict[str, Any]:
         from aiobotocore.session import get_session
@@ -148,17 +188,44 @@ class ManagedCredentials:
             self._azure_token = _AzureToken(token.token, token.expires_on)
             return token.token
 
-    async def vertex_credentials(self) -> str:
+    async def vertex_token(self) -> str:
         source = self._settings.llm_managed_vertex_credential_file
         if source is None or not source.is_absolute():
             raise ValueError("Vertex workload identity configuration is missing")
-        return await asyncio.to_thread(_vertex_external_account, source)
+        async with self._vertex_lock:
+            current = self._vertex_token
+            if current is not None and current.expires_at > datetime.now(UTC) + timedelta(
+                minutes=1
+            ):
+                return current.value
+            self._vertex_token = await asyncio.to_thread(
+                _refresh_vertex_token, source, self._settings.llm_timeout_seconds
+            )
+            return self._vertex_token.value
 
 
-def _vertex_external_account(path: Path) -> str:
-    # LiteLLM 1.55.9 takes a file or JSON for Vertex. Validate the mounted
-    # config before forwarding it so it cannot choose user ADC, executable
-    # sources, arbitrary token endpoints, or static service-account keys.
+def _refresh_vertex_token(path: Path, timeout: float) -> _VertexToken:
+    from google.auth import identity_pool
+    from google.auth.transport.requests import Request
+    from requests import Session
+
+    credentials = identity_pool.Credentials.from_info(  # type: ignore[no-untyped-call]
+        _vertex_external_account(path), scopes=[_VERTEX_SCOPE]
+    )
+    with Session() as session:
+        credentials.refresh(partial(Request(session), timeout=timeout))
+    expiry = credentials.expiry
+    if not credentials.token or expiry is None:
+        raise ValueError("Vertex workload identity returned an incomplete token")
+    if expiry.tzinfo is None:
+        expiry = expiry.replace(tzinfo=UTC)
+    if expiry <= datetime.now(UTC):
+        raise ValueError("Vertex workload identity returned an expired token")
+    return _VertexToken(credentials.token, expiry)
+
+
+def _vertex_external_account(path: Path) -> dict[str, Any]:
+    # Use only the mounted configuration and Google's identity endpoints.
     with path.open("rb") as file:
         raw = file.read(_MAX_VERTEX_CONFIG_BYTES + 1)
     if len(raw) > _MAX_VERTEX_CONFIG_BYTES:
@@ -213,7 +280,7 @@ def _vertex_external_account(path: Path) -> str:
         or content.get("universe_domain", "googleapis.com") != "googleapis.com"
     ):
         raise ValueError("Vertex workload configuration contains unsupported fields")
-    return json.dumps(content)
+    return content
 
 
 def managed_route(
@@ -280,12 +347,14 @@ async def managed_dispatch(
                 }
                 result = ManagedDispatch(f"azure/{route.deployment}", azure, stream_usage_flag=True)
             else:
-                vertex = {
-                    "vertex_project": route.vertex_project,
-                    "vertex_location": route.region,
-                    "vertex_credentials": await credentials.vertex_credentials(),
-                }
-                result = ManagedDispatch(f"vertex_ai/{route.deployment}", vertex)
+                from app.llm.managed_vertex import VertexTransport
+
+                if route.vertex_project is None:
+                    raise ValueError("Vertex project is required")
+                vertex = VertexTransport(
+                    route.vertex_project, route.region, await credentials.vertex_token()
+                )
+                result = ManagedDispatch(f"vertex_ai/{route.deployment}", {}, vertex=vertex)
     except Exception:  # noqa: BLE001 — provider identity errors can include credentials
         raise DependencyError(
             "Managed workload identity is unavailable.", code="managed_identity_unavailable"

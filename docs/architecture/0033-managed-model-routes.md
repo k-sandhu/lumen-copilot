@@ -25,6 +25,7 @@ Official references for the provider wire and workload setup are
 [Azure workload authentication](https://learn.microsoft.com/en-us/python/api/azure-identity/azure.identity.aio.workloadidentitycredential),
 [Vertex model locations](https://docs.cloud.google.com/gemini/platform/resources/locations),
 [Vertex function calling](https://docs.cloud.google.com/gemini/platform/models/tools/function-calling),
+[Vertex text embeddings](https://docs.cloud.google.com/gemini-enterprise-agent-platform/reference/models/text-embeddings-api),
 and [Google workload identity federation](https://docs.cloud.google.com/iam/docs/workload-identity-federation-with-other-providers).
 
 Regions and operations are an operator allow-list, checked before any model
@@ -81,6 +82,14 @@ An illustrative route and allow-list are:
   Google's STS endpoint and optional Google service-account impersonation
   endpoint. User ADC and service-account key JSON are excluded.
 
+For Vertex AI, the gateway scopes the Google token exchange to
+cloud-platform and refreshes the mounted subject through Google Auth. It
+supplies the access token to a request-local instance of LiteLLM's Vertex
+adapter with the selected project and region. This isolates a managed
+request from the installed SDK's process-global legacy Vertex credentials.
+The managed Vertex adapter uses the gateway's audit, usage and latency
+reporting and omits the SDK's raw request and response callbacks.
+
 The adapter uses the locked `aiobotocore`, `azure-identity`, and `google-auth`
 libraries for credential handling. Cloud authorities, service identities and
 role grants are deployment inputs. Fixture tests supply fake credentials and
@@ -99,6 +108,9 @@ index before binding the new vector space to production. The gateway accepts pro
 The separately tracked cutover verifies the target schema/provider dimensions,
 embeds the corpus into an isolated index and checks counts, ACL parity, citation
 read-back, exact fingerprint, readiness and rollback before enabling the route.
+For Vertex, set the ingestion batch size to the selected model's documented
+request limit. A gemini-embedding-001 cutover uses
+`INGESTION_EMBED_BATCH_SIZE=1`.
 Keep the old index searchable until cutover has passed. Route and width fixtures
 in this issue provide conformance evidence. They provide no live readiness,
 quality or cost evidence.
