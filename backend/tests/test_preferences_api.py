@@ -144,7 +144,12 @@ async def test_fresh_user_gets_implicit_default_without_writing(
     resp = await client.get("/api/v1/preferences", headers=_auth(token))
     assert resp.status_code == 200, resp.text
     body = resp.json()
-    assert body == {"default_model_id": None, "custom_instructions": None, "updated_at": None}
+    assert body == {
+        "default_model_id": None,
+        "custom_instructions": None,
+        "home_layout": "ask_resume",
+        "updated_at": None,
+    }
     # The read must NOT have created a row (read-before-write).
     assert await _count_preference_rows(sessionmaker) == 0
 
@@ -227,6 +232,7 @@ async def test_preferences_are_per_user(client: AsyncClient, seeded: _Seeded) ->
         assert resp.json() == {
             "default_model_id": None,
             "custom_instructions": None,
+            "home_layout": "ask_resume",
             "updated_at": None,
         }
 
@@ -326,3 +332,40 @@ async def test_custom_instructions_are_per_user(client: AsyncClient, seeded: _Se
         resp = await client.get("/api/v1/preferences", headers=_auth(other))
         assert resp.status_code == 200
         assert resp.json()["custom_instructions"] is None
+
+
+async def test_home_layout_syncs_across_clients_and_preserves_omitted_preferences(
+    app: FastAPI, client: AsyncClient, seeded: _Seeded
+) -> None:
+    path = "/api/v1/preferences"
+    alice = _auth(await _login(client, seeded.alice_email))
+    model = await _a_non_default_model(client, alice["Authorization"].removeprefix("Bearer "))
+    original = await client.patch(
+        path, headers=alice, json={"default_model_id": model, "custom_instructions": "Keep this."}
+    )
+    assert original.status_code == 200, original.text
+    invalid = await client.patch(path, headers=alice, json={"home_layout": "experimental"})
+    assert invalid.status_code == 422
+
+    changed = await client.patch(path, headers=alice, json={"home_layout": "team_workspace"})
+    assert changed.status_code == 200, changed.text
+    assert changed.json()["default_model_id"] == model
+    assert changed.json()["custom_instructions"] == "Keep this."
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as device:
+        second_login = _auth(await _login(device, seeded.alice_email))
+        readback = await device.get(path, headers=second_login)
+        assert readback.json()["home_layout"] == "team_workspace"
+        changed = await device.patch(path, headers=second_login, json={"home_layout": "start_task"})
+        assert changed.json()["home_layout"] == "start_task"
+        for other in (seeded.bob_email, seeded.carol_email):
+            other_headers = _auth(await _login(device, other))
+            assert (await device.get(path, headers=other_headers)).json()[
+                "home_layout"
+            ] == "ask_resume"
+
+    unrelated = await client.patch(path, headers=alice, json={"custom_instructions": None})
+    assert unrelated.json()["home_layout"] == "start_task"
+    reset = await client.patch(path, headers=alice, json={"home_layout": None})
+    assert reset.json()["home_layout"] == "ask_resume"
+    assert (await client.get(path, headers=alice)).json()["home_layout"] == "ask_resume"

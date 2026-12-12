@@ -15,7 +15,7 @@ pnpm exec playwright test --config playwright.journey.config.ts --output test-re
 pnpm exec playwright test --config playwright.journey.config.ts --output test-results/journey-b
 ```
 
-The configuration opens its own loopback-only Vite server on port 43150 and fails if the port is occupied. It does not reuse another server. The test runs serially on desktop and narrow viewports with separate browser contexts. Cold entry starts with a fresh context. Warm entry opens a new composer in the already-loaded application.
+The configuration opens its own loopback-only Vite server on port 43150 and fails if the port is occupied. It does not reuse another server. The test runs serially on desktop and narrow viewports with separate browser contexts. Cold entry opens the Assistant at `/chat` in a fresh context. Warm entry opens a new composer in the already-loaded application.
 
 The JSON artifact path is printed at the end of each run. Each case measures user input to a visible or usable milestone, with one browser animation frame at the visibility boundary. The harness records local observer time, including Playwright action and assertion overhead. Fixture-side transport duration is timed separately. The artifact captures no network bodies, source text or connection URLs. A failed check records its outcome and leaves cases that could not start visible as unrun.
 

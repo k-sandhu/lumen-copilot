@@ -6,7 +6,7 @@
  * which of the two it was.
  *
  * Mounts the real chat route element (`App`) under the same two paths the chat
- * feature contributes (`/` and `/c/:sessionId`), against a mocked fetch.
+ * feature contributes (`/chat` and `/c/:sessionId`), against a mocked fetch.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen, waitFor } from '@testing-library/react';
@@ -105,7 +105,7 @@ function renderAt(path: string) {
     <TooltipProvider>
       <MemoryRouter initialEntries={[path]}>
         <Routes>
-          <Route path="/" element={<App />} />
+          <Route path="/chat" element={<App />} />
           <Route path="/c/:sessionId" element={<App />} />
           <Route path="/documents" element={<div>documents screen</div>} />
         </Routes>
@@ -132,7 +132,7 @@ afterEach(() => {
 
 describe('chat session URL routing (#380)', () => {
   it('the chat feature contributes both the index and the /c/:sessionId route', () => {
-    expect(chatRoute.path).toBe('/');
+    expect(chatRoute.path).toBe('/chat');
     expect(chatRoutes.map((r) => r.path)).toEqual(['/c/:sessionId']);
   });
 
@@ -149,7 +149,7 @@ describe('chat session URL routing (#380)', () => {
   it('selecting a chat from the sidebar puts its id in the URL', async () => {
     installFetch();
     const user = userEvent.setup();
-    renderAt('/');
+    renderAt('/chat');
 
     expect(await screen.findByText(/ask across your work/i)).toBeInTheDocument();
     await user.click(await screen.findByRole('button', { name: 'Hiring plan' }));
@@ -158,10 +158,10 @@ describe('chat session URL routing (#380)', () => {
     expect(useChatStore.getState().activeSessionId).toBe('sess-2');
   });
 
-  it('returning to / restores the chat that was open (SPA navigation away and back)', async () => {
+  it('returning to /chat restores the chat that was open (SPA navigation away and back)', async () => {
     installFetch();
     useChatStore.setState({ activeSessionId: 'sess-1' });
-    renderAt('/');
+    renderAt('/chat');
 
     await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/c/sess-1'));
     expect(await screen.findByText('What was Q4 revenue?')).toBeInTheDocument();
@@ -177,11 +177,11 @@ describe('chat session URL routing (#380)', () => {
     expect(notice.textContent ?? '').not.toMatch(/another user|permission|forbidden|owner/i);
     expect(screen.queryByLabelText('Message')).not.toBeInTheDocument();
     expect(screen.getByText(/ask across your work/i)).toBeInTheDocument();
-    // The dead id is not remembered, so `/` will not bounce back to it.
+    // The dead id is not remembered, so `/chat` will not bounce back to it.
     expect(useChatStore.getState().activeSessionId).toBeNull();
   });
 
-  it('deleting the open chat returns the URL to /', async () => {
+  it('deleting the open chat returns the URL to /chat', async () => {
     installFetch();
     const user = userEvent.setup();
     renderAt('/c/sess-1');
@@ -190,7 +190,7 @@ describe('chat session URL routing (#380)', () => {
     await user.click(screen.getByRole('button', { name: 'Delete Q4 revenue' }));
     await user.click(screen.getByRole('button', { name: 'Delete' }));
 
-    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent(/^\/$/));
+    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent(/^\/chat$/));
     expect(useChatStore.getState().activeSessionId).toBeNull();
     expect(screen.getByText(/ask across your work/i)).toBeInTheDocument();
   });

@@ -1,5 +1,5 @@
 /**
- * Chat screen element for `/` and `/c/:sessionId` (issue #110, #380). The app shell (brand + top bar + nav
+ * Chat screen element for `/chat` and `/c/:sessionId` (issue #110, #380). The app shell (brand + top bar + nav
  * rail) and the auth gate now live in the LAYOUT route (`routes/router.tsx`), so
  * this is just the chat workspace that renders into the shell's main `<Outlet/>`.
  *
@@ -13,9 +13,10 @@ import { useCallback, useMemo } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { ChatView, chatSessionPath, type SessionRoute } from '@/features/chat';
+import { CHAT_WORKSPACE_PATH } from '@/features/chat/launch';
 
 /**
- * Route element for `/` and `/c/:sessionId` — the chat workspace inside the app
+ * Route element for `/chat` and `/c/:sessionId` — the chat workspace inside the app
  * shell. Binds the URL's session id to the view (#380) so a reload, bookmark, or
  * shared link reopens the same conversation.
  */
@@ -23,7 +24,7 @@ export function App() {
   const { sessionId } = useParams<{ sessionId?: string }>();
   const navigate = useNavigate();
   const goToSession = useCallback<SessionRoute['navigate']>(
-    (id, options) => navigate(id === null ? '/' : chatSessionPath(id), options),
+    (id, options) => navigate(id === null ? CHAT_WORKSPACE_PATH : chatSessionPath(id), options),
     [navigate],
   );
   const sessionRoute = useMemo<SessionRoute>(

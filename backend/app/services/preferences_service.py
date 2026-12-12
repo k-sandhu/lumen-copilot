@@ -26,7 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import Settings
 from app.core.errors import ValidationError
 from app.db.repositories import _UNSET, UserPreferenceRepository, _Unset
-from app.domain.entities import UserPreferences
+from app.domain.entities import HomeLayout, UserPreferences
 from app.services.models_service import is_allowed_model
 
 
@@ -43,6 +43,7 @@ class PreferencesView:
     default_model_id: str | None
     custom_instructions: str | None
     updated_at: datetime | None
+    home_layout: HomeLayout = HomeLayout.ASK_RESUME
 
 
 _EMPTY = PreferencesView(default_model_id=None, custom_instructions=None, updated_at=None)
@@ -68,6 +69,7 @@ def _view(prefs: UserPreferences) -> PreferencesView:
         default_model_id=prefs.default_model,
         custom_instructions=prefs.custom_instructions,
         updated_at=prefs.updated_at,
+        home_layout=prefs.home_layout or HomeLayout.ASK_RESUME,
     )
 
 
@@ -140,6 +142,7 @@ class PreferencesService:
         *,
         default_model_id: str | None | _Unset = _UNSET,
         custom_instructions: str | None | _Unset = _UNSET,
+        home_layout: HomeLayout | None | _Unset = _UNSET,
     ) -> PreferencesView:
         """Apply a partial preferences update (tri-state per field).
 
@@ -168,6 +171,7 @@ class PreferencesService:
             self._user_id,
             default_model=default_model_id,
             custom_instructions=normalized_instructions,
+            home_layout=home_layout,
         )
         return _view(prefs)
 

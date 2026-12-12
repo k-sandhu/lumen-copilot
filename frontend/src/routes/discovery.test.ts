@@ -47,7 +47,7 @@ describe('route auto-discovery (import.meta.glob)', () => {
     expect(featureRoutes.map((r) => r.path)).toEqual(sorted.map((r) => r.path));
   });
 
-  it('keeps the chat shell at the index route', () => {
+  it('keeps Home at the index route', () => {
     expect(featureRoutes[0]?.path).toBe('/');
   });
 

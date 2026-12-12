@@ -14,10 +14,13 @@ import type { UserPreferences, UserPreferencesUpdate } from './types';
 
 /** The caller's account preferences (a fresh user gets null fields, no write). */
 export function getPreferences(signal?: AbortSignal): Promise<UserPreferences> {
-  return request<UserPreferences>('/preferences', { signal });
+  return request<UserPreferences>('/preferences', { cache: 'no-store', signal });
 }
 
 /** Set or clear the caller's preferences (e.g. the default chat model). */
-export function updatePreferences(body: UserPreferencesUpdate): Promise<UserPreferences> {
-  return request<UserPreferences>('/preferences', { method: 'PATCH', json: body });
+export function updatePreferences(
+  body: UserPreferencesUpdate,
+  signal?: AbortSignal,
+): Promise<UserPreferences> {
+  return request<UserPreferences>('/preferences', { method: 'PATCH', json: body, signal });
 }
