@@ -44,6 +44,6 @@ For a dated visual walkthrough of the decisions, supersessions, and implementati
 | [0037](0037-governed-query-boundary.md) | Live database access across enterprise networks | Accepted |
 | [0039](0039-task-planning-and-single-lane-workers.md) | Task planning and single-lane workers | Accepted |
 | [0040](0040-governed-analytical-lineage.md) | Governed analytical datasets and lineage | Accepted |
-| [0042](0042-evidence-and-memory-boundaries.md) | Evidence in memory, compaction and delegated answers (amends 0016, 0017 and 0018) | Proposed |
+| [0042](0042-evidence-and-memory-boundaries.md) | Evidence in memory, compaction and delegated answers (amends 0016, 0017 and 0018) | Accepted |
 
 > The remaining `.claude/` harness work (OD-6 remainder) is tracked in [../specs/0001-open-decisions.md](../specs/0001-open-decisions.md). CI (OD-7) closed through #655 and ADR-0026. Each costly, non-obvious choice gets its own ADR before code lands.

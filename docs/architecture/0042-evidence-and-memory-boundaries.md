@@ -1,6 +1,6 @@
 # ADR-0042 — Evidence in memory, compaction and delegated answers
 
-- **Status** Proposed
+- **Status** Accepted
 - **Date** 2026-12-11
 - **Issue** [#427](https://github.com/k-sandhu/lumen-copilot/issues/427)
 
