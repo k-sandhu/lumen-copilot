@@ -31,7 +31,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Iterator, Mapping, Sequence
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
@@ -42,6 +42,7 @@ import pytest_asyncio
 import yaml
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy import inspect as sa_inspect
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
@@ -356,6 +357,109 @@ async def _secret_rows(
 ) -> list[models.Secret]:
     async with sessionmaker() as session:
         return list((await session.execute(select(models.Secret))).scalars().all())
+
+
+def _connector_response(response: httpx.Response) -> dict[str, object]:
+    return {"headers": dict(response.headers), "body": response.text}
+
+
+def _serialized_audits(rows: list[models.AuditEvent]) -> list[dict[str, object]]:
+    # Check every persisted audit column without relying on the ORM's repr,
+    # which omits values, or on a list of credential-looking metadata keys.
+    attributes = sa_inspect(models.AuditEvent).column_attrs
+    return [{attr.key: getattr(row, attr.key) for attr in attributes} for row in rows]
+
+
+def _assert_secrets_absent(boundaries: Mapping[str, object], credentials: Sequence[str]) -> None:
+    for boundary, value in boundaries.items():
+        serialized = json.dumps(value, default=str)
+        for index, credential in enumerate(credentials):
+            # Avoid copying even the synthetic value into an assertion message.
+            if credential in serialized:
+                pytest.fail(f"OAuth credential {index} escaped through {boundary}", pytrace=False)
+
+
+@pytest.mark.parametrize(
+    ("scenario", "expected_outcome", "expected_result"),
+    [
+        ("success", "allowed", "ok"),
+        ("superseded", "denied", "denied"),
+        ("exchange_error", "error", "provider_error"),
+    ],
+)
+async def test_callback_credentials_stay_at_the_oauth_boundary(
+    client: AsyncClient,
+    seeded: _Seeded,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    token_endpoint: TokenEndpoint,
+    capfd: pytest.CaptureFixture[str],
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    scenario: str,
+    expected_outcome: str,
+    expected_result: str,
+) -> None:
+    admin = await _login(client, seeded.alice_email)
+    created = await _create_gdrive(client, admin)
+    assert created.status_code == 201
+    source_id = created.json()["id"]
+    consent = await _connect(client, admin, source_id)
+    assert consent.status_code == 200
+    state = _state_of(consent.json()["authorization_url"])
+    code = "suite-marker-oauth-authorization-code"
+    if scenario == "superseded":
+        assert (await _connect(client, admin, source_id)).status_code == 200
+    if scenario == "exchange_error":
+        original_handler = token_endpoint.handler
+        token_endpoint.mode = "error"
+
+        def error_with_credentials(request: httpx.Request) -> httpx.Response:
+            response = original_handler(request)
+            assert response.status_code == 500
+            return httpx.Response(
+                500, json={"error": "server_error", "error_description": f"{code} {_REFRESH_TOKEN}"}
+            )
+
+        monkeypatch.setattr(token_endpoint, "handler", error_with_credentials)
+
+    response = await client.get(
+        "/api/v1/sources/oauth/callback", params={"state": state, "code": code}
+    )
+    assert response.status_code == 302
+    result = "ok" if "connect=ok" in response.headers["location"] else _reason(response)
+    assert result == expected_result
+    listed = await client.get("/api/v1/sources", headers=_auth(admin))
+    assert listed.status_code == 200
+
+    credentials = [code, _ACCESS_TOKEN, _REFRESH_TOKEN, "client-secret-1"]
+    if scenario == "superseded":
+        assert token_endpoint.requests == []
+    else:
+        [exchange] = token_endpoint.requests
+        assert exchange["code"] == [code]
+        [verifier] = exchange["code_verifier"]
+        assert verifier
+        credentials.append(verifier)
+
+    audits = await _audit_rows(sessionmaker, seeded.tenant_a)
+    assert [
+        event.outcome
+        for event in audits
+        if event.action == "source.connected" and event.resource_id == source_id
+    ] == [expected_outcome]
+    assert bool(await _secret_rows(sessionmaker)) == (scenario == "success")
+
+    output = capfd.readouterr()
+    _assert_secrets_absent(
+        {
+            "source responses": [
+                _connector_response(r) for r in (created, consent, response, listed)
+            ],
+            "persisted audit": _serialized_audits(audits),
+            "application logs": (output.out, output.err, caplog.text),
+        },
+        credentials,
+    )
 
 
 # --- happy path --------------------------------------------------------------
@@ -1113,21 +1217,25 @@ async def test_sync_restores_provider_rotated_refresh_token(
     seeded: _Seeded,
     task_db: async_sessionmaker[AsyncSession],
     monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     import importlib
 
     from app.connectors.oauth import TokenResponse
 
-    source_id, _token = await _seed_connected_source(client, seeded)
+    source_id, token = await _seed_connected_source(client, seeded)
     before = await _secret_rows(task_db)
     assert len(before) == 1
     original_ct = bytes(before[0].ciphertext)
     sync_mod = importlib.import_module("app.tasks.sync_source")
+    rotated_refresh = "suite-marker-provider-refresh-rotation"
 
-    async def _rotated(*_a: object, **_k: object) -> TokenResponse:
+    async def _rotated(http: object, spec: object, *, refresh_token: str) -> TokenResponse:
+        assert refresh_token == _REFRESH_TOKEN
         return TokenResponse(
             access_token=_ACCESS_TOKEN,
-            refresh_token="rt-rotated-by-provider",
+            refresh_token=rotated_refresh,
             scope=None,
             expires_in=3600,
         )
@@ -1138,6 +1246,29 @@ async def test_sync_restores_provider_rotated_refresh_token(
     after = await _secret_rows(task_db)
     assert len(after) == 1 and after[0].id == before[0].id
     assert bytes(after[0].ciphertext) != original_ct, "rotated token must be re-stored"
+
+    listed = await client.get("/api/v1/sources", headers=_auth(token))
+    resync = await client.post(f"/api/v1/sources/{source_id}/sync", headers=_auth(token))
+    deleted = await client.delete(f"/api/v1/sources/{source_id}", headers=_auth(token))
+    assert listed.status_code == 200
+    assert resync.status_code == 202
+    assert deleted.status_code == 204
+    assert await _secret_rows(task_db) == []
+    audits = await _audit_rows(task_db, seeded.tenant_a)
+    assert {
+        event.action
+        for event in audits
+        if event.resource_id == source_id and event.outcome == "allowed"
+    } >= {"source.connected", "source.synced", "source.deleted"}
+    output = capfd.readouterr()
+    _assert_secrets_absent(
+        {
+            "source responses": [_connector_response(r) for r in (listed, resync, deleted)],
+            "persisted audit": _serialized_audits(audits),
+            "application logs": (output.out, output.err, caplog.text),
+        },
+        [_ACCESS_TOKEN, _REFRESH_TOKEN, rotated_refresh],
+    )
 
 
 async def test_sync_rotation_race_secret_deleted_is_reauthorize(
