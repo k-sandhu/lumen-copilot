@@ -81,18 +81,31 @@ async def test_inaccessible_source_has_opaque_not_found(client):
 @pytest.mark.parametrize(
     ("method", "path", "body"),
     (
-        ("POST", f"{BASE}/sources", {**CREATE, PRIVATE: "postgresql://masked"}),
-        (
+        pytest.param(
+            "POST", f"{BASE}/sources", {**CREATE, PRIVATE: "postgresql://masked"}, id="extra-field"
+        ),
+        pytest.param(
             "POST",
             f"{BASE}/sources",
             {**CREATE, "connection": {**CONNECTION, "tls_mode": "require"}},
+            id="unverified-tls",
         ),
-        ("POST", f"{BASE}/sources", {**CREATE, "connection": {**CONNECTION, "port": "5432"}}),
-        ("PATCH", PATH, {"revision": 1, "secret_ref": str(REFERENCE)}),
-        ("PATCH", PATH, {"revision": 1, "name": None}),
-        ("PATCH", PATH, {"revision": 1}),
-        ("POST", f"{PATH}/validate", {"revision": True}),
-        (
+        pytest.param(
+            "POST",
+            f"{BASE}/sources",
+            {**CREATE, "connection": {**CONNECTION, "port": "5432"}},
+            id="noninteger-port",
+        ),
+        pytest.param(
+            "PATCH",
+            PATH,
+            {"revision": 1, "secret_ref": str(REFERENCE)},
+            id="secret-without-connection",
+        ),
+        pytest.param("PATCH", PATH, {"revision": 1, "name": None}, id="null-name"),
+        pytest.param("PATCH", PATH, {"revision": 1}, id="empty-update"),
+        pytest.param("POST", f"{PATH}/validate", {"revision": True}, id="boolean-revision"),
+        pytest.param(
             "POST",
             f"{PATH}/views/orders/examples/verify",
             {
@@ -101,6 +114,7 @@ async def test_inaccessible_source_has_opaque_not_found(client):
                 "question": "Order IDs",
                 "parameters": {PRIVATE: "invalid key"},
             },
+            id="invalid-parameter-name",
         ),
     ),
 )
