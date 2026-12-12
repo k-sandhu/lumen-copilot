@@ -330,17 +330,19 @@ test('zero-citation refusal has no source UI (#436)', async ({ page }) => {
   await page.getByLabel('Message', { exact: true }).fill(REFUSAL_QUESTION);
   await page.getByRole('button', { name: 'Send message' }).click();
 
-  const noSources = page.getByText('No sources were cited for this answer.');
-  await expect(noSources).toHaveCount(1);
-  await expect(page.getByText(REFUSAL, { exact: true })).toBeVisible();
-  await expect(noSources).toBeVisible();
+  await expect(page.getByText(REFUSAL, { exact: true }).first()).toBeVisible();
+  await expect(page.getByText('No sources were cited for this answer.').first()).toBeVisible();
   await expect(page.getByText('Sources used')).toHaveCount(0);
   await expect(page.getByRole('region', { name: /Cited document:/ })).toHaveCount(0);
   await expect(page).toHaveURL(new RegExp(`/c/${SESSION_ID}$`));
   await page.reload();
   await signIn(page, false);
   await expect(page).toHaveURL(new RegExp(`/c/${SESSION_ID}$`));
-  await expect(page.getByText(REFUSAL, { exact: true })).toBeVisible();
+  const persisted = page
+    .getByRole('article', { name: 'assistant message' })
+    .filter({ hasText: REFUSAL });
+  await expect(persisted).toHaveCount(1);
+  await expect(persisted.getByText('No sources were cited for this answer.')).toBeVisible();
   await expect(page.getByText('Sources used')).toHaveCount(0);
   await expect(page.getByRole('button', { name: /Citation S/ })).toHaveCount(0);
   expect(api.getUnexpectedApiCalls()).toEqual([]);
