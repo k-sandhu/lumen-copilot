@@ -9,6 +9,7 @@ import {
   type WorkTaskUpdate,
 } from '@/api';
 import { Icon } from '@/ui';
+import { WorkspacePanel } from '@/components/workspacePanels/WorkspacePanel';
 import { isConflict, isDenied, listKey, taskIndexKey, taskKey, useTaskAction } from './taskState';
 import { TaskReadStatus } from './TaskReadStatus';
 
@@ -54,7 +55,17 @@ export function TaskDetail({
   }
 
   return (
-    <section className="tasks-detail tasks-card" aria-label="Task details">
+    <WorkspacePanel
+      workspace="tasks"
+      panel="detail"
+      label="Task details"
+      aria-label="Task details"
+      className="tasks-detail tasks-card tasks-detail--panel lc-workspace-panel--fill"
+      widthEdge="start"
+      maxWideWidth={0.6}
+      clampParentHeight
+      reveal
+    >
       <TaskReadStatus
         waiting={task.isFetching}
         failed={task.isError}
@@ -85,7 +96,7 @@ export function TaskDetail({
           )}
         </div>
       )}
-    </section>
+    </WorkspacePanel>
   );
 }
 

@@ -9,6 +9,7 @@ import {
   type TaskListDetail,
 } from '@/api';
 import { Icon } from '@/ui';
+import { WorkspacePanel } from '@/components/workspacePanels/WorkspacePanel';
 import { isDenied, taskHref, taskIndexKey, usePage, useTaskAction, useTaskRead } from './taskState';
 import { TaskPager, TaskReadStatus } from './TaskReadStatus';
 import { TaskMembers } from './TaskMembers';
@@ -77,7 +78,18 @@ export function TaskListPane({
           </button>
         )}
       </div>
-      {members && <TaskMembers list={list} ownsList={ownsList} recheckList={recheckList} />}
+      {members && (
+        <WorkspacePanel
+          workspace="tasks"
+          panel="roster"
+          label="List members"
+          className="tasks-members-panel"
+          clampParentHeight
+          reveal
+        >
+          <TaskMembers list={list} ownsList={ownsList} recheckList={recheckList} />
+        </WorkspacePanel>
+      )}
       <QuickCreateTask listId={list.id} onCreated={page.reset} recheckList={recheckList} />
       <div className="tasks-filters">
         <label>

@@ -126,6 +126,41 @@ describe('Tasks workspace', () => {
     expect(reads[0]?.[1]?.cache).toBe('no-store');
   });
 
+  it('supports keyboard resizing and restores the same task editor with its unsaved draft', async () => {
+    fixture();
+    const user = mount(taskPath);
+    const notes = await screen.findByRole('textbox', { name: 'Notes' });
+    await user.type(notes, ' draft stays here');
+
+    const width = screen.getByRole('separator', { name: 'Resize Task details width' });
+    const height = screen.getByRole('separator', { name: 'Resize Task details height' });
+    const originalWidth = Number(width.getAttribute('aria-valuenow'));
+    const originalHeight = Number(height.getAttribute('aria-valuenow'));
+    width.focus();
+    await user.keyboard('{ArrowLeft}');
+    expect(Number(width.getAttribute('aria-valuenow'))).toBeGreaterThan(originalWidth);
+    expect(Number(height.getAttribute('aria-valuenow'))).toBe(originalHeight);
+    height.focus();
+    await user.keyboard('{ArrowDown}');
+    expect(Number(height.getAttribute('aria-valuenow'))).toBeGreaterThan(originalHeight);
+
+    await user.click(screen.getByRole('button', { name: 'Hide Task details' }));
+    expect(screen.queryByRole('textbox', { name: 'Notes' })).toBeNull();
+    const restore = screen.getByRole('button', { name: 'Show Task details' });
+    expect(restore).toHaveFocus();
+    await user.click(restore);
+    expect(screen.getByRole('textbox', { name: 'Notes' })).toBe(notes);
+    expect(notes).toHaveValue('Original note draft stays here');
+    await user.click(screen.getByRole('button', { name: 'Reset Task details layout' }));
+    expect(
+      Number(
+        screen
+          .getByRole('separator', { name: 'Resize Task details width' })
+          .getAttribute('aria-valuenow'),
+      ),
+    ).toBe(originalWidth);
+  });
+
   it('uses a generic denial without displaying the task or roster', async () => {
     fixture((path) =>
       path === taskApi ? json({ status: 404, title: 'Private task name' }, 404) : undefined,

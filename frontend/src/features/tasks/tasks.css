@@ -73,7 +73,30 @@
   flex: 1;
 }
 .tasks-selected-grid[data-detail='true'] {
-  grid-template-columns: minmax(0, 1fr) minmax(16rem, 0.9fr);
+  display: flex;
+}
+.tasks-selected-grid[data-detail='true'] > .tasks-list {
+  flex: 1 1 auto;
+}
+.tasks-card.tasks-detail--panel {
+  --lc-panel-default-width: clamp(16rem, 46%, 30rem);
+  align-self: flex-start;
+  margin-inline-start: auto;
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+}
+.tasks-detail--panel > .lc-workspace-panel__body {
+  padding: clamp(0.7rem, 1.3vw, 1.15rem);
+}
+.tasks-members-panel {
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 0.6rem;
+}
+.tasks-members-panel .tasks-members {
+  border: 0;
+  border-radius: 0;
 }
 .tasks-workspace [hidden] {
   display: none;
@@ -351,6 +374,9 @@
   .tasks-grid,
   .tasks-selected-grid[data-detail='true'] {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .tasks-card.tasks-detail--panel {
+    --lc-panel-default-width: 100%;
   }
   .tasks-workspace:not([data-view='directory']) .tasks-directory,
   .tasks-workspace[data-view='task'] .tasks-list,
