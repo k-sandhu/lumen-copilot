@@ -5,8 +5,8 @@
  * transition so the next user in the tab never sees it.
  */
 import { act } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { clearAccessToken, setAccessToken } from '@/api';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { clearAccessToken, logout, setAccessToken } from '@/api';
 import { PRINCIPAL_SCOPED_PREFIX } from '@/lib/principalScopedState';
 import { renderWithQuery } from '@/test/renderWithQuery';
 import { CHAT_DRAFTS_STORAGE_KEY, useChatStore } from './chatStore';
@@ -20,6 +20,7 @@ beforeEach(() => {
 afterEach(() => {
   clearAccessToken();
   sessionStorage.clear();
+  vi.restoreAllMocks();
 });
 
 describe('chat composer drafts', () => {
@@ -106,5 +107,61 @@ describe('chat composer drafts', () => {
     act(() => setAccessToken('jwt-b', 'login'));
 
     expect(useChatStore.getState().drafts).toEqual({});
+  });
+
+  it('logout clears activeSessionId and all per-user chat state before the next user signs in (#903)', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 204 }));
+    act(() => setAccessToken('jwt-a', 'login'));
+    renderWithQuery(<div>lifecycle harness</div>);
+    act(() => {
+      const chat = useChatStore.getState();
+      chat.openSession('user-a-session');
+      chat.startStream('user-a-stream');
+      chat.setPendingModel('frontier/opus');
+      chat.openViewer({
+        kind: 'web',
+        id: 'cit-1',
+        handle: 'W1',
+        url: 'https://example.test/a',
+        webTitle: 'User A source',
+        snippet: 'confidential',
+      });
+      chat.setDraft('user-a-session', 'user A unsent text');
+    });
+
+    await act(async () => {
+      await logout();
+    });
+
+    expect(useChatStore.getState()).toMatchObject({
+      activeSessionId: null,
+      activeStreamId: null,
+      pendingModel: null,
+      viewer: null,
+      panel: null,
+      drafts: {},
+    });
+    expect(sessionStorage.getItem(STORAGE_KEY)).toBeNull();
+
+    act(() => setAccessToken('jwt-b', 'login'));
+
+    expect(useChatStore.getState().activeSessionId).toBeNull();
+    expect(useChatStore.getState().drafts).toEqual({});
+    expect(sessionStorage.getItem(STORAGE_KEY)).toBeNull();
+  });
+
+  it('ignores any injected activeSessionId in persisted sessionStorage on rehydrate (#903)', async () => {
+    sessionStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({
+        state: { activeSessionId: 'user-a-session', drafts: { s9: 'kept draft' } },
+        version: 0,
+      }),
+    );
+
+    await useChatStore.persist.rehydrate();
+
+    expect(useChatStore.getState().activeSessionId).toBeNull();
+    expect(useChatStore.getState().drafts).toEqual({ s9: 'kept draft' });
   });
 });

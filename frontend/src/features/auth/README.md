@@ -39,10 +39,14 @@ Feature (`features/auth`):
 - `model/queries.ts` — `useCurrentUser` (`GET /auth/me`), `useLogin`, `useLogout`.
 - `model/useBootstrapSession.ts` — one boot-time silent refresh so a reload keeps
   the session; until it resolves the guard shows a loading state (no login flash).
+  A failed boot refresh wipes principal-scoped UI state (`lib/principalScopedState`)
+  before transitioning to unauthenticated (#903).
 - `components/LoginScreen.tsx` — email+password → `POST /auth/login`. Bad creds show
   a **single generic** message (AC-4: no account-existence disclosure).
 - `components/RouteGuard.tsx` — unauthenticated → login; authenticated → children;
-  bootstrapping → loading.
+  bootstrapping → loading. Also scrubs `/c/:sessionId` chat routes back to `/` on
+  logout, principal switches, and unauthenticated loads so the next user on the
+  same tab never lands on the previous user's conversation (#903).
 - `components/CurrentUserMenu.tsx` — current user + sign out, in the shell header.
 - `model/capabilities.ts` — the typed frontend capability policy (#363): each
   `Capability` (today `audit.view` → `admin`/`security`, mirroring the backend

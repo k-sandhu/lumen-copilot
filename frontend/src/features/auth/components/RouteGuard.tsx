@@ -10,43 +10,95 @@
  * in the app clears the token, which the authStore observes → unauthenticated →
  * this guard swaps back to the login screen (AC-4).
  */
-import type { ReactNode } from 'react';
+import { useLayoutEffect, useRef, type ReactNode } from 'react';
+import { useInRouterContext, useLocation, useNavigate } from 'react-router-dom';
+import { registerPrincipalScopedReset } from '@/lib/principalScopedState';
 import { Icon } from '@/ui';
-import { useAuthStore } from '../model/authStore';
+import { useAuthStore, type AuthStatus } from '../model/authStore';
 import { useBootstrapSession } from '../model/useBootstrapSession';
 import { LoginScreen } from './LoginScreen';
+
+function isChatSessionPath(pathname: string): boolean {
+  return pathname === '/c' || pathname.startsWith('/c/');
+}
+
+function ChatSessionRouteReset({ status }: { status: AuthStatus }) {
+  const navigate = useNavigate();
+  const { pathname } = useLocation();
+  const latestRef = useRef({ pathname, status });
+  latestRef.current = { pathname, status };
+
+  // Leaving an authenticated session (logout, failed refresh, or direct
+  // principal switch) must drop any `/c/:sessionId` URL immediately so the
+  // previous user's session id never survives into the next login (#903).
+  useLayoutEffect(
+    () =>
+      registerPrincipalScopedReset(() => {
+        const { pathname: currentPath, status: currentStatus } = latestRef.current;
+        if (currentStatus === 'authenticated' && isChatSessionPath(currentPath)) {
+          navigate('/', { replace: true });
+        }
+      }),
+    [navigate],
+  );
+
+  // Also scrub `/c/:sessionId` whenever the guard is unauthenticated (e.g.
+  // reload after session expiry / revoked cookie before AppShell mounts).
+  useLayoutEffect(() => {
+    if (status === 'unauthenticated' && isChatSessionPath(pathname)) {
+      navigate('/', { replace: true });
+    }
+  }, [status, pathname, navigate]);
+
+  return null;
+}
 
 export function RouteGuard({ children }: { children: ReactNode }) {
   useBootstrapSession();
   const status = useAuthStore((s) => s.status);
+  const inRouter = useInRouterContext();
+  const routeReset = inRouter ? <ChatSessionRouteReset status={status} /> : null;
 
   if (status === 'unknown') {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[var(--bg)] p-6 text-foreground">
-        <div
-          role="status"
-          aria-live="polite"
-          className="lc-surface-card flex w-full max-w-xs flex-col items-center gap-4 px-7 py-8 text-center"
-        >
-          <span
-            aria-hidden="true"
-            className="grid h-10 w-10 place-items-center rounded-[var(--r-md)] border border-border bg-surface-muted text-foreground-muted"
+      <>
+        {routeReset}
+        <div className="flex min-h-screen items-center justify-center bg-[var(--bg)] p-6 text-foreground">
+          <div
+            role="status"
+            aria-live="polite"
+            className="lc-surface-card flex w-full max-w-xs flex-col items-center gap-4 px-7 py-8 text-center"
           >
-            <Icon name="sparkles" className="!h-5 !w-5" />
-          </span>
-          <div className="space-y-1">
-            <p className="text-sm font-semibold text-foreground">Restoring your session…</p>
-            <p className="text-xs text-foreground-muted">Verifying workspace credentials</p>
+            <span
+              aria-hidden="true"
+              className="grid h-10 w-10 place-items-center rounded-[var(--r-md)] border border-border bg-surface-muted text-foreground-muted"
+            >
+              <Icon name="sparkles" className="!h-5 !w-5" />
+            </span>
+            <div className="space-y-1">
+              <p className="text-sm font-semibold text-foreground">Restoring your session…</p>
+              <p className="text-xs text-foreground-muted">Verifying workspace credentials</p>
+            </div>
+            <div className="lc-skeleton w-full" style={{ height: 6 }} aria-hidden="true" />
           </div>
-          <div className="lc-skeleton w-full" style={{ height: 6 }} aria-hidden="true" />
         </div>
-      </div>
+      </>
     );
   }
 
   if (status === 'unauthenticated') {
-    return <LoginScreen />;
+    return (
+      <>
+        {routeReset}
+        <LoginScreen />
+      </>
+    );
   }
 
-  return <>{children}</>;
+  return (
+    <>
+      {routeReset}
+      {children}
+    </>
+  );
 }

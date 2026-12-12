@@ -15,6 +15,7 @@
  */
 import { useEffect } from 'react';
 import { refresh } from '@/api';
+import { resetPrincipalScopedState } from '@/lib/principalScopedState';
 import { useAuthStore } from './authStore';
 
 let bootstrapPromise: Promise<void> | null = null;
@@ -27,6 +28,10 @@ export function bootstrapSession(): Promise<void> {
         await refresh();
         useAuthStore.getState().markAuthenticated();
       } catch {
+        // No authenticated session: wipe any leftover principal-scoped UI state
+        // (e.g. previous user's chat state or sessionStorage drafts, #903) before
+        // rendering the login screen.
+        resetPrincipalScopedState();
         useAuthStore.getState().markUnauthenticated();
       }
     })();
