@@ -260,6 +260,7 @@ ALLOWED_DEPLOYMENT_CONFIG: frozenset[str] = frozenset(
         "chat_max_output_tokens_per_answer",
         "chat_max_cost_usd_per_answer",
         "chat_max_tool_turns",
+        "builtin_skill_versions",
         "chat_model_registry",
         "chat_prompt_cache_enabled",
         "chat_shutdown_grace_seconds",
