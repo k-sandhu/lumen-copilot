@@ -27,6 +27,11 @@ Two decisions are load-bearing on the invariants and are non-negotiable in every
 
 ## Decision
 
+Built-in skills amendment (2026-12-11, #1017):
+[spec 0041](../specs/0041-built-in-skills.md) adds a versioned, curated library
+without widening assistant or user permissions. The custom Skills data model
+and sharing decision in §6 remains deferred.
+
 Session scope projection amendment (2026-10-29, #581 part 2):
 [spec 0030](../specs/0030-session-effective-knowledge-scope.md) defines the
 server-authoritative pinned scope returned on chat sessions and the fixed
@@ -115,6 +120,8 @@ The enum (E7-7, [#218](https://github.com/k-sandhu/lumen-copilot/issues/218)):
 - **Admin caps.** A tenant policy ceilings the maximum autonomy an assistant may be **published**/upgraded to (globally, or per tool/department/user-group — the exact granularity is [#218](https://github.com/k-sandhu/lumen-copilot/issues/218)'s to implement). Publishing above the cap is **rejected and audited**. Cap changes are audited. The enforcement lives in `services/` (the publish use-case) and again in CC-A's invoke path (defense in depth), not in the router.
 
 ### 4. Ownership — owner + backup to publish; audited transfer; orphan handling
+
+Assistant roster reads ([#1035](https://github.com/k-sandhu/lumen-copilot/issues/1035)) use the current authenticated principal. The library and editor request the admin-only member roster only after the current principal is confirmed as an admin. Members and security reviewers keep the existing assistant access and safe owner labels. The editor explains that setting owner and backup requires an admin. Cache entries are isolated to the current admin and tenant, and an account or role change cancels pending roster work and hides its result. The admin endpoint continues to enforce authorization.
 
 (E6-8, governed by [#217](https://github.com/k-sandhu/lumen-copilot/issues/217).)
 

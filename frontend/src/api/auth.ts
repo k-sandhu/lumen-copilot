@@ -44,8 +44,11 @@ export async function refresh(): Promise<TokenResponse> {
 }
 
 /** The authenticated principal (AC-2). */
-export function getCurrentUser(signal?: AbortSignal): Promise<CurrentUser> {
-  return request<CurrentUser>('/auth/me', { signal });
+export function getCurrentUser(
+  signal?: AbortSignal,
+  options: Pick<RequestInit, 'cache'> = {},
+): Promise<CurrentUser> {
+  return request<CurrentUser>('/auth/me', { signal, ...options });
 }
 
 /**

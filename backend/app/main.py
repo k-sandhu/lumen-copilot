@@ -42,6 +42,7 @@ from app.realtime.chat_ws import router as chat_ws_router
 from app.realtime.health_ws import router as health_ws_router
 from app.sandbox.accounting import aclose_sandbox_accounting_pools
 from app.search import aclose_search_store
+from app.services.skills.catalog import configured_catalog
 from app.services.stream_registry import StreamRegistry
 from app.storage import aclose_object_store_clients
 from app.tasks.rate_limit import aclose_async_rate_limit_pools
@@ -231,6 +232,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     construct an app with injected settings.
     """
     settings = settings or get_settings()
+    configured_catalog(settings.builtin_skill_versions)
     configure_logging(
         log_level=settings.log_level,
         json_logs=settings.environment != "local",

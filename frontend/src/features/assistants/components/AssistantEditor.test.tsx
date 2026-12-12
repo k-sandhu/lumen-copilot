@@ -69,6 +69,14 @@ const members: Member[] = [
   { id: 'u1', email: 'ada@acme.com', role: ['member'], email_attested_at: null },
   { id: 'u2', email: 'grace@acme.com', role: ['admin'], email_attested_at: null },
 ];
+const currentAdmin = {
+  id: 'u2',
+  tenant_id: 'tenant-fixture',
+  tenant_name: 'Fixture',
+  email: 'grace@acme.com',
+  roles: ['admin'],
+  created_at: '2026-07-01T00:00:00Z',
+};
 
 /**
  * The tool catalogue GET /tools serves the allow-list picker (#505). `run_python` is
@@ -128,6 +136,7 @@ function mockRoutes(opts: {
       return Promise.resolve(json(a ?? makeAssistant()));
     }
     if (url.includes('/tools')) return Promise.resolve(json({ items: toolCatalog }));
+    if (url.includes('/auth/me')) return Promise.resolve(json(currentAdmin));
     if (url.includes('/admin/members'))
       return Promise.resolve(json({ items: members, next_cursor: null }));
     if (url.includes('/models')) return Promise.resolve(json({ items: [] }));
@@ -245,6 +254,7 @@ describe('AssistantEditor — granting run_python (#505)', () => {
         return Promise.resolve(json(makeAssistant()));
       }
       if (url.includes('/tools')) return Promise.resolve(json({ items: toolCatalog }));
+      if (url.includes('/auth/me')) return Promise.resolve(json(currentAdmin));
       if (url.includes('/admin/members'))
         return Promise.resolve(json({ items: members, next_cursor: null }));
       return Promise.resolve(json({ items: [], next_cursor: null }));
@@ -425,6 +435,7 @@ describe('AssistantEditor — rollback re-syncs the form (#587)', () => {
         return Promise.resolve(json(head));
       }
       if (url.includes('/tools')) return Promise.resolve(json({ items: toolCatalog }));
+      if (url.includes('/auth/me')) return Promise.resolve(json(currentAdmin));
       if (url.includes('/admin/members'))
         return Promise.resolve(json({ items: members, next_cursor: null }));
       return Promise.resolve(json({ items: [], next_cursor: null }));

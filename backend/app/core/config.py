@@ -16,16 +16,20 @@ import base64
 import binascii
 import hashlib
 import json
+import os
 import re
 from decimal import Decimal
 from functools import lru_cache
-from typing import Annotated, Self
+from pathlib import Path
+from typing import Annotated, Literal, Self
 from urllib.parse import urlsplit
+from uuid import UUID
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, StrictInt, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 from app import __version__ as _APP_VERSION
+from app.core.managed_model_settings import ManagedModelSetting, ManagedProvider
 from app.domain.models import ModelTier
 
 # Embedding storage is a schema contract, not a deploy-time guess (#346).  Keep
@@ -709,6 +713,56 @@ class Settings(PasswordHashingSettings):
     # FAST-tier model since #490), never from ``llm_model``. Kept a distinct
     # value deliberately so the two do not silently conflate (#490 AC-5).
     llm_model: str = Field(default="openrouter/openai/gpt-4o-mini", alias="LLM_MODEL")
+
+    llm_managed_models: tuple[ManagedModelSetting, ...] = Field(
+        default=(), alias="LLM_MANAGED_MODELS"
+    )
+    llm_managed_regions: dict[ManagedProvider, frozenset[str]] = Field(
+        default_factory=dict, alias="LLM_MANAGED_REGIONS"
+    )
+    llm_managed_aws_identity: Literal["web_identity", "container", "instance"] | None = Field(
+        default=None, alias="LLM_MANAGED_AWS_IDENTITY"
+    )
+    llm_managed_azure_tenant_id: UUID | None = Field(
+        default=None, alias="LLM_MANAGED_AZURE_TENANT_ID"
+    )
+    llm_managed_azure_client_id: UUID | None = Field(
+        default=None, alias="LLM_MANAGED_AZURE_CLIENT_ID"
+    )
+    llm_managed_azure_token_file: Path | None = Field(
+        default=None, alias="LLM_MANAGED_AZURE_TOKEN_FILE"
+    )
+    llm_managed_vertex_credential_file: Path | None = Field(
+        default=None, alias="LLM_MANAGED_VERTEX_CREDENTIAL_FILE"
+    )
+
+    @model_validator(mode="after")
+    def _validate_managed_model_ids(self) -> Self:
+        if len({route.id for route in self.llm_managed_models}) != len(self.llm_managed_models):
+            raise ValueError("LLM_MANAGED_MODELS contains duplicate model IDs")
+        return self
+
+    def managed_model(self, model_id: str) -> ManagedModelSetting | None:
+        """Return the explicitly registered model or let the gateway deny it."""
+        return next((route for route in self.llm_managed_models if route.id == model_id), None)
+
+    @staticmethod
+    def managed_identity_has_ambient_override(provider: ManagedProvider) -> bool:
+        """Guard pinned LiteLLM's own environment fallbacks before dispatch."""
+        keys = {
+            "bedrock": (
+                "AWS_BEDROCK_RUNTIME_ENDPOINT",
+                "AWS_PROFILE_NAME",
+                "AWS_ROLE_NAME",
+                "AWS_SESSION_NAME",
+                "AWS_WEB_IDENTITY_TOKEN",
+                "AWS_STS_ENDPOINT",
+            ),
+            "azure": ("AZURE_API_KEY", "AZURE_OPENAI_API_KEY", "AZURE_AD_TOKEN", "AZURE_API_TYPE"),
+            "vertex_ai": (),
+        }[provider]
+        return any(key in os.environ for key in keys)
+
     # Embedding model id (issue #32). OpenRouter serves embeddings on an
     # OpenAI-compatible endpoint; LiteLLM's native ``openrouter/`` route for
     # embeddings is unreliable (BerriAI/litellm#17773), so embeddings go through
@@ -833,6 +887,9 @@ class Settings(PasswordHashingSettings):
     # limits are config). Bounded to the same 1–50 band as the per-tenant
     # override so neither path can disable bounding or explode answer cost.
     chat_max_tool_turns: int = Field(default=20, alias="CHAT_MAX_TOOL_TURNS")
+    builtin_skill_versions: dict[str, StrictInt | None] = Field(
+        default_factory=dict, alias="BUILTIN_SKILL_VERSIONS"
+    )
 
     @field_validator("chat_max_tool_turns")
     @classmethod
@@ -1773,6 +1830,19 @@ class Settings(PasswordHashingSettings):
         coordinate-defining input changes. URL credentials/query/fragment are
         deliberately excluded from the persisted fingerprint.
         """
+
+        managed = self.managed_model(self.llm_embedding_model)
+        if managed is not None:
+            managed_payload = json.dumps(
+                {
+                    **managed.embedding_identity(),
+                    "dimensions": self.llm_embedding_dimensions,
+                    "revision": EMBEDDING_SPACE_REVISION,
+                },
+                sort_keys=True,
+                separators=(",", ":"),
+            )
+            return hashlib.sha256(managed_payload.encode("utf-8")).hexdigest()
 
         raw_base = self.llm_embedding_api_base.strip()
         parsed = urlsplit(raw_base)
