@@ -1,4 +1,4 @@
-import { expect, test, type Locator } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import { performance } from 'node:perf_hooks';
@@ -32,6 +32,28 @@ const CASES = [
 type CaseId = (typeof CASES)[number];
 type Status = 'completed' | 'failed' | 'timed_out';
 
+interface WorkspaceDiagnostic {
+  viewport: string;
+  typing_ms: number[];
+  pane_switch_ms: number[];
+  heap_before_bytes: number | null;
+  heap_after_bytes: number | null;
+}
+
+async function usedHeapBytes(page: Page): Promise<number | null> {
+  const session = await page.context().newCDPSession(page);
+  try {
+    await session.send('Performance.enable');
+    await session.send('HeapProfiler.collectGarbage');
+    const { metrics } = await session.send('Performance.getMetrics');
+    return metrics.find(({ name }) => name === 'JSHeapUsedSize')?.value ?? null;
+  } finally {
+    await session.detach();
+  }
+}
+
+const EXTENDED_WORKSPACE = process.env.LUMEN_WORKSPACE_DIAGNOSTICS === '1';
+
 test.skip(process.env.LUMEN_JOURNEY_BENCHMARK !== '1', 'On-demand synthetic benchmark');
 
 async function visible(locator: Locator) {
@@ -61,6 +83,7 @@ test('measures usable synthetic browser journeys and closes every context', asyn
     phases_ms: Record<string, number | null>;
     checks: { usable: boolean };
   }[] = [];
+  const diagnostics: WorkspaceDiagnostic[] = [];
   let cleanupVerified = true;
   let verifiedProfiles = 0;
   try {
@@ -69,6 +92,16 @@ test('measures usable synthetic browser journeys and closes every context', asyn
       const context = await browser.newContext({ baseURL, viewport, serviceWorkers: 'block' });
       try {
         const page = await context.newPage();
+        const diagnostic: WorkspaceDiagnostic | undefined = EXTENDED_WORKSPACE
+          ? {
+              viewport: profile,
+              typing_ms: [],
+              pane_switch_ms: [],
+              heap_before_bytes: null,
+              heap_after_bytes: null,
+            }
+          : undefined;
+        if (diagnostic) diagnostics.push(diagnostic);
         const scenario = await installJourneyScenario(page, baseURL);
         const composer = page.getByLabel('Message', { exact: true });
         const newChat = page.getByRole('button', { name: 'New chat', exact: true });
@@ -131,6 +164,16 @@ test('measures usable synthetic browser journeys and closes every context', asyn
           await newConversation();
           await openComposer();
         });
+        if (diagnostic) {
+          for (let pass = 0; pass < 6; pass++) {
+            const start = performance.now();
+            await composer.pressSequentially('Retain this draft');
+            await expect(composer).toHaveValue('Retain this draft');
+            await visible(composer);
+            diagnostic.typing_ms.push(performance.now() - start);
+            await composer.clear();
+          }
+        }
         await page.goto('/search');
         const query = page.getByRole('combobox', { name: 'Search your sources' });
         await query.fill('retention');
@@ -177,6 +220,24 @@ test('measures usable synthetic browser journeys and closes every context', asyn
           await visible(source.getByText(SNIPPET).first());
         });
         await page.getByRole('button', { name: 'Close document viewer' }).click();
+        if (diagnostic) {
+          const pane = page.getByRole('region', { name: `Cited document: ${TITLE}` });
+          const close = page.getByRole('button', { name: 'Close document viewer' });
+          await composer.fill('Draft across panes');
+          diagnostic.heap_before_bytes = await usedHeapBytes(page);
+          for (let pass = 0; pass < 8; pass++) {
+            const start = performance.now();
+            await citation.click();
+            await visible(pane.getByText(SNIPPET).first());
+            await close.click();
+            await expect(pane).toBeHidden();
+            await expect(composer).toHaveValue('Draft across panes');
+            await visible(composer);
+            diagnostic.pane_switch_ms.push(performance.now() - start);
+          }
+          diagnostic.heap_after_bytes = await usedHeapBytes(page);
+          await composer.clear();
+        }
         await newConversation();
         await submit('Exercise cancellation');
         await visible(page.getByText(PARTIAL, { exact: true }).last());
@@ -221,6 +282,12 @@ test('measures usable synthetic browser journeys and closes every context', asyn
         2,
       ),
     );
+    if (EXTENDED_WORKSPACE) {
+      await writeFile(
+        info.outputPath('workspace-diagnostics.json'),
+        JSON.stringify(diagnostics, null, 2),
+      );
+    }
     console.info(`Journey observations: ${artifact}`);
   }
   expect(cleanupVerified).toBe(true);
