@@ -21,6 +21,7 @@ deployment. Existing model IDs and the default configuration remain valid.
 Official references for the provider wire and workload setup are
 [AWS Converse and streaming tool support](https://docs.aws.amazon.com/bedrock/latest/userguide/tool-use-client-side.html),
 [AWS credentials](https://docs.aws.amazon.com/boto3/latest/guide/credentials.html),
+[AWS endpoint resolution](https://docs.aws.amazon.com/sdkref/latest/guide/feature-ss-endpoints.html),
 [Azure deployment names](https://learn.microsoft.com/en-us/azure/developer/ai/how-to/switching-endpoints),
 [Azure workload authentication](https://learn.microsoft.com/en-us/python/api/azure-identity/azure.identity.aio.workloadidentitycredential),
 [Vertex model locations](https://docs.cloud.google.com/gemini/platform/resources/locations),
@@ -87,8 +88,17 @@ cloud-platform and refreshes the mounted subject through Google Auth. It
 supplies the access token to a request-local instance of LiteLLM's Vertex
 adapter with the selected project and region. This isolates a managed
 request from the installed SDK's process-global legacy Vertex credentials.
-The managed Vertex adapter uses the gateway's audit, usage and latency
-reporting and omits the SDK's raw request and response callbacks.
+
+Managed Azure requests use a resource-bound OpenAI SDK client over the
+gateway pool, with redirects and SDK retries disabled. A competing SDK key
+or inherited authentication headers reject the managed route. Bedrock's
+workload STS client uses AWS regional endpoints and ignores endpoint URL
+overrides from the environment and shared profile. Vertex identity
+exchanges reject redirects and endpoints outside the validated STS or
+impersonation locations.
+Managed adapters use the gateway's audit, usage and latency
+reporting and suppress the SDK's raw request and response callbacks.
+Managed transport rejects enabled SDK verbose output.
 
 The adapter uses the locked `aiobotocore`, `azure-identity`, and `google-auth`
 libraries for credential handling. Cloud authorities, service identities and
@@ -108,6 +118,8 @@ index before binding the new vector space to production. The gateway accepts pro
 The separately tracked cutover verifies the target schema/provider dimensions,
 embeds the corpus into an isolated index and checks counts, ACL parity, citation
 read-back, exact fingerprint, readiness and rollback before enabling the route.
+[Titan Text Embeddings V2](https://docs.aws.amazon.com/bedrock/latest/userguide/model-parameters-titan-embed-text.html) produces at most 1024 dimensions.
+Using it requires a separate index and ingestion width under #1007.
 For Vertex, set the ingestion batch size to the selected model's documented
 request limit. A gemini-embedding-001 cutover uses
 `INGESTION_EMBED_BATCH_SIZE=1`.

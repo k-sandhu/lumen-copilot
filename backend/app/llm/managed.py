@@ -7,11 +7,10 @@ import json
 import logging
 import re
 import time
-from collections.abc import AsyncIterable, AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterable, AsyncIterator, Awaitable, Callable, Mapping
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import urlsplit
@@ -22,10 +21,12 @@ from app.core.managed_model_settings import (
     ManagedCapability,
     ManagedModelSetting,
 )
+from app.llm.provider_http import provider_session
 
 if TYPE_CHECKING:
     from app.llm.managed_vertex import VertexTransport
 
+_VERTEX_STS_URL = "https://sts.googleapis.com/v1/token"
 _VERTEX_SCOPE = "https://www.googleapis.com/auth/cloud-platform"
 _AZURE_SCOPE = "https://cognitiveservices.azure.com/.default"
 _AWS_WORKLOAD_METHODS = {
@@ -58,6 +59,7 @@ async def provider_await[T](call: Awaitable[T], *, managed: bool) -> T:
         "botocore.endpoint",
         "aiobotocore.auth",
         "aiobotocore.endpoint",
+        "aiobotocore.credentials",
         "google.auth.transport.requests",
         "azure.core.pipeline.policies.http_logging_policy",
     ):
@@ -102,6 +104,16 @@ def provider_completion(managed: ManagedDispatch | None, **kwargs: Any) -> Await
         kwargs.pop("num_retries", None)
         kwargs.pop("logger_fn", None)
         return managed.vertex.completion(**kwargs)
+    if managed is not None:
+        from app.llm.managed_logging import managed_logging
+
+        kwargs["litellm_logging_obj"] = managed_logging(
+            managed.model,
+            call_type="acompletion",
+            stream=kwargs["stream"],
+            include_usage=managed.stream_usage_flag and kwargs["stream"],
+            on_dispatch=kwargs.pop("logger_fn"),
+        )
     return cast(Awaitable[Any], litellm.acompletion(**kwargs))
 
 
@@ -112,6 +124,15 @@ def provider_embedding(managed: ManagedDispatch | None, **kwargs: Any) -> Awaita
         kwargs.pop("max_retries", None)
         kwargs.pop("logger_fn", None)
         return managed.vertex.embedding(**kwargs)
+    if managed is not None:
+        from app.llm.managed_logging import managed_logging
+
+        kwargs["litellm_logging_obj"] = managed_logging(
+            managed.model,
+            call_type="aembedding",
+            stream=False,
+            on_dispatch=kwargs.pop("logger_fn"),
+        )
     return cast(Awaitable[Any], litellm.aembedding(**kwargs))
 
 
@@ -139,6 +160,7 @@ class ManagedCredentials:
         self._vertex_lock = asyncio.Lock()
 
     async def aws_options(self, region: str) -> dict[str, Any]:
+        from aiobotocore.config import AioConfig
         from aiobotocore.session import get_session
 
         identity = self._settings.llm_managed_aws_identity
@@ -149,6 +171,8 @@ class ManagedCredentials:
         if session is None:
             session = get_session()
             session.set_config_variable("region", region)
+            session.set_config_variable("sts_regional_endpoints", "regional")
+            session.set_default_client_config(AioConfig(ignore_configured_endpoint_urls=True))
             resolver = session.get_component("credential_provider")
             resolver.providers[:] = [p for p in resolver.providers if p.METHOD == method]
             self._aws_sessions[region] = session
@@ -180,7 +204,12 @@ class ManagedCredentials:
             if current is not None and current.expires_on > time.time() + 60:
                 return current.value
             async with WorkloadIdentityCredential(
-                tenant_id=str(tenant), client_id=str(app), token_file_path=str(token_file)
+                tenant_id=str(tenant),
+                client_id=str(app),
+                token_file_path=str(token_file),
+                authority="login.microsoftonline.com",
+                disable_instance_discovery=True,
+                redirect_max=0,
             ) as credential:
                 token = await credential.get_token(_AZURE_SCOPE)
             if not token.token or token.expires_on <= time.time():
@@ -199,21 +228,64 @@ class ManagedCredentials:
             ):
                 return current.value
             self._vertex_token = await asyncio.to_thread(
-                _refresh_vertex_token, source, self._settings.llm_timeout_seconds
+                _refresh_vertex_token,
+                source,
+                self._settings.llm_timeout_seconds,
+                asyncio.get_running_loop(),
             )
             return self._vertex_token.value
 
 
-def _refresh_vertex_token(path: Path, timeout: float) -> _VertexToken:
-    from google.auth import identity_pool
-    from google.auth.transport.requests import Request
-    from requests import Session
+@dataclass(frozen=True, slots=True)
+class _IdentityResponse:
+    status: int
+    data: bytes = field(repr=False)
+    headers: Mapping[str, str] = field(repr=False)
 
-    credentials = identity_pool.Credentials.from_info(  # type: ignore[no-untyped-call]
-        _vertex_external_account(path), scopes=[_VERTEX_SCOPE]
+
+async def _exchange_vertex_identity(
+    method: str,
+    url: str,
+    body: bytes | None,
+    headers: Mapping[str, str] | None,
+    request_timeout: float,
+) -> _IdentityResponse:
+    response = await provider_session().request(
+        method, url, content=body, headers=headers, follow_redirects=False, timeout=request_timeout
     )
-    with Session() as session:
-        credentials.refresh(partial(Request(session), timeout=timeout))
+    if response.is_redirect:
+        raise ValueError("Vertex workload identity endpoint redirected")
+    return _IdentityResponse(response.status_code, response.content, response.headers)
+
+
+def _refresh_vertex_token(
+    path: Path, timeout: float, loop: asyncio.AbstractEventLoop
+) -> _VertexToken:
+    from google.auth import identity_pool
+
+    config = _vertex_external_account(path)
+    impersonation = config.get("service_account_impersonation_url")
+
+    def send(
+        url: str,
+        method: str = "GET",
+        body: bytes | None = None,
+        headers: Mapping[str, str] | None = None,
+        **_: Any,
+    ) -> _IdentityResponse:
+        if method != "POST" or url not in (_VERTEX_STS_URL, impersonation):
+            raise ValueError("Vertex workload identity endpoint is unavailable")
+        exchange = asyncio.run_coroutine_threadsafe(
+            _exchange_vertex_identity(method, url, body, headers, timeout), loop
+        )
+        try:
+            return exchange.result(timeout)
+        except TimeoutError:
+            exchange.cancel()
+            raise
+
+    credentials = identity_pool.Credentials.from_info(config, scopes=[_VERTEX_SCOPE])  # type: ignore[no-untyped-call]
+    credentials.refresh(send)
     expiry = credentials.expiry
     if not credentials.token or expiry is None:
         raise ValueError("Vertex workload identity returned an incomplete token")
@@ -245,7 +317,7 @@ def _vertex_external_account(path: Path) -> dict[str, Any]:
             r"[A-Za-z0-9_-]+/providers/[A-Za-z0-9_-]+",
             str(content.get("audience") or ""),
         )
-        or content.get("token_url") != "https://sts.googleapis.com/v1/token"
+        or content.get("token_url") != _VERTEX_STS_URL
         or not isinstance(subject_path, str)
         or not Path(subject_path).is_absolute()
         or not Path(subject_path).is_file()
@@ -327,10 +399,19 @@ async def managed_dispatch(
     capability: ManagedCapability,
 ) -> ManagedDispatch:
     """Resolve credentials on demand and construct only the configured provider request."""
-    if settings.managed_identity_has_ambient_override(route.provider):
+    import litellm
+
+    if settings.managed_identity_has_ambient_override(route.provider) or (
+        route.provider == "azure" and (litellm.api_key or litellm.azure_key or litellm.headers)
+    ):
         raise DependencyError(
             "Managed identity conflicts with ambient provider overrides.",
             code="managed_identity_unavailable",
+        )
+    if getattr(litellm, "set_verbose", False):
+        raise DependencyError(
+            "Managed model transport requires private SDK diagnostics.",
+            code="managed_diagnostics_unsupported",
         )
     try:
         async with asyncio.timeout(settings.llm_timeout_seconds):
@@ -339,11 +420,24 @@ async def managed_dispatch(
                 prefix = "bedrock" if capability == "embedding" else "bedrock/converse"
                 result = ManagedDispatch(f"{prefix}/{route.deployment}", aws)
             elif route.provider == "azure":
+                from app.llm.managed_azure import azure_workload_client
+
+                if route.azure_api_version is None:
+                    raise ValueError("Azure API version is required")
+                endpoint = f"https://{route.azure_resource}.openai.azure.com"
+                token = await credentials.azure_token()
                 azure = {
-                    "api_base": f"https://{route.azure_resource}.openai.azure.com",
+                    "api_base": endpoint,
                     "api_version": route.azure_api_version,
-                    "azure_ad_token": await credentials.azure_token(),
+                    "azure_ad_token": token,
                     "max_retries": 0,
+                    "client": azure_workload_client(
+                        endpoint=endpoint,
+                        deployment=route.deployment,
+                        api_version=route.azure_api_version,
+                        token=token,
+                        timeout=settings.llm_timeout_seconds,
+                    ),
                 }
                 result = ManagedDispatch(f"azure/{route.deployment}", azure, stream_usage_flag=True)
             else:

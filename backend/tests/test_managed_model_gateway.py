@@ -445,7 +445,10 @@ async def test_aws_selects_one_workload_method_and_refreshes(
 
     class FakeSession:
         def set_config_variable(self, key: str, value: str) -> None:
-            assert (key, value) == ("region", "us-west-2")
+            assert (key, value) in {("region", "us-west-2"), ("sts_regional_endpoints", "regional")}
+
+        def set_default_client_config(self, settings) -> None:
+            assert settings.ignore_configured_endpoint_urls is True
 
         def get_component(self, name: str) -> SimpleNamespace:
             assert name == "credential_provider"
@@ -616,7 +619,6 @@ async def test_vertex_federates_with_scopes_and_refreshes_mounted_oidc(
     from urllib.parse import parse_qs
 
     import httpx
-    from google.auth.transport.requests import Request
     from litellm.main import vertex_chat_completion
 
     subject = tmp_path / "subject.txt"
@@ -639,23 +641,22 @@ async def test_vertex_federates_with_scopes_and_refreshes_mounted_oidc(
     subjects = []
     auth_headers = []
 
-    def fake_sts(self, url, method="GET", body=None, **kwargs):
-        assert (method, url) == ("POST", "https://sts.googleapis.com/v1/token")
-        params = parse_qs(body.decode())
-        assert params["scope"] == ["https://www.googleapis.com/auth/cloud-platform"]
-        subjects.extend(params["subject_token"])
-        return SimpleNamespace(
-            status=200,
-            data=json.dumps(
-                {
+    async def fake_vertex(self, request: httpx.Request, **kwargs):
+        if request.url.host == "sts.googleapis.com":
+            assert kwargs["follow_redirects"] is False
+            assert request.method == "POST" and request.url.path == "/v1/token"
+            params = parse_qs(request.content.decode())
+            assert params["scope"] == ["https://www.googleapis.com/auth/cloud-platform"]
+            subjects.extend(params["subject_token"])
+            return httpx.Response(
+                200,
+                request=request,
+                json={
                     "access_token": f"fixture-access-token-{len(subjects)}",
                     "token_type": "Bearer",
                     "expires_in": 45 if len(subjects) == 1 else 3600,
-                }
-            ).encode(),
-        )
-
-    async def fake_vertex(self, request: httpx.Request, **kwargs):
+                },
+            )
         assert request.url.host == "us-central1-aiplatform.googleapis.com"
         assert request.url.path.endswith("/gemini-2.0-flash-001:generateContent")
         assert "/projects/fixture-project/locations/us-central1/" in request.url.path
@@ -683,7 +684,6 @@ async def test_vertex_federates_with_scopes_and_refreshes_mounted_oidc(
 
     # A prior legacy call's SDK-global token must not authorize managed traffic.
     monkeypatch.setattr(vertex_chat_completion, "access_token", "bad-global-access-token")
-    monkeypatch.setattr(Request, "__call__", fake_sts)
     monkeypatch.setattr(httpx.AsyncClient, "send", fake_vertex)
     caplog.set_level(logging.DEBUG, logger="LiteLLM")
     gateway = LLMGateway(settings)
@@ -833,3 +833,235 @@ async def test_vertex_abandoned_stream_closes_the_wire_response(
     finally:
         await output.aclose()
     assert body.closed
+
+
+@pytest.mark.parametrize("global_key", ["api_key", "azure_key"])
+async def test_managed_azure_rejects_competing_sdk_credentials(
+    configured: Settings,
+    credentials: None,
+    monkeypatch: pytest.MonkeyPatch,
+    global_key: str,
+) -> None:
+    monkeypatch.setattr(litellm, global_key, "unrelated fixture API key")
+    send = AsyncMock()
+    monkeypatch.setattr(litellm, "acompletion", send)
+    with pytest.raises(AppError) as error:
+        await LLMGateway(configured).chat(_MESSAGES, model="managed-azure/primary")
+    assert error.value.code == "managed_identity_unavailable"
+    send.assert_not_awaited()
+
+
+async def test_managed_azure_does_not_follow_http_redirects(
+    configured: Settings, credentials: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import httpx
+
+    from app.llm.provider_http import _LoopScopedTransport, provider_session
+
+    requests = []
+
+    async def fake_transport(self, request: httpx.Request):
+        requests.append(request)
+        return httpx.Response(307, headers={"Location": "https://another.fixture/redirect"})
+
+    monkeypatch.setattr(litellm, "aclient_session", provider_session())
+    monkeypatch.setattr(_LoopScopedTransport, "handle_async_request", fake_transport)
+    with pytest.raises(AppError):
+        await LLMGateway(configured).chat(_MESSAGES, model="managed-azure/primary")
+    [request] = requests
+    assert request.url.host == "fixture-azure.openai.azure.com"
+    assert request.headers.get("Authorization") == "Bearer fixture"
+    assert "api-key" not in request.headers
+
+
+@pytest.mark.parametrize("origin", ["global", "service", "profile"])
+async def test_aws_web_identity_uses_regional_sts_despite_configured_endpoint(
+    configured: Settings,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    origin: str,
+) -> None:
+    from aiobotocore.httpsession import AIOHTTPSession
+
+    from app.llm.managed import ManagedCredentials
+
+    subject = tmp_path / "oidc.txt"
+    subject.write_text("fixture-oidc-subject", encoding="utf-8")
+    config_path = tmp_path / "aws-config"
+    config_path.write_text(
+        "[default]\nservices = endpoints\n[services endpoints]\n"
+        "sts =\n  endpoint_url = https://unrelated.fixture/\n"
+        if origin == "profile"
+        else "[default]\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("AWS_CONFIG_FILE", str(config_path))
+    monkeypatch.setenv("AWS_PROFILE", "default")
+    monkeypatch.setenv("AWS_ROLE_ARN", "arn:aws:iam::123456789012:role/fixture")
+    monkeypatch.setenv("AWS_WEB_IDENTITY_TOKEN_FILE", str(subject))
+    if origin != "profile":
+        key = "AWS_ENDPOINT_URL" if origin == "global" else "AWS_ENDPOINT_URL_STS"
+        monkeypatch.setenv(key, "https://unrelated.fixture/")
+    calls = []
+
+    async def capture(self, request):
+        calls.append(request)
+        raise RuntimeError("Fixture stops at the AWS SDK HTTP boundary.")
+
+    monkeypatch.setattr(AIOHTTPSession, "send", capture)
+    settings = configured.model_copy(update={"llm_managed_aws_identity": "web_identity"})
+    with pytest.raises(RuntimeError, match="Fixture stops"):
+        await ManagedCredentials(settings).aws_options("us-west-2")
+    [request] = calls
+    assert request.url == "https://sts.us-west-2.amazonaws.com/"
+
+
+async def test_vertex_sts_redirect_does_not_forward_the_assertion(
+    configured: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import json
+
+    import httpx
+
+    from app.llm.provider_http import _LoopScopedTransport
+
+    subject = tmp_path / "subject.txt"
+    subject.write_text("fixture-subject", encoding="utf-8")
+    config = tmp_path / "workload.json"
+    config.write_text(
+        json.dumps(
+            {
+                "type": "external_account",
+                "audience": "//iam.googleapis.com/projects/123/locations/global/"
+                "workloadIdentityPools/fixture/providers/fixture",
+                "subject_token_type": "urn:ietf:params:oauth:token-type:jwt",
+                "token_url": "https://sts.googleapis.com/v1/token",
+                "credential_source": {"file": str(subject)},
+            }
+        ),
+        encoding="utf-8",
+    )
+    requests = []
+
+    async def redirect(self, request: httpx.Request):
+        requests.append(request)
+        return httpx.Response(307, headers={"Location": "https://unrelated.fixture/redirect"})
+
+    monkeypatch.setattr(_LoopScopedTransport, "handle_async_request", redirect)
+    settings = configured.model_copy(update={"llm_managed_vertex_credential_file": config})
+    with pytest.raises(AppError) as err:
+        await LLMGateway(settings).chat(_MESSAGES, model="managed-vertex-ai/primary")
+    assert err.value.code == "managed_identity_unavailable"
+    [request] = requests
+    assert str(request.url) == "https://sts.googleapis.com/v1/token"
+    assert b"fixture-subject" in request.content
+    assert "fixture-subject" not in str(err.value)
+
+
+@pytest.mark.parametrize(
+    ("provider", "model", "region"),
+    [
+        ("azure", "fixture-embedding", "eastus2"),
+        ("bedrock", "amazon.titan-embed-text-v2:0", "us-west-2"),
+    ],
+)
+async def test_azure_and_bedrock_embedding_use_native_regional_wire_requests(
+    configured: Settings,
+    credentials: None,
+    monkeypatch: pytest.MonkeyPatch,
+    provider: str,
+    model: str,
+    region: str,
+) -> None:
+    import json
+
+    import httpx
+
+    from app.core.managed_model_settings import ManagedModelSetting
+    from app.llm.managed import ManagedCredentials
+
+    route_id = f"managed-{provider}/embedding"
+    params = {"azure_resource": "fixture-azure", "azure_api_version": "2024-10-21"}
+    route = ManagedModelSetting.model_validate(
+        {
+            "id": route_id,
+            "provider": provider,
+            "deployment": model,
+            "region": region,
+            "capabilities": ["embedding"],
+            "embedding_dimensions": 512,
+            "model_space_revision": "fixture",
+            **(params if provider == "azure" else {}),
+        }
+    )
+    settings = configured.model_copy(
+        update={
+            "llm_embedding_model": route_id,
+            "llm_embedding_dimensions": 512,
+            "llm_managed_models": (route,),
+        }
+    )
+    vector = [1.0] + [0.0] * 511
+    requests = []
+
+    async def fake_wire(self, request: httpx.Request, **kwargs):
+        requests.append(request)
+        if provider == "azure":
+            payload = {
+                "data": [{"embedding": vector, "index": 0, "object": "embedding"}],
+                "object": "list",
+                "model": model,
+                "usage": {"prompt_tokens": 4, "total_tokens": 4},
+            }
+        else:
+            payload = {"embedding": vector, "inputTextTokenCount": 4}
+        return httpx.Response(200, request=request, json=payload)
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", fake_wire)
+    monkeypatch.setattr(litellm, "error_logs", {})
+    if provider == "bedrock":
+        monkeypatch.setattr(
+            ManagedCredentials,
+            "aws_options",
+            AsyncMock(
+                return_value={
+                    "aws_region_name": region,
+                    "aws_access_key_id": "fixture-access-key",
+                    "aws_secret_access_key": "fixture-secret-key",
+                    "aws_session_token": "fixture-session-token",
+                    "api_base": "https://bedrock-runtime.us-west-2.amazonaws.com",
+                }
+            ),
+        )
+    [result] = await LLMGateway(
+        settings, embedding_verified=lambda fp: fp == settings.embedding_space_fingerprint
+    ).embed(["fixture"])
+    assert result.vector == vector
+    [request] = requests
+    wire = json.loads(request.content)
+    assert wire["dimensions"] == 512
+    if provider == "azure":
+        assert request.url.host == "fixture-azure.openai.azure.com"
+        assert request.url.path.endswith(f"/deployments/{model}/embeddings")
+        assert request.url.params["api-version"] == "2024-10-21"
+        assert request.headers["Authorization"] == "Bearer fixture"
+        assert "api-key" not in request.headers
+    else:
+        assert request.url.host == "bedrock-runtime.us-west-2.amazonaws.com"
+        assert request.url.path.endswith(f"/model/{model}/invoke")
+        assert request.headers["X-Amz-Security-Token"] == "fixture-session-token"
+    assert "PRE_CALL" not in litellm.error_logs and "POST_CALL" not in litellm.error_logs
+
+
+async def test_managed_sdk_verbose_output_denies_before_identity(
+    configured: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.llm.managed import ManagedCredentials
+
+    monkeypatch.setattr(litellm, "set_verbose", True)
+    identity = AsyncMock()
+    monkeypatch.setattr(ManagedCredentials, "azure_token", identity)
+    with pytest.raises(AppError) as err:
+        await LLMGateway(configured).chat(_MESSAGES, model="managed-azure/primary")
+    assert err.value.code == "managed_diagnostics_unsupported"
+    identity.assert_not_awaited()

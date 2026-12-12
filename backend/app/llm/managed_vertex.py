@@ -4,13 +4,10 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator, Awaitable
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
 from typing import Any, cast
-from uuid import uuid4
 
 import httpx
 from litellm.litellm_core_utils.default_encoding import encoding
-from litellm.litellm_core_utils.litellm_logging import Logging
 from litellm.llms.custom_httpx.http_handler import AsyncHTTPHandler
 from litellm.llms.vertex_ai.common_utils import VertexAIError as VertexChatError
 from litellm.llms.vertex_ai.gemini.vertex_and_google_ai_studio_gemini import VertexLLM
@@ -20,6 +17,7 @@ from litellm.types.utils import EmbeddingResponse, ModelResponse
 from litellm.utils import get_optional_params, get_optional_params_embeddings
 
 from app.llm.calls import mark_dispatched
+from app.llm.managed_logging import managed_logging
 from app.llm.provider_http import provider_session
 
 
@@ -30,28 +28,6 @@ def vertex_response_status(exc: Exception) -> int | None:
     if isinstance(exc, httpx.TransportError):
         return 408
     return None
-
-
-class _VertexLogging(Logging):
-    """Keep SDK payloads and exception text out of its logging callbacks."""
-
-    def pre_call(self, *args: Any, **kwargs: Any) -> None:
-        pass
-
-    def post_call(self, *args: Any, **kwargs: Any) -> None:
-        pass
-
-    def success_handler(self, *args: Any, **kwargs: Any) -> None:
-        pass
-
-    async def async_success_handler(self, *args: Any, **kwargs: Any) -> None:
-        pass
-
-    def failure_handler(self, *args: Any, **kwargs: Any) -> None:
-        pass
-
-    async def async_failure_handler(self, *args: Any, **kwargs: Any) -> None:
-        pass
 
 
 class _VertexHttp(AsyncHTTPHandler):
@@ -90,6 +66,9 @@ class _VertexHttp(AsyncHTTPHandler):
         if self._response is not None:
             await self._response.aclose()
 
+    async def close(self) -> None:
+        await self.aclose()
+
 
 @dataclass(frozen=True, slots=True)
 class _VertexStream:
@@ -101,33 +80,6 @@ class _VertexStream:
 
     async def aclose(self) -> None:
         await self.http.aclose()
-
-
-def _logging(
-    model: str,
-    *,
-    stream: bool,
-    call_type: str,
-) -> _VertexLogging:
-    identifier = str(uuid4())
-    logging = _VertexLogging(
-        model=model,
-        messages=[],
-        stream=stream,
-        call_type=call_type,
-        start_time=datetime.now(UTC),
-        litellm_call_id=identifier,
-        function_id=identifier,
-    )
-    logging.update_environment_variables(  # type: ignore[no-untyped-call]
-        model=model,
-        user=None,
-        optional_params={},
-        litellm_params={},
-    )
-    if stream:
-        logging.stream_options = {"include_usage": True}
-    return logging
 
 
 @dataclass(frozen=True, slots=True)
@@ -153,10 +105,11 @@ class VertexTransport:
             custom_llm_provider="vertex_ai",
             **parameters,
         )
-        logging = _logging(
+        logging = managed_logging(
             deployment,
             stream=stream,
             call_type="acompletion",
+            include_usage=stream,
         )
         http = _VertexHttp(timeout)
         adapter = VertexLLM()
@@ -212,7 +165,7 @@ class VertexTransport:
             dimensions=dimensions,
             custom_llm_provider="vertex_ai",
         )
-        logging = _logging(
+        logging = managed_logging(
             deployment,
             stream=False,
             call_type="aembedding",
