@@ -1,32 +1,17 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { updatePreferences, type HomeLayout } from '@/api';
 import { chatSessionPath, startDraftChat } from '@/features/chat/launch';
 import { preferencesKey, usePreferences } from '@/features/preferences';
-import { registerPrincipalScopedReset } from '@/lib/principalScopedState';
+import { usePrincipalAbortScope } from '@/lib/usePrincipalAbortScope';
 
 const DEFAULT_LAYOUT: HomeLayout = 'ask_resume';
-
-/** A write belongs to the account that initiated it, including after a retry. */
-function useAccountWriteScope() {
-  const lifetime = useRef<AbortController>();
-  useLayoutEffect(() => {
-    const controller = new AbortController();
-    lifetime.current = controller;
-    const unregister = registerPrincipalScopedReset(() => controller.abort());
-    return () => {
-      unregister();
-      controller.abort();
-    };
-  }, []);
-  return lifetime;
-}
 
 export function useHomeLayout() {
   const preferences = usePreferences(true);
   const client = useQueryClient();
-  const lifetime = useAccountWriteScope();
+  const lifetime = usePrincipalAbortScope();
   const [requested, setRequested] = useState<HomeLayout | null | undefined>(undefined);
   const save = useMutation({
     networkMode: 'always',
@@ -59,7 +44,7 @@ export function useHomeLayout() {
 }
 
 export function useStartQuestion() {
-  const lifetime = useAccountWriteScope();
+  const lifetime = usePrincipalAbortScope();
   const navigate = useNavigate();
   return useMutation({
     networkMode: 'always',

@@ -1,7 +1,7 @@
-import { useLayoutEffect, useRef } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useParams } from 'react-router-dom';
-import { ApiError, getDocument } from '@/api';
+import { ApiError, getDocument, type Document } from '@/api';
 import { DocumentPreviewBody } from '@/components/DocumentPreviewBody';
 import { usePrincipalScopeKey } from '@/lib/usePrincipalScopeKey';
 
@@ -12,8 +12,6 @@ export function DocumentOpenPage() {
 }
 
 function ReadyDocument({ id }: { id: string }) {
-  const title = useRef<HTMLHeadingElement>(null);
-  useLayoutEffect(() => title.current?.focus(), []);
   const query = useQuery({
     queryKey: ['documents', 'direct', id],
     queryFn: ({ signal }) => getDocument(id, signal),
@@ -33,25 +31,11 @@ function ReadyDocument({ id }: { id: string }) {
       : null;
   const denied = query.error instanceof ApiError && query.error.status === 404;
 
+  if (document) return <FilePreview document={document} />;
+
   return (
-    <div className="flex h-full min-h-0 flex-col gap-4 bg-surface p-4 sm:p-6">
-      <header className="shrink-0">
-        <Link to="/documents" className="text-sm text-accent underline">
-          Browse Spaces
-        </Link>
-        <h1 ref={title} tabIndex={-1} className="mt-2 break-words text-xl font-semibold">
-          {document ? document.filename : 'Open a file'}
-        </h1>
-      </header>
-      {document ? (
-        <div className="min-h-0 flex-1 overflow-hidden rounded-xl border border-border">
-          <DocumentPreviewBody
-            documentId={document.id}
-            filename={document.filename}
-            mimeType={document.mime_type}
-          />
-        </div>
-      ) : query.isFetching || query.isPending ? (
+    <DocumentPage>
+      {query.isFetching || query.isPending ? (
         <p role="status">Checking file access…</p>
       ) : denied || query.isSuccess ? (
         <p role="status">This file isn’t available.</p>
@@ -67,6 +51,47 @@ function ReadyDocument({ id }: { id: string }) {
           </button>
         </div>
       )}
+    </DocumentPage>
+  );
+}
+
+function FilePreview({ document }: { document: Document }) {
+  const [access, setAccess] = useState<'checking' | 'ready' | 'unavailable'>('checking');
+  const filename = access === 'ready' ? document.filename : undefined;
+
+  return (
+    <DocumentPage filename={filename}>
+      {access === 'unavailable' ? (
+        <p role="status">This file isn’t available.</p>
+      ) : (
+        <div className="min-h-0 flex-1 overflow-hidden rounded-xl border border-border">
+          <DocumentPreviewBody
+            documentId={document.id}
+            filename={filename ?? 'File'}
+            mimeType={document.mime_type}
+            onAccessResult={setAccess}
+          />
+        </div>
+      )}
+    </DocumentPage>
+  );
+}
+
+function DocumentPage({ filename, children }: { filename?: string; children: ReactNode }) {
+  const title = useRef<HTMLHeadingElement>(null);
+  useLayoutEffect(() => title.current?.focus(), []);
+
+  return (
+    <div className="flex h-full min-h-0 flex-col gap-4 bg-surface p-4 sm:p-6">
+      <header className="shrink-0">
+        <Link to="/documents" className="text-sm text-accent underline">
+          Browse Spaces
+        </Link>
+        <h1 ref={title} tabIndex={-1} className="mt-2 break-words text-xl font-semibold">
+          {filename ?? 'Open a file'}
+        </h1>
+      </header>
+      {children}
     </div>
   );
 }
