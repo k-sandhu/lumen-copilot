@@ -23,7 +23,7 @@ import { DocumentUpload } from './DocumentUpload';
 import { DocumentList } from './DocumentList';
 import { DocumentViewer } from './DocumentViewer';
 
-export function DocumentsPanel() {
+export function DocumentsPanel({ focusUpload = false }: { focusUpload?: boolean } = {}) {
   const [selectedId, setSelectedId] = useState<string | undefined>(undefined);
   const [openDoc, setOpenDoc] = useState<Document | null>(null);
   const [collectionsOpen, setCollectionsOpen] = useState(false);
@@ -113,7 +113,7 @@ export function DocumentsPanel() {
             </p>
           </header>
           <ErrorBoundary label="Upload">
-            <DocumentUpload collectionId={effectiveId} />
+            <DocumentUpload collectionId={effectiveId} focusUpload={focusUpload} />
           </ErrorBoundary>
         </div>
         {!noCollections && (

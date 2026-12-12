@@ -221,7 +221,7 @@ function streamEnvelope(type: string, seq: number, data?: unknown, name?: string
 }
 
 async function signIn(page: Page, navigate = true) {
-  if (navigate) await page.goto('/');
+  if (navigate) await page.goto('/chat');
   await page.getByLabel(/email/i).fill('browser@example.test');
   await page.getByLabel(/password/i).fill('browser-test-password');
   await page.getByRole('button', { name: /sign in/i }).click();

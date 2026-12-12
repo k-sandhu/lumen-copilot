@@ -99,7 +99,7 @@ export function listDocuments(
 
 /** Get one document's metadata (incl. ingestion status). */
 export function getDocument(id: string, signal?: AbortSignal): Promise<Document> {
-  return request<Document>(`/documents/${id}`, { signal });
+  return request<Document>(`/documents/${encodeURIComponent(id)}`, { cache: 'no-store', signal });
 }
 
 /** Delete a document and its chunks/embeddings (204). */

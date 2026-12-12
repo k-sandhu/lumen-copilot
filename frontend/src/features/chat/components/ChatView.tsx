@@ -12,7 +12,7 @@
  *
  * #380: given a `sessionRoute` (from the route element), the open session is
  * the one in the URL (`/c/:sessionId`), so a reload reopens it; selecting,
- * creating, and deleting chats move the URL. `/` restores the last open chat.
+ * creating, and deleting chats move the URL. `/chat` restores the last open chat.
  * A session the server answers 404 for (missing, or not the caller's — the two
  * are indistinguishable by design, INV-1/INV-2) falls back to the empty state
  * with a notice. Without a `sessionRoute` the view is store-only, as before.
@@ -70,7 +70,7 @@ export function ChatView({ sessionRoute }: ChatViewProps = {}) {
   const storeStreamId = useChatStore((s) => s.activeStreamId);
   const routedSessionId = sessionRoute?.sessionId;
   const navigateSession = sessionRoute?.navigate;
-  // The URL wins when routed; at `/` the store's last open session shows while
+  // The URL wins when routed; at `/chat` the store's last open session shows while
   // the effect below moves the URL to it.
   const activeSessionId = routedSessionId ?? storeSessionId;
   // A stream id belongs to the store's session: during the one render where the
@@ -93,7 +93,7 @@ export function ChatView({ sessionRoute }: ChatViewProps = {}) {
   const queryClient = useQueryClient();
 
   // URL → store (#380). Runs when the URL's session changes: a deep link /
-  // reload / back-forward opens that session; `/` with a session still open in
+  // reload / back-forward opens that session; `/chat` with a session still open in
   // the store (navigating away and back) moves the URL to it.
   useEffect(() => {
     if (routedSessionId === undefined || !navigateSession) return;
@@ -106,7 +106,7 @@ export function ChatView({ sessionRoute }: ChatViewProps = {}) {
   }, [routedSessionId, navigateSession, openSession]);
 
   // Missing or not the caller's (the server's non-disclosing 404): fall back to
-  // the empty state and forget the id so `/` does not bounce back to it. Same
+  // the empty state and forget the id so `/chat` does not bounce back to it. Same
   // query key as the conversation's own session read — no extra request.
   const sessionQuery = useChatSession(activeSessionId);
   const unavailable = activeSessionId !== null && isNotFound(sessionQuery.error);

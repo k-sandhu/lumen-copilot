@@ -49,7 +49,8 @@ export interface RailItemSpec {
  */
 export const RAIL_ITEMS: readonly RailItemSpec[] = [
   // Workspace
-  { to: '/', group: 'Workspace', icon: 'message-square', fallbackLabel: 'Assistant', order: 0 },
+  { to: '/', group: 'Workspace', icon: 'monitor', fallbackLabel: 'Home', order: -1 },
+  { to: '/chat', group: 'Workspace', icon: 'message-square', fallbackLabel: 'Assistant', order: 0 },
   { to: '/search', group: 'Workspace', icon: 'search', fallbackLabel: 'Search', order: 1 },
   { to: '/documents', group: 'Workspace', icon: 'file-text', fallbackLabel: 'Documents', order: 2 },
   {

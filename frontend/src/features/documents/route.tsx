@@ -11,11 +11,16 @@
  */
 /* eslint-disable react-refresh/only-export-components */
 import { lazy, Suspense } from 'react';
+import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { RouteFallback } from '@/routes/RouteFallback';
 import type { FeatureRoute } from '@/routes/types';
 
 const DocumentsShell = lazy(() =>
   import('@/routes/DocumentsRoute').then((m) => ({ default: m.DocumentsRoute })),
+);
+
+const DocumentOpenPage = lazy(() =>
+  import('./components/DocumentOpenPage').then((module) => ({ default: module.DocumentOpenPage })),
 );
 
 export const route: FeatureRoute = {
@@ -27,3 +32,17 @@ export const route: FeatureRoute = {
   ),
   order: 20,
 };
+
+export const routes: FeatureRoute[] = [
+  {
+    path: '/documents/:documentId',
+    element: (
+      <ErrorBoundary label="File">
+        <Suspense fallback={<RouteFallback label="file" />}>
+          <DocumentOpenPage />
+        </Suspense>
+      </ErrorBoundary>
+    ),
+    order: 20,
+  },
+];
