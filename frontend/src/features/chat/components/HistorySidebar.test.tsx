@@ -7,7 +7,7 @@
  * surfaces as an actionable error, never a blank pane.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithQuery } from '@/test/renderWithQuery';
 import { setAccessToken, clearAccessToken } from '@/api';
@@ -93,6 +93,39 @@ describe('HistorySidebar', () => {
     expect(screen.getByText(/no chats match/i)).toBeInTheDocument();
   });
 
+  it('does not publish a late create-session response across principals', async () => {
+    let finish: (result: Response) => void = () => undefined;
+    let signal: AbortSignal | null | undefined;
+    const requested = vi.fn();
+    const onCreated = vi.fn();
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_input, init) => {
+      if (init?.method === 'POST') {
+        signal = init.signal;
+        requested();
+        return new Promise((resolve) => {
+          finish = resolve;
+        });
+      }
+      return json(SESSIONS);
+    });
+    const { queryClient } = render({ onCreated });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'New chat' }));
+    await waitFor(() => expect(requested).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      setAccessToken('next-account', 'login');
+      finish(json({ id: 'old-scope-late-chat' }, 201));
+    });
+    expect(signal?.aborted).toBe(true);
+    expect(onCreated).not.toHaveBeenCalled();
+    expect(
+      queryClient
+        .getQueryCache()
+        .findAll()
+        .some(({ queryKey }) => queryKey.includes('old-scope-late-chat')),
+    ).toBe(false);
+  });
+
   it('creates a new chat and reports its id (AC-4 new)', async () => {
     const onCreated = vi.fn();
     const fetchSpy = vi
@@ -118,9 +151,7 @@ describe('HistorySidebar', () => {
     await screen.findByText('Budget questions');
     await user.click(screen.getByRole('button', { name: /new chat/i }));
     await waitFor(() => expect(onCreated).toHaveBeenCalledWith('s-new'));
-    const createCall = fetchSpy.mock.calls.find(
-      (c) => (c[1] as RequestInit)?.method === 'POST',
-    );
+    const createCall = fetchSpy.mock.calls.find((c) => (c[1] as RequestInit)?.method === 'POST');
     expect(createCall).toBeTruthy();
   });
 

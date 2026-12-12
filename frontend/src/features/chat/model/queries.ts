@@ -1,3 +1,4 @@
+import { usePrincipalAbortScope } from '@/lib/usePrincipalAbortScope';
 /**
  * Server-state hooks for chat — TanStack Query (NOT a store; frontend/AGENTS.md:
  * server data never mirrored into Zustand). Sessions, messages, and usage are
@@ -120,9 +121,19 @@ export function useMessages(sessionId: string | null) {
 /** Create a new chat session (AC-4 new). Invalidates the sidebar list. */
 export function useCreateSession() {
   const qc = useQueryClient();
+  const lifetime = usePrincipalAbortScope();
   return useMutation<ChatSession, unknown, ChatSessionCreate>({
-    mutationFn: (body) => createChatSession(body),
+    networkMode: 'always',
+    mutationFn: async (body) => {
+      const signal = lifetime.current?.signal;
+      if (!signal) throw new Error('Chat creation is unavailable.');
+      signal.throwIfAborted();
+      const session = await createChatSession(body, signal);
+      signal.throwIfAborted();
+      return session;
+    },
     onSuccess: (session) => {
+      if (lifetime.current?.signal.aborted !== false) return;
       // Seed the single-session query (incl. effective scope, #581) so the
       // newly opened chat shows its real scope without a loading flash.
       qc.setQueryData(chatKeys.session(session.id), session);
