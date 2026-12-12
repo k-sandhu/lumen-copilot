@@ -250,6 +250,48 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
 
+  # --- Home (spec 0034, #987) ----------------------------------------------
+  /home/documents:
+    get:
+      operationId: listHomeDocuments
+      summary: List one recent, permission-checked Home feed.
+      tags: [documents]
+      description: |
+        Return only ready documents the authenticated caller can open. Apply
+        tenant, grant and current connector permissions before pagination on
+        every request. Include direct shares without exposing parent details.
+        Order by created_at DESC, id DESC. A cursor is bound to the caller,
+        tenant and feed. Invalid or mismatched cursors return 422.
+      parameters:
+        - name: feed
+          in: query
+          required: true
+          schema: { type: string, enum: [uploads, additions] }
+          description: |
+            uploads contains the caller's own direct uploads. additions contains
+            all other permitted ready files, including eligible connector items.
+        - name: cursor
+          in: query
+          required: false
+          description: Opaque, integrity-checked continuation. Tampering returns 422.
+          schema: { type: string, minLength: 1, maxLength: 512 }
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 20, default: 8 }
+      responses:
+        "200":
+          description: A page of visible documents, possibly empty.
+          headers:
+            Cache-Control:
+              required: true
+              schema: { type: string, const: "private, no-store" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HomeDocumentPage" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
   # --- Documents (upload + multi-format ingestion: #28 / #21) ----------------
   /documents:
     get:
@@ -1760,7 +1802,8 @@ paths:
       operationId: getPreferences
       summary: The caller's account preferences.
       description: >
-        Per-user, tenant-scoped settings (spec 0005). A fresh user has
+        Per-user, tenant-scoped settings (specs 0005 and 0034). A fresh user has
+        `home_layout: ask_resume` and
         `default_model_id: null` (meaning "use the server default"). Always the
         CALLER's row — there is no id in the path and no way to read another user's
         preferences (INV-2).
@@ -1776,7 +1819,8 @@ paths:
       operationId: updatePreferences
       summary: Update the caller's account preferences.
       description: >
-        Sets the caller's preferences. `default_model_id` must be an id from
+        Sets the caller's preferences. Omit `home_layout` to keep the current layout
+        or send null to restore Ask and resume. `default_model_id` must be an id from
         `/models` (else 422 `unknown_model`); send `null` to clear the override and
         fall back to the server default. Stored as an override, validated
         fail-closed at chat time (a model later removed from the registry falls back
@@ -3775,6 +3819,30 @@ components:
           description: Number of indexed chunks (0 until ingestion completes).
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+
+    HomeDocument:
+      type: object
+      additionalProperties: false
+      required: [id, filename, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        filename: { type: string }
+        created_at: { type: string, format: date-time }
+
+    HomeDocumentPage:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          maxItems: 20
+          items: { $ref: "#/components/schemas/HomeDocument" }
+        next_cursor:
+          type: [string, "null"]
+          minLength: 1
+          maxLength: 512
+          description: Opaque continuation, null when no more visible rows remain.
 
     DocumentList:
       type: object
@@ -5899,6 +5967,11 @@ components:
       additionalProperties: false
       required: [default_model_id, custom_instructions, updated_at]
       properties:
+        home_layout:
+          type: string
+          enum: [ask_resume, start_task, team_workspace]
+          default: ask_resume
+          description: Effective Home layout across devices. Older servers may omit this field.
         default_model_id:
           type: [string, "null"]
           description: >
@@ -5928,6 +6001,10 @@ components:
       additionalProperties: false
       minProperties: 1
       properties:
+        home_layout:
+          type: [string, "null"]
+          enum: [ask_resume, start_task, team_workspace, null]
+          description: Save the selected layout across devices. Null restores Ask and resume.
         default_model_id:
           type: [string, "null"]
           description: >
