@@ -15,6 +15,7 @@ import type { ChatSession } from '@/api';
 import { ScrollArea } from '@/components/ScrollArea';
 import { Icon } from '@/ui';
 import { cn } from '@/lib/cn';
+import { usePrincipalAbortScope } from '@/lib/usePrincipalAbortScope';
 import { groupSessionsByDay, sessionMeta } from '../model/presentation';
 import {
   useChatSessions,
@@ -40,13 +41,18 @@ export function HistorySidebar({
 }: HistorySidebarProps) {
   const sessions = useChatSessions();
   const create = useCreateSession();
+  const creationScope = usePrincipalAbortScope();
   const [query, setQuery] = useState('');
 
   function handleNew() {
+    const signal = creationScope.current?.signal;
+    if (!signal || signal.aborted) return;
     create.mutate(
-      {},
+      { body: {}, signal },
       {
-        onSuccess: (session) => onCreated(session.id),
+        onSuccess: (session) => {
+          if (!signal.aborted) onCreated(session.id);
+        },
       },
     );
   }

@@ -1,6 +1,6 @@
 import { useLayoutEffect, useState, type FormEvent } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { Link, NavLink } from 'react-router-dom';
+import { TaskLink } from './TaskNavigation';
 import {
   createWorkTask,
   getTaskList,
@@ -20,18 +20,22 @@ export function TaskListPane({
   ownsList,
   recheckList,
   onUnavailable,
+  active,
 }: {
   list: TaskListDetail;
   viewer?: string;
   ownsList: boolean;
   recheckList: () => void;
   onUnavailable: () => void;
+  active: boolean;
 }) {
   const page = usePage();
   const [filters, setFilters] = useState<TaskFilters>({ mine: false, status: 'all' });
   const [members, setMembers] = useState(false);
-  const tasks = useTaskRead([...taskIndexKey(list.id), filters, page.cursor], (signal) =>
-    listWorkTasks(list.id, page.cursor, filters, signal),
+  const tasks = useTaskRead(
+    [...taskIndexKey(list.id), filters, page.cursor],
+    (signal) => listWorkTasks(list.id, page.cursor, filters, signal),
+    active,
   );
   const memberNames = new Map(
     list.members.map((member) => [member.id, member.id === viewer ? 'You' : member.email]),
@@ -134,7 +138,7 @@ export function TaskListPane({
             <ul className="tasks-rows">
               {tasks.data.items.map((task) => (
                 <li key={task.id}>
-                  <NavLink className="tasks-row" to={taskHref(list.id, task.id)}>
+                  <TaskLink className="tasks-row" to={taskHref(list.id, task.id)}>
                     <span className="tasks-status-dot" data-done={!!task.completed_at}>
                       {task.completed_at && <Icon name="check" />}
                     </span>
@@ -152,7 +156,7 @@ export function TaskListPane({
                       </small>
                     </span>
                     <Icon name="arrow-up-right" />
-                  </NavLink>
+                  </TaskLink>
                 </li>
               ))}
             </ul>
@@ -239,7 +243,7 @@ function QuickCreateTask({
       ) : (
         result && (
           <p role="status" className="tasks-muted">
-            Task added. <Link to={taskHref(listId, result.taskId)}>Open task</Link>
+            Task added. <TaskLink to={taskHref(listId, result.taskId)}>Open task</TaskLink>
           </p>
         )
       )}

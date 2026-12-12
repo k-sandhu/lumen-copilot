@@ -146,7 +146,7 @@ describe('#89 trust-signal helpers', () => {
     it('marks all stages done once ready, with the chunk count', () => {
       const steps = ingestSteps({ status: 'ready', chunk_count: 142 });
       expect(steps.map((s) => s.state)).toEqual(['done', 'done', 'done', 'done']);
-      expect(steps[1]?.label).toBe('Chunked into 142 passages');
+      expect(steps[1]?.label).toBe('Prepared 142 text passages');
     });
 
     it('keeps every stage unknown for a legacy ready document with no chunks', () => {

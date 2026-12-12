@@ -20,9 +20,16 @@ import { useRunInboxUnread } from './useRunInboxUnread';
 interface TopBarProps {
   onOpenPalette: () => void;
   onToggleRail: () => void;
+  navigationExpanded?: boolean;
+  navigationId?: string;
 }
 
-export function TopBar({ onOpenPalette, onToggleRail }: TopBarProps) {
+export function TopBar({
+  onOpenPalette,
+  onToggleRail,
+  navigationExpanded,
+  navigationId,
+}: TopBarProps) {
   return (
     <header className="lc-shell__topbar">
       <button
@@ -30,6 +37,8 @@ export function TopBar({ onOpenPalette, onToggleRail }: TopBarProps) {
         className="lc-iconbtn--ghost"
         onClick={onToggleRail}
         aria-label="Toggle navigation rail"
+        aria-expanded={navigationExpanded}
+        aria-controls={navigationId}
       >
         <Icon name="list" />
       </button>

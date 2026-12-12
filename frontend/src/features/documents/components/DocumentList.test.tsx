@@ -213,7 +213,7 @@ describe('DocumentList', () => {
     renderWithQuery(<DocumentList collectionId="col-1" onOpen={() => {}} />);
     const table = await screen.findByRole('table');
     const processingRow = within(table).getByText('msa.pdf').closest('tr');
-    expect(processingRow).toHaveTextContent('Embedding…');
+    expect(processingRow).toHaveTextContent('Preparing for search…');
     expect(processingRow).not.toHaveTextContent('Ready');
     const legacyRow = within(table).getByText('empty.txt').closest('tr');
     expect(legacyRow).toHaveTextContent('No indexed text');
@@ -238,7 +238,7 @@ describe('DocumentList', () => {
     expect(within(table).queryByRole('button', { name: /open msa\.pdf/i })).not.toBeInTheDocument();
   });
 
-  it('opens a ready document by clicking its row', async () => {
+  it('opens a ready document with a native, labeled button', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       jsonResponse({ items: [doc()], next_cursor: null }),
     );
@@ -246,7 +246,9 @@ describe('DocumentList', () => {
     const user = userEvent.setup();
     renderWithQuery(<DocumentList collectionId="col-1" onOpen={onOpen} />);
     await screen.findByText('msa.pdf');
-    await user.click(screen.getByRole('button', { name: /open msa\.pdf/i }));
+    const open = screen.getByRole('button', { name: /open msa\.pdf/i });
+    expect(open).toHaveAttribute('type', 'button');
+    await user.click(open);
     expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ id: 'doc-1' }));
   });
 

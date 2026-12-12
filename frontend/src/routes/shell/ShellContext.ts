@@ -19,3 +19,14 @@ export const InAppShellProvider = InAppShellContext.Provider;
 export function useInAppShell(): boolean {
   return useContext(InAppShellContext);
 }
+
+const ShellModalContext = createContext({
+  shellModalOpen: false,
+  setTaskSheetActive: (_active: boolean) => {},
+});
+
+export const ShellModalProvider = ShellModalContext.Provider;
+
+export function useShellModal() {
+  return useContext(ShellModalContext);
+}

@@ -12,9 +12,18 @@ export interface CommandPaletteApi {
   toggle: () => void;
 }
 
-export function useCommandPalette(): CommandPaletteApi {
-  const [open, setOpen] = useState(false);
-  const toggle = useCallback(() => setOpen((v) => !v), []);
+export function useCommandPalette(mayOpen?: () => boolean): CommandPaletteApi {
+  const [open, setIsOpen] = useState(false);
+  const setOpen = useCallback(
+    (next: boolean) => {
+      if (!next || mayOpen?.() !== false) setIsOpen(next);
+    },
+    [mayOpen],
+  );
+  const toggle = useCallback(() => {
+    const allowed = mayOpen?.() !== false;
+    setIsOpen((wasOpen) => !wasOpen && allowed);
+  }, [mayOpen]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {

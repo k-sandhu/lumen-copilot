@@ -25,6 +25,7 @@ import { useChatStore } from '@/features/chat/controls';
 import { chatSessionPath } from '@/features/chat/launch';
 import { ScrollArea } from '@/components/ScrollArea';
 import { Icon } from '@/ui';
+import { usePrincipalAbortScope } from '@/lib/usePrincipalAbortScope';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { assistantKeys, useAssistants, useMembers, useModels } from '../model/queries';
 import { STATUS_LABEL } from '../model/presentation';
@@ -45,6 +46,7 @@ export function AssistantLibrary() {
   const members = useMembers();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const lifetime = usePrincipalAbortScope();
 
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState<StatusFilter>('all');
@@ -53,8 +55,18 @@ export function AssistantLibrary() {
   const [startingId, setStartingId] = useState<string | null>(null);
   const [startError, setStartError] = useState<{ id: string; message: string } | null>(null);
 
-  const startChat = useMutation<{ id: string }, unknown, Assistant>({
-    mutationFn: (assistant) => createChatSession({ assistant_id: assistant.id }),
+  const startChat = useMutation<
+    { id: string },
+    unknown,
+    { assistant: Assistant; signal: AbortSignal }
+  >({
+    networkMode: 'always',
+    mutationFn: async ({ assistant, signal }) => {
+      signal.throwIfAborted();
+      const session = await createChatSession({ assistant_id: assistant.id }, signal);
+      signal.throwIfAborted();
+      return session;
+    },
   });
 
   const data = query.data?.items;
@@ -62,30 +74,39 @@ export function AssistantLibrary() {
   const filtered = useMemo(() => filterAssistants(items, search, status), [items, search, status]);
 
   const handleStart = (assistant: Assistant) => {
+    const signal = lifetime.current?.signal;
+    if (!signal || signal.aborted) return;
     setStartingId(assistant.id);
     setStartError(null);
-    startChat.mutate(assistant, {
-      onSuccess: (session) => {
-        // Bind the chat workspace to the new session, then navigate to it. The
-        // knowledge scope is NOT seeded from the assistant's (mutable) head
-        // (#581): the chat view hydrates it from the session response, which
-        // carries the PINNED version's effective scope.
-        useChatStore.getState().openSession(session.id);
-        navigate(chatSessionPath(session.id));
+    startChat.mutate(
+      { assistant, signal },
+      {
+        onSuccess: (session) => {
+          if (signal.aborted) return;
+          // Bind the chat workspace to the new session, then navigate to it. The
+          // knowledge scope is NOT seeded from the assistant's (mutable) head
+          // (#581): the chat view hydrates it from the session response, which
+          // carries the PINNED version's effective scope.
+          useChatStore.getState().openSession(session.id);
+          navigate(chatSessionPath(session.id));
+        },
+        onError: (error) => {
+          if (signal.aborted) return;
+          setStartError({
+            id: assistant.id,
+            message: startChatErrorMessage(error),
+          });
+          // Stale status (#600): the card said published but the server no longer
+          // agrees — reload the library so the card shows the real status + reason.
+          if (error instanceof ApiError && error.problem?.code === 'assistant_not_published') {
+            void queryClient.invalidateQueries({ queryKey: assistantKeys.list() });
+          }
+        },
+        onSettled: () => {
+          if (!signal.aborted) setStartingId(null);
+        },
       },
-      onError: (error) => {
-        setStartError({
-          id: assistant.id,
-          message: startChatErrorMessage(error),
-        });
-        // Stale status (#600): the card said published but the server no longer
-        // agrees — reload the library so the card shows the real status + reason.
-        if (error instanceof ApiError && error.problem?.code === 'assistant_not_published') {
-          void queryClient.invalidateQueries({ queryKey: assistantKeys.list() });
-        }
-      },
-      onSettled: () => setStartingId(null),
-    });
+    );
   };
 
   return (

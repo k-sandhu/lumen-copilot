@@ -76,6 +76,12 @@ export function CommandPalette({ open, onClose, items, placeholder }: CommandPal
   };
 
   const onKeyDown = (e: React.KeyboardEvent): void => {
+    if (e.key === 'Tab') {
+      e.preventDefault();
+      inputRef.current?.focus();
+      return;
+    }
+    if (e.nativeEvent.isComposing) return;
     if (e.key === 'Escape') {
       e.preventDefault();
       onClose();
@@ -98,7 +104,13 @@ export function CommandPalette({ open, onClose, items, placeholder }: CommandPal
   };
 
   return (
-    <div className="lc-cmdk" role="dialog" aria-modal="true" aria-label="Command palette">
+    <div
+      className="lc-cmdk"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Command palette"
+      onKeyDown={onKeyDown}
+    >
       <button
         type="button"
         className="lc-cmdk__backdrop"
@@ -125,7 +137,6 @@ export function CommandPalette({ open, onClose, items, placeholder }: CommandPal
               setQuery(e.target.value);
               setActiveIndex(0);
             }}
-            onKeyDown={onKeyDown}
           />
           <span className="lc-kbd">Esc</span>
         </div>

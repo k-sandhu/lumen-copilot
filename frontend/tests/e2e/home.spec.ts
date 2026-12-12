@@ -24,11 +24,11 @@ async function fakeAccount(page: Page) {
   const upload = { id: UPLOAD_ID, filename: 'First upload.docx', created_at: STAMP };
   const addition = { id: SHARED_ID, filename: 'Shared brief.docx', created_at: STAMP };
   const calls: string[] = [];
-  await page.route('**/api/v*/**', async (route) => {
+  await page.route('**/api/**', async (route) => {
     const request = route.request();
     const url = new URL(request.url());
     calls.push(`${request.method()} ${url.pathname}`);
-    const path = url.pathname.split(/\/api\/v\d/)[1];
+    const path = url.pathname.replace(/^\/api(?:\/v\d+)?/, '');
     const json = (data: unknown, status = 200) =>
       route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(data) });
     if (path === '/auth/refresh')
