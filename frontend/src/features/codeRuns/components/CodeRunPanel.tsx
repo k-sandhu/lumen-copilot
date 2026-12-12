@@ -53,8 +53,9 @@ export function CodeRunPanel({
   // A live run also polls; a terminal record stops (queries.ts refetchInterval).
   const query = useCodeRun(runId, { enabled: open });
 
-  const headerStatus = activity?.status ?? query.data?.status ?? 'queued';
-  const headerTone = CODE_RUN_STATUS_TONE[headerStatus];
+  const headerStatus = activity?.status ?? query.data?.status;
+  const headerTone = headerStatus ? CODE_RUN_STATUS_TONE[headerStatus] : 'muted';
+  const headline = headerStatus ? CODE_RUN_STATUS_HEADLINE[headerStatus] : 'View execution';
 
   return (
     <div className="my-2 overflow-hidden rounded-lg border border-border bg-surface">
@@ -69,11 +70,9 @@ export function CodeRunPanel({
           name="chevron-down"
           className={`shrink-0 transition-transform ${open ? '' : '-rotate-90'}`}
         />
-        <StatusDot tone={headerTone} title={CODE_RUN_STATUS_HEADLINE[headerStatus]} />
+        <StatusDot tone={headerTone} title={headline} />
         <span className="font-medium">Code run</span>
-        <span className="truncate text-xs text-foreground-muted">
-          {CODE_RUN_STATUS_HEADLINE[headerStatus]}
-        </span>
+        <span className="truncate text-xs text-foreground-muted">{headline}</span>
       </button>
 
       {open ? (
@@ -126,7 +125,8 @@ function PanelBody({
 
   // No live activity and the read failed → an actionable error (or an honest
   // existence-non-disclosure dead-end for a 404 / 401).
-  if (!view && query.isError) {
+  const status = query.error instanceof ApiError ? query.error.status : 0;
+  if (query.isError && (!view || [401, 403, 404].includes(status))) {
     return (
       <ReadError error={query.error} onRetry={() => void query.refetch()} busy={query.isFetching} />
     );

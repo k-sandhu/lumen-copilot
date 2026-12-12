@@ -35,6 +35,7 @@ import { useChatStream } from '../model/useChatStream';
 import { useQueryClient } from '@tanstack/react-query';
 import { chatKeys } from '../model/queries';
 import { ArtifactPanel, artifactKeys } from '@/features/artifacts';
+import { codeRunKeys, isTerminalCodeRun } from '@/features/codeRuns';
 import { HistorySidebar } from './HistorySidebar';
 import { ChatThread, type LiveAnswer } from './ChatThread';
 import { Composer, type PinnedDocument } from './Composer';
@@ -88,7 +89,10 @@ export function ChatView({ sessionRoute }: ChatViewProps = {}) {
   const closePanel = useChatStore((s) => s.closePanel);
   // The artifact the artifacts pane focuses when opened from the context panel
   // (spec 0007 AC-3); null = the pane's own list default.
-  const [artifactFocus, setArtifactFocus] = useState<string | null>(null);
+  const [artifactFocus, setArtifactFocus] = useState<{
+    sessionId: string;
+    artifactId: string;
+  } | null>(null);
 
   const models = useModels();
   const queryClient = useQueryClient();
@@ -120,15 +124,19 @@ export function ChatView({ sessionRoute }: ChatViewProps = {}) {
   // Stable identity so nothing downstream of `ActiveSession` churns when this
   // component re-renders (#495 — the same rule the callbacks inside
   // `ActiveSession` follow). `queryClient` is stable for the provider's lifetime.
+  const refreshArtifactLists = useCallback(() => {
+    if (!activeSessionId) return;
+    void queryClient.invalidateQueries({ queryKey: artifactKeys.sessionLists(activeSessionId) });
+    void queryClient.invalidateQueries({ queryKey: artifactKeys.globalLists });
+  }, [activeSessionId, queryClient]);
   const onDoneReload = useCallback(() => {
     if (!activeSessionId) return;
     void queryClient.invalidateQueries({ queryKey: chatKeys.messages(activeSessionId) });
     // A settled answer moved the token accounting (spec 0007 AC-1).
     void queryClient.invalidateQueries({ queryKey: chatKeys.usage(activeSessionId) });
-    // A committed write_file can add an artifact while this pane stays mounted.
-    // Refresh every origin filter for this session, including the context pane.
-    void queryClient.invalidateQueries({ queryKey: artifactKeys.sessionLists(activeSessionId) });
-  }, [activeSessionId, queryClient]);
+    // Also recover from a missed result and pick up committed write_file output.
+    refreshArtifactLists();
+  }, [activeSessionId, queryClient, refreshArtifactLists]);
 
   // BE2-7: the follow-up suggestion is generated AFTER the terminal, so its
   // token spend lands after the `done` refresh above — the meter would otherwise
@@ -217,6 +225,7 @@ export function ChatView({ sessionRoute }: ChatViewProps = {}) {
               startStream={startStream}
               endStream={endStream}
               openViewer={openViewer}
+              refreshArtifactLists={refreshArtifactLists}
               onDoneReload={onDoneReload}
               onSuggestionsSettled={onSuggestionsSettled}
             />
@@ -300,7 +309,7 @@ export function ChatView({ sessionRoute }: ChatViewProps = {}) {
                 });
               }}
               onOpenArtifact={(id) => {
-                setArtifactFocus(id);
+                setArtifactFocus({ sessionId: activeSessionId, artifactId: id });
                 openPanel('artifacts');
               }}
               onClose={closePanel}
@@ -339,9 +348,12 @@ export function ChatView({ sessionRoute }: ChatViewProps = {}) {
             </div>
             <div className="lc-chat__artifactsbody">
               <ArtifactPanel
+                key={activeSessionId}
                 sessionId={activeSessionId}
                 headingId="chat-artifacts-heading"
-                {...(artifactFocus ? { initialArtifactId: artifactFocus } : {})}
+                {...(artifactFocus?.sessionId === activeSessionId
+                  ? { initialArtifactId: artifactFocus.artifactId }
+                  : {})}
               />
             </div>
           </ErrorBoundary>
@@ -409,6 +421,7 @@ interface ActiveSessionProps {
   startStream: (streamId: string) => void;
   endStream: () => void;
   openViewer: (target: ViewerTarget) => void;
+  refreshArtifactLists: () => void;
   onDoneReload: () => void;
   /** Called once the post-terminal suggestions window settles (BE2-7). */
   onSuggestionsSettled: () => void;
@@ -422,6 +435,7 @@ function ActiveSession({
   startStream,
   endStream,
   openViewer,
+  refreshArtifactLists,
   onDoneReload,
   onSuggestionsSettled,
 }: ActiveSessionProps) {
@@ -524,6 +538,20 @@ function ActiveSession({
     onDone: () => onDoneReload(),
     onCancelled: () => onDoneReload(),
   });
+
+  const queryClient = useQueryClient();
+  const settledCodeRuns = useRef(new Set<string>());
+  useEffect(() => {
+    if (!stream.codeRuns.length) settledCodeRuns.current.clear();
+    let filesCommitted = false;
+    for (const run of stream.codeRuns) {
+      if (!isTerminalCodeRun(run.status) || settledCodeRuns.current.has(run.runId)) continue;
+      settledCodeRuns.current.add(run.runId);
+      void queryClient.invalidateQueries({ queryKey: codeRunKeys.detail(run.runId) });
+      if (run.artifactIds.length) filesCommitted = true;
+    }
+    if (filesCommitted) refreshArtifactLists();
+  }, [queryClient, refreshArtifactLists, stream.codeRuns]);
 
   useEffect(() => {
     // Delivery can fail after a write committed; refresh persisted artifacts on
