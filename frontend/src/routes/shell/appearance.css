@@ -6,8 +6,26 @@
    Sizes use calc(px * var(--fs|--space)) so the density axis moves the panel too.
    ============================================================================ */
 
+.lc-menu.lc-appearance-popover {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  min-width: 0;
+  width: min(calc(312px * var(--space) + 14px), 100vw - 16px);
+  max-height: calc(100dvh - var(--lc-topbar-h) - 16px);
+  display: flex;
+  flex-direction: column;
+}
+/* Keep the whole gallery on screen even when Pacific removes the toolbar blur
+   (which otherwise establishes the containing block for fixed descendants). */
+@media (max-width: 640px) {
+  .lc-menu.lc-appearance-popover {
+    position: fixed;
+    top: var(--lc-topbar-h);
+    right: 8px;
+  }
+}
 .lc-aps {
-  width: calc(312px * var(--space));
   max-height: min(72vh, 600px);
   overflow-y: auto;
   padding: 2px;
@@ -81,6 +99,10 @@
 .lc-aps-theme.is-active {
   border-color: var(--accent);
   box-shadow: 0 0 0 1px var(--accent);
+}
+.lc-aps-theme:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
 }
 .lc-aps-theme__swatch {
   height: calc(34px * var(--space));

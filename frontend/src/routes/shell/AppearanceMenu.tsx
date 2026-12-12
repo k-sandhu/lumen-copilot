@@ -46,8 +46,7 @@ export function AppearanceMenu() {
           ref={menuRef}
           role="dialog"
           aria-label="Appearance & preferences"
-          className="lc-menu"
-          style={{ position: 'absolute', top: 'calc(100% + 8px)', right: 0, minWidth: 'unset' }}
+          className="lc-menu lc-appearance-popover"
         >
           <div className="lc-menu__head">
             <div className="lc-menu__name">Appearance &amp; preferences</div>
