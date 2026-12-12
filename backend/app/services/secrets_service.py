@@ -47,9 +47,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import Settings
 from app.core.crypto import EncryptedSecret, SecretDecryptionError, SecretsCipher
 from app.core.errors import DependencyError, NotFoundError, ValidationError
-from app.db.repositories import SecretRepository
+from app.db.repositories import LlmProviderRepository, SecretRepository
 from app.domain.audit import AuditAction, AuditActor
-from app.domain.entities import AuditOutcome, Role, Secret, SecretKind, SecretRef
+from app.domain.entities import AuditOutcome, LlmProvider, Role, Secret, SecretKind, SecretRef
 from app.services.audit import AuditSink
 
 # The masked tail length for a secret's ``hint`` (the UI shows "which secret"
@@ -114,6 +114,7 @@ class SecretsService:
     ) -> None:
         self._session = session
         self._secrets = SecretRepository(session, tenant_id)
+        self._providers = LlmProviderRepository(session, tenant_id)
         self._tenant_id = tenant_id
         self._owner_id = owner_id
         self._is_admin = Role.ADMIN in roles
@@ -153,6 +154,37 @@ class SecretsService:
             )
             raise NotFoundError("Secret not found.")
         return secret
+
+    async def _audit_invalidated_providers(
+        self,
+        providers: list[LlmProvider],
+        *,
+        actor: AuditActor,
+        reason: str,
+        has_api_key: bool,
+    ) -> None:
+        """Audit each provider whose validation evidence was invalidated (INV-6).
+
+        Metadata is presence-only (spec 0029, #820): never carries a secret
+        value or any key-derived hint fragment.
+        """
+        for provider in providers:
+            await self._audit.emit(
+                action=AuditAction.LLM_PROVIDER_UPDATED,
+                actor=actor,
+                resource_type="llm_provider",
+                resource_id=str(provider.id),
+                outcome=AuditOutcome.ALLOWED,
+                request_id=self._request_id,
+                source_ip=self._source_ip,
+                metadata={
+                    "name": provider.name,
+                    "provider_type": provider.provider_type,
+                    "has_api_key": has_api_key,
+                    "reason": reason,
+                    "validation_invalidated": True,
+                },
+            )
 
     # --- use-cases ----------------------------------------------------------
 
@@ -195,6 +227,15 @@ class SecretsService:
         if not plaintext:
             raise ValidationError("Secret value must not be empty.", code="empty_secret_value")
 
+        existing = await self._secrets.get_by_owner_name(owner_id=self._owner_id, name=name)
+        bound_providers = (
+            await self._providers.list_by_secret_ref(existing.id, for_update=True)
+            if existing is not None
+            else []
+        )
+        is_provider_bound = bool(bound_providers)
+        emit_hint = include_hint and not is_provider_bound
+
         envelope: EncryptedSecret = self._cipher.encrypt(plaintext)
         secret = await self._secrets.upsert(
             owner_id=self._owner_id,
@@ -203,12 +244,20 @@ class SecretsService:
             ciphertext=envelope.ciphertext,
             nonce=envelope.nonce,
             key_version=envelope.key_version,
-            hint=_make_hint(plaintext) if include_hint else "****",
+            hint=_make_hint(plaintext) if emit_hint else _HINT_MASK,
             created_by=self._owner_id,
         )
+        invalidated = (
+            await self._providers.invalidate_validation_for_secret(
+                secret.id, clear_api_key=False, secret_hint=_HINT_MASK
+            )
+            if is_provider_bound
+            else []
+        )
+        actor = AuditActor.user(self._owner_id)
         await self._audit.emit(
             action=AuditAction.SECRET_CREATED,
-            actor=AuditActor.user(self._owner_id),
+            actor=actor,
             resource_type="secret",
             resource_id=str(secret.id),
             outcome=AuditOutcome.ALLOWED,
@@ -217,8 +266,14 @@ class SecretsService:
             metadata={
                 "name": secret.name,
                 "kind": secret.kind.value,
-                **({"hint": secret.hint} if include_hint else {"has_secret": True}),
+                **({"hint": secret.hint} if emit_hint else {"has_secret": True}),
             },
+        )
+        await self._audit_invalidated_providers(
+            invalidated,
+            actor=actor,
+            reason="vault_secret_rotated",
+            has_api_key=True,
         )
         return _to_ref(secret)
 
@@ -246,17 +301,27 @@ class SecretsService:
             NotFoundError: the secret is missing, in another tenant, or not owned
                 by the (non-admin) caller — reported as 404.
         """
-        secret = await self._load_owned_or_404(secret_id, actor=AuditActor.user(self._owner_id))
+        actor = AuditActor.user(self._owner_id)
+        secret = await self._load_owned_or_404(secret_id, actor=actor)
+        invalidated = await self._providers.invalidate_validation_for_secret(
+            secret.id, clear_api_key=True
+        )
         await self._secrets.delete(secret.id)
         await self._audit.emit(
             action=AuditAction.SECRET_DELETED,
-            actor=AuditActor.user(self._owner_id),
+            actor=actor,
             resource_type="secret",
             resource_id=str(secret.id),
             outcome=AuditOutcome.ALLOWED,
             request_id=self._request_id,
             source_ip=self._source_ip,
             metadata={"name": secret.name, "kind": secret.kind.value},
+        )
+        await self._audit_invalidated_providers(
+            invalidated,
+            actor=actor,
+            reason="vault_secret_deleted",
+            has_api_key=False,
         )
 
     async def rotate_secret_value(
@@ -286,13 +351,16 @@ class SecretsService:
             raise ValidationError("Secret value must not be empty.", code="empty_secret_value")
         actor = accessor if accessor is not None else AuditActor.user(self._owner_id)
         secret = await self._load_owned_or_404(secret_id, actor=actor)
+        bound_providers = await self._providers.list_by_secret_ref(secret.id, for_update=True)
+        is_provider_bound = bool(bound_providers)
+
         envelope = self._cipher.encrypt(plaintext)
         rotated = await self._secrets.rotate_value(
             secret.id,
             ciphertext=envelope.ciphertext,
             nonce=envelope.nonce,
             key_version=envelope.key_version,
-            hint=_make_hint(plaintext),
+            hint=_HINT_MASK if is_provider_bound else _make_hint(plaintext),
         )
         if rotated is None:
             # The row vanished between the authorization read and the atomic
@@ -300,6 +368,13 @@ class SecretsService:
             # caller gets for any missing secret; consumers (the sync task)
             # map it to their dead-grant repair path.
             raise NotFoundError("Secret not found.")
+        invalidated = (
+            await self._providers.invalidate_validation_for_secret(
+                rotated.id, clear_api_key=False, secret_hint=_HINT_MASK
+            )
+            if is_provider_bound
+            else []
+        )
         await self._audit.emit(
             action=AuditAction.SECRET_CREATED,
             actor=actor,
@@ -311,9 +386,15 @@ class SecretsService:
             metadata={
                 "name": rotated.name,
                 "kind": rotated.kind.value,
-                "hint": rotated.hint,
+                **({"has_secret": True} if is_provider_bound else {"hint": rotated.hint}),
                 "rotation": "in_place",
             },
+        )
+        await self._audit_invalidated_providers(
+            invalidated,
+            actor=actor,
+            reason="vault_secret_rotated",
+            has_api_key=True,
         )
         return _to_ref(rotated)
 

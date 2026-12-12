@@ -82,7 +82,15 @@ The shared DNS preflight remains synchronous. The selected model's successful
 test is registration evidence, not a conformance claim for every catalog entry.
 Append-only historical audit events are retained; migration 0051 scrubs old
 provider/vault read hints and stored diagnostics, not past audit history.
-Internal vault mutations outside the provider admin service remain a separate
-invalidation follow-up, [#820](https://github.com/k-sandhu/lumen-copilot/issues/820);
-the vault has no generic HTTP router. Provider-admin credential changes always
-re-run discovery as specified above.
+Internal vault mutations (`SecretsService.store_secret`,
+`SecretsService.rotate_secret_value`, `SecretsService.delete_secret`) on a
+provider-bound credential atomically lock referencing provider rows in the same
+tenant (`FOR UPDATE`, INV-1), invalidate readiness and validation evidence
+(including migration grandfathering, resetting status to `pending` and clearing
+`validation_checks`, `validation_result`, `validated_at`, stale errors, and the
+discovered catalog — and clearing `api_key_secret_ref`/`secret_hint` on delete),
+retain presence-only vault hints (`****`) and audit metadata, and emit an
+`llm_provider.updated` audit event (INV-6; [#820](https://github.com/k-sandhu/lumen-copilot/issues/820)).
+Revalidation (discovery + Test connection) is required before the provider
+reappears in the picker or routes again. Provider-admin credential changes
+continue to re-run discovery immediately as specified above.

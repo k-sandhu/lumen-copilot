@@ -639,13 +639,12 @@ class LlmProviderService:
         if base_url is not None:
             await self._validate_base_url(base_url)
 
+        old_secret_ref = provider.api_key_secret_ref
         new_ref: UUID | None = None
         new_hint: str | None = None
         do_clear = False
         if clear_api_key:
             do_clear = True
-            if provider.api_key_secret_ref is not None:
-                await self._delete_api_key_secret(provider.api_key_secret_ref)
         elif api_key:
             new_ref, new_hint = await self._store_api_key(provider.id, api_key)
 
@@ -660,6 +659,9 @@ class LlmProviderService:
         )
         if updated is None:
             return None
+
+        if clear_api_key and old_secret_ref is not None:
+            await self._delete_api_key_secret(old_secret_ref)
 
         await self._audit.emit(
             action=AuditAction.LLM_PROVIDER_UPDATED,
@@ -721,12 +723,12 @@ class LlmProviderService:
         if provider is None:
             return False
 
-        if provider.api_key_secret_ref is not None:
-            await self._delete_api_key_secret(provider.api_key_secret_ref)
-
         deleted = await self._providers.delete(provider_id)
         if not deleted:
             return False
+
+        if provider.api_key_secret_ref is not None:
+            await self._delete_api_key_secret(provider.api_key_secret_ref)
 
         await self._audit.emit(
             action=AuditAction.LLM_PROVIDER_DELETED,
