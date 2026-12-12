@@ -123,7 +123,7 @@ test('measures usable synthetic browser journeys and closes every context', asyn
           }
         };
         await measure('cold-entry', async () => {
-          await page.goto('/');
+          await page.goto('/chat');
           await newConversation();
           await openComposer();
         });
@@ -140,7 +140,7 @@ test('measures usable synthetic browser journeys and closes every context', asyn
           await expect(page.getByText(PRIVATE_TITLE, { exact: true })).toHaveCount(0);
         });
 
-        await page.goto('/');
+        await page.goto('/chat');
         await newConversation();
         const sentAt = performance.now();
         await measure(

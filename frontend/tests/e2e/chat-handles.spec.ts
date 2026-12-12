@@ -63,6 +63,15 @@ async function installRestMocks(page: Page, refusal: boolean) {
   let reloadCount = 0;
   let sessionCreated = false;
   const unexpectedApiCalls: string[] = [];
+  const session = () => ({
+    id: SESSION_ID,
+    title: 'Handle browser regression',
+    model: MODEL_ID,
+    owner_id: '00000000-0000-4000-8000-000000000001',
+    message_count: messages.length,
+    created_at: '2026-10-01T12:00:00Z',
+    updated_at: '2026-10-01T12:00:01Z',
+  });
 
   // Every application API request is fulfilled locally. No request can fall
   // through to the backend or a configured proxy target.
@@ -92,37 +101,21 @@ async function installRestMocks(page: Page, refusal: boolean) {
         ],
       });
     } else if (path.endsWith('/preferences')) {
-      await json({ default_model_id: MODEL_ID, custom_instructions: null, updated_at: null });
-    } else if (path.endsWith('/chat/sessions') && request.method() === 'GET') {
       await json({
-        items: sessionCreated
-          ? [
-              {
-                id: SESSION_ID,
-                title: 'Handle browser regression',
-                model: MODEL_ID,
-                owner_id: '00000000-0000-4000-8000-000000000001',
-                message_count: messages.length,
-                created_at: '2026-10-01T12:00:00Z',
-                updated_at: '2026-10-01T12:00:01Z',
-              },
-            ]
-          : [],
+        default_model_id: MODEL_ID,
+        custom_instructions: null,
+        home_layout: 'ask_resume',
+        updated_at: null,
       });
+    } else if (path.endsWith('/run-deliveries')) {
+      await json({ items: [], next_cursor: null });
+    } else if (path.endsWith('/chat/sessions') && request.method() === 'GET') {
+      await json({ items: sessionCreated ? [session()] : [], next_cursor: null });
     } else if (path.endsWith('/chat/sessions') && request.method() === 'POST') {
       sessionCreated = true;
-      await json(
-        {
-          id: SESSION_ID,
-          title: 'Handle browser regression',
-          model: MODEL_ID,
-          owner_id: '00000000-0000-4000-8000-000000000001',
-          message_count: 0,
-          created_at: '2026-10-01T12:00:00Z',
-          updated_at: '2026-10-01T12:00:00Z',
-        },
-        201,
-      );
+      await json(session(), 201);
+    } else if (path.endsWith(`/chat/sessions/${SESSION_ID}`) && sessionCreated) {
+      await json(session());
     } else if (
       path.endsWith(`/chat/sessions/${SESSION_ID}/messages`) &&
       request.method() === 'POST'
@@ -290,9 +283,10 @@ test('send → WS source handle → cited document → persisted history reload 
   await expect(sourcePanel).toBeVisible();
   await expect(sourcePanel.getByText(SOURCE_SNIPPET).first()).toBeVisible();
 
+  await expect(page).toHaveURL(new RegExp(`/c/${SESSION_ID}$`));
   await page.reload();
   await signIn(page, false);
-  await page.getByRole('button', { name: 'Handle browser regression', exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(`/c/${SESSION_ID}$`));
   await expect(page.getByRole('button', { name: `Citation S1: ${SOURCE_TITLE}` })).toBeVisible();
   await expect(page.getByText('Sources used').first()).toBeVisible();
   await page.getByRole('button', { name: `Citation S1: ${SOURCE_TITLE}` }).click();
@@ -336,13 +330,16 @@ test('zero-citation refusal has no source UI (#436)', async ({ page }) => {
   await page.getByLabel('Message', { exact: true }).fill(REFUSAL_QUESTION);
   await page.getByRole('button', { name: 'Send message' }).click();
 
+  const noSources = page.getByText('No sources were cited for this answer.');
+  await expect(noSources).toHaveCount(1);
   await expect(page.getByText(REFUSAL, { exact: true })).toBeVisible();
-  await expect(page.getByText('No sources were cited for this answer.')).toBeVisible();
+  await expect(noSources).toBeVisible();
   await expect(page.getByText('Sources used')).toHaveCount(0);
   await expect(page.getByRole('region', { name: /Cited document:/ })).toHaveCount(0);
+  await expect(page).toHaveURL(new RegExp(`/c/${SESSION_ID}$`));
   await page.reload();
   await signIn(page, false);
-  await page.getByRole('button', { name: 'Handle browser regression', exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(`/c/${SESSION_ID}$`));
   await expect(page.getByText(REFUSAL, { exact: true })).toBeVisible();
   await expect(page.getByText('Sources used')).toHaveCount(0);
   await expect(page.getByRole('button', { name: /Citation S/ })).toHaveCount(0);
