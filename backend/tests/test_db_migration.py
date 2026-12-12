@@ -216,7 +216,9 @@ def test_migration_chain_is_linear_single_head() -> None:
     one-element list is the offline form of the ``alembic heads`` == 1 acceptance.
     """
     script = ScriptDirectory.from_config(_alembic_config())
-    assert list(script.get_heads()) == ["0069_action_approvals"]
+    assert list(script.get_heads()) == ["0070_sandbox_runtime_profile"]
+    sandbox_profile = script.get_revision("0070_sandbox_runtime_profile")
+    assert sandbox_profile is not None and sandbox_profile.down_revision == "0069_action_approvals"
     approvals = script.get_revision("0069_action_approvals")
     assert approvals is not None and approvals.down_revision == "0068_native_desktop_auth"
     native_auth = script.get_revision("0068_native_desktop_auth")

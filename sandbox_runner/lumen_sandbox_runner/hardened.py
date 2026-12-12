@@ -79,6 +79,7 @@ _CURATED_ENV = frozenset(
         "MPLBACKEND",
         "MPLCONFIGDIR",
         "TMPDIR",
+        "LUMEN_DUCKDB_DISABLE_EXTERNAL_ACCESS",
     }
 )
 

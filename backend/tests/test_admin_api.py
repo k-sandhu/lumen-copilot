@@ -53,6 +53,7 @@ _ADMIN_PATHS = (
     "/api/v1/admin/settings",
     "/api/v1/admin/tool-policy",
     "/api/v1/admin/sandbox-policy",
+    "/api/v1/admin/sandbox-profiles",
     "/api/v1/admin/autonomy-policy",
 )
 

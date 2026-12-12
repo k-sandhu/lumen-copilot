@@ -418,6 +418,7 @@ ALLOWED_DEPLOYMENT_CONFIG: frozenset[str] = frozenset(
         "sandbox_pids_limit",
         "sandbox_preinstalled_packages",
         "sandbox_runtime",
+        "sandbox_runtime_profile",
         "sandbox_profile",
         "sandbox_scratch_bytes",
         "sandbox_session_limits_enabled",

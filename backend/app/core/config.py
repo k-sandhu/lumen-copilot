@@ -1937,6 +1937,10 @@ class Settings(PasswordHashingSettings):
     sandbox_profile: Literal["compatibility", "hardened"] = Field(
         default="compatibility", alias="SANDBOX_PROFILE"
     )
+    # Curated, hash-verified Python runtime profile (#1067, ADR-0038 §5):
+    # ``base`` (default scientific stack) or ``python-data-science`` (alias ``analytics``;
+    # immutable Arrow/Parquet/DuckDB/Polars/SciPy closure with zero runtime installs).
+    sandbox_runtime_profile: str = Field(default="base", alias="SANDBOX_RUNTIME_PROFILE")
     # ADR-0029 (Proposed), #589: deployment ceilings, narrowed by tenant policy.
     # The explicit emergency opt-out disables container bounds only; deadlines,
     # output budgets and tenant accounting always apply.
@@ -2001,6 +2005,17 @@ class Settings(PasswordHashingSettings):
         if value not in ("runc", "runsc"):
             raise ValueError("SANDBOX_RUNTIME must be 'runc' or 'runsc' (ADR-0013 §2)")
         return value
+
+    @field_validator("sandbox_runtime_profile")
+    @classmethod
+    def _sandbox_runtime_profile_known(cls, value: str) -> str:
+        """Fail fast on an unknown or tampered Python runtime profile (#1067)."""
+        from app.sandbox.profiles import RuntimeProfileError, resolve_runtime_profile
+
+        try:
+            return resolve_runtime_profile(value).profile_id
+        except RuntimeProfileError as exc:
+            raise ValueError(f"SANDBOX_RUNTIME_PROFILE is invalid: {exc}") from exc
 
     @model_validator(mode="after")
     def _sandbox_hardened_controls(self) -> Settings:

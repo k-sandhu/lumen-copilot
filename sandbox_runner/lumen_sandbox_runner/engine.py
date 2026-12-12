@@ -55,6 +55,16 @@ from lumen_sandbox_runner.hardened import (
     curated_environment,
 )
 from lumen_sandbox_runner.models import ContainerPolicy, EnsureSessionRequest, ExecuteRequest
+from lumen_sandbox_runner.packages import (
+    PackageLockError,
+    PackageLockfile,
+    stage_wheels_from_local_wheelhouse,
+)
+from lumen_sandbox_runner.profiles import (
+    ProfileVerificationError,
+    RuntimeProfileManifest,
+    RuntimeProfileRegistry,
+)
 
 _MANAGED_LABEL = "com.lumen.sandbox.managed"
 _SESSION_LABEL = "com.lumen.sandbox.session"
@@ -81,6 +91,7 @@ _HARDENED_ENV = {
     "LANG": "C.UTF-8",
     "PYTHONDONTWRITEBYTECODE": "1",
     "PYTHONUNBUFFERED": "1",
+    "LUMEN_DUCKDB_DISABLE_EXTERNAL_ACCESS": "1",
 }
 
 
@@ -229,6 +240,9 @@ _END_OF_OPTIONS = "--"
 #: keeps pip's default (public PyPI) so nothing changes for an existing deploy — and
 #: the honesty note below still applies to that case.
 _INDEX_URL_ENV = "SANDBOX_PACKAGE_INDEX_URL"
+_LOCKFILE_ENV = "SANDBOX_PACKAGE_LOCKFILE"
+_WHEELHOUSE_DIR_ENV = "SANDBOX_WHEELHOUSE_DIR"
+_RUNTIME_PROFILE_ENV = "SANDBOX_RUNTIME_PROFILE"
 
 
 def _wheel_distribution(filename: str) -> str:
@@ -345,11 +359,34 @@ class DockerSandboxEngine:
         *,
         package_downloader: Callable[[tuple[str, ...], Path], None] | None = None,
         runtime: str | None = None,
+        profile_registry: RuntimeProfileRegistry | None = None,
+        runtime_profile: str | None = None,
+        package_lockfile: PackageLockfile | Path | None = None,
+        wheelhouse_dir: Path | None = None,
     ) -> None:
         self._profile = os.getenv("SANDBOX_PROFILE", "compatibility").strip()
         self._runtime = self._configured_runtime(runtime)
         if self._profile not in {"compatibility", "hardened"}:
             raise RunnerError("invalid sandbox runner profile", status_code=503)
+        try:
+            self._profiles = (
+                profile_registry if profile_registry is not None else RuntimeProfileRegistry.load()
+            )
+            configured_runtime_profile = (
+                runtime_profile
+                if runtime_profile is not None
+                else os.getenv(_RUNTIME_PROFILE_ENV, "base").strip() or "base"
+            )
+            self._runtime_profile = self._profiles.resolve(configured_runtime_profile)
+        except ProfileVerificationError as exc:
+            raise RunnerError(str(exc), status_code=503) from exc
+        self._package_lockfile = self._load_package_lockfile(package_lockfile)
+        configured_wheelhouse = (
+            wheelhouse_dir
+            if wheelhouse_dir is not None
+            else (Path(raw_wh) if (raw_wh := os.getenv(_WHEELHOUSE_DIR_ENV, "").strip()) else None)
+        )
+        self._wheelhouse_dir = configured_wheelhouse
         self._hardened: HardenedProfile | None = None
         if self._profile == "hardened":
             if self._runtime != "runsc":
@@ -362,6 +399,7 @@ class DockerSandboxEngine:
         else:
             self._client = client if client is not None else self._docker_client()
         self._locks = SessionLocks()
+        self._custom_downloader = package_downloader
         self._download = package_downloader or self._download_binary_packages
         self._results: dict[tuple[UUID, int, UUID], dict[str, object]] = {}
         self._analytical_lock = threading.Lock()
@@ -370,6 +408,52 @@ class DockerSandboxEngine:
         #: Retained bytes per cached key, so eviction can bound memory
         #: rather than only entry count.
         self._result_bytes: dict[tuple[UUID, int, UUID], int] = {}
+
+    @staticmethod
+    def _load_package_lockfile(
+        explicit: PackageLockfile | Path | None,
+    ) -> PackageLockfile | None:
+        if isinstance(explicit, PackageLockfile):
+            return explicit
+        path = explicit
+        if path is None:
+            raw = os.getenv(_LOCKFILE_ENV, "").strip()
+            if not raw:
+                return None
+            path = Path(raw)
+        try:
+            return PackageLockfile.from_file(path)
+        except PackageLockError as exc:
+            raise RunnerError(str(exc), status_code=503) from exc
+
+    def list_profiles(self) -> dict[str, object]:
+        """Return verified immutable runtime profiles and active runner posture."""
+        return {
+            "sandbox_profile": self._profile,
+            "active_runtime_profile": self._runtime_profile.profile_id,
+            "active_manifest_sha256": self._runtime_profile.manifest_sha256,
+            "profiles": [profile.to_summary() for profile in self._profiles.list_profiles()],
+        }
+
+    def verify_profile(self, profile_id: str) -> RuntimeProfileManifest:
+        """Resolve and verify a runtime profile id or alias, failing closed."""
+        try:
+            resolved = self._profiles.resolve(profile_id)
+        except ProfileVerificationError as exc:
+            raise RunnerError(str(exc), status_code=422) from exc
+        if resolved.profile_id != self._runtime_profile.profile_id:
+            raise RunnerError(
+                f"sandbox runtime profile mismatch: runner is configured for "
+                f"{self._runtime_profile.profile_id!r} but request asked for "
+                f"{resolved.profile_id!r}",
+                status_code=409,
+            )
+        return resolved
+
+    def _resolve_request_runtime_profile(self, requested: str | None) -> RuntimeProfileManifest:
+        if requested is None:
+            return self._runtime_profile
+        return self.verify_profile(requested)
 
     @staticmethod
     def _docker_client() -> Any:
@@ -544,6 +628,7 @@ class DockerSandboxEngine:
         key = (session_id, request.generation, request.execution_id)
         with self._locks.get(session_id):
             self._require_profile(request.profile)
+            self._resolve_request_runtime_profile(request.runtime_profile)
             cached = self._results.get(key)
             if cached is not None and self._hardened is None:
                 return cached
@@ -563,6 +648,7 @@ class DockerSandboxEngine:
         key = (session_id, request.generation, request.execution_id)
         with self._locks.get(session_id):
             self._require_profile(request.profile)
+            self._resolve_request_runtime_profile(request.runtime_profile)
             self._require_reconciled_generation(session_id, request.generation)
             cached = self._results.get(key)
             if cached is not None and (transfer is not None or cached.get("binary_settled")):
@@ -665,6 +751,7 @@ class DockerSandboxEngine:
 
     def _ensure_unlocked(self, session_id: UUID, request: EnsureSessionRequest) -> Any:
         self._require_profile(request.profile)
+        self._resolve_request_runtime_profile(request.runtime_profile)
         self._require_reconciled_generation(session_id, request.generation)
         hardened_image = None
         if self._hardened is not None:
@@ -1289,19 +1376,61 @@ class DockerSandboxEngine:
                 ],
             )
 
-        resolved_packages: list[dict[str, str]] = []
+        active_profile = self._resolve_request_runtime_profile(request.runtime_profile)
+        resolved_packages: list[dict[str, str]] = (
+            active_profile.resolved_manifest() if not active_profile.allow_runtime_installs else []
+        )
         if request.packages:
+            if not active_profile.allow_runtime_installs:
+                raise RunnerError(
+                    f"runtime profile {active_profile.profile_id!r} does not permit "
+                    "runtime package installation",
+                    status_code=422,
+                )
             packages = self._validated_packages(tuple(request.packages))
+            if self._package_lockfile is None:
+                raise RunnerError(
+                    "hash-locked package resolution requires a curated package lockfile",
+                    status_code=422,
+                )
+            try:
+                closure = self._package_lockfile.resolve_closure(
+                    packages,
+                    denied=request.denied_packages,
+                    python_version=active_profile.python_version,
+                    abi=active_profile.abi,
+                    platform=active_profile.platform,
+                )
+            except PackageLockError as exc:
+                raise RunnerError(str(exc), status_code=422) from exc
             with tempfile.TemporaryDirectory(prefix="lumen-wheels-") as temp:
                 wheelhouse = Path(temp)
+                lock_requirements = wheelhouse / "requirements.lock.txt"
+                lock_requirements.write_text(closure.requirements_text(), encoding="utf-8")
                 check_deadline()
-                self._download(packages, wheelhouse)
+                if self._wheelhouse_dir is not None:
+                    try:
+                        stage_wheels_from_local_wheelhouse(
+                            closure, self._wheelhouse_dir, wheelhouse
+                        )
+                    except PackageLockError as exc:
+                        raise RunnerError(str(exc), status_code=422) from exc
+                elif self._custom_downloader is not None:
+                    self._custom_downloader(packages, wheelhouse)
+                else:
+                    self._download_locked_packages(lock_requirements, wheelhouse)
                 check_deadline()
-                # Both of these read the resolved wheelhouse and must happen BEFORE a
-                # single wheel is staged into the container: a denied dependency that
-                # is copied in and then refused has already crossed the boundary.
-                self._refuse_denied_dependencies(wheelhouse, tuple(request.denied_packages))
-                resolved_packages = self._resolved_wheelhouse(wheelhouse)
+                # Verify wheel-only (no sdists), transitive denials, exact closure parity,
+                # and SHA-256 hashes BEFORE a single wheel is staged into the container.
+                try:
+                    resolved_packages = closure.verify_wheelhouse(
+                        wheelhouse,
+                        python_version=active_profile.python_version,
+                        abi=active_profile.abi,
+                        platform=active_profile.platform,
+                    )
+                except PackageLockError as exc:
+                    raise RunnerError(str(exc), status_code=422) from exc
                 self._put_directory(container, wheelhouse, f"{run_root}/wheelhouse")
             self._exec_checked(
                 container,
@@ -1313,14 +1442,17 @@ class DockerSandboxEngine:
                     "--isolated",
                     "install",
                     "--no-cache-dir",
+                    "--require-hashes",
+                    "--only-binary=:all:",
+                    "--no-deps",
                     "--upgrade",
                     "--target",
                     f"{run_root}/packages",
                     "--no-index",
                     "--find-links",
                     f"{run_root}/wheelhouse",
-                    _END_OF_OPTIONS,
-                    *packages,
+                    "-r",
+                    f"{run_root}/wheelhouse/requirements.lock.txt",
                 ],
                 workdir="/",
                 environment={"PIP_CONFIG_FILE": "/dev/null"},
@@ -1353,6 +1485,8 @@ class DockerSandboxEngine:
         # caller-supplied value could otherwise tell the model to write somewhere
         # collection never looks (silent zero-artifact success).
         env = {"LUMEN_OUTPUT_DIR": output_dir}
+        if not active_profile.duckdb_external_access:
+            env["LUMEN_DUCKDB_DISABLE_EXTERNAL_ACCESS"] = "1"
         started = time.monotonic()
         termination_reason = "completed"
         before_oom = self._cgroup_event(container, "memory.events", "oom_kill")
@@ -1429,6 +1563,8 @@ class DockerSandboxEngine:
             "stderr": stderr,
             "duration_ms": duration_ms,
             "image_digest": self._image_digest(container),
+            "runtime_profile": active_profile.profile_id,
+            "runtime_profile_manifest_sha256": active_profile.manifest_sha256,
             "output_files": output_files,
             "output_collection_incomplete": truncated
             if status in ("succeeded", "failed")
@@ -1572,48 +1708,38 @@ class DockerSandboxEngine:
         return packages
 
     @staticmethod
-    def _download_binary_packages(packages: tuple[str, ...], destination: Path) -> None:
-        """Fetch binary wheels for admitted requirements.
+    def _download_locked_packages(requirements_file: Path, destination: Path) -> None:
+        """Fetch binary wheels from an allowlisted mirror using ``--require-hashes``.
 
-        **The verification story, stated plainly.** ADR-0013 §3 conditions install-based
-        expansion on "an admin-allowlisted, hash-pinned internal mirror".
-        ``SANDBOX_PACKAGE_INDEX_URL`` supplies the *allowlisted mirror* half: it pins
-        WHERE wheels come from, replacing the default index rather than adding to it, so
-        a configured mirror is exclusive.
-
-        **The hash-pinned half is NOT implemented**, and the runbook says so. A first
-        attempt at it (#509) shipped a ``SANDBOX_PACKAGE_HASH_FILE`` knob that passed
-        ``--require-hashes --requirement <lockfile>`` alongside the model's packages as
-        command-line arguments. Verified against real pip, that combination can never
-        succeed: an unpinned CLI requirement fails with *"all requirements must have
-        their versions pinned with =="*, and a pinned one fails with *"Hashes are
-        required in --require-hashes mode"* — a command-line requirement cannot carry a
-        ``--hash``. So every install-bearing run failed the moment an operator turned the
-        knob on, and because both pip messages contain the word "hash" the error was
-        reported as a supply-chain verification failure: a false alarm on top of an
-        outage. It has been removed rather than left as a trap.
-
-        Doing it properly means resolving the request against the lockfile and passing
-        the requested closure as a requirements file with no CLI packages at all —
-        tracked as its own issue. Until then this fetch is unverified beyond the index
-        pin, which is exactly what ADR-0013 §3 and the runbook now say.
+        Closes ADR-0013 line 71 and implements ADR-0038 §5 (#1067):
+        - Refuses public PyPI fail-closed: ``SANDBOX_PACKAGE_INDEX_URL`` must point to an
+          explicit internal mirror (or pre-stage wheels via ``SANDBOX_WHEELHOUSE_DIR`` so
+          no network download runs on the Docker-socket holder at all).
+        - Passes ONLY the generated hash-locked ``requirements.lock.txt`` with
+          ``--require-hashes --only-binary=:all: --no-deps`` — zero unpinned CLI package args.
         """
         index_url = os.environ.get(_INDEX_URL_ENV, "").strip()
+        if not index_url:
+            raise RunnerError(
+                "hash-locked package download requires SANDBOX_PACKAGE_INDEX_URL "
+                "or a pre-staged SANDBOX_WHEELHOUSE_DIR (public PyPI is disabled)",
+                status_code=422,
+            )
         command = [
             sys.executable,
             "-m",
             "pip",
             "download",
+            "--require-hashes",
             "--only-binary=:all:",
+            "--no-deps",
+            "--index-url",
+            index_url,
             "--dest",
             os.fspath(destination),
+            "-r",
+            os.fspath(requirements_file),
         ]
-        if index_url:
-            # `--index-url` REPLACES the default rather than adding to it, so a pinned
-            # mirror is exclusive. `--no-index` would be wrong here: that disables
-            # fetching altogether, which is the install step's flag, not this one's.
-            command += ["--index-url", index_url]
-        command += [_END_OF_OPTIONS, *packages]
         deadline = current_deadline.get() or ExecutionDeadline(None)
         deadline.remaining()
         process = subprocess.Popen(  # noqa: S603
@@ -1634,12 +1760,21 @@ class DockerSandboxEngine:
                 deadline.remaining()
                 if returncode:
                     raise RunnerError(
-                        "an approved package could not be downloaded", status_code=422
+                        "an approved hash-locked package could not be downloaded", status_code=422
                     )
         finally:
             # Also reap descendants if the resolver parent exits before them.
             stop_group()
             process.wait()
+
+    @staticmethod
+    def _download_binary_packages(packages: tuple[str, ...], destination: Path) -> None:
+        """Disabled unhashed public-index fetch path — fail closed (#1067)."""
+        del packages, destination
+        raise RunnerError(
+            "unhashed package downloads are forbidden; configure a curated package lockfile",
+            status_code=422,
+        )
 
     @staticmethod
     def _resolved_wheelhouse(destination: Path) -> list[dict[str, str]]:

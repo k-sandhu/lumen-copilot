@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import base64
 import builtins
+import hashlib
 import io
+import os
 import tarfile
 import threading
 import time
@@ -487,9 +489,20 @@ def test_packages_install_before_tenant_inputs_and_execution() -> None:
 
     def download(packages: tuple[str, ...], destination: Path) -> None:
         assert packages == ("numpy==2.1.0",)
-        (destination / "numpy.whl").write_bytes(b"wheel")
+        (destination / "numpy-2.1.0-py3-none-any.whl").write_bytes(b"wheel")
 
-    engine = DockerSandboxEngine(client, package_downloader=download)
+    from lumen_sandbox_runner.packages import LockedWheelEntry, PackageLockfile
+
+    lock = PackageLockfile(
+        {
+            "numpy": LockedWheelEntry(
+                name="numpy",
+                version="2.1.0",
+                hashes=(hashlib.sha256(b"wheel").hexdigest(),),
+            )
+        }
+    )
+    engine = DockerSandboxEngine(client, package_downloader=download, package_lockfile=lock)
     session_id = uuid4()
     engine.ensure(session_id, _ensure())
     container = client.containers.values[0]
@@ -560,15 +573,26 @@ def test_an_option_shaped_requirement_is_refused_before_any_download() -> None:
     assert downloads == []
 
 
-def test_the_wheelhouse_install_argv_ends_option_parsing_before_the_packages() -> None:
-    """`pip install … -- <pkgs>`: the separator is in the argv, not just in the docs."""
+def test_the_wheelhouse_install_argv_uses_require_hashes_and_no_cli_packages() -> None:
+    """`pip install --require-hashes --only-binary=:all: --no-deps -r <lock>`: zero CLI pkgs."""
+    from lumen_sandbox_runner.packages import LockedWheelEntry, PackageLockfile
+
     client = _Client()
 
     def download(packages: tuple[str, ...], destination: Path) -> None:
         del packages
-        (destination / "numpy.whl").write_bytes(b"wheel")
+        (destination / "numpy-2.1.0-py3-none-any.whl").write_bytes(b"wheel")
 
-    engine = DockerSandboxEngine(client, package_downloader=download)
+    lock = PackageLockfile(
+        {
+            "numpy": LockedWheelEntry(
+                name="numpy",
+                version="2.1.0",
+                hashes=(hashlib.sha256(b"wheel").hexdigest(),),
+            )
+        }
+    )
+    engine = DockerSandboxEngine(client, package_downloader=download, package_lockfile=lock)
     session_id = uuid4()
     engine.ensure(session_id, _ensure())
     container = client.containers.values[0]
@@ -582,17 +606,21 @@ def test_the_wheelhouse_install_argv_ends_option_parsing_before_the_packages() -
     installs = [value for value in container.commands if "-m" in value and "pip" in value]
     assert installs, container.commands
     assert installs[0][:6] == ["python3", "-I", "-m", "pip", "--isolated", "install"]
-    assert installs[0][-2:] == ["--", "numpy==2.1.0"]
+    assert "--require-hashes" in installs[0]
+    assert "--only-binary=:all:" in installs[0]
+    assert "--no-deps" in installs[0]
+    assert "-r" in installs[0]
+    assert "numpy==2.1.0" not in installs[0]
     assert container.command_options[tuple(installs[0])]["workdir"] == "/"
     assert container.command_options[tuple(installs[0])]["environment"] == {
         "PIP_CONFIG_FILE": "/dev/null",
     }
 
 
-def test_the_download_argv_ends_option_parsing_before_the_packages(
-    monkeypatch: pytest.MonkeyPatch,
+def test_the_download_argv_uses_require_hashes_and_explicit_mirror(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """The same separator on the fetch side, which is the one that reaches the index."""
+    """Hash-locked mirror downloads use -r <lock> with --require-hashes and zero CLI packages."""
     captured: list[list[str]] = []
 
     class Process:
@@ -604,16 +632,23 @@ def test_the_download_argv_ends_option_parsing_before_the_packages(
         def wait(self, timeout=None):
             return 0
 
+    monkeypatch.setenv("SANDBOX_PACKAGE_INDEX_URL", "https://mirror.internal/simple")
     monkeypatch.setattr("lumen_sandbox_runner.engine.subprocess.Popen", Process)
     monkeypatch.setattr("lumen_sandbox_runner.engine.os.killpg", lambda *args: None, raising=False)
     monkeypatch.setattr("lumen_sandbox_runner.engine.signal.SIGKILL", 9, raising=False)
 
-    DockerSandboxEngine._download_binary_packages(("numpy==2.1.0", "pandas"), Path("."))
+    req_file = tmp_path / "requirements.lock.txt"
+    req_file.write_text(f"numpy==2.1.0 --hash=sha256:{'a' * 64}\n", encoding="utf-8")
+    DockerSandboxEngine._download_locked_packages(req_file, tmp_path)
 
     assert captured, "the downloader never ran"
     command = captured[0]
-    assert command[-3:] == ["--", "numpy==2.1.0", "pandas"]
+    assert "--require-hashes" in command
     assert "--only-binary=:all:" in command
+    assert "--no-deps" in command
+    assert "--index-url" in command
+    assert "https://mirror.internal/simple" in command
+    assert command[-2:] == ["-r", os.fspath(req_file)]
 
 
 def test_the_distribution_name_pattern_admits_real_names_and_nothing_option_shaped() -> None:

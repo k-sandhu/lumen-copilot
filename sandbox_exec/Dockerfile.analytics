@@ -1,0 +1,63 @@
+# The immutable analytical sandbox EXECUTION image (issue #1067, ADR-0038 §5).
+#
+# Curated Python 3.12 analytical runtime profile (`python-data-science` / `analytics`):
+#   pandas, numpy, scipy, pyarrow (Arrow/Parquet), duckdb, polars, matplotlib (Agg), openpyxl
+# plus their complete, hash-locked transitive closure in `requirements-analytics.txt`.
+#
+# Zero execution-time network resolution:
+# - Installed at build time with `--require-hashes --only-binary=:all: --no-deps`
+#   followed by `python -m pip check` so any unhashed wheel, sdist, missing pin,
+#   or hash mismatch fails the build closed.
+# - Carries its immutable profile & CycloneDX SBOM manifest at
+#   `/etc/lumen/runtime-profile.json` (0444) and OCI labels for provenance.
+# - Sets `LUMEN_DUCKDB_DISABLE_EXTERNAL_ACCESS=1` so the governed runner entrypoint
+#   locks DuckDB external access & community/auto extensions off before user code runs.
+#
+# Build:
+#   docker compose --profile sandbox build sandbox-exec-analytics-image
+# or:
+#   docker build -f ./sandbox_exec/Dockerfile.analytics -t lumen-sandbox-exec-analytics:0.1.0 ./sandbox_exec
+#
+# Base pinned by DIGEST, never `:latest` (ADR-0013 §3, ADR-0038 §5).
+FROM python:3.12.13-slim-bookworm@sha256:d50fb7611f86d04a3b0471b46d7557818d88983fc3136726336b2a4c657aa30b
+
+LABEL org.opencontainers.image.title="lumen-sandbox-exec-analytics" \
+      org.opencontainers.image.description="Immutable hash-verified Python analytical sandbox runtime (Arrow/Parquet/DuckDB)" \
+      com.lumen.sandbox.runtime-profile="python-data-science" \
+      com.lumen.sandbox.manifest-sha256="39a8abd2333fb1bf587690bf452a39dc4191ec070a6cd2b1f8be3dc74e05b769" \
+      com.lumen.sandbox.sbom-format="CycloneDX-1.5"
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    MPLBACKEND=Agg \
+    MPLCONFIGDIR=/opt/mplconfig \
+    LANG=C.UTF-8 \
+    LUMEN_DUCKDB_DISABLE_EXTERNAL_ACCESS=1
+
+COPY requirements-analytics.txt /tmp/requirements-analytics.txt
+COPY profiles/python-data-science.json /etc/lumen/runtime-profile.json
+
+# `--require-hashes --only-binary=:all: --no-deps` enforces hash-locked wheel-only
+# installation with zero implicit transitive pulls; `pip check` proves closure parity.
+RUN python -m pip install --no-cache-dir --require-hashes --only-binary=:all: --no-deps \
+        -r /tmp/requirements-analytics.txt \
+    && python -m pip check \
+    && rm -f /tmp/requirements-analytics.txt \
+    && chmod 0444 /etc/lumen/runtime-profile.json
+
+# Warm the matplotlib font cache and verify the analytical stack + DuckDB lockdown at build time.
+RUN mkdir -p /opt/mplconfig /workspace \
+    && python -c "import duckdb, matplotlib, numpy, openpyxl, pandas, polars, pyarrow, scipy; matplotlib.use('Agg'); from matplotlib import font_manager; font_manager.fontManager; import matplotlib.pyplot as plt; fig = plt.figure(); fig.savefig('/tmp/warmup.png'); conn = duckdb.connect(config={'enable_external_access': False, 'allow_unsigned_extensions': False, 'autoinstall_known_extensions': False, 'autoload_known_extensions': False}); conn.execute('SET lock_configuration = true'); assert conn.execute('SELECT 1').fetchone() == (1,); conn.close(); print('analytics stack ok')" \
+    && rm -f /tmp/warmup.png \
+    && chmod -R 0777 /opt/mplconfig \
+    && useradd --create-home --uid 1000 sandbox \
+    && chmod 0755 /workspace
+
+WORKDIR /workspace
+
+# Immutable analytical runs always execute non-root (uid/gid 1000, ADR-0036/0038).
+USER sandbox
+
+CMD ["python3"]

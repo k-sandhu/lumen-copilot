@@ -981,6 +981,7 @@ def _to_code_run(row: models.CodeRun) -> CodeRun:
         duration_ms=row.duration_ms,
         resource_usage=ResourceUsage.from_dict(row.resource_usage),
         image_digest=row.image_digest,
+        runtime_profile=row.runtime_profile,
         started_at=row.started_at,
         finished_at=row.finished_at,
         created_at=row.created_at,
@@ -9579,6 +9580,7 @@ class CodeRunRepository(_TenantScopedRepository):
         *,
         started_at: datetime,
         image_digest: str | None = None,
+        runtime_profile: str | None = None,
         sandbox_session_id: UUID | None = None,
         sandbox_generation: int | None = None,
         effective_limits: dict[str, object] | None = None,
@@ -9592,6 +9594,8 @@ class CodeRunRepository(_TenantScopedRepository):
             values["effective_limits"] = effective_limits
         if image_digest is not None:
             values["image_digest"] = image_digest
+        if runtime_profile is not None:
+            values["runtime_profile"] = runtime_profile
         if sandbox_session_id is not None:
             values["sandbox_session_id"] = sandbox_session_id
         if sandbox_generation is not None:
@@ -9624,6 +9628,7 @@ class CodeRunRepository(_TenantScopedRepository):
         duration_ms: int | None = None,
         resource_usage: ResourceUsage | None = None,
         image_digest: str | None = None,
+        runtime_profile: str | None = None,
         artifact_ids: list[UUID] | None = None,
         resolved_packages: tuple[dict[str, str], ...] | None = None,
         effective_limits: dict[str, object] | None = None,
@@ -9666,6 +9671,8 @@ class CodeRunRepository(_TenantScopedRepository):
             values["termination_reason"] = termination_reason
         if image_digest is not None:
             values["image_digest"] = image_digest
+        if runtime_profile is not None:
+            values["runtime_profile"] = runtime_profile
         if resolved_packages is not None:
             # Only written when the runner reported one. Writing `[]` unconditionally
             # would turn "we did not learn what this run installed" into "this run

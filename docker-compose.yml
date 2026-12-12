@@ -315,6 +315,22 @@ services:
       - "-c"
       - "import matplotlib, numpy, pandas, openpyxl; print('lumen-sandbox-exec ready:', 'numpy', numpy.__version__, 'pandas', pandas.__version__, 'matplotlib', matplotlib.__version__)"
 
+  # Immutable analytical Python runtime profile (issue #1067, ADR-0038 §5):
+  # hash-locked Arrow/Parquet/DuckDB/Polars/SciPy/Pandas/NumPy image with zero
+  # execution-time package downloads and DuckDB external access disabled.
+  sandbox-exec-analytics-image:
+    build:
+      context: ./sandbox_exec
+      dockerfile: Dockerfile.analytics
+    image: lumen-sandbox-exec-analytics:0.1.0
+    profiles: ["sandbox"]
+    restart: "no"
+    network_mode: "none"
+    command:
+      - "python"
+      - "-c"
+      - "import duckdb, matplotlib, numpy, openpyxl, pandas, polars, pyarrow, scipy; print('lumen-sandbox-exec-analytics ready:', 'pyarrow', pyarrow.__version__, 'duckdb', duckdb.__version__, 'polars', polars.__version__)"
+
   worker:
     build:
       context: ./backend

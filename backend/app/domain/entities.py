@@ -1833,6 +1833,8 @@ class CodeRun:
     duration_ms: int | None = None
     resource_usage: ResourceUsage | None = None
     image_digest: str | None = None
+    #: Selected Python runtime profile id (e.g. ``base`` or ``python-data-science``, #1067).
+    runtime_profile: str | None = None
     started_at: datetime | None = None
     finished_at: datetime | None = None
     #: The install manifest the runner reported (#509) — what actually landed,

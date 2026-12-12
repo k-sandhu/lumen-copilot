@@ -15,7 +15,7 @@ from packaging.utils import canonicalize_name
 from packaging.version import InvalidVersion, Version
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.config import Settings
+from app.core.config import _DEFAULT_SANDBOX_PREINSTALLED_PACKAGES, Settings
 from app.core.errors import ConflictError, DependencyError, NotFoundError, ValidationError
 from app.core.logging import get_logger
 from app.db import session as db_session
@@ -62,6 +62,7 @@ from app.sandbox.deny_list import (
     DENIED_PACKAGES_MAX_ENTRIES,
     runner_deny_list,
 )
+from app.sandbox.profiles import RuntimeProfileMetadata, resolve_runtime_profile
 from app.sandbox.runner import SandboxRunner
 from app.sandbox.spec import EffectiveLimits, RunResult, RunSpec, SandboxSessionSpec, StagedInput
 from app.services.artifacts_service import ArtifactLinks, ArtifactsService, ArtifactWriteJournal
@@ -691,6 +692,7 @@ class SandboxSessionService:
             scratch_bytes=scratch_bytes,
             env=self._session_env(),
             profile=self._settings.sandbox_profile,
+            runtime_profile=self._settings.sandbox_runtime_profile,
         )
 
     @staticmethod
@@ -829,6 +831,14 @@ class SandboxService:
             reason = SANDBOX_REASON_SESSION_REQUIRED
             denial = sandbox_reason_public_message(reason)
         else:
+            runtime_profile = resolve_runtime_profile(self._settings.sandbox_runtime_profile)
+            preinstalled = (
+                runtime_profile.package_pins()
+                if runtime_profile.profile_id != "base"
+                and self._settings.sandbox_preinstalled_packages
+                == _DEFAULT_SANDBOX_PREINSTALLED_PACKAGES
+                else self._settings.sandbox_preinstalled_packages
+            )
             try:
                 # ``packages`` is what the runner must INSTALL — the requested
                 # distributions the execution image does not already ship (#504).
@@ -838,8 +848,11 @@ class SandboxService:
                     run.requested_packages,
                     allowed=policy.allowed_packages,
                     denied=policy.denied_packages,
-                    preinstalled=self._settings.sandbox_preinstalled_packages,
-                    allow_install=self._settings.sandbox_profile != "hardened",
+                    preinstalled=preinstalled,
+                    allow_install=(
+                        self._settings.sandbox_profile != "hardened"
+                        and runtime_profile.allow_runtime_installs
+                    ),
                 )
                 if packages and deny_list.incomplete:
                     # The runner checks the RESOLVED tree against the deny list
@@ -1064,10 +1077,14 @@ class SandboxService:
             return await self._finalize_denial(
                 runs, audit, run.id, reason=SANDBOX_REASON_ACCOUNTING_UNAVAILABLE, limits=limits
             )
+        runtime_profile: RuntimeProfileMetadata = resolve_runtime_profile(
+            self._settings.sandbox_runtime_profile
+        )
         running = await runs.mark_running(
             run.id,
             started_at=started_at,
             image_digest=sandbox.image_digest,
+            runtime_profile=runtime_profile.profile_id,
             sandbox_session_id=sandbox.id,
             sandbox_generation=sandbox.generation,
             effective_limits=limits.to_dict(),
@@ -1085,6 +1102,8 @@ class SandboxService:
                 "image_digest": sandbox.image_digest,
                 "sandbox_profile": self._settings.sandbox_profile,
                 "sandbox_runtime": self._settings.sandbox_runtime,
+                "runtime_profile": runtime_profile.profile_id,
+                "runtime_profile_manifest_sha256": runtime_profile.manifest_sha256,
                 "sandbox_session_id": str(sandbox.id),
                 "sandbox_generation": sandbox.generation,
                 "packages": list(packages),
@@ -1109,6 +1128,7 @@ class SandboxService:
             wall_clock_seconds=limits.wall_clock_seconds,
             inputs=inputs,
             env=(("LUMEN_OUTPUT_DIR", f"/workspace/.lumen/runs/{run.id}/output"),),
+            runtime_profile=runtime_profile.profile_id,
         )
         # The remote call runs as a child task so an accounting-loss heartbeat
         # can terminate only this in-flight call. Cancelling the producer task
@@ -1299,6 +1319,11 @@ class SandboxService:
             artifact_ids, capture_status = await self._capture_outputs(session, result, run, limits)
         finally:
             result.close_outputs()
+        effective_resolved_packages = result.resolved_packages or (
+            runtime_profile.resolved_manifest()
+            if not runtime_profile.allow_runtime_installs
+            else None
+        )
         terminal = await runs.mark_terminal(
             run.id,
             status=result.status,
@@ -1309,9 +1334,10 @@ class SandboxService:
             duration_ms=result.duration_ms,
             resource_usage=result.resource_usage,
             image_digest=result.image_digest or sandbox.image_digest,
+            runtime_profile=result.runtime_profile or runtime_profile.profile_id,
             artifact_ids=artifact_ids,
             output_capture_status=capture_status,
-            resolved_packages=result.resolved_packages or None,
+            resolved_packages=effective_resolved_packages,
             termination_reason=result.termination_reason
             or ("completed" if result.status is CodeRunStatus.SUCCEEDED else result.status.value),
         )
@@ -1337,6 +1363,11 @@ class SandboxService:
                 "duration_ms": result.duration_ms,
                 "artifact_count": len(artifact_ids),
                 "output_capture_status": capture_status.value if capture_status else None,
+                "runtime_profile": result.runtime_profile or runtime_profile.profile_id,
+                "runtime_profile_manifest_sha256": (
+                    result.runtime_profile_manifest_sha256 or runtime_profile.manifest_sha256
+                ),
+                "image_digest": result.image_digest or sandbox.image_digest,
                 "termination_reason": terminal.termination_reason
                 if terminal
                 else result.termination_reason,

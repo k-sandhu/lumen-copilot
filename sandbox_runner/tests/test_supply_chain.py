@@ -14,6 +14,7 @@ internal mirror" while the code fetched from the default public index with no ha
 
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 from uuid import uuid4
 
@@ -22,11 +23,29 @@ from test_engine import _Client, _ensure
 
 from lumen_sandbox_runner.engine import DockerSandboxEngine, RunnerError, _wheel_distribution
 from lumen_sandbox_runner.models import ExecuteRequest
+from lumen_sandbox_runner.packages import LockedWheelEntry, PackageLockfile
 
 
 def _wheel(destination: Path, name: str, version: str = "1.0", body: bytes = b"wheel") -> None:
     """A wheel as pip would leave it — PEP 427 names are what resolution works from."""
     (destination / f"{name}-{version}-py3-none-any.whl").write_bytes(body)
+
+
+def _lock(*entries: tuple[str, str, bytes, tuple[str, ...]]) -> PackageLockfile:
+    """Build a curated hash-locked lockfile matching test wheels."""
+    from packaging.utils import canonicalize_name
+
+    return PackageLockfile(
+        {
+            canonicalize_name(name): LockedWheelEntry(
+                name=canonicalize_name(name),
+                version=version,
+                hashes=(hashlib.sha256(body).hexdigest(),),
+                requires=tuple(canonicalize_name(dep) for dep in requires),
+            )
+            for name, version, body, requires in entries
+        }
+    )
 
 
 def _run(engine: DockerSandboxEngine, session_id, *, packages, denied=()) -> dict:
@@ -59,7 +78,11 @@ def test_a_denied_distribution_is_refused_even_as_a_transitive_dependency() -> N
         _wheel(destination, "requests")
         _wheel(destination, "urllib3")  # resolved as a dependency, never requested
 
-    engine = DockerSandboxEngine(client, package_downloader=download)
+    lock = _lock(
+        ("requests", "1.0", b"wheel", ("urllib3",)),
+        ("urllib3", "1.0", b"wheel", ()),
+    )
+    engine = DockerSandboxEngine(client, package_downloader=download, package_lockfile=lock)
     session_id = uuid4()
     engine.ensure(session_id, _ensure())
 
@@ -83,7 +106,11 @@ def test_the_refusal_happens_before_a_denied_wheel_reaches_the_container() -> No
         _wheel(destination, "requests")
         _wheel(destination, "urllib3")
 
-    engine = DockerSandboxEngine(client, package_downloader=download)
+    lock = _lock(
+        ("requests", "1.0", b"wheel", ("urllib3",)),
+        ("urllib3", "1.0", b"wheel", ()),
+    )
+    engine = DockerSandboxEngine(client, package_downloader=download, package_lockfile=lock)
     session_id = uuid4()
     engine.ensure(session_id, _ensure())
     container = client.containers.values[0]
@@ -115,7 +142,11 @@ def test_the_deny_match_is_pep503_canonical(denied: str) -> None:
         del packages
         _wheel(destination, "Foo_Bar")
 
-    engine = DockerSandboxEngine(client, package_downloader=download)
+    lock = _lock(
+        ("requests", "1.0", b"wheel", ("foo-bar",)),
+        ("foo-bar", "1.0", b"wheel", ()),
+    )
+    engine = DockerSandboxEngine(client, package_downloader=download, package_lockfile=lock)
     session_id = uuid4()
     engine.ensure(session_id, _ensure())
 
@@ -132,7 +163,11 @@ def test_an_empty_deny_list_admits_the_resolution() -> None:
         _wheel(destination, "requests")
         _wheel(destination, "urllib3")
 
-    engine = DockerSandboxEngine(client, package_downloader=download)
+    lock = _lock(
+        ("requests", "1.0", b"wheel", ("urllib3",)),
+        ("urllib3", "1.0", b"wheel", ()),
+    )
+    engine = DockerSandboxEngine(client, package_downloader=download, package_lockfile=lock)
     session_id = uuid4()
     engine.ensure(session_id, _ensure())
 
@@ -155,7 +190,11 @@ def test_legacy_deny_blocks_resolved_distributions_at_every_version(
         _wheel(destination, "sample")
         _wheel(destination, wheel_name, version="3.0")
 
-    engine = DockerSandboxEngine(client, package_downloader=download)
+    lock = _lock(
+        ("sample", "1.0", b"wheel", (wheel_name,)),
+        (wheel_name, "3.0", b"wheel", ()),
+    )
+    engine = DockerSandboxEngine(client, package_downloader=download, package_lockfile=lock)
     session_id = uuid4()
     engine.ensure(session_id, _ensure())
 
@@ -172,7 +211,8 @@ def test_legacy_deny_without_a_distribution_name_refuses_installation() -> None:
         assert packages == ("sample",)
         _wheel(destination, "sample")
 
-    engine = DockerSandboxEngine(client, package_downloader=download)
+    lock = _lock(("sample", "1.0", b"wheel", ()))
+    engine = DockerSandboxEngine(client, package_downloader=download, package_lockfile=lock)
     session_id = uuid4()
     engine.ensure(session_id, _ensure())
 
@@ -199,7 +239,11 @@ def test_the_run_reports_what_was_actually_installed_not_what_was_asked_for() ->
         _wheel(destination, "requests", "2.32.3", b"requests-bytes")
         _wheel(destination, "urllib3", "2.2.2", b"urllib3-bytes")
 
-    engine = DockerSandboxEngine(client, package_downloader=download)
+    lock = _lock(
+        ("requests", "2.32.3", b"requests-bytes", ("urllib3",)),
+        ("urllib3", "2.2.2", b"urllib3-bytes", ()),
+    )
+    engine = DockerSandboxEngine(client, package_downloader=download, package_lockfile=lock)
     session_id = uuid4()
     engine.ensure(session_id, _ensure())
 
@@ -264,7 +308,8 @@ def test_a_similar_but_different_name_is_not_denied_by_accident() -> None:
         del packages
         _wheel(destination, "url_lib3")
 
-    engine = DockerSandboxEngine(client, package_downloader=download)
+    lock = _lock(("url-lib3", "1.0", b"wheel", ()))
+    engine = DockerSandboxEngine(client, package_downloader=download, package_lockfile=lock)
     session_id = uuid4()
     engine.ensure(session_id, _ensure())
 

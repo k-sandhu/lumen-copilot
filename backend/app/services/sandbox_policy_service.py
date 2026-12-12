@@ -51,6 +51,11 @@ from app.domain.code_execution import (
 from app.domain.entities import AuditOutcome, TenantSandboxPolicy
 from app.sandbox.accounting import AccountingUnavailable, RedisSandboxAccounting, SandboxAccounting
 from app.sandbox.deny_list import DenyListError, validate_denied_packages
+from app.sandbox.profiles import (
+    RuntimeProfileMetadata,
+    list_runtime_profiles,
+    resolve_runtime_profile,
+)
 from app.services.audit import AuditSink
 
 # The cloud-metadata IP an SSRF/escape attempt targets for credentials. It is **never**
@@ -60,6 +65,17 @@ from app.services.audit import AuditSink
 # and the constant is a stable domain value. ``spec.EgressPolicy`` strips it too, so
 # even the enforcement path is belt-and-braces.
 METADATA_IP = "169.254.169.254"
+
+
+@dataclass(frozen=True, slots=True)
+class SandboxRuntimeProfilesView:
+    """Admin governance view of curated immutable sandbox Python runtime profiles (#1067)."""
+
+    sandbox_profile: str
+    active_runtime_profile: str
+    active_image: str
+    active_manifest_sha256: str
+    profiles: tuple[RuntimeProfileMetadata, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -391,6 +407,17 @@ class SandboxPolicyService:
         )
         return await self.get_policy()
 
+    def get_runtime_profiles(self) -> SandboxRuntimeProfilesView:
+        """Return active deployment profile selection and verified curated runtime profiles."""
+        active = resolve_runtime_profile(self._settings.sandbox_runtime_profile)
+        return SandboxRuntimeProfilesView(
+            sandbox_profile=self._settings.sandbox_profile,
+            active_runtime_profile=active.profile_id,
+            active_image=self._settings.sandbox_image,
+            active_manifest_sha256=active.manifest_sha256,
+            profiles=list_runtime_profiles(),
+        )
+
     @staticmethod
     def _require_positive(field: str, value: int) -> None:
         """Reject a non-positive cap (INV-8): it would disable an isolation control."""
@@ -484,4 +511,5 @@ __all__ = [
     "SandboxPolicyReader",
     "SandboxPolicyService",
     "SandboxPolicyView",
+    "SandboxRuntimeProfilesView",
 ]

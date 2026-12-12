@@ -79,6 +79,7 @@ class CodeRunResponse(BaseModel):
     duration_ms: int | None = None
     resource_usage: ResourceUsageResponse | None = None
     image_digest: str | None = None
+    runtime_profile: str | None = None
     trace_id: UUID | None = None
     started_at: datetime | None = None
     finished_at: datetime | None = None
@@ -118,6 +119,7 @@ def _to_response(run: CodeRun) -> CodeRunResponse:
         duration_ms=run.duration_ms,
         resource_usage=_usage_to_response(run.resource_usage),
         image_digest=run.image_digest,
+        runtime_profile=run.runtime_profile,
         trace_id=run.trace_id,
         started_at=run.started_at,
         finished_at=run.finished_at,
