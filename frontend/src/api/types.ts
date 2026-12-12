@@ -922,6 +922,8 @@ export const AUDIT_EVENT_TYPES = [
   'source.connected',
   'source.deleted',
   'source.synced',
+  'web_import.committed',
+  'web_import.discovered',
   'task.create',
   'task.index',
   'task.read',
