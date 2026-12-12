@@ -14,7 +14,9 @@ registration-time error, not a runtime surprise (INV-7 is structural).
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
+import asyncio
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Protocol, runtime_checkable
@@ -40,6 +42,25 @@ class ToolCancellationPending(Exception):
     def __init__(self, cleanup: Callable[[], Awaitable[None]]) -> None:
         super().__init__("Tool cancellation cleanup is unconfirmed.")
         self.cleanup = cleanup
+
+
+@asynccontextmanager
+async def preserve_tool_cleanup_on_close(session: AsyncSession) -> AsyncIterator[AsyncSession]:
+    """Keep the same cleanup continuation if a cancellation interrupts session close."""
+    pending: ToolCancellationPending | None = None
+    try:
+        async with session as active_session:
+            try:
+                yield active_session
+            except ToolCancellationPending as exc:
+                pending = exc
+                raise
+    except asyncio.CancelledError:
+        if pending is None:
+            raise
+        # Continue unwinding to the existing producer finalizer, which owns
+        # the remote kill, settlement and eventual terminal.
+        raise pending from None
 
 
 @runtime_checkable
@@ -552,4 +573,5 @@ __all__ = [
     "ToolDefinition",
     "ToolHandler",
     "TranscriptReader",
+    "preserve_tool_cleanup_on_close",
 ]

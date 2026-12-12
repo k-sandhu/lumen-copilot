@@ -139,6 +139,7 @@ from app.services.tools.types import (
     ToolContext,
     ToolDefinition,
     TranscriptReader,
+    preserve_tool_cleanup_on_close,
 )
 from app.services.transcript_recall import SessionTranscriptReader
 
@@ -1194,7 +1195,7 @@ class ChatRuntime:
                     await self._check_cancelled(state)
                     if deadline is not None and asyncio.get_running_loop().time() >= deadline:
                         raise TimeoutError
-                    async with self._sessionmaker() as session:
+                    async with preserve_tool_cleanup_on_close(self._sessionmaker()) as session:
                         # Bind the RLS GUC on the runtime's own session for this
                         # transaction (#17): the answer producer runs off the request
                         # path with a fresh session, so it arms the Postgres RLS backstop
