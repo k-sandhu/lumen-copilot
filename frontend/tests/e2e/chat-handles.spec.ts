@@ -62,6 +62,7 @@ async function installRestMocks(page: Page, refusal: boolean) {
   let messages: Record<string, unknown>[] = [];
   let reloadCount = 0;
   let sessionCreated = false;
+  let signedIn = false;
   const unexpectedApiCalls: string[] = [];
   const session = () => ({
     id: SESSION_ID,
@@ -82,9 +83,18 @@ async function installRestMocks(page: Page, refusal: boolean) {
       route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
 
     if (path.endsWith('/auth/login')) {
+      signedIn = true;
       await json({ access_token: 'browser-test-token', token_type: 'bearer', expires_in: 900 });
     } else if (path.endsWith('/auth/refresh')) {
-      await json({ title: 'Unauthorized', status: 401 }, 401);
+      // Mirror the backend's httpOnly refresh cookie: before login (or after
+      // logout) bootstrap is unauthenticated; after login a page reload silently
+      // restores the same principal without triggering #903's unauthenticated
+      // `/c/:sessionId` URL scrub.
+      if (signedIn) {
+        await json({ access_token: 'browser-test-token', token_type: 'bearer', expires_in: 900 });
+      } else {
+        await json({ title: 'Unauthorized', status: 401 }, 401);
+      }
     } else if (path.endsWith('/auth/me')) {
       await json({
         id: '00000000-0000-4000-8000-000000000001',
@@ -154,6 +164,7 @@ async function installRestMocks(page: Page, refusal: boolean) {
     } else if (path.endsWith(`/documents/${DOCUMENT_ID}/text`)) {
       await json({ text: SOURCE_SNIPPET, chunk_count: 1, truncated: false });
     } else if (path.endsWith('/auth/logout')) {
+      signedIn = false;
       await route.fulfill({ status: 204 });
     } else {
       unexpectedApiCalls.push(`${request.method()} ${path}`);
@@ -213,8 +224,8 @@ function streamEnvelope(type: string, seq: number, data?: unknown, name?: string
   };
 }
 
-async function signIn(page: Page, navigate = true) {
-  if (navigate) await page.goto('/chat');
+async function signIn(page: Page) {
+  await page.goto('/chat');
   await page.getByLabel(/email/i).fill('browser@example.test');
   await page.getByLabel(/password/i).fill('browser-test-password');
   await page.getByRole('button', { name: /sign in/i }).click();
@@ -285,7 +296,7 @@ test('send → WS source handle → cited document → persisted history reload 
 
   await expect(page).toHaveURL(new RegExp(`/c/${SESSION_ID}$`));
   await page.reload();
-  await signIn(page, false);
+  await expect(page.getByRole('button', { name: /account menu/i })).toBeVisible();
   await expect(page).toHaveURL(new RegExp(`/c/${SESSION_ID}$`));
   await expect(page.getByRole('button', { name: `Citation S1: ${SOURCE_TITLE}` })).toBeVisible();
   await expect(page.getByText('Sources used').first()).toBeVisible();
@@ -336,7 +347,7 @@ test('zero-citation refusal has no source UI (#436)', async ({ page }) => {
   await expect(page.getByRole('region', { name: /Cited document:/ })).toHaveCount(0);
   await expect(page).toHaveURL(new RegExp(`/c/${SESSION_ID}$`));
   await page.reload();
-  await signIn(page, false);
+  await expect(page.getByRole('button', { name: /account menu/i })).toBeVisible();
   await expect(page).toHaveURL(new RegExp(`/c/${SESSION_ID}$`));
   const persisted = page
     .getByRole('article', { name: /^(?:assistant message|Answer \d+)$/ })
