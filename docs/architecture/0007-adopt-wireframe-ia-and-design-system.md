@@ -59,3 +59,9 @@ So three surfaces exist and run live; four need a **new backend endpoint** (not 
 **Coherence prerequisite (#130).** Un-deferring exposed a latent bug: `frontend/` carried *two* token layers that defined the same names (`--surface`/`--accent`/…) in incompatible formats (Tailwind RGB-triple vs kit hex). They collided, so Tailwind's `rgb(var(--accent)/α)` went invalid and the primary Sign-in button rendered invisible. #130 unifies them on a single source of truth — RGB-triple `--c-*` feed Tailwind; the kit's full-color vars derive via `rgb(var(--c-*))` — and lands all 7 theme token sets. Theme/accent changes therefore re-skin **every** screen (Tailwind + kit), which is what makes a real switcher honest.
 
 **Still deferred (named, not defaulted).** The **interface-font** axis (Inter/System/Rounded) and the **centered nav layout** remain out of scope: the font axis needs cross-layer plumbing (a single `--app-font` consumed by both Tailwind base and the kit) and the centered layout is a shell rework. They are tracked as a follow-up to #134, consistent with §8 (no invented behavior; named before built).
+
+## 2026-12-11 amendment — Pacific (#986)
+
+The requested macOS-inspired appearance joins the existing picker as **Pacific**. Aurora stays the default. Pacific uses the same local preference, early theme restoration, light/dark/system modes, accent and density controls as the other themes.
+
+Use system typography, a tinted sidebar, inset selections and rounded controls. Keep the existing navigation, keyboard interactions and pane layout. Use opaque surfaces instead of backdrop blur and add no font downloads, animation loops, network calls or dependencies. Verify the palette in both modes, switching back and reload, and compare production asset sizes.

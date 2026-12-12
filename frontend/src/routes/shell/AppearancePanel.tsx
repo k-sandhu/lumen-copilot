@@ -1,7 +1,7 @@
 /**
  * Appearance & preferences panel (issue #134) — the body of the top-bar
  * appearance popover. Exposes the user-controllable axes the design system
- * supports today: theme (7), mode (light/dark/system), accent override, and
+ * supports today: theme, mode (light/dark/system), accent override, and
  * density. Every change applies instantly and persists per-device (via
  * useAppearance); because the token layer is unified (#130), the whole app — this
  * panel included — re-skins live, which is its own preview. The compact preview

@@ -28,7 +28,7 @@ beforeEach(() => {
 });
 
 describe('appearance catalog', () => {
-  it('ships the 7 themes, 7 accents, and 3 densities from the wireframe', () => {
+  it('offers Pacific alongside the original themes, accents and densities', () => {
     expect(THEMES.map((t) => t.id)).toEqual([
       'aurora',
       'graphite',
@@ -37,6 +37,7 @@ describe('appearance catalog', () => {
       'sunset',
       'forest',
       'slate',
+      'pacific',
     ]);
     expect(ACCENTS).toHaveLength(7);
     expect(ACCENTS.every((a) => /^\d{1,3} \d{1,3} \d{1,3}$/.test(a.rgb))).toBe(true);

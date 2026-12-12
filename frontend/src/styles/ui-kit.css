@@ -751,3 +751,74 @@
   color: var(--text-muted);
   line-height: 1.5;
 }
+
+/* Pacific (#986). Keep the fixed chrome opaque so scrolling and streaming
+   never require sampling the content behind these surfaces. */
+[data-theme='pacific'] body {
+  font-family: var(--ds-font-sans);
+}
+[data-theme='pacific']
+  :is(.lc-shell__brand, .lc-shell__topbar, .lc-composer-wrap, .lc-backdrop, .lc-cmdk__backdrop) {
+  backdrop-filter: none;
+}
+[data-theme='pacific'] :is(.lc-shell__brand, .lc-shell__rail) {
+  background: var(--bg);
+}
+[data-theme='pacific'] .lc-shell__brand {
+  border-bottom-color: transparent;
+}
+[data-theme='pacific'] :is(.lc-shell__topbar, .lc-chat__main, .lc-composer-wrap) {
+  background: var(--surface);
+}
+[data-theme='pacific'] .lc-chat__subrail {
+  background: var(--surface-2);
+}
+[data-theme='pacific'] :is(.lc-rail__group-label, .lc-histday, .lc-aps__label) {
+  text-transform: none;
+  letter-spacing: normal;
+  font-size: calc(12px * var(--fs));
+}
+[data-theme='pacific'] .lc-navlink {
+  color: var(--text);
+  font-size: calc(14px * var(--fs));
+  font-weight: 450;
+}
+[data-theme='pacific'] .lc-navlink .lc-icon {
+  color: var(--accent);
+}
+[data-theme='pacific'] .lc-navlink.is-active {
+  background: var(--accent);
+  color: var(--accent-contrast);
+  font-weight: 600;
+}
+[data-theme='pacific'] .lc-navlink.is-active .lc-icon {
+  color: inherit;
+}
+[data-theme='pacific'] .lc-navlink.is-active::before {
+  content: none;
+}
+[data-theme='pacific'] :is(.lc-omni, .lc-field) {
+  background: var(--surface-inset);
+  border-radius: var(--r-full);
+  border-color: transparent;
+}
+[data-theme='pacific'] .lc-field:focus-within {
+  border-color: var(--accent);
+}
+[data-theme='pacific'] :is(.lc-pillbtn, .lc-newchat, .lc-send-btn) {
+  border-radius: var(--r-full);
+}
+[data-theme='pacific'] .lc-composer-wrap {
+  border-top-color: transparent;
+}
+[data-theme='pacific'] .lc-composer__box {
+  border-radius: var(--r-xl);
+}
+[data-theme='pacific'] .lc-chat-empty__title {
+  font-size: calc(24px * var(--fs));
+  letter-spacing: -0.025em;
+}
+[data-theme='pacific'] .lc-turn--user .lc-turn__body {
+  border-color: transparent;
+  border-bottom-right-radius: var(--r-xs);
+}
