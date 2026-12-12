@@ -163,6 +163,10 @@ async def _web_search(args: dict[str, Any], ctx: ToolContext) -> ToolHandlerResu
                 ),
                 "timeout": "Web provider timed out. Retry once or answer from connected documents.",
                 "blocked": "Web provider or returned URLs were blocked. Use a different source.",
+                "privacy": (
+                    "Web search withheld this query. Use a general public topic or source. "
+                    "Remove identifying details, quotations and private context."
+                ),
             }.get(
                 exc.reason,
                 "Web search is currently unavailable. Answer from the connected documents.",
@@ -215,7 +219,10 @@ TOOLS: tuple[ToolDefinition, ...] = (
                 "query": {
                     "type": "string",
                     "minLength": 1,
-                    "description": "The natural-language web search query.",
+                    "description": (
+                        "A public-topic query. Omit private names, details, copied "
+                        "wording and identifiers."
+                    ),
                 },
                 "k": {
                     "type": "integer",

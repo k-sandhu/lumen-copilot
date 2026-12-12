@@ -1406,7 +1406,7 @@ class _ToolCallAccumulator:
         reserved = used | {call.id for call in calls if call.id}
         result: list[ToolCall] = []
         for index, call in enumerate(calls):
-            if not call.id or call.id in used:
+            if call.name == "web_search" or not call.id or call.id in used:
                 candidate = f"call_{len(messages)}_{index}"
                 while candidate in reserved:
                     candidate += "_"

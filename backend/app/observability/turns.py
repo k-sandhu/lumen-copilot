@@ -150,7 +150,8 @@ class ToolSpan:
                 "lumen.tool.summary": result.summary,
             }
         )
-        self._span.set_output(result.content)
+        if result.name != "web_search":
+            self._span.set_output(result.content)
         if result.ok:
             self._span.ok()
         else:

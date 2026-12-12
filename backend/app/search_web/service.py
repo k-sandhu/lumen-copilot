@@ -45,11 +45,13 @@ from app.connectors.base import ConnectorError
 from app.connectors.web.extract import extract_page_text
 from app.connectors.web.fetch import UrlBlockedError, fetch_url
 from app.core.config import Settings
+from app.domain.web_query_privacy import assess_public_query
 from app.domain.web_search import WebSearchResult
 from app.search_web.client import (
     SearxngClient,
     WebSearchClient,
     WebSearchRateLimited,
+    WebSearchUnavailable,
 )
 from app.tasks.rate_limit import AsyncRateLimiter, RedisFixedWindowRateLimiter
 
@@ -120,6 +122,15 @@ class WebSearchService:
         # result-page fetch. Fail-open on a Redis outage lives inside the limiter.
         # Awaited, not called: this runs inside a live chat turn, and the sync
         # form would park the serving loop on a connect + INCR per tool call (#527).
+        query = query.strip()
+        try:
+            withheld = assess_public_query(query)
+        except Exception:  # noqa: BLE001 — unavailable local screening must stop dispatch
+            raise WebSearchUnavailable(
+                "Web query privacy policy unavailable.", reason="privacy_unavailable"
+            ) from None
+        if withheld is not None:
+            raise WebSearchUnavailable("Web query withheld by privacy policy.", reason="privacy")
         if not await self._rate_limiter.try_acquire_async(self._tenant_id):
             raise WebSearchRateLimited("web search rate limit exceeded for this tenant")
 
