@@ -28,3 +28,24 @@ with storage redirects enabled. Enforce [attachment disposition](https://develop
 and nosniff. Authorization and auditing still run once. Inert downloads may
 redirect. Auth refresh cookies remain [host-only](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie)
 on issue and rotation. A separate interactive artifact origin belongs to #1071.
+
+## Document and artifact previews
+
+PDF previews in Spaces and chat show the extracted text from the authorized
+document text endpoint. Show the existing truncation notice when applicable.
+An empty result explains that the original is available for download. A
+transient text failure offers Retry and Download original. Download obtains a
+fresh, purpose-bound access capability, and an access denial removes the
+document from the preview. The same direct-route permission check gates the
+file title. Preview rendering uses the parent page and complies with
+[`frame-src 'none'`](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/frame-src).
+
+The artifact client supplies the authorized response Blob to the preview.
+Text and Markdown read a bounded slice directly. Raster images and explicit
+downloads create and release object URLs where they are used. This keeps
+artifact previews within the deployed
+[`connect-src` policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/connect-src).
+
+Run the content-previews Chromium cases against a production build with
+`LUMEN_CSP_PREVIEWS=1`. The fixture applies the shipped edge policy and checks
+PDF download, one artifact content request and policy violations.
