@@ -1488,6 +1488,12 @@ class Settings(PasswordHashingSettings):
     mcp_endpoint_allowlist: Annotated[frozenset[str], NoDecode] = Field(
         default=frozenset(), alias="MCP_ENDPOINT_ALLOWLIST"
     )
+    # --- Lumen MCP Server (issue #1131) --------------------------------------
+    # Deployment-level kill-switch for exposing Lumen Copilot as a governed
+    # read-only remote Streamable-HTTP MCP server (POST /api/v1/mcp). Enabled
+    # by default so authenticated users can connect Claude/Cursor/VS Code;
+    # set MCP_SERVER_ENABLED=false to refuse all MCP server requests fail-closed.
+    mcp_server_enabled: bool = Field(default=True, alias="MCP_SERVER_ENABLED")
 
     @field_validator("mcp_allowed_transports", "mcp_endpoint_allowlist", mode="before")
     @classmethod

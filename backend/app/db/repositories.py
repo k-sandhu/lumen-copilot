@@ -1358,6 +1358,40 @@ class CollectionRepository(_TenantScopedRepository):
         rows = (await self._session.execute(stmt)).scalars().all()
         return [_to_collection(r) for r in rows]
 
+    async def list_accessible(
+        self,
+        owner_id: UUID,
+        *,
+        granted_ids: Sequence[UUID] = (),
+        limit: int = 50,
+    ) -> list[Collection]:
+        """List collections owned by ``owner_id`` or explicitly granted within this tenant.
+
+        Tenant-scoped (INV-1) and permission-scoped (INV-2): returns only collections
+        owned by ``owner_id`` or whose id is in the caller's resolved ``granted_ids``
+        (from user or group grants). Ordered deterministically newest-first with ``id``
+        as tiebreaker and bounded by ``limit``.
+        """
+        visibility = (
+            or_(
+                models.Collection.owner_id == owner_id,
+                models.Collection.id.in_(list(granted_ids)),
+            )
+            if granted_ids
+            else models.Collection.owner_id == owner_id
+        )
+        stmt = (
+            select(models.Collection)
+            .where(
+                models.Collection.tenant_id == self._tenant_id,
+                visibility,
+            )
+            .order_by(models.Collection.created_at.desc(), models.Collection.id.desc())
+            .limit(max(1, min(100, limit)))
+        )
+        rows = (await self._session.execute(stmt)).scalars().all()
+        return [_to_collection(r) for r in rows]
+
     async def list_for_owner_page(
         self,
         owner_id: UUID,
