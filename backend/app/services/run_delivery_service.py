@@ -52,12 +52,14 @@ from app.db.repositories import (
 from app.domain.audit import AuditAction, AuditActor
 from app.domain.entities import (
     AuditOutcome,
+    DeliveryPlan,
     Run,
     RunDelivery,
     RunDeliveryKind,
     RunDeliveryStatus,
     ScheduleDelivery,
 )
+from app.observability import instruments
 from app.services.audit import AuditSink, PermissionDeniedContext, audited_resource
 
 log = get_logger(__name__)
@@ -154,28 +156,40 @@ async def deliver_run(
         )
         return None
     deliveries = RunDeliveryRepository(session, tenant_id)
-    config = await _delivery_config(session, tenant_id, run)
+    plan = await _delivery_plan(session, tenant_id, run)
+    metrics = instruments()
 
     inbox_delivery: RunDelivery | None = None
     try:
         # Roll back a failed flush before attempting a failed-delivery row.
         async with session.begin_nested():
-            # Digest-batched, low-urgency: a pending digest row the beat rolls up later.
-            if config.digest is not None:
-                if not await deliveries.exists_for_run(run.id, kind=RunDeliveryKind.DIGEST):
-                    await deliveries.create(
-                        recipient_id=run.owner_id,
-                        run_id=run.id,
-                        schedule_id=run.schedule_id,
-                        kind=RunDeliveryKind.DIGEST,
-                        status=RunDeliveryStatus.PENDING,
-                        summary=run.summary,
+            # Digest-batched, low-urgency: only when an active digest cadence
+            # (DAILY/WEEKLY) is configured — never for DigestCadence.NONE or None (#583).
+            if plan.has_digest:
+                _, digest_created = await deliveries.create_or_get_for_run(
+                    recipient_id=run.owner_id,
+                    run_id=run.id,
+                    schedule_id=run.schedule_id,
+                    kind=RunDeliveryKind.DIGEST,
+                    status=RunDeliveryStatus.PENDING,
+                    summary=run.summary,
+                )
+                metrics.run_deliveries.add(
+                    1,
+                    {
+                        "kind": RunDeliveryKind.DIGEST.value,
+                        "outcome": "created" if digest_created else "deduplicated",
+                    },
+                )
+                if not digest_created:
+                    log.info(
+                        "run_delivery.deduplicated",
+                        run_id=str(run.id),
+                        kind=RunDeliveryKind.DIGEST.value,
                     )
             # Immediate inbox delivery (the default; also whenever inbox is opted in).
-            if config.inbox and not await deliveries.exists_for_run(
-                run.id, kind=RunDeliveryKind.INBOX
-            ):
-                inbox_delivery = await deliveries.create(
+            if plan.inbox:
+                candidate, inbox_created = await deliveries.create_or_get_for_run(
                     recipient_id=run.owner_id,
                     run_id=run.id,
                     schedule_id=run.schedule_id,
@@ -183,9 +197,25 @@ async def deliver_run(
                     status=RunDeliveryStatus.DELIVERED,
                     summary=run.summary,
                 )
+                metrics.run_deliveries.add(
+                    1,
+                    {
+                        "kind": RunDeliveryKind.INBOX.value,
+                        "outcome": "created" if inbox_created else "deduplicated",
+                    },
+                )
+                if inbox_created:
+                    inbox_delivery = candidate
+                else:
+                    log.info(
+                        "run_delivery.deduplicated",
+                        run_id=str(run.id),
+                        kind=RunDeliveryKind.INBOX.value,
+                    )
     except Exception as exc:  # noqa: BLE001 — a delivery is never a silent drop (AC-3)
         log.error("run_delivery.produce_failed", run_id=str(run.id), error_type=type(exc).__name__)
-        failed = await deliveries.create(
+        metrics.run_deliveries.add(1, {"kind": RunDeliveryKind.INBOX.value, "outcome": "failed"})
+        failed, failed_created = await deliveries.create_or_get_for_run(
             recipient_id=run.owner_id,
             run_id=run.id,
             schedule_id=run.schedule_id,
@@ -193,15 +223,16 @@ async def deliver_run(
             status=RunDeliveryStatus.FAILED,
             summary=run.summary,
         )
-        await _audit_delivery(
-            audit,
-            action=AuditAction.RUN_DELIVERED,
-            delivery=failed,
-            run=run,
-            request_id=request_id,
-            source_ip=source_ip,
-        )
-        return failed
+        if failed_created:
+            await _audit_delivery(
+                audit,
+                action=AuditAction.RUN_DELIVERED,
+                delivery=failed,
+                run=run,
+                request_id=request_id,
+                source_ip=source_ip,
+            )
+        return failed if failed_created else None
 
     delivered = inbox_delivery
     if delivered is not None:
@@ -216,18 +247,21 @@ async def deliver_run(
     return delivered
 
 
-async def _delivery_config(session: AsyncSession, tenant_id: UUID, run: Run) -> ScheduleDelivery:
-    """The run's delivery config — its schedule's ``delivery`` jsonb, else the inbox default.
+async def _delivery_plan(session: AsyncSession, tenant_id: UUID, run: Run) -> DeliveryPlan:
+    """Compile the run's explicit :class:`DeliveryPlan` from its immutable snapshot (#583).
 
-    A scheduled run reads its schedule's stored ``delivery`` (``inbox``/``digest``); a
-    manual run (or a run whose schedule was deleted) falls back to the v1 default
-    (land in the inbox, no digest) so a completed run *always* reaches the owner.
+    Prefers ``run.delivery_snapshot`` captured when the run was dispatched so
+    post-dispatch schedule edits or deletions never mutate how the run delivers.
+    Falls back to the live schedule only for legacy pre-snapshot runs, and to
+    the v1 inbox-only default when no schedule applies (manual runs).
     """
+    if run.delivery_snapshot is not None:
+        return run.delivery_snapshot.to_plan()
     if run.schedule_id is not None:
         schedule = await ScheduleRepository(session, tenant_id).get(run.schedule_id)
         if schedule is not None:
-            return schedule.delivery
-    return ScheduleDelivery.default()
+            return schedule.delivery.to_plan()
+    return ScheduleDelivery.default().to_plan()
 
 
 # --- Digest (the periodic beat sweep) ---------------------------------------

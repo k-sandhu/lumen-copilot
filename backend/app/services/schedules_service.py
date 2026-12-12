@@ -510,6 +510,7 @@ class SchedulesService:
             inputs=schedule.input_params,
             trigger=RunTrigger.MANUAL,
             schedule_id=schedule.id,
+            delivery_snapshot=schedule.delivery,
         )
         await self._emit_audit(
             action=AuditAction.SCHEDULE_RUN_NOW,

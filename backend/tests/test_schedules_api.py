@@ -496,3 +496,50 @@ async def test_run_now_cross_tenant_is_404(client: AsyncClient, seeded: _Seeded)
     carol = await _login(client, seeded.carol_email)
     resp = await client.post(f"/api/v1/schedules/{created['id']}/run-now", headers=_auth(carol))
     assert resp.status_code == 404
+
+
+async def test_no_digest_schedule_run_now_creates_single_inbox_delivery_in_api(
+    client: AsyncClient,
+    seeded: _Seeded,
+    sessionmaker: async_sessionmaker[AsyncSession],
+) -> None:
+    """End-to-end #583 repro: UI creates schedule with digest='none', runs now, checks inbox."""
+    from datetime import UTC, datetime
+
+    from app.db.repositories import AuditEventRepository, RunRepository
+    from app.domain.entities import RunStatus
+    from app.services.audit import AuditSink
+    from app.services.run_delivery_service import deliver_run
+
+    token = await _login(client, seeded.alice_email)
+    created = await _create(
+        client,
+        token,
+        seeded,
+        delivery={"inbox": True, "digest": "none"},
+    )
+    run_now = await client.post(f"/api/v1/schedules/{created['id']}/run-now", headers=_auth(token))
+    assert run_now.status_code == 202, run_now.text
+    run_id = uuid.UUID(run_now.json()["run_id"])
+
+    # Simulate worker reaching terminal and delivering the run (plus a duplicate retry).
+    async with sessionmaker() as session:
+        terminal = await RunRepository(session, seeded.tenant_a).mark_terminal(
+            run_id,
+            status=RunStatus.SUCCEEDED,
+            finished_at=datetime.now(UTC),
+            summary="No-digest report ready.",
+        )
+        assert terminal is not None
+        audit = AuditSink(AuditEventRepository(session, seeded.tenant_a))
+        await deliver_run(session, tenant_id=seeded.tenant_a, run=terminal, audit=audit)
+        await deliver_run(session, tenant_id=seeded.tenant_a, run=terminal, audit=audit)
+        await session.commit()
+
+    inbox = await client.get("/api/v1/run-deliveries", headers=_auth(token))
+    assert inbox.status_code == 200, inbox.text
+    items = [item for item in inbox.json()["items"] if item["run_id"] == str(run_id)]
+    assert len(items) == 1
+    assert items[0]["kind"] == "inbox"
+    assert items[0]["status"] == "delivered"
+    assert items[0]["summary"] == "No-digest report ready."

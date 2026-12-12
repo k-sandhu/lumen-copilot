@@ -270,6 +270,7 @@ async def _dispatch_fire(
                 inputs=schedule.input_params,
                 trigger=RunTrigger.SCHEDULE,
                 schedule_id=schedule.id,
+                delivery_snapshot=schedule.delivery,
             )
         except (NotFoundError, ValidationError) as exc:
             await schedules.record_fire(
