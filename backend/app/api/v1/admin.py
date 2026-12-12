@@ -82,7 +82,11 @@ from app.services.llm_providers_service import (
     LlmProviderService,
     build_llm_provider_service,
 )
-from app.services.sandbox_policy_service import SandboxPolicyService, SandboxPolicyView
+from app.services.sandbox_policy_service import (
+    SandboxPolicyService,
+    SandboxPolicyView,
+    SandboxRuntimeProfilesView,
+)
 from app.services.tool_policy_service import ToolPolicyEntryView, ToolPolicyService
 
 router = APIRouter(
@@ -265,6 +269,52 @@ class SandboxPolicyResponse(BaseModel):
     daily_runtime_used_s: int | None
     accounting_available: bool
     denial_reasons: list[str]
+
+
+class SandboxRuntimePackageResponse(BaseModel):
+    """One hash-pinned wheel inside a curated sandbox runtime profile (#1067)."""
+
+    model_config = {"extra": "forbid"}
+
+    name: str
+    version: str
+    filename: str
+    sha256: str
+    requires: list[str]
+    purl: str
+
+
+class SandboxRuntimeProfileResponse(BaseModel):
+    """One verified immutable Python runtime profile with SBOM metadata (#1067)."""
+
+    model_config = {"extra": "forbid"}
+
+    profile_id: str
+    aliases: list[str]
+    display_name: str
+    description: str
+    python_version: str
+    abi: str
+    platform: str
+    base_image: str
+    image_reference: str
+    allow_runtime_installs: bool
+    duckdb_external_access: bool
+    manifest_sha256: str
+    sbom: dict[str, object]
+    packages: list[SandboxRuntimePackageResponse]
+
+
+class SandboxRuntimeProfilesResponse(BaseModel):
+    """``#/components/schemas/SandboxRuntimeProfiles`` — Admin visibility into curated profiles."""
+
+    model_config = {"extra": "forbid"}
+
+    sandbox_profile: str
+    active_runtime_profile: str
+    active_image: str
+    active_manifest_sha256: str
+    profiles: list[SandboxRuntimeProfileResponse]
 
 
 class SandboxPolicyUpdateRequest(BaseModel):
@@ -470,6 +520,46 @@ def _to_sandbox_policy(view: SandboxPolicyView) -> SandboxPolicyResponse:
         daily_runtime_used_s=view.daily_runtime_used_s,
         accounting_available=view.accounting_available,
         denial_reasons=list(view.denial_reasons),
+    )
+
+
+def _to_sandbox_runtime_profiles(
+    view: SandboxRuntimeProfilesView,
+) -> SandboxRuntimeProfilesResponse:
+    return SandboxRuntimeProfilesResponse(
+        sandbox_profile=view.sandbox_profile,
+        active_runtime_profile=view.active_runtime_profile,
+        active_image=view.active_image,
+        active_manifest_sha256=view.active_manifest_sha256,
+        profiles=[
+            SandboxRuntimeProfileResponse(
+                profile_id=profile.profile_id,
+                aliases=list(profile.aliases),
+                display_name=profile.display_name,
+                description=profile.description,
+                python_version=profile.python_version,
+                abi=profile.abi,
+                platform=profile.platform,
+                base_image=profile.base_image,
+                image_reference=profile.image_reference,
+                allow_runtime_installs=profile.allow_runtime_installs,
+                duckdb_external_access=profile.duckdb_external_access,
+                manifest_sha256=profile.manifest_sha256,
+                sbom=dict(profile.sbom),
+                packages=[
+                    SandboxRuntimePackageResponse(
+                        name=pkg.name,
+                        version=pkg.version,
+                        filename=pkg.filename,
+                        sha256=pkg.sha256,
+                        requires=list(pkg.requires),
+                        purl=pkg.purl,
+                    )
+                    for pkg in profile.packages
+                ],
+            )
+            for profile in view.profiles
+        ],
     )
 
 
@@ -738,6 +828,17 @@ async def update_sandbox_policy(
     )
     await session.commit()
     return _to_sandbox_policy(view)
+
+
+@router.get("/sandbox-profiles", response_model=SandboxRuntimeProfilesResponse)
+async def get_sandbox_profiles(
+    session: DbSession,
+    tenant_id: CurrentTenant,
+    settings: SettingsDep,
+) -> SandboxRuntimeProfilesResponse:
+    """Verified immutable Python runtime profiles and active deployment selection (admin only)."""
+    service = SandboxPolicyService(session, tenant_id=tenant_id, settings=settings)
+    return _to_sandbox_runtime_profiles(service.get_runtime_profiles())
 
 
 # --- Assistant library governance (E6-6/E6-8, issue #217) -------------------

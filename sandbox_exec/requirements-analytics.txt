@@ -1,0 +1,45 @@
+# Hash-locked analytical Python execution image closure (issue #1067, ADR-0038 section 5).
+#
+# Single source of truth synced with sandbox_exec/profiles/python-data-science.json.
+# Installed via: pip install --require-hashes --only-binary=:all: --no-deps -r requirements-analytics.txt
+# Zero execution-time network resolution; refresh wheel hashes via `uv pip compile --generate-hashes`
+# on linux/amd64 python:3.12.13-slim-bookworm before publishing a digest-pinned image.
+
+contourpy==1.3.3 \
+    --hash=sha256:1b0ab2e811b1267466798bcfac8c796bc946d03da43372cb45316da705ec3ac5
+cycler==0.12.1 \
+    --hash=sha256:11f2385a45c6c6a61fd717b36b8a6787cd3f929d7a83bb8976c308d2561e19de
+duckdb==1.2.2 \
+    --hash=sha256:ce518fcefd1dcd9e8c4421af4525c10ff4fea39bc23b5b11f703a632b9b57d87
+et-xmlfile==2.0.0 \
+    --hash=sha256:81cee5bef1cf9deb4c36895edca7e3be2ee80cff711217ab7769616199ea82d6
+fonttools==4.63.0 \
+    --hash=sha256:7507de09d0fa76ed62a6e0063f978c2b22be24b5afa64f863b0bea7fc0553aa8
+kiwisolver==1.5.0 \
+    --hash=sha256:22d2618409c1638c1361cf6995dcab61f6c9f705d56272ee66ecb5e709687c21
+matplotlib==3.11.1 \
+    --hash=sha256:1b51c26983600233fae18c5dfc2108408784a6a659cd7324afaf2b3b461d71b1
+numpy==2.5.1 \
+    --hash=sha256:6c1f7c7377564879fb1dfda30ad3b7abf4011b507222c03df14554fb70d80204
+openpyxl==3.1.5 \
+    --hash=sha256:d9a83b76e30a6f695f9ff381ffa59291666bae5208de31e0c8bdea32898d6163
+packaging==26.2 \
+    --hash=sha256:40c35986bc3c4775ae047b7b59422513da155f932b22ea26045b67e7bd58a2ce
+pandas==3.0.5 \
+    --hash=sha256:cd9030e9e41c4ca07eeedcdc7b804438c2f862ee9c9ebfb5a45550bdae1f39ca
+pillow==12.3.0 \
+    --hash=sha256:ec11c04c73e7dd1f2b1d4b51c2677954f5f6efe372effbf3cb56a5be200467a1
+polars==1.27.1 \
+    --hash=sha256:558d091983192dbba3fcec6dbd31fab03ea6b6ae2302cb23d415dbc828496f55
+pyarrow==19.0.1 \
+    --hash=sha256:c5472758803183cc887135460dd1111576a82715241a4fc6b780a70a8b113b30
+pyparsing==3.3.2 \
+    --hash=sha256:23a4a22fe0b4c1c1bbf96546c840aecdbdc352f64e867ef08f7a9a968570205e
+python-dateutil==2.9.0.post0 \
+    --hash=sha256:9c2efbc7569a9059b4b829bea64cee2769a9b9809cb33aeb15d9733a46ea9fca
+scipy==1.15.2 \
+    --hash=sha256:3fbf9e9fcbfb18866be884c2cbc5c6d6f67999767d19d85d1ebcdffa8e6d25df
+six==1.17.0 \
+    --hash=sha256:7ad9a8cd295335b231151e0811d4f842311edab3723b9b518c75b3c36716958d
+tzdata==2025.2 \
+    --hash=sha256:311c1f20800f2682af4285e63dfca8332e3a16d231afee788c7882d2e56aab7b

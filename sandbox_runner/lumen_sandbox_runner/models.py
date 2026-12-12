@@ -62,6 +62,7 @@ class EnsureSessionRequest(BaseModel):
 
     generation: int = Field(ge=1)
     profile: SandboxProfile = "compatibility"
+    runtime_profile: str | None = Field(default=None, min_length=1, max_length=64)
     image: str = Field(min_length=1, max_length=500)
     env: dict[str, str] = Field(default_factory=dict)
     container: ContainerPolicy = Field(default_factory=ContainerPolicy)
@@ -89,6 +90,7 @@ class ExecuteRequest(BaseModel):
 
     generation: int = Field(ge=1)
     profile: SandboxProfile = "compatibility"
+    runtime_profile: str | None = Field(default=None, min_length=1, max_length=64)
     analytical: bool = Field(default=False, strict=True)
     container: ContainerPolicy | None = None
     execution_id: UUID

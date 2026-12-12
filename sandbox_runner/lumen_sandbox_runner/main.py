@@ -151,6 +151,11 @@ async def ready() -> object:
     return await _call(lambda: get_engine().ready(), pool=_execution_pool)
 
 
+@sessions.get("/profiles")
+async def list_profiles() -> object:
+    return await _call(lambda: get_engine().list_profiles(), pool=_execution_pool)
+
+
 @sessions.put("/sessions/{session_id}")
 async def ensure_session(session_id: UUID, body: EnsureSessionRequest) -> object:
     return await _call(get_engine().ensure, session_id, body, pool=_execution_pool)

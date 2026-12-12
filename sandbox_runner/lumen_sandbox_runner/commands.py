@@ -1,15 +1,65 @@
 """Trusted in-container housekeeping; never executed on the runner host."""
 
+# Enforces DuckDB external-access and extension lockdown inside the execution
+# container before any model-authored code executes (issue #1067, ADR-0038 §5).
+# Safe no-op when `duckdb` is not installed in the execution image.
+DUCKDB_HARDENING = """
+def _harden_duckdb():
+    import importlib.util, os
+    if os.environ.get('LUMEN_DUCKDB_DISABLE_EXTERNAL_ACCESS') != '1':
+        return
+    if importlib.util.find_spec('duckdb') is None:
+        return
+    import duckdb
+    _orig_connect = duckdb.connect
+    _locked = {
+        'enable_external_access': False,
+        'allow_unsigned_extensions': False,
+        'allow_community_extensions': False,
+        'autoinstall_known_extensions': False,
+        'autoload_known_extensions': False,
+    }
+
+    def _safe_connect(database=':memory:', read_only=False, config=None):
+        merged = dict(config) if isinstance(config, dict) else {}
+        merged.update(_locked)
+        conn = _orig_connect(database=database, read_only=read_only, config=merged)
+        try:
+            conn.execute('SET lock_configuration = true')
+        except Exception:
+            pass
+        return conn
+
+    duckdb.connect = _safe_connect
+    default_conn = getattr(duckdb, 'default_connection', None)
+    if default_conn is not None and hasattr(default_conn, 'execute'):
+        for stmt in (
+            'SET enable_external_access = false',
+            'SET allow_community_extensions = false',
+            'SET autoinstall_known_extensions = false',
+            'SET autoload_known_extensions = false',
+            'SET lock_configuration = true',
+        ):
+            try:
+                default_conn.execute(stmt)
+            except Exception:
+                pass
+"""
+
 # Run only after isolated interpreter startup. Import paths for the model's
 # workspace are never installed for provisioning or housekeeping commands.
-MODEL_LAUNCH = """
+MODEL_LAUNCH = (
+    DUCKDB_HARDENING
+    + """
 import runpy, sys
 path, profile = sys.argv[1:3]
 sys.argv[:] = [path]
 if profile == 'compatibility':
     sys.path[:0] = ['/workspace/.packages', '/workspace']
+_harden_duckdb()
 runpy.run_path(path, run_name='__main__')
 """
+)
 
 PROCESS_SNAPSHOT = """
 import json, os

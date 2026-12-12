@@ -2605,6 +2605,26 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "422": { $ref: "#/components/responses/ValidationError" }
 
+  /admin/sandbox-profiles:
+    get:
+      operationId: getSandboxRuntimeProfiles
+      summary: Verified immutable Python sandbox runtime profiles (admin only).
+      description: >
+        Returns the active deployment sandbox profile, active Python runtime profile,
+        pinned image reference, canonical manifest SHA-256, and the catalog of verified
+        curated runtime profiles (base and python-data-science / analytics) with SBOM
+        metadata and hash-locked package closures (#1067, ADR-0038 §5). Restricted to
+        the `admin` role (**403** otherwise, INV-5).
+      tags: [admin]
+      responses:
+        "200":
+          description: Verified curated sandbox runtime profiles and active deployment selection.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SandboxRuntimeProfiles" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
   /admin/autonomy-policy:
     get:
       operationId: getAutonomyPolicy
@@ -7006,6 +7026,82 @@ components:
             true) to pre-approve a write-tier tool so the approval gate executes it.
 
     # --- Sandbox governance policy (ADR-0029 bounded sessions) --
+    SandboxRuntimePackage:
+      type: object
+      additionalProperties: false
+      required: [name, version, filename, sha256, requires, purl]
+      properties:
+        name: { type: string }
+        version: { type: string }
+        filename: { type: string }
+        sha256: { type: string }
+        requires:
+          type: array
+          items: { type: string }
+        purl: { type: string }
+
+    SandboxRuntimeProfile:
+      type: object
+      additionalProperties: false
+      required:
+        [
+          profile_id,
+          aliases,
+          display_name,
+          description,
+          python_version,
+          abi,
+          platform,
+          base_image,
+          image_reference,
+          allow_runtime_installs,
+          duckdb_external_access,
+          manifest_sha256,
+          sbom,
+          packages,
+        ]
+      properties:
+        profile_id: { type: string }
+        aliases:
+          type: array
+          items: { type: string }
+        display_name: { type: string }
+        description: { type: string }
+        python_version: { type: string }
+        abi: { type: string }
+        platform: { type: string }
+        base_image: { type: string }
+        image_reference: { type: string }
+        allow_runtime_installs: { type: boolean }
+        duckdb_external_access: { type: boolean }
+        manifest_sha256: { type: string }
+        sbom:
+          type: object
+          additionalProperties: true
+        packages:
+          type: array
+          items: { $ref: "#/components/schemas/SandboxRuntimePackage" }
+
+    SandboxRuntimeProfiles:
+      type: object
+      additionalProperties: false
+      required:
+        [
+          sandbox_profile,
+          active_runtime_profile,
+          active_image,
+          active_manifest_sha256,
+          profiles,
+        ]
+      properties:
+        sandbox_profile: { type: string }
+        active_runtime_profile: { type: string }
+        active_image: { type: string }
+        active_manifest_sha256: { type: string }
+        profiles:
+          type: array
+          items: { $ref: "#/components/schemas/SandboxRuntimeProfile" }
+
     SandboxPolicy:
       type: object
       additionalProperties: false
@@ -8606,6 +8702,11 @@ components:
           description: >
             The pinned base-image digest actually used (reproducibility, E3-7);
             null until the run starts.
+        runtime_profile:
+          type: [string, "null"]
+          description: >
+            Selected curated Python runtime profile identifier (e.g. `base` or
+            `python-data-science`, #1067); null for historical or queued runs.
         trace_id:
           type: [string, "null"]
           description: Links the run to the parent agent trace (E15-7); null when unlinked.

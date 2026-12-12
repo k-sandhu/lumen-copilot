@@ -244,11 +244,17 @@ class HttpSandboxRunner:
         if run.analytical and (self._legacy_wire or session.profile != "hardened"):
             raise SandboxRunnerRejected("analytical sandbox requires hardened binary execution")
         wall_clock = run.wall_clock_seconds or session.wall_clock_seconds or 30
+        selected_runtime_profile = run.runtime_profile or session.runtime_profile
         wire: dict[str, object] = {
             "generation": session.generation,
             **(
                 {"profile": session.profile, "container": self._session_wire(session)["container"]}
                 if session.profile == "hardened"
+                else {}
+            ),
+            **(
+                {"runtime_profile": selected_runtime_profile}
+                if selected_runtime_profile and selected_runtime_profile != "base"
                 else {}
             ),
             "execution_id": str(run.execution_id),
@@ -448,6 +454,11 @@ class HttpSandboxRunner:
         return {
             "generation": session.generation,
             **({"profile": session.profile} if session.profile == "hardened" else {}),
+            **(
+                {"runtime_profile": session.runtime_profile}
+                if session.runtime_profile != "base"
+                else {}
+            ),
             "image": session.image,
             "env": dict(session.env),
             "container": {
@@ -503,6 +514,8 @@ class HttpSandboxRunner:
         raw_exit = body.get("exit_code")
         raw_duration = body.get("duration_ms")
         raw_digest = body.get("image_digest")
+        raw_runtime_profile = body.get("runtime_profile")
+        raw_manifest_sha256 = body.get("runtime_profile_manifest_sha256")
         return RunResult(
             status=status,
             exit_code=raw_exit if isinstance(raw_exit, int) else None,
@@ -512,6 +525,10 @@ class HttpSandboxRunner:
             output_files=tuple(output_files),
             output_collection_incomplete=incomplete,
             image_digest=raw_digest if isinstance(raw_digest, str) else None,
+            runtime_profile=(raw_runtime_profile if isinstance(raw_runtime_profile, str) else None),
+            runtime_profile_manifest_sha256=(
+                raw_manifest_sha256 if isinstance(raw_manifest_sha256, str) else None
+            ),
             resolved_packages=_resolved_packages(body.get("resolved_packages")),
             resource_usage=ResourceUsage.from_dict(body.get("resource_usage")),
             termination_reason=(

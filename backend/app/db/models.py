@@ -2607,6 +2607,8 @@ class CodeRun(TenantScopedMixin, Base):
     termination_reason: Mapped[str | None] = mapped_column(String(64), nullable=True)
     # The pinned base-image digest actually used (reproducibility, E3-7).
     image_digest: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    # Selected curated Python runtime profile id (e.g. 'base', 'python-data-science', #1067).
+    runtime_profile: Mapped[str | None] = mapped_column(String(64), nullable=True)
     # Ids of artifacts the run emitted (collected via CC-B, tenant-scoped). Stored as
     # a portable string array; default empty until the run produces output files.
     artifact_ids: Mapped[list[str]] = mapped_column(StringArray, nullable=False, default=list)

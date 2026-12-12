@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import hashlib
 import io
 import json
 import os
@@ -20,6 +21,7 @@ from test_engine import _Client, _ensure
 
 from lumen_sandbox_runner.engine import DockerSandboxEngine
 from lumen_sandbox_runner.models import ExecuteRequest
+from lumen_sandbox_runner.packages import LockedWheelEntry, PackageLockfile
 
 
 @pytest.fixture
@@ -93,7 +95,17 @@ def test_detached_child_is_stopped_before_collection_and_admission_release(monke
 
 def test_blocked_download_is_killed_and_reaped_by_execution_deadline(monkeypatch, deadlines):
     client = _Client()
-    engine = DockerSandboxEngine(client)
+    lock = PackageLockfile(
+        {
+            "reviewdemo": LockedWheelEntry(
+                name="reviewdemo",
+                version="1.0",
+                hashes=("a" * 64,),
+            )
+        }
+    )
+    monkeypatch.setenv("SANDBOX_PACKAGE_INDEX_URL", "https://mirror.internal/simple")
+    engine = DockerSandboxEngine(client, package_lockfile=lock)
     session = uuid4()
     engine.ensure(session, _ensure())
     container = client.containers.values[0]
@@ -163,13 +175,33 @@ def _wheel(destination: Path, version: str) -> None:
 
 @pytest.mark.parametrize("scratch", [None, 1048576], ids=["opt-out", "bounded"])
 def test_reused_install_import_and_resolution_agree(tmp_path, monkeypatch, scratch):
-    """Execute real offline wheels/pip at the container seam, with no daemon/network."""
+    """Execute real offline hash-locked wheels/pip at the container seam, with no daemon/network."""
+    # Pre-build real wheels for 1.0 and 2.0 and compute their actual SHA-256 digests so
+    # real `pip install --require-hashes --only-binary=:all: --no-deps -r requirements.lock.txt`
+    # verifies them end-to-end.
+    prebuilt = tmp_path / "prebuilt"
+    prebuilt.mkdir()
+    _wheel(prebuilt, "1.0")
+    _wheel(prebuilt, "2.0")
+    wheel_1 = (prebuilt / "reviewdemo-1.0-py3-none-any.whl").read_bytes()
+    wheel_2 = (prebuilt / "reviewdemo-2.0-py3-none-any.whl").read_bytes()
+    hash_1 = hashlib.sha256(wheel_1).hexdigest()
+    hash_2 = hashlib.sha256(wheel_2).hexdigest()
+
     client = _Client()
 
     def download(packages, destination):
-        _wheel(destination, packages[0].split("==")[1])
+        version = packages[0].split("==")[1]
+        data = wheel_1 if version == "1.0" else wheel_2
+        (destination / f"reviewdemo-{version}-py3-none-any.whl").write_bytes(data)
 
-    engine = DockerSandboxEngine(client, package_downloader=download)
+    lock_v1 = PackageLockfile(
+        {"reviewdemo": LockedWheelEntry(name="reviewdemo", version="1.0", hashes=(hash_1,))}
+    )
+    lock_v2 = PackageLockfile(
+        {"reviewdemo": LockedWheelEntry(name="reviewdemo", version="2.0", hashes=(hash_2,))}
+    )
+    engine = DockerSandboxEngine(client, package_downloader=download, package_lockfile=lock_v1)
     session = uuid4()
     policy = _ensure()
     policy.container.scratch_bytes = scratch
@@ -217,7 +249,8 @@ def test_reused_install_import_and_resolution_agree(tmp_path, monkeypatch, scrat
     monkeypatch.setattr(
         engine, "_stop_execution_processes", lambda container, baseline: None, raising=False
     )
-    for version in ("1.0", "2.0"):
+    for version, lock in (("1.0", lock_v1), ("2.0", lock_v2)):
+        engine._package_lockfile = lock
         result = engine.execute_existing(
             session,
             ExecuteRequest(

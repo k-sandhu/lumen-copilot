@@ -147,6 +147,7 @@ class SandboxSessionSpec:
     scratch_bytes: int | None = None
     env: tuple[tuple[str, str], ...] = ()
     profile: Literal["compatibility", "hardened"] = "compatibility"
+    runtime_profile: str = "base"
 
     def __post_init__(self) -> None:
         if self.generation < 1:
@@ -216,6 +217,7 @@ class RunSpec:
     # the service builds this and the runner passes ONLY this, dropping the host env.
     env: tuple[tuple[str, str], ...] = ()
     analytical: bool = False
+    runtime_profile: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -252,6 +254,8 @@ class RunResult:
     # None is a legacy runner result or no reported archive scan.
     output_collection_incomplete: bool | None = None
     image_digest: str | None = None
+    runtime_profile: str | None = None
+    runtime_profile_manifest_sha256: str | None = None
     #: What was actually installed — transitive dependencies included — with the
     #: sha256 of each artefact (#509). `requested_packages` records only the top-level
     #: names, so a run that pulled in thirty distributions audited as one.

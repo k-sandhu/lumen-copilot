@@ -311,48 +311,28 @@ One honest wrinkle: denying a pre-installed package (e.g. `matplotlib`) refuses 
 because it is baked into the image. To make it genuinely unavailable, build and
 pin a custom execution image without it.
 
-### The wheels are unverified, from the public PyPI
+### Immutable analytical Python runtime profiles & hash-locked installs (#1067, ADR-0038 §5)
 
-**ADR-0013 §3 conditions install-based expansion on "an admin-allowlisted,
-hash-pinned internal mirror". That mirror is not implemented.** What the runner
-actually runs is `pip download --only-binary=:all: --dest <tmp> -- <packages>` against
-the **default public index**: no `--require-hashes`, no `--index-url` pin, no lockfile.
+Two curated, hash-verified Python runtime profiles ship with canonical SHA-256 manifests and CycloneDX 1.5 SBOM metadata (kept byte-identical across `sandbox_exec/profiles/`, `sandbox_runner/lumen_sandbox_runner/profile_manifests/`, and `backend/app/sandbox/profile_manifests/`):
 
-So the residual risk, stated rather than implied: an `allowed_packages` grant trusts
-whatever PyPI serves at the moment of the fetch. A compromised or typosquatted release
-of an allow-listed distribution is installed and imported as **root inside the execution
-container** — contained (no network, no mounts, no socket, no capabilities, and gVisor
-outside local dev), but root. Installation happens *before* tenant bytes are staged
-(ADR-0020 §3), so the installer itself never sees them; the installed code does, on
-every later execution in that session. And the fetch is repeated per execution with no
-lockfile, so nothing makes two turns in one chat agree on which build they got.
+| Profile ID | Aliases | Image | Stack | Runtime Installs | DuckDB External Access |
+|---|---|---|---|---|---|
+| `base` | `python-base` | `lumen-sandbox-exec:0.1.1` | `numpy`, `pandas`, `matplotlib`, `openpyxl` + closure | Hash-locked only (`SANDBOX_PACKAGE_LOCKFILE`) | Disabled (`LUMEN_DUCKDB_DISABLE_EXTERNAL_ACCESS=1`) |
+| `python-data-science` | `analytics` | `lumen-sandbox-exec-analytics:0.1.0` | `numpy`, `pandas`, `scipy`, `pyarrow`, `duckdb`, `polars`, `matplotlib`, `openpyxl` + closure | **Forbidden (fail-closed)** | Disabled (`LUMEN_DUCKDB_DISABLE_EXTERNAL_ACCESS=1`) |
 
-What contains it today, all of it deliberate:
+Build the immutable analytical execution image with hash verification at build time (`--require-hashes --only-binary=:all: --no-deps`):
 
-- the tenant allow-list, which is **empty by default** — no grant, no fetch;
-- the pre-installed manifest, which needs no index at all;
-- `--only-binary=:all:`, so no `setup.py` executes in the **runner** (the socket
-  holder) during resolution;
-- withholding the runner's outbound network entirely, which is the intended
-  locked-down posture and makes the pre-installed stack the whole story.
+```bash
+docker compose --profile sandbox build sandbox-exec-analytics-image
+```
 
-A hash-pinned internal mirror remains the right fix. **As of #509 only the mirror half
-exists:**
+Select the runtime profile via `SANDBOX_RUNTIME_PROFILE=python-data-science` (or alias `analytics`) on the API, worker, and `sandbox-runner` alongside the digest-pinned `SANDBOX_IMAGE`. Every `code_runs` row records `runtime_profile`, `image_digest`, and `resolved_packages`; admins inspect verified profiles and SBOM metadata via `GET /api/v1/admin/sandbox-profiles`.
 
-* `SANDBOX_PACKAGE_INDEX_URL` — pin where wheels come from. Replaces the default index
-  rather than adding to it, so the mirror is exclusive. Read by the **sandbox-runner**
-  process, which performs the fetch.
-
-**Hash verification is not implemented.** A `SANDBOX_PACKAGE_HASH_FILE` knob was
-attempted and removed: passing `--require-hashes` with a lockfile *and* the model's
-packages as command-line arguments cannot work — pip rejects an unpinned CLI requirement
-("all requirements must have their versions pinned with ==") and a pinned one ("Hashes
-are required in --require-hashes mode"), because a command-line requirement cannot carry
-a `--hash`. It would have failed every install-bearing run and reported each failure as a
-supply-chain event. Verified against real pip before removal.
-
-So with or without the index pin, **the wheels themselves are unverified**. That is the
-posture described above and it has not changed.
+**Hash-locked interactive installs (closes ADR-0013 line 71):**
+- Interactive runtime package installs (`base` + `compatibility` profile) **fail closed** unless `SANDBOX_PACKAGE_LOCKFILE` points to an admin-curated, hash-pinned lockfile (JSON closure or pip `--hash=sha256:...` requirements).
+- Unhashed entries, unpinned specifiers, missing lock entries, unknown distributions, incompatible ABI/platform wheels, sdists, tampered wheel hashes, and denied transitive dependencies (including legacy versioned deny entries from #938) are all refused **before** any wheel is staged into a container.
+- Prefer pre-staging verified wheels via `SANDBOX_WHEELHOUSE_DIR` so the Docker-socket holder performs zero network downloads; if mirror downloads are enabled, `SANDBOX_PACKAGE_INDEX_URL` is mandatory (public PyPI is disabled fail-closed) and downloads run with `pip download --require-hashes --only-binary=:all: --no-deps -r <generated-lock>`.
+- Container installation always runs offline with `python3 -I -m pip --isolated install --require-hashes --only-binary=:all: --no-deps --no-index --find-links ... -r <generated-lock>` and zero model-provided CLI package arguments.
 
 Two things #509 *did* close without any configuration:
 
