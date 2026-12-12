@@ -380,14 +380,9 @@ export function reduceStream(state: StreamState, envelope: WsEnvelope): StreamSt
 
     case 'event': {
       if (envelope.name === 'answer_retract') {
-        // Speculative-streaming retraction (#488): every answer `delta` for the
-        // CURRENTLY streaming turn was narration, not answer — discard the live
-        // answer text. The server re-emits the same text as event:narration
-        // right after (surfaced by the existing #414 narration affordance), so
-        // nothing is lost, only re-classified. The turn is still streaming, and
-        // the seq is consumed (return `base`, never identity) so a same-seq
-        // replay cannot re-clear later answer text.
-        return { ...base, text: '' };
+        // Clear the uncommitted answer and its citations. Consuming the seq
+        // keeps an older replay from clearing a later answer.
+        return { ...base, text: '', citations: [], webCitations: [] };
       }
       if (envelope.name === 'citation') {
         const citation = asCitation(envelope.data);
@@ -497,11 +492,13 @@ export function reduceStream(state: StreamState, envelope: WsEnvelope): StreamSt
       return { ...base, phase: 'error', problem: envelope.problem };
 
     case 'cancelled':
-      // User Stop settled server-side (#574): the partial in `text` is kept
-      // verbatim (it is exactly what the server persisted, marked cancelled).
+      // The HTTP acknowledgement can resolve before a WebSocket retraction.
       return {
         ...base,
         phase: 'cancelled',
+        text: '',
+        citations: [],
+        webCitations: [],
         cancelled: (envelope.data ?? null) as unknown as ChatCancelledData | null,
       };
 

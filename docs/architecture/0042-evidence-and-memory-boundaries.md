@@ -216,6 +216,11 @@ coalescing. A retraction cannot undo a disclosure. Keep protected content
 buffered through validation and withhold it on cancellation or failed
 validation. Emit no narration after a terminal.
 
+Ordinary chat applies the [inline evidence gate](../specs/0025-inline-evidence-handles.md)
+before publishing answer text. The existing narration envelope carries
+server-authored progress during tool calls, since a tool fragment cannot prove
+that preceding model text is safe to show.
+
 ## Consequences and verification
 
 Keep new decisions Proposed through review and mark Accepted in the final

@@ -101,7 +101,7 @@ class EvidenceHandles:
             return None
 
 
-_HANDLE = re.compile(r"\[([SDW][1-9][0-9]*)\]")
+_HANDLE = re.compile(r"\[([SDW][0-9]+)\]")
 
 
 def _citation_marker(state: StateInline, silent: bool) -> bool:
@@ -121,6 +121,8 @@ def _citation_marker(state: StateInline, silent: bool) -> bool:
 
 def select_cited_handles(answer: str, available: set[str]) -> tuple[str, list[str]]:
     """Strip invalid markers and select only visible S/W claims in first-use order."""
+    if _HANDLE.search(answer) is None:
+        return answer, []
     selected: list[str] = []
     removed: list[tuple[int, int]] = []
     parser = MarkdownIt("commonmark")
@@ -144,7 +146,7 @@ def select_cited_handles(answer: str, available: set[str]) -> tuple[str, list[st
             if child.type != "citation_marker":
                 continue
             handle = child.content[1:-1]
-            if handle.startswith("D") or handle not in available:
+            if handle[0] == "D" or handle[1] == "0" or handle not in available:
                 removed.append(offsets[child.meta["offset"]])
             elif handle not in selected:
                 selected.append(handle)

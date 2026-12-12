@@ -494,27 +494,13 @@ class _StreamState:
     # ``seq``-high-water dedup collapses them to a single terminal rather than
     # relaying both. ``None`` until the first terminal is built.
     terminal_seq: int | None = None
-    # True once at least one answer ``delta`` has actually been FLUSHED to the
-    # wire for the current speculative turn (#488). Set in ``_publish_text_
-    # envelope`` (delta kind), cleared by ``_retract_answer``. It is what tells a
-    # retraction whether there is anything on the client to discard: buffered-but-
-    # never-flushed speculative text is dropped silently (no ``answer_retract``),
-    # while flushed text earns the retraction envelope.
+    # Validated answer deltas may still need retraction until they commit.
     answer_on_wire: bool = False
     # True once the assistant turn has COMMITTED (#489/BE-1). A terminal-error path
     # reached AFTER the commit — a terminal publish that failed over a durable answer
     # — must NOT retract the answer already on the wire: it is persisted, so wire ==
     # stored must still hold (#148). Guards ``_terminal_error``'s retraction.
     answer_committed: bool = False
-    # Answer text actually published as ``delta`` so far (#574): the partial a
-    # user cancellation persists. Cleared by ``_retract_answer`` with the
-    # speculative text it discards.
-    partial_answer: list[str] = field(default_factory=list)
-    # True once this answer has completed a tool round (#846). From then on, the
-    # first visible text of each speculative answer turn is published at once
-    # instead of being held for the coalesce deadline. Before any evidence, the
-    # deadline still debounces the tool-selection turn's classification.
-    answer_leads: bool = False
 
     def next_seq(self) -> int:
         s = self.seq
@@ -1122,8 +1108,8 @@ class ChatRuntime:
                 # The turn span records a user Stop as cancelled, not an error.
                 turn.outcome = "cancelled"
 
-                # User Stop (#574, spec 0028): persist the partial already
-                # streamed (marked cancelled), emit exactly one ``cancelled``
+                # User Stop (spec 0028): persist the cancelled outcome, clear
+                # any uncommitted answer, and emit one ``cancelled``
                 # terminal + one ``answer.cancelled`` audit event, and report
                 # not-answered so no summarisation is enqueued. Shielded: the
                 # finalisation must land even though this task was cancelled.
@@ -1733,13 +1719,8 @@ class ChatRuntime:
         # (ADR-0016 §3.1) — the evidence behind an existing citation never leaves
         # the model's view.
         result_passage_snippets: dict[str, tuple[tuple[UUID, str], ...]] = {}
-        # The answer is the text of exactly ONE turn: the tool-free turn the model
-        # reaches naturally, or the forced synthesis below. A tool-CALLING turn's
-        # text is pre-tool narration ("I'll search…"), not answer content — it
-        # streams as transient ``event:narration`` (#414), never as a ``delta``
-        # and never persisted (issue #148). Streaming it as answer
-        # would diverge the live answer from the stored message and re-expose the
-        # narration-as-answer bug for clients that render the stream.
+        # Hold the tool-free candidate and any continuation until validation.
+        # A late marker can invalidate earlier prose.
         answer_chunks: list[str] = []
         usage = _Usage()
         # Arm the failure-path salvage (#440 NEW-2): from here on, an error or
@@ -1755,6 +1736,7 @@ class ChatRuntime:
         # the loop breaks and the turn persists as a clarifying question.
         # (Named ask_question: ``question`` is this method's user-question param.)
         ask_question: AskUserQuestion | None = None
+        evidence_withheld = False
 
         # Run the agentic tool loop. ``budget_exhausted`` stays True only if every
         # turn within the budget requested tools — i.e. the model never reached a
@@ -1883,14 +1865,10 @@ class ChatRuntime:
                 state, key="think", label="Thinking", step_state="started", turn=turn_index + 1
             )
 
-            async def _publish_narration(text: str, *, _turn: int = turn_index + 1) -> None:
-                # ADR-0016 §6 (#414): a tool-calling turn's visible narration,
-                # streamed live as transient status — NEVER a delta, never
-                # persisted (the #148 invariant is untouched). Runs in the
-                # answer coroutine, so seq mint + publish stay atomic.
-                # Coalesced per turn (#487); the buffer is drained before the
-                # turn's `think/completed` step, hence before its tool events.
-                await self._stream_text(state, _TextKind("narration", _turn), text)
+            async def _tool_started(*, _turn: int = turn_index + 1) -> None:
+                await self._stream_text(
+                    state, _TextKind("narration", _turn), "Preparing tool calls."
+                )
 
             try:
                 turn_tool_calls, finish_reason, turn_text = await self._stream_turn_resilient(
@@ -1901,7 +1879,7 @@ class ChatRuntime:
                     usage=usage,
                     tools=advertised,
                     refit=_refit,
-                    narrate=_publish_narration,
+                    on_tool_started=_tool_started,
                     max_tokens=self._answer_max_tokens,
                     bounded_loop=True,
                 )
@@ -1916,11 +1894,7 @@ class ChatRuntime:
                 )
                 break
             if not turn_tool_calls:
-                # Tool-free turn → this is the answer. Its text ALREADY streamed
-                # live as answer deltas (#488, speculatively); no tool fragment
-                # ever appeared, so none of it was retracted — it stays the
-                # answer. Just close the think step (which flushes any tail of the
-                # coalesced answer) and stop.
+                # The complete tool-free turn is the candidate.
                 await self._emit_step(
                     state,
                     key="think",
@@ -1950,14 +1924,24 @@ class ChatRuntime:
                 else None
             )
             if ask_question is not None:
-                finish_reason = "ask_user"
+                # Clarifications carry no citations. Marked claims in the
+                # question or options use the ordinary evidence fallback.
+                fields = [ask_question.question]
+                for option in ask_question.options:
+                    fields.extend((option.label, option.description or ""))
+                evidence_withheld = any(
+                    select_cited_handles(value, set())[0] != value for value in fields
+                )
+                if evidence_withheld:
+                    ask_question = None
+                finish_reason = "stop" if evidence_withheld else "ask_user"
                 budget_exhausted = False
                 await self._emit_step(
                     state,
                     key="think",
                     label="Thinking",
                     step_state="completed",
-                    detail="needs your input",
+                    detail=None if evidence_withheld else "needs your input",
                     turn=turn_index + 1,
                 )
                 break
@@ -2014,11 +1998,8 @@ class ChatRuntime:
             if not another_round:
                 refusals = {index: (reason, False) for index, (reason, _) in refusals.items()}
             await self._check_cancelled(state)
-            # The assistant turn that requested tools must be in the transcript
-            # before its tool results (provider protocol). Its narration text
-            # already streamed live as transient ``event:narration`` (#414) —
-            # it is dropped from the TRANSCRIPT/persistence, never from the
-            # wire (the #148 answer invariant concerns deltas only).
+            # The provider requires the tool calls before their results. Keep
+            # free-form text from the tool-calling turn out of the transcript.
             messages.append(
                 ChatMessage(role=Role.ASSISTANT, content="", tool_calls=tuple(turn_tool_calls))
             )
@@ -2038,7 +2019,6 @@ class ChatRuntime:
             # Evidence is in hand, so the next turn is the likely answer. Its
             # first visible text leads instead of waiting out the coalesce
             # deadline (#846).
-            state.answer_leads = True
             for call, result in zip(turn_tool_calls, results, strict=True):
                 total_hits += result.hit_count
                 content = result.content
@@ -2147,10 +2127,7 @@ class ChatRuntime:
             # The whole budget went to tool turns and the model never volunteered a
             # tool-free answer (issue #148 — the live empty-answer bug). Force one
             # synthesis turn with tools disabled so the model answers over the
-            # gathered tool context, then stream + persist THAT as the answer. The
-            # narration from the exhausted tool turns streamed only as transient
-            # ``event:narration`` (#414) — never as deltas — so the
-            # live stream and the stored message agree. Re-fit here too (#424
+            # gathered tool context, then validate that candidate. Re-fit here too (#424
             # finding 1): the forced-synthesis call sends the full accumulated
             # transcript, so it must respect the budget like every other turn.
             messages = fit_transcript(
@@ -2190,9 +2167,6 @@ class ChatRuntime:
                 step_state="completed",
                 turn=max_tool_turns + 1,
             )
-            # The forced synthesis is tool-IMPOSSIBLE (``tool_choice="none"``), so
-            # its text streamed live unconditionally (#488, AC-2); the think step
-            # above flushed any coalesced tail. Nothing to re-publish here.
             answer_chunks = turn_text
 
         if ask_question is not None:
@@ -2281,15 +2255,8 @@ class ChatRuntime:
             return ask_result
 
         if finish_reason == "length" and not budget_exhausted:
-            # Length continuation (ADR-0016 §4, #413): the answer hit the output
-            # cap. Append the buffered partial as the assistant turn and run
-            # exactly ONE continuation with tools disabled — a continuation can
-            # never re-issue tool calls, so duplicate tool execution is
-            # structurally impossible. The partial is already on the wire; the
-            # continuation streams after it, so the live answer and the stored
-            # message are both the concatenation. A continuation that is itself
-            # length-capped is accepted as-is (ONE continuation, no loops) and
-            # ``done`` honestly reports ``finishReason="length"``.
+            # One continuation with tools disabled. Validate both parts
+            # together before publishing, including a length-capped tail.
             if answer_chunks:
                 # A zero-visible-text length turn (budget burned on non-text
                 # content) skips the append — an empty assistant turn helps no
@@ -2316,45 +2283,35 @@ class ChatRuntime:
                     tool_choice="none",
                     refit=_refit,
                     # No failover mid-continuation (#440 round-2 NEW-5): the
-                    # partial is already visible from THIS route; a different
+                    # partial already came from this route; a different
                     # model finishing the sentence would falsify every
                     # single-model attribution surface (done.model, the
                     # message row, the audit).
                     allow_failover=False,
-                    # The continuation runs AFTER a finalised answer block, so it
-                    # must NOT stream live (#488): a whole-turn ``answer_retract``
-                    # here would discard the already-finalised partial too. Buffer
-                    # it and publish once it completes, the pre-#488 shape — which
-                    # keeps "at most one un-finalised speculative block" true.
-                    stream_answer=False,
                     max_tokens=self._answer_max_tokens,
                     bounded_loop=True,
                 )
             except _AnswerLimitReached:
                 extra_chunks = []
             except AppError as exc:
-                # Best-effort continuation: if it cannot run (retries
-                # exhausted, or a terminal fault), the already-published
-                # partial IS the answer — honestly finish_reason="length" —
-                # rather than erroring a stream that showed real content.
-                # Nothing was published by the failed attempts (buffered
-                # turns), so wire == stored still holds.
+                # Validate the original candidate on its own if the
+                # continuation fails. The finish reason still reflects length.
                 log.warning("llm.length_continuation_failed", code=exc.code)
                 extra_chunks = []
-            else:
-                await self._publish_text(state, extra_chunks)
             answer_chunks = [*answer_chunks, *extra_chunks]
 
-        # Persist the EXACT concatenation of the delivered answer deltas (#148):
-        # stored == streamed must hold BYTE-for-byte, so NEVER strip the persisted
-        # value — a strip here makes the stored message differ from what streamed.
-        # Stripping is used ONLY to detect emptiness below (whether to fall back).
+        # One rejected marker cannot establish which prose relied on it.
+        # Publish the complete answer only after every marker resolves.
         answer_text = "".join(answer_chunks)
-        cleaned_answer, selected_handles = select_cited_handles(answer_text, available_handles)
+        resolvable = available_handles & (corpus_evidence.keys() | web_evidence.keys())
+        cleaned_answer, selected_handles = select_cited_handles(answer_text, resolvable)
+        evidence_withheld = evidence_withheld or cleaned_answer != answer_text
+        if evidence_withheld:
+            selected_handles = []
         selected_corpus = {
-            handle: citation
-            for handle, citation in corpus_evidence.items()
-            if handle in selected_handles
+            handle: corpus_evidence[handle]
+            for handle in selected_handles
+            if handle in corpus_evidence
         }
         if selected_corpus:
             requested_passages = len(selected_corpus)
@@ -2394,50 +2351,21 @@ class ChatRuntime:
                 },
             )
             if len(selected_corpus) != requested_passages:
-                # A marker alone cannot isolate the prose derived from a source.
-                # Fail closed for the whole answer when selected evidence changed
-                # or became forbidden between the tool read and final persistence.
-                cleaned_answer = NO_SOURCES_FALLBACK
-                selected_corpus = {}
-                web_evidence = {}
-                selected_handles = []
-        allowed_final = {c.handle for c in selected_corpus.values() if c.handle is not None}
-        allowed_final.update(h for h in selected_handles if h in web_evidence)
-        cleaned_answer, selected_handles = select_cited_handles(cleaned_answer, allowed_final)
-        if cleaned_answer != answer_text:
-            await self._retract_answer(state)
-            await self._publish_text(state, [cleaned_answer])
-        answer_text = cleaned_answer
-        cited = {
-            citation.chunk_id: citation
-            for citation in sorted(
-                selected_corpus.values(),
-                key=lambda citation: selected_handles.index(citation.handle or ""),
-            )
-        }
-        selected_web = [web_evidence[h] for h in selected_handles if h in web_evidence]
+                evidence_withheld = True
 
-        # Persist the assistant message and its citations (INV-3): the citations
-        # are exactly the permitted passages the tools returned — never more.
-        if not answer_text.strip():
-            # No VISIBLE answer text — even a forced synthesis said nothing (e.g.
-            # retrieval found nothing). Fall back to an honest "couldn't find it"
-            # rather than persisting an empty (or whitespace-only) turn. Any
-            # whitespace-only speculative text already on the wire is retracted first
-            # so the fallback is exactly what's delivered (#148).
-            if state.answer_on_wire or state.buffer.kind == _ANSWER_TEXT:
-                await self._retract_answer(state)
+        if evidence_withheld or not answer_text.strip():
             answer_text = NO_SOURCES_FALLBACK
-            cited = {}
-            selected_web = []
-            # Emit the fallback through the TRACKED ``_stream_text`` seam (#488), not a
-            # raw ``_publish``: that sets ``answer_on_wire``, so a later persistence /
-            # commit failure RETRACTS the fallback like any other answer delta instead
-            # of stranding it on the client under an ``error`` terminal. ``answer_text``
-            # is now EXACTLY the fallback string, so stored == delivered still holds.
-            await self._stream_text(state, _ANSWER_TEXT, answer_text)
+            answer_chunks = [answer_text]
+            selected_corpus = {}
+            selected_handles = []
+        cited = {citation.chunk_id: citation for citation in selected_corpus.values()}
+        selected_web = [
+            web_evidence[handle] for handle in selected_handles if handle in web_evidence
+        ]
 
+        # The published deltas and stored answer are byte-identical (#148).
         await self._check_cancelled(state)
+        await self._publish_text(state, answer_chunks)
         await self._emit_step(state, key="finalize", label="Finalizing", step_state="started")
         stored_citations = await self._persist(
             session=session,
@@ -2498,6 +2426,7 @@ class ChatRuntime:
             assistant_config=assistant_config,
             effective_collection_ids=effective_collection_ids,
             builtin_skill=skill,
+            evidence_withheld=evidence_withheld,
         )
         await self._emit_step(state, key="finalize", label="Finalizing", step_state="completed")
 
@@ -2853,28 +2782,17 @@ class ChatRuntime:
         tool_choice: str | None = None,
         refit: Callable[[str], list[ChatMessage]] | None = None,
         allow_failover: bool = True,
-        narrate: Callable[[str], Awaitable[None]] | None = None,
-        stream_answer: bool = True,
+        on_tool_started: Callable[[], Awaitable[None]] | None = None,
         max_tokens: int | None = None,
         bounded_loop: bool = False,
         single_attempt: bool = False,
     ) -> tuple[list[ToolCall], str, list[str]]:
         """One turn with bounded retries + model failover (ADR-0016 §4, #413/#488).
 
-        Safe by construction even though the answer now streams LIVE (#488):
-        speculative answer ``delta``s are wire output that can be UN-published, so
-        a retried or failed-over turn is preceded by an ``answer_retract`` that
-        undoes them — the retry window therefore stays open despite live streaming.
-        Tools run between turns, so a retry can never re-execute a tool. A turn
-        CLASSIFIED tool-calling (ADR-0016 §6, #414) publishes narration through the
-        ``narrate`` seam — narration cannot be un-published, so from that
-        classification instant the window is closed: no retry, no failover.
-
-        ``stream_answer`` gates live answer streaming: the tool-loop and forced-
-        synthesis turns stream (``True``); the length continuation buffers
-        (``False``) because it runs after a finalised answer block, where a
-        whole-turn retraction would wrongly discard the finalised partial too
-        (#488). ``max_tokens`` bounds the turn's generation. Policy, in order:
+        Provider text stays private until the answer has been validated.
+        A status event at the first tool fragment closes the retry window.
+        Tools run between turns, so retries never repeat a tool execution.
+        ``max_tokens`` bounds the turn's generation. Policy, in order:
 
         * a gateway-classified RETRYABLE fault (timeout / connection / 429 /
           provider 5xx) retries on the SAME route, ≤ ``len(_RETRY_BACKOFF_
@@ -2904,37 +2822,15 @@ class ChatRuntime:
         become an opaque 500. ``None`` (batch/headless/offline) keeps the pre-#489
         behaviour: the gateway's request timeout is the only bound.
         """
-        # ``narration`` closes the retry window (§6); ``answer`` records that
-        # speculative answer text has been streamed live this attempt and is
-        # therefore RETRACTABLE before a retry/failover (#488).
-        emitted = {"narration": False, "answer": False}
+        tool_started = False
 
-        async def _speak_answer(text: str) -> None:
-            # Speculative / tool-impossible answer text, streamed live as
-            # ``delta`` (#488). Recorded BEFORE the publish so a fault mid-publish
-            # still knows to retract on the way to a retry.
-            emitted["answer"] = True
-            await self._stream_text(state, _ANSWER_TEXT, text)
-
-        async def _retract_speculative_answer() -> None:
-            # Un-publish the current turn's speculative answer ``delta``s (#488):
-            # discards the still-buffered tail and — if any delta already reached
-            # the wire — emits ``answer_retract``. Resets the flag so the next
-            # attempt streams cleanly and a second retract is a no-op.
-            await self._retract_answer(state)
-            emitted["answer"] = False
-
-        async def _narrate_and_close_window(text: str) -> None:
-            # ADR-0016 §4/§6 (#414): the window closes at the CLASSIFICATION
-            # point — the first invocation of this callback — whether or not
-            # any text was buffered yet (#447 round-2: a signal-only turn must
-            # not retry either; the amendment closes the window at the
-            # fragment, not at the first byte). Recorded BEFORE the publish so
-            # a fault mid-publish still counts; empty text closes the window
-            # without emitting a pointless envelope.
-            emitted["narration"] = True
-            if narrate is not None and text:
-                await narrate(text)
+        async def _report_tool_started() -> None:
+            nonlocal tool_started
+            # Preserve the classification-time retry boundary even when the
+            # status is still in the coalescer.
+            tool_started = True
+            if on_tool_started is not None:
+                await on_tool_started()
 
         def _buffer_flush_deadline() -> float | None:
             # BE-4: the monotonic time the open coalesce buffer must flush by, so a
@@ -2942,10 +2838,8 @@ class ChatRuntime:
             return state.buffer.flush_deadline()
 
         async def _drain_buffer() -> None:
-            # BE-4: drive the coalescer's TIME flush from the answer coroutine (seq
-            # mint + publish stay ordered). Flushes whatever kind is buffered —
-            # speculative answer text becomes a live ``delta``, narration an
-            # ``event:narration`` — exactly what the add-time deadline would emit.
+            # The narration buffer and the next provider event are driven
+            # by the same coroutine to preserve envelope ordering.
             await self._flush_text(state)
 
         async def _run_attempts() -> tuple[list[ToolCall], str, list[str]]:
@@ -2982,13 +2876,8 @@ class ChatRuntime:
                             tools=tools,
                             tool_choice=tool_choice,
                             max_tokens=request_max_tokens,
-                            narrate=(_narrate_and_close_window if narrate is not None else None),
-                            speak=(_speak_answer if stream_answer else None),
-                            # Retraction is only meaningful where a tool call can
-                            # still appear (narrate seam wired); a tool-impossible
-                            # turn never classifies, so it never retracts here.
-                            on_retract=(
-                                _retract_speculative_answer if narrate is not None else None
+                            on_tool_started=(
+                                _report_tool_started if on_tool_started is not None else None
                             ),
                             # BE-4: the coalescer flush-timer seams — a stalled
                             # provider still flushes a lone buffered chunk on its
@@ -3000,18 +2889,8 @@ class ChatRuntime:
                         completed = True
                         return result
                     except LlmProviderError as exc:
-                        if single_attempt or not exc.retryable or emitted["narration"]:
-                            # Terminal — or the turn already emitted narration
-                            # (ADR-0016 §4: the retry window closed at first
-                            # emission; a retry could duplicate wire output).
+                        if single_attempt or not exc.retryable or tool_started:
                             raise
-                        # Retryable and NOT classified tool-calling: any answer
-                        # text streamed speculatively this attempt is retractable
-                        # (#488). Un-publish it so the retry/failover re-streams
-                        # cleanly — this is what keeps the window open despite
-                        # live streaming.
-                        if emitted["answer"]:
-                            await _retract_speculative_answer()
                         last = exc
                         # Class-name-derived detail only — never vendor text (#36 AC-7).
                         log.warning(
@@ -3047,11 +2926,8 @@ class ChatRuntime:
                     raise RuntimeError("retry loop exited without a fault")
                 dying_model = route_state.model
                 if not allow_failover:
-                    # The length-continuation turn (#440 round-2 NEW-5): visible
-                    # answer text is already on the wire from the CURRENT route, so
-                    # switching models mid-answer would make ``done.model`` (and
-                    # every attribution surface) name a model that produced only
-                    # part of the visible content. Retries stay; failover does not.
+                    # Both halves of a length continuation are attributed to
+                    # the same model. Retries stay available on that route.
                     raise last
                 if not await self._advance_to_fallback(session, route_state):
                     raise last
@@ -3307,33 +3183,15 @@ class ChatRuntime:
         tools: Sequence[ToolSpec],
         tool_choice: str | None = None,
         max_tokens: int | None = None,
-        narrate: Callable[[str], Awaitable[None]] | None = None,
-        speak: Callable[[str], Awaitable[None]] | None = None,
-        on_retract: Callable[[], Awaitable[None]] | None = None,
+        on_tool_started: Callable[[], Awaitable[None]] | None = None,
         flush_deadline: Callable[[], float | None] | None = None,
         flush: Callable[[], Awaitable[None]] | None = None,
     ) -> tuple[list[ToolCall], str, list[str]]:
         """Consume one completion turn; return ``(tool_calls, finish_reason, text)``.
 
-        Buffers the turn's text chunks (for persistence) and folds token ``usage``
-        into the running total. Publishing is entirely through caller-supplied
-        seams, so this method never decides what a chunk MEANS:
-
-        * ``speak`` — when set (#488), each text chunk is forwarded LIVE as answer
-          ``delta`` the instant it arrives, *before* the turn is proven tool-free.
-          The caller enables it only where that is safe: a tool-impossible turn
-          (``tool_choice="none"`` / empty tools) streams unconditionally, and a
-          tool-advertised turn streams SPECULATIVELY.
-        * ``narrate`` + ``on_retract`` — the classification seam (ADR-0016 §6,
-          #414). The FIRST tool-call fragment proves the turn tool-calling, hence
-          its text narration: ``on_retract`` un-publishes any speculative answer
-          ``delta`` (#488), the buffer flushes through ``narrate`` as
-          ``event:narration``, and the rest of the turn narrates live. ``narrate``
-          also CLOSES the turn's retry window (§4 — an emitting turn never retries).
-
-        Answer text is thus never published as answer once the turn is known
-        tool-calling: it is retracted and re-emitted as narration, so the
-        streamed-and-not-retracted answer still equals the persisted one (#148).
+        Buffer text privately and fold usage into the running totals.
+        The optional tool-fragment callback publishes runtime status without
+        access to provider text and closes the retry window.
         ``tools`` is the run's allow-list rendered as ``ToolSpec``s (issue #207 §2).
         ``tool_choice="none"`` forces a tool-free turn — the final synthesis once
         the budget is spent. ``max_tokens`` bounds the generation (#488).
@@ -3357,7 +3215,7 @@ class ChatRuntime:
         turn_tool_calls: list[ToolCall] = []
         finish_reason = "stop"
         text_chunks: list[str] = []
-        narrating = False
+        tool_started = False
         gen = self._gateway.stream_tools(
             messages,
             tools=list(tools),
@@ -3420,34 +3278,12 @@ class ChatRuntime:
                     completed = True
                     break
                 assert isinstance(ev, StreamEvent)
-                if (
-                    (ev.tool_call_started or ev.tool_calls)
-                    and not narrating
-                    and narrate is not None
-                ):
-                    # The classification point (ADR-0016 §6, #414): the FIRST
-                    # tool-call fragment proves this turn is tool-calling, hence
-                    # its text is narration. First RETRACT any answer text already
-                    # streamed speculatively (#488) — the client discards it —
-                    # then flush the buffer as narration and stream the rest live;
-                    # ``narrate`` also CLOSES the turn's retry window (§4 — an
-                    # emitting turn never retries).
-                    narrating = True
-                    if on_retract is not None:
-                        await on_retract()
-                    buffered = "".join(text_chunks)
-                    # ALWAYS invoke — an empty buffer still closes the retry
-                    # window (the amendment's letter: the window closes AT the
-                    # classification point, #447 round-2 blocker-1 edge); the
-                    # wrapper's callback skips publishing empty text.
-                    await narrate(buffered)
-                if ev.text:
-                    if narrating and narrate is not None:
-                        await narrate(ev.text)
-                    elif speak is not None:
-                        # Speculative / tool-impossible answer text, streamed live
-                        # as ``delta`` (#488). Only reached while NOT narrating.
-                        await speak(ev.text)
+                if (ev.tool_call_started or ev.tool_calls) and not tool_started:
+                    tool_started = True
+                    text_chunks.clear()
+                    if on_tool_started is not None:
+                        await on_tool_started()
+                if ev.text and not tool_started:
                     text_chunks.append(ev.text)
                 if ev.tool_calls:
                     turn_tool_calls = list(ev.tool_calls)
@@ -3500,21 +3336,7 @@ class ChatRuntime:
         await self._flush_sleep(remaining)
 
     async def _publish_text(self, state: _StreamState, chunks: list[str]) -> None:
-        """Publish BUFFERED answer text as ``delta`` envelopes, coalesced (#487).
-
-        Since #488 the answer/synthesis turns stream their text LIVE (through the
-        ``speak`` seam), so this is now used ONLY by the length continuation — the
-        one answer turn that stays buffered, because it runs after a finalised
-        answer block where a whole-turn retraction could not apply (#488). Never
-        for a tool-calling turn's pre-tool narration (issue #148), so the
-        streamed-and-not-retracted answer equals the persisted one.
-
-        Adjacent chunks are merged under the flush policy instead of minting one
-        envelope per provider chunk. The CONCATENATION is byte-identical either
-        way; only the envelope count changes. Anything still buffered is drained
-        by the next :meth:`_next_seq` — i.e. before the ``finalize`` step, the
-        citations, and the terminal.
-        """
+        """Coalesce validated answer chunks without changing their text."""
         for chunk in chunks:
             await self._stream_text(state, _ANSWER_TEXT, chunk)
 
@@ -3572,7 +3394,7 @@ class ChatRuntime:
           session, and only then is that session guaranteed single-writer
           again. Under a mid-batch abort these audits are skipped along with
           the answer — the whole answer transaction rolls back atomically
-          (only the separately finalised cancelled partial survives).
+          (only the independently committed stopped outcome survives).
 
         Every publish here happens in THIS coroutine — never in a worker — so
         the stream's ``seq`` mint + publish stay atomic and the wire order
@@ -3846,6 +3668,7 @@ class ChatRuntime:
         assistant_config: AssistantRunConfig | None = None,
         effective_collection_ids: list[UUID] | None = None,
         builtin_skill: SkillSelection | None = None,
+        evidence_withheld: bool = False,
     ) -> None:
         await audit.emit(
             action=AuditAction.ANSWER_GENERATED,
@@ -3868,6 +3691,7 @@ class ChatRuntime:
                 # count a grounded answer as cited (#249). Empty ⇒ no candidates
                 # ⇒ honestly "not grounded".
                 "document_ids": list(cited_document_ids),
+                **({"evidence_withheld": True} if evidence_withheld else {}),
                 **(
                     {
                         "builtin_skill_id": builtin_skill.skill.id,
@@ -4182,18 +4006,14 @@ class ChatRuntime:
     ) -> None:
         """Settle a user-cancelled stream (#574, spec 0028).
 
-        Flushes any buffered answer text (it was generated before the
-        acknowledgement, so it belongs to the partial), persists the partial
-        marked ``finish_reason="cancelled"`` in an independent transaction
-        (the answer transaction rolled back with the cancellation), writes
-        exactly one ``answer.cancelled`` audit event, and publishes the one
-        ``cancelled`` terminal. No citations attach to a partial. Persistence
-        failure emits an error and prevents a successful Stop acknowledgement.
+        The stopped outcome is durable, but the uncommitted candidate and
+        its citations are not. Clear any validated deltas already published.
+        Persistence failure emits an error before cancellation is acknowledged.
         """
         if state.terminal_sent:
             return
-        await self._flush_text(state)
-        partial = "".join(state.partial_answer)
+        if state.answer_on_wire or state.buffer.kind == _ANSWER_TEXT:
+            await self._retract_answer(state)
         usage = _Usage()
         model_used = model
         if self._salvage is not None:
@@ -4207,7 +4027,7 @@ class ChatRuntime:
                     message_id=assistant_message_id,
                     session_id=session_id,
                     role=MessageRole.ASSISTANT,
-                    content=partial,
+                    content="",
                     model=model_used,
                     finish_reason="cancelled",
                 )
@@ -4223,7 +4043,7 @@ class ChatRuntime:
                         "session_id": str(session_id),
                         "stream_id": state.stream_id,
                         "model": model_used,
-                        "partial_chars": len(partial),
+                        "partial_chars": 0,
                         "outcome": "cancelled",
                     },
                 )
@@ -4278,7 +4098,7 @@ class ChatRuntime:
             # (exactly-one-terminal contract). Guards the case where an error and a
             # shutdown ``CancelledError`` both reach a terminal path (issue #156).
             return
-        # #148/BE-3: an error terminal persists NO answer, so any SPECULATIVE answer
+        # #148/BE-3: an error terminal persists no answer, so any uncommitted
         # text still live on the wire (or buffered) must be UN-published before the
         # error — never flushed as a delta ahead of it, which would leave a
         # pre-tool / unpersisted fragment on the client as answer text. This is the
@@ -4289,10 +4109,8 @@ class ChatRuntime:
         # (transient, never an answer) is left for the ``_next_seq`` flush below,
         # exactly as before — narration may legitimately precede an error.
         #
-        # But NEVER retract once the answer has COMMITTED (R2-2): a terminal-publish
-        # failure over a durable answer lands here, and its deltas are persisted — so
-        # retracting them would break wire == stored (#148). Only SPECULATIVE
-        # (uncommitted) answer text is retractable.
+        # A terminal-publish failure over a durable answer also lands here.
+        # Keep committed deltas on the wire to match stored history (#148).
         if not state.answer_committed and (
             state.answer_on_wire or state.buffer.kind == _ANSWER_TEXT
         ):
@@ -4332,37 +4150,12 @@ class ChatRuntime:
         return state.next_seq()
 
     async def _stream_text(self, state: _StreamState, kind: _TextKind, chunk: str) -> None:
-        """Buffer one chunk of streamed text, publishing when the policy fires.
-
-        Text of a different :class:`_TextKind` (answer vs narration, or a new
-        turn's narration) drains the buffer first, so two kinds never merge into
-        one envelope. After a tool round, the first visible answer text of a
-        speculative turn is published immediately rather than coalesced (#846).
-        """
+        """Coalesce one verified answer chunk or trusted status chunk."""
         if not chunk:
             return
         if state.buffer.kind is not None and state.buffer.kind != kind:
             await self._flush_text(state)
         ready = state.buffer.add(kind, chunk)
-        if (
-            ready is None
-            and kind == _ANSWER_TEXT
-            and state.answer_leads
-            and not state.answer_on_wire
-            and chunk.strip()
-        ):
-            # Leading edge (#846): once a tool round has run, the FIRST visible
-            # answer text of a speculative turn goes out now instead of waiting
-            # out the coalesce deadline. That wait added the whole deadline
-            # (40 ms by default) to the grounded answer's time-to-first-answer-
-            # token (#802). Only the first envelope changes. Later chunks coalesce
-            # exactly as before, and a retraction resets ``answer_on_wire`` so
-            # the next turn's first text leads again. The opening tool-selection
-            # turn keeps the deadline as its classification debounce: a short
-            # narration followed quickly by a tool fragment is still discarded
-            # silently rather than flashed and retracted. Whitespace-only chunks
-            # keep buffering, so the leading envelope always carries visible text.
-            ready = state.buffer.take()
         if ready is not None:
             await self._publish_text_envelope(state, kind, ready)
 
@@ -4391,24 +4184,11 @@ class ChatRuntime:
             # An answer ``delta`` is now on the wire — a later retraction (#488)
             # has something to discard on the client.
             state.answer_on_wire = True
-            state.partial_answer.append(text)
             envelope = envelopes.delta(state.stream_id, state.next_seq(), {"text": text})
         await self._publish(state, envelope)
 
     async def _retract_answer(self, state: _StreamState) -> None:
-        """Retract the current speculative turn's answer ``delta``s (#488).
-
-        First DISCARD any answer text still buffered in the coalescer — it is
-        being retracted, so publishing it now (then discarding it on the client)
-        would be pointless AND would race a stray ``delta`` onto the wire with a
-        HIGHER ``seq`` than the retraction (a buffered chunk flushed by the next
-        ``_next_seq`` would land after ``answer_retract`` and never be discarded).
-        Then, only if a ``delta`` actually reached the wire, publish
-        ``event:answer_retract`` — a whole-turn retraction (contract #488). A
-        turn whose speculative text only ever buffered (never flushed) is undone
-        by the discard alone, with no envelope. ``seq`` is minted directly (the
-        buffer is already drained, so ``_next_seq``'s flush would be a no-op).
-        """
+        """Discard pending text and clear any uncommitted deltas on the wire."""
         # The buffer, if non-empty here, holds this turn's un-flushed answer text
         # (kind == _ANSWER_TEXT). Discard it. Any other kind (impossible at a
         # retraction point) is flushed rather than silently dropped.
@@ -4416,7 +4196,6 @@ class ChatRuntime:
             state.buffer.take()
         else:  # pragma: no cover — defensive; retraction only follows answer text
             await self._flush_text(state)
-        state.partial_answer.clear()
         if not state.answer_on_wire:
             return
         state.answer_on_wire = False

@@ -28,26 +28,43 @@ context rejection restores only uncommitted events and retains every completed
 read and invocation without duplicate event identities (spec 0018).
 
 The final model answer cites `[S1]` or `[W1]` inline. Only permitted, currently
-visible cited evidence is persisted. D handles are navigation only. Unknown,
-forbidden and navigation markers are stripped, with any speculative answer
-retracted and corrected before persistence/terminal delivery. A generated refusal
-without source markers and deterministic fallback both have zero citations.
+visible cited evidence is persisted. D handles serve navigation. If any visible
+citation marker is unknown, unavailable, noncanonical, or a navigation handle,
+withhold the whole answer and deliver the existing zero-citation fallback
+([#1042](https://github.com/k-sandhu/lumen-copilot/issues/1042)). A valid citation
+elsewhere in the answer cannot establish the provenance of the rejected claim.
+A generated refusal or ordinary conversation without source markers keeps its
+original text. The marker check does not assess whether unmarked prose contains
+factual claims. Clarifications contain no citations. A visible marker in the
+question or its option text triggers the same fallback.
 `get_document` resolves a D handle from the current owner/tenant conversation,
 including persisted handles from earlier turns, then uses the same permissioned
 retrieval read as a UUID input. A handle supplies identity, never a grant; missing
 or foreign-conversation handles cannot resolve, and revoked documents remain hidden.
-Selection and removal apply only to citation text positions in CommonMark.
+Selection and rejection apply only to citation text positions in CommonMark.
 Literal code, raw HTML, and Markdown link/image labels and destinations retain
-their original bytes through both resolution passes, including unknown markers.
+their original bytes, including marker-like text.
 Compaction retains labeled visible evidence rather than merely its source ID.
 Recalled conversation prose is navigation, never source evidence.
 Generic tool content and its complete transitive document provenance remain
 intact alongside labeled passage evidence.
 If selected corpus evidence is revoked, changes, or leaves the answer scope
-before final persistence, the complete speculative answer is retracted and
-replaced with the honest zero-citation fallback. Removing its marker alone
-would retain prose derived from forbidden evidence. The final permission read
-emits a count-only evidence-rehydration audit event in the answer transaction.
+before final persistence, display and store the honest zero-citation fallback.
+Hold all candidate answer text, including continuation, until final selection and
+permission checks finish. Unchecked model text from a tool-calling turn also
+stays off the wire. The progress stream uses server-authored status and the
+existing structured tool events. After a rejection, only fallback text can
+appear as answer deltas, in storage, or on reload. Publish no citations or
+follow-up suggestions for a withheld answer. The final permission read emits a
+count-only evidence-rehydration event. The answer audit records withholding
+without rejected marker values, claims, or denied source identity.
+
+Stop keeps the cancelled outcome. A cancelled candidate that did not complete
+validation never appears as text. If validated text already reached the client
+but the answer transaction has to roll back, retract it before the cancelled
+terminal because its citations will not commit. A failed persistence or error
+terminal also clears uncommitted answer deltas using the existing whole-turn
+retraction event.
 Multiple revisions of one chunk retain distinct handle candidates during the
 answer. A cited current revision is persisted with its matching handle; citing
 an old revision, or mixing old and current revisions, triggers the same complete
@@ -69,3 +86,13 @@ Verification covers used-only citations, unknown handles, refusal zero citations
 revocation/tenant/conversation isolation, durable allocation gaps, compaction,
 round-trip reload and safe accessible links. No phrase-matching refusal detector
 is introduced; supported premise corrections may cite their supported claims.
+
+The loopback HTTP and WebSocket fixture used synthetic model output and inserted
+150 ms between the first candidate text and its final marker. Across three
+valid samples, median send-to-progress was 34 ms, send-to-answer was 226 ms and
+send-to-terminal was 245 ms. Across three rejected samples the medians were
+28 ms, 210 ms and 223 ms, with the fallback as the only answer text. The fixture
+read back each answer over REST, closed the server and disposed its in-memory
+database. The gate adds the remaining generation and citation recheck time to
+answer visibility. Progress stays available during that interval. These
+measurements cover local scripted responses without provider or network latency.

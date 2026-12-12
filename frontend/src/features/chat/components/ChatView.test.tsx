@@ -973,7 +973,7 @@ describe('#434 round-1: suggestions must not survive a terminal error', () => {
   });
 });
 
-it('#574 Stop keeps the partial through acknowledgement and authoritative history reload', async () => {
+it('clears uncommitted text when Stop is acknowledged by HTTP before WebSocket retraction', async () => {
   let messagesState: unknown = EMPTY_MESSAGES;
   const fetchMock = installFetch(() => messagesState);
   const route = fetchMock.getMockImplementation()!;
@@ -989,7 +989,7 @@ it('#574 Stop keeps the partial through acknowledgement and authoritative histor
   const user = userEvent.setup();
   renderView();
   await user.click(await screen.findByRole('button', { name: 'My chat' }));
-  await user.type(screen.getByLabelText('Message'), 'Keep this partial');
+  await user.type(screen.getByLabelText('Message'), 'Consider this draft');
   await user.click(screen.getByRole('button', { name: /send/i }));
   await waitFor(() => expect(liveSocket).not.toBeNull());
   act(() => {
@@ -1003,11 +1003,11 @@ it('#574 Stop keeps the partial through acknowledgement and authoritative histor
       type: 'delta',
       streamId: 'stream-1',
       seq: 1,
-      data: { text: 'Kept partial answer' },
+      data: { text: 'Uncommitted answer' },
     });
   });
   await user.click(screen.getByRole('button', { name: /stop generating/i }));
-  expect(screen.getByText('Kept partial answer')).toBeInTheDocument();
+  expect(screen.getByText('Uncommitted answer')).toBeInTheDocument();
   expect(screen.getByRole('button', { name: /stopping answer/i })).toBeDisabled();
   expect(screen.queryByTestId('stream-cancelled')).not.toBeInTheDocument();
   messagesState = {
@@ -1016,7 +1016,7 @@ it('#574 Stop keeps the partial through acknowledgement and authoritative histor
         id: 'am-1',
         session_id: 'sess-1',
         role: 'assistant',
-        content: 'Kept partial answer',
+        content: '',
         model: 'test/model',
         citations: [],
         finish_reason: 'cancelled',
@@ -1026,16 +1026,21 @@ it('#574 Stop keeps the partial through acknowledgement and authoritative histor
     next_cursor: null,
   };
   await act(async () => {
-    liveSocket!.emit({
-      type: 'cancelled',
-      streamId: 'stream-1',
-      seq: 2,
-      data: { messageId: 'am-1', finishReason: 'cancelled', citationCount: 0 },
-    });
-    resolveCancel(json({ stream_id: 'stream-1', status: 'cancelled' }));
+    resolveCancel(
+      json({
+        stream_id: 'stream-1',
+        status: 'cancelled',
+        terminal: {
+          type: 'cancelled',
+          streamId: 'stream-1',
+          seq: 3,
+          data: { messageId: 'am-1', finishReason: 'cancelled', citationCount: 0 },
+        },
+      }),
+    );
   });
   await screen.findByTestId('message-cancelled');
-  expect(screen.getAllByText('Kept partial answer')).toHaveLength(1);
+  expect(screen.queryByText('Uncommitted answer')).not.toBeInTheDocument();
   expect(screen.queryByTestId('stream-cancelled')).not.toBeInTheDocument();
   expect(useChatStore.getState().activeStreamId).toBeNull();
   expect(fetchMock.mock.calls.filter(([input]) => String(input).includes('/cancel'))).toHaveLength(

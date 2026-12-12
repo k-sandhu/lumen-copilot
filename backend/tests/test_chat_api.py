@@ -1773,7 +1773,7 @@ async def test_late_stop_of_completed_stream_is_noop(
     assert not await backplane.is_cancelled(stream_id)
 
 
-def test_websocket_stop_keeps_one_cancelled_partial_without_summary(
+def test_websocket_stop_withholds_the_candidate_and_keeps_one_cancelled_turn(
     app: FastAPI,
     seeded: _Seeded,
     backplane: InMemoryBackplane,
@@ -1783,7 +1783,7 @@ def test_websocket_stop_keeps_one_cancelled_partial_without_summary(
         async def stream_tools(
             self, messages: object, **kwargs: object
         ) -> AsyncIterator[StreamEvent]:
-            yield StreamEvent(text="Kept partial.")
+            yield StreamEvent(text="Unverified partial [S999].")
             self.entered.set()
             await asyncio.Event().wait()
             yield StreamEvent(text="Late output")  # pragma: no cover
@@ -1822,6 +1822,8 @@ def test_websocket_stop_keeps_one_cancelled_partial_without_summary(
             assert [
                 env["type"] for env in received if env["type"] in ("done", "error", "cancelled")
             ] == ["cancelled"]
+            assert not [env for env in received if env["type"] == "delta"]
+            assert "Unverified partial" not in str(received)
         again = client.post(f"/api/v1/chat/streams/{stream_id}/cancel", headers=headers)
         assert again.json() == response.json()
         client.portal.call(_drain_answer_task, app)
@@ -1831,7 +1833,7 @@ def test_websocket_stop_keeps_one_cancelled_partial_without_summary(
         ]
         partials = [message for message in history if message["role"] == "assistant"]
         assert len(partials) == 1
-        assert partials[0]["content"] == "Kept partial."
+        assert partials[0]["content"] == ""
         assert partials[0]["finish_reason"] == "cancelled"
         assert partials[0]["citations"] == []
         assert [
