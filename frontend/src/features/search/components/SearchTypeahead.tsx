@@ -190,7 +190,7 @@ export function SearchTypeahead({
       <label htmlFor={inputId} className="sr-only">
         Search your sources
       </label>
-      <div className="flex items-center gap-1.5 rounded-xl border border-border bg-surface p-1.5 shadow-[var(--shadow-sm)] transition-shadow focus-within:border-accent/60 focus-within:shadow-[var(--shadow-md)] focus-within:ring-2 focus-within:ring-accent">
+      <div className="flex items-center gap-1.5 rounded-[var(--r-lg)] border border-[var(--border-strong)] bg-surface p-1.5 transition-[border-color,box-shadow] focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/25">
         <span
           className="pointer-events-none flex shrink-0 items-center pl-2.5 text-foreground-muted"
           aria-hidden="true"
@@ -200,6 +200,7 @@ export function SearchTypeahead({
         <input
           ref={inputRef}
           id={inputId}
+          name="q"
           type="text"
           role="combobox"
           aria-expanded={hasDropdown}
@@ -269,7 +270,7 @@ export function SearchTypeahead({
             return (
               <li key={opt.key}>
                 {first && opt.group !== 'run' ? (
-                  <div className="flex items-center justify-between px-3.5 pb-1 pt-2.5 text-[11px] font-semibold uppercase tracking-wide text-foreground-muted">
+                  <div className="flex items-center justify-between px-3.5 pb-1 pt-2 text-xs font-medium text-foreground-muted">
                     <span>
                       {opt.group === 'recent'
                         ? 'Recent'
@@ -280,7 +281,7 @@ export function SearchTypeahead({
                     {opt.group === 'recent' ? (
                       <button
                         type="button"
-                        className="text-[11px] font-medium normal-case text-foreground-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                        className="text-xs font-medium text-foreground-muted transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                         onClick={() => clearRecent.mutate()}
                       >
                         Clear

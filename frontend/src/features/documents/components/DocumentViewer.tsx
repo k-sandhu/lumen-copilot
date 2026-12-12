@@ -54,14 +54,13 @@ export function DocumentViewer({ doc, citedPassage, onClose }: DocumentViewerPro
       closeLabel="Close viewer"
       onClose={onClose}
     >
-      {' '}
       <header className="flex shrink-0 items-center gap-3 border-b border-border px-4 py-3">
-        <span className="rounded bg-surface-muted px-1.5 py-0.5 text-[10px] font-semibold text-foreground-muted">
+        <span className="rounded bg-surface-muted px-1.5 py-0.5 text-xs font-semibold text-foreground-muted">
           {fileKind(doc)}
         </span>
         <div className="min-w-0">
-          <h2 className="truncate text-sm font-semibold">{doc.filename}</h2>
-          <p className="text-[11px] text-foreground-muted">
+          <h2 className="truncate text-sm font-semibold text-foreground">{doc.filename}</h2>
+          <p className="text-xs tabular-nums text-foreground-muted">
             {fileKind(doc)} · {formatBytes(doc.size_bytes)}
           </p>
         </div>
@@ -70,16 +69,24 @@ export function DocumentViewer({ doc, citedPassage, onClose }: DocumentViewerPro
         {/* Metadata grid */}
         <dl className="grid grid-cols-2 gap-3 border-b border-border p-4 text-sm">
           <Meta label="Type" value={fileKind(doc)} />
-          <Meta label="Size" value={formatBytes(doc.size_bytes)} />
-          <Meta label="Chunks" value={doc.status === 'ready' ? String(doc.chunk_count) : '—'} />
+          <Meta
+            label="Size"
+            value={<span className="tabular-nums">{formatBytes(doc.size_bytes)}</span>}
+          />
+          <Meta
+            label="Chunks"
+            value={
+              <span className="tabular-nums">
+                {doc.status === 'ready' ? String(doc.chunk_count) : '—'}
+              </span>
+            }
+          />
           <Meta label="Status" value={<StatusLine doc={doc} />} />
         </dl>
 
         {/* Ingestion trace (parse → chunk → embed → ready) */}
         <section aria-label="File preparation" className="border-b border-border p-4">
-          <p className="mb-2 text-[11px] font-medium uppercase tracking-wide text-foreground-muted">
-            File preparation
-          </p>
+          <p className="mb-2 text-xs font-semibold text-foreground-muted">File preparation</p>
           <ul className="flex flex-col gap-1.5">
             {steps.map((step) => (
               <li key={step.key} className="flex items-center gap-2 text-sm">
@@ -112,19 +119,15 @@ export function DocumentViewer({ doc, citedPassage, onClose }: DocumentViewerPro
         {/* Cited passage, when opened from a citation */}
         {citedPassage && (
           <section aria-label="Cited passage" className="border-b border-border p-4">
-            <p className="mb-2 text-[11px] font-medium uppercase tracking-wide text-foreground-muted">
-              Cited passage
-            </p>
+            <p className="mb-2 text-xs font-semibold text-foreground-muted">Cited passage</p>
             <SourceInspector title={doc.filename} passage={citedPassage} />
           </section>
         )}
 
         {/* Preview (shared signed media/PDF, extracted text, and download body) */}
         <section aria-label="Preview" className="p-4">
-          <p className="mb-2 text-[11px] font-medium uppercase tracking-wide text-foreground-muted">
-            Preview
-          </p>
-          <div className="h-[28rem] overflow-hidden rounded-md border border-border bg-surface-muted/40">
+          <p className="mb-2 text-xs font-semibold text-foreground-muted">Preview</p>
+          <div className="h-[28rem] overflow-hidden rounded-lg border border-border bg-[var(--surface-2)]">
             {doc.status === 'ready' ? (
               <DocumentPreviewBody
                 documentId={doc.id}
@@ -148,8 +151,8 @@ export function DocumentViewer({ doc, citedPassage, onClose }: DocumentViewerPro
 function Meta({ label, value }: { label: string; value: React.ReactNode }) {
   return (
     <div>
-      <dt className="text-[11px] uppercase tracking-wide text-foreground-muted">{label}</dt>
-      <dd className="mt-0.5 text-sm">{value}</dd>
+      <dt className="text-xs font-medium text-foreground-muted">{label}</dt>
+      <dd className="mt-0.5 text-sm text-foreground">{value}</dd>
     </div>
   );
 }

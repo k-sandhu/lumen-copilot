@@ -122,7 +122,7 @@ export function DocumentList({
 
   return (
     <div className="lc-surface-card flex min-h-0 flex-col overflow-hidden md:h-full">
-      <div className="shrink-0 space-y-2 border-b border-border bg-[var(--surface-2)] px-3 py-2 md:space-y-2.5 md:px-4 md:py-3">
+      <div className="shrink-0 border-b border-border bg-[var(--surface-2)] px-3 py-2 md:px-4 md:py-2.5">
         <div className="flex flex-wrap items-center gap-2 md:gap-2.5">
           <div className="relative min-w-[12rem] flex-1">
             <span
@@ -133,11 +133,13 @@ export function DocumentList({
             </span>
             <input
               type="search"
+              name="document-filter"
+              autoComplete="off"
               value={q}
               onChange={(e) => setQ(e.target.value)}
               placeholder="Filter by filename…"
               aria-label="Filter documents by filename"
-              className="w-full rounded-lg border border-border bg-surface py-1.5 pl-8 pr-3 text-sm text-foreground placeholder:text-foreground-muted focus:border-accent/60 focus:outline-none focus:ring-2 focus:ring-accent/20"
+              className="w-full rounded-lg border border-border bg-surface py-1.5 pl-8 pr-3 text-sm text-foreground placeholder:text-foreground-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
             />
           </div>
           {query.isFetching && (
@@ -153,7 +155,7 @@ export function DocumentList({
                 onClick={() => setStatus(f.value)}
                 aria-pressed={status === f.value}
                 className={cn(
-                  'rounded-full px-2 py-0.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:px-2.5 sm:py-1',
+                  'rounded-full px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent',
                   status === f.value
                     ? 'border border-[var(--accent-line)] bg-[var(--accent-weak)] text-[var(--accent-strong)]'
                     : 'border border-border bg-surface text-foreground-muted hover:border-[var(--border-strong)] hover:text-foreground',
@@ -167,7 +169,7 @@ export function DocumentList({
       </div>
 
       <div className="min-h-0 flex-1 bg-surface">
-        <ScrollArea className="h-auto md:h-full" viewportClassName="p-2.5 md:p-4">
+        <ScrollArea className="h-auto md:h-full" viewportClassName="p-0">
           <ListBody
             query={query}
             filtered={filtered}
@@ -211,14 +213,12 @@ function ListBody({
 }) {
   if (query.isPending) {
     return (
-      <div role="status" aria-live="polite" aria-busy="true" className="space-y-2">
+      <div role="status" aria-live="polite" aria-busy="true" className="divide-y divide-border">
         <span className="sr-only">Loading documents…</span>
         {[0, 1, 2, 3].map((i) => (
-          <div
-            key={i}
-            className="h-12 animate-pulse rounded-lg bg-surface-muted"
-            aria-hidden="true"
-          />
+          <div key={i} className="px-4 py-3" aria-hidden="true">
+            <div className="lc-skeleton" style={{ width: `${55 - i * 6}%` }} />
+          </div>
         ))}
       </div>
     );
@@ -230,8 +230,8 @@ function ListBody({
     return (
       <div
         role="alert"
-        className="flex flex-col items-center gap-2.5 rounded-xl border border-danger/35 p-6 text-center text-sm"
-        style={{ background: 'color-mix(in srgb, var(--danger) 6%, var(--surface))' }}
+        className="flex flex-col items-center gap-2.5 p-8 text-center text-sm"
+        style={{ background: 'color-mix(in srgb, var(--danger) 5%, var(--surface))' }}
       >
         <Icon name="alert-triangle" className="h-5 w-5 text-danger" aria-hidden="true" />
         <p className="font-medium text-danger">Couldn’t load documents</p>
@@ -256,23 +256,23 @@ function ListBody({
         ? collectionName
           ? `${collectionName} is empty`
           : 'Empty space'
-        : 'Your knowledge base is ready';
+        : 'No documents yet';
     const emptyCopy = filtered
       ? 'No documents match these filters.'
       : scoped
         ? 'This space is empty. Upload files above to get started.'
-        : 'No documents yet. Choose a space to upload files.';
+        : 'Choose a space to upload files and make them searchable.';
     return (
-      <div className="lc-empty-hero">
-        <div className="lc-empty-hero__icon" aria-hidden="true">
+      <div className="flex flex-col items-center gap-2.5 px-6 py-10 text-center">
+        <div className="lc-empty-state__icon" aria-hidden="true">
           <Icon name={filtered ? 'filter' : 'file-text'} />
         </div>
         <div>
-          <h3 className="lc-empty-hero__title">{emptyTitle}</h3>
-          <p className="lc-empty-hero__body">{emptyCopy}</p>
+          <h3 className="lc-empty-state__title">{emptyTitle}</h3>
+          <p className="lc-empty-state__body">{emptyCopy}</p>
         </div>
         {filtered ? (
-          <div className="lc-empty-hero__actions">
+          <div className="lc-empty-state__actions">
             <button type="button" onClick={onResetFilters} className="lc-btn-secondary">
               Reset filters
             </button>
@@ -283,7 +283,7 @@ function ListBody({
   }
 
   return (
-    <div className="lc-document-list overflow-x-auto rounded-xl border border-border bg-surface">
+    <div className="lc-document-list overflow-x-auto bg-surface">
       <table role="table" className="lc-document-table w-full border-collapse text-left text-sm">
         <caption className="sr-only">
           {!scoped
@@ -293,29 +293,26 @@ function ListBody({
               : 'Documents in this space'}
         </caption>
         <thead>
-          <tr className="border-b border-border bg-[var(--surface-2)] text-[11px] uppercase tracking-wide text-foreground-muted">
-            <th scope="col" className="w-[36%] min-w-[240px] px-3 py-2.5 font-semibold">
+          <tr className="border-b border-border bg-[var(--surface-2)] text-xs text-foreground-muted">
+            <th scope="col" className="w-[36%] min-w-[240px] px-3.5 py-2.5 font-medium">
               Name
             </th>
-            <th scope="col" className="whitespace-nowrap px-2.5 py-2.5 font-semibold">
+            <th scope="col" className="whitespace-nowrap px-2.5 py-2.5 font-medium">
               Space
             </th>
-            <th scope="col" className="whitespace-nowrap px-2.5 py-2.5 font-semibold">
+            <th scope="col" className="whitespace-nowrap px-2.5 py-2.5 font-medium">
               Visibility
             </th>
-            <th scope="col" className="whitespace-nowrap px-2.5 py-2.5 font-semibold">
+            <th scope="col" className="whitespace-nowrap px-2.5 py-2.5 font-medium">
               Owner
             </th>
-            <th scope="col" className="whitespace-nowrap px-2.5 py-2.5 font-semibold">
+            <th scope="col" className="whitespace-nowrap px-2.5 py-2.5 font-medium">
               Updated
             </th>
-            <th scope="col" className="whitespace-nowrap px-2.5 py-2.5 font-semibold">
+            <th scope="col" className="whitespace-nowrap px-2.5 py-2.5 font-medium">
               Status
             </th>
-            <th
-              scope="col"
-              className="w-1 whitespace-nowrap px-2.5 py-2.5 text-right font-semibold"
-            >
+            <th scope="col" className="w-1 whitespace-nowrap px-3 py-2.5 text-right font-medium">
               <span className="sr-only">Actions</span>
             </th>
           </tr>
@@ -390,7 +387,7 @@ function DocumentRow({
         >
           {doc.filename}
         </span>
-        <span className="block text-[11px] text-foreground-muted">{kind}</span>
+        <span className="block text-xs text-foreground-muted">{kind}</span>
       </span>
     </span>
   );
@@ -403,7 +400,7 @@ function DocumentRow({
       >
         <td
           role="cell"
-          className="lc-document-cell--name w-[36%] min-w-[240px] px-3 py-2.5 align-middle"
+          className="lc-document-cell--name w-[36%] min-w-[240px] px-3.5 py-2 align-middle"
         >
           {ready ? (
             <button
@@ -440,7 +437,7 @@ function DocumentRow({
         </td>
         <td
           role="cell"
-          className="lc-document-cell--updated whitespace-nowrap px-2.5 py-2.5 align-middle"
+          className="lc-document-cell--updated whitespace-nowrap px-2.5 py-2 align-middle tabular-nums"
         >
           {fresh ? (
             <FreshnessPill label={fresh.label} stale={fresh.stale} title={fresh.title} />

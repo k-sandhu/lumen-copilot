@@ -20,7 +20,7 @@ import {
   isStale,
   permissionLabel,
   resultOwnerLabel,
-  sourceGlyph,
+  sourceIconName,
   toPassageRuns,
   toPermissionLevel,
 } from '../model/presentation';
@@ -44,22 +44,20 @@ export function SearchResultRow({ result, currentUserId, onOpen }: SearchResultR
 
   return (
     <article
-      className={`lc-surface-card p-4 ${
-        onOpen
-          ? 'lc-surface-card--interactive hover:border-[var(--accent-line)] focus-within:border-[var(--accent-line)]'
-          : ''
+      className={`px-4 py-3.5 transition-colors ${
+        onOpen ? 'hover:bg-[var(--surface-2)] focus-within:bg-[var(--surface-2)]' : ''
       }`}
       aria-label={`Result: ${result.title}`}
     >
-      <div className="flex items-start gap-3.5">
+      <div className="flex items-start gap-3">
         <span
-          className="grid h-9 w-9 shrink-0 select-none place-items-center rounded-lg border border-border bg-[var(--surface-2)] text-base leading-none"
+          className="mt-0.5 grid h-7 w-7 shrink-0 select-none place-items-center rounded-md border border-border bg-[var(--surface-2)] text-foreground-muted"
           aria-hidden="true"
         >
-          {sourceGlyph(result.source)}
+          <Icon name={sourceIconName(result.source)} className="h-3.5 w-3.5" />
         </span>
         <div className="min-w-0 flex-1">
-          <header className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+          <header className="flex flex-wrap items-center gap-x-2 gap-y-1">
             {onOpen ? (
               // No `truncate` (overflow-hidden) on the h3 or button: the focus
               // ring is drawn OUTSIDE the button's border box and an
@@ -70,10 +68,14 @@ export function SearchResultRow({ result, currentUserId, onOpen }: SearchResultR
                   type="button"
                   onClick={onOpen}
                   aria-label={`Open ${result.title}`}
-                  className="inline-flex max-w-full items-center gap-1.5 rounded-sm text-left transition-colors hover:text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                  className="inline-flex max-w-full items-center gap-1.5 rounded-sm text-left transition-colors hover:text-[var(--accent-strong)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                 >
                   <span className="min-w-0 truncate">{result.title}</span>
-                  <Icon name="arrow-up-right" aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+                  <Icon
+                    name="arrow-up-right"
+                    aria-hidden="true"
+                    className="h-3.5 w-3.5 shrink-0 text-foreground-muted"
+                  />
                 </button>
               </h3>
             ) : (
@@ -81,17 +83,17 @@ export function SearchResultRow({ result, currentUserId, onOpen }: SearchResultR
                 {result.title}
               </h3>
             )}
-            <span className="rounded-full border border-border bg-[var(--surface-3)] px-2 py-0.5 text-[11px] font-medium text-foreground-muted">
+            <span className="rounded-full border border-border bg-[var(--surface-2)] px-2 py-0.5 text-xs font-medium capitalize text-foreground-muted">
               {result.type}
             </span>
             {mediaSpan ? (
-              <span className="rounded-full border border-[var(--accent-line)] bg-[var(--accent-weak)] px-2 py-0.5 font-mono text-[11px] font-medium text-[var(--accent-strong)]">
+              <span className="rounded-full border border-[var(--accent-line)] bg-[var(--accent-weak)] px-2 py-0.5 font-mono text-xs font-medium tabular-nums text-[var(--accent-strong)]">
                 {formatMediaTimestamp(mediaSpan.startMs)}
               </span>
             ) : null}
           </header>
 
-          <p className="mt-2 break-words text-sm leading-relaxed text-foreground-muted">
+          <p className="mt-1.5 max-w-[72ch] break-words text-sm leading-relaxed text-foreground-muted">
             {passage.runs.map((run, i) =>
               run.highlight ? (
                 <mark
@@ -106,26 +108,23 @@ export function SearchResultRow({ result, currentUserId, onOpen }: SearchResultR
             )}
           </p>
 
-          {/* Why it matched — the rationale that makes ranking legible. */}
-          <p className="mt-2.5 inline-flex items-center gap-1.5 text-xs text-foreground-muted">
-            <Icon name="search" aria-hidden="true" />
-            <span>
-              <span className="font-medium text-foreground">Why it matched:</span>{' '}
-              {result.why_matched}
+          <div className="mt-2.5 flex flex-wrap items-center gap-x-3.5 gap-y-1.5 text-xs tabular-nums text-foreground-muted">
+            <span className="inline-flex items-center gap-1.5">
+              <Icon name="search" aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+              <span>
+                <span className="font-medium text-foreground">Why it matched:</span>{' '}
+                {result.why_matched}
+              </span>
             </span>
-          </p>
-
-          <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-border/70 pt-2.5">
             {owner ? (
-              <span
-                className="inline-flex items-center gap-1.5 text-xs text-foreground-muted"
-                title={owner.title}
-              >
-                <Icon name="user" aria-hidden="true" />
+              <span className="inline-flex items-center gap-1.5" title={owner.title}>
+                <Icon name="user" aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
                 {owner.label}
               </span>
             ) : null}
-            <FreshnessPill label={fresh} stale={stale} title={result.last_indexed} />
+            <span className="tabular-nums">
+              <FreshnessPill label={fresh} stale={stale} title={result.last_indexed} />
+            </span>
             <PermissionPill level={level} label={permissionLabel(result.permission)} />
           </div>
         </div>

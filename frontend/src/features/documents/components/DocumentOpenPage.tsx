@@ -50,11 +50,11 @@ function ReadyDocument({ id }: { id: string }) {
           </p>
         </div>
       ) : denied || query.isSuccess ? (
-        <div className="lc-empty-hero">
-          <div className="lc-empty-hero__icon" aria-hidden="true">
+        <div className="lc-empty-state">
+          <div className="lc-empty-state__icon" aria-hidden="true">
             <Icon name="shield-x" />
           </div>
-          <p role="status" className="lc-empty-hero__title">
+          <p role="status" className="lc-empty-state__title">
             This file isn’t available.
           </p>
         </div>
@@ -83,11 +83,11 @@ function FilePreview({ document }: { document: Document }) {
   return (
     <DocumentPage filename={filename}>
       {access === 'unavailable' ? (
-        <div className="lc-empty-hero">
-          <div className="lc-empty-hero__icon" aria-hidden="true">
+        <div className="lc-empty-state">
+          <div className="lc-empty-state__icon" aria-hidden="true">
             <Icon name="shield-x" />
           </div>
-          <p role="status" className="lc-empty-hero__title">
+          <p role="status" className="lc-empty-state__title">
             This file isn’t available.
           </p>
         </div>
@@ -121,10 +121,6 @@ function DocumentPage({ filename, children }: { filename?: string; children: Rea
         <div className="mx-auto w-full max-w-6xl">
           <div className="lc-page-header__inner">
             <div className="min-w-0">
-              <div className="lc-page-header__eyebrow">
-                <Icon name="file-text" />
-                Document Preview
-              </div>
               <h1
                 ref={title}
                 tabIndex={-1}

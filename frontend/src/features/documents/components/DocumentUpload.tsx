@@ -77,7 +77,7 @@ export function DocumentUpload({
           handleFiles(e.dataTransfer.files);
         }}
         className={cn(
-          'rounded-xl border border-dashed bg-surface p-3 shadow-[var(--shadow-sm)] transition-colors sm:p-4 md:p-5',
+          'rounded-[var(--r-lg)] border border-dashed bg-surface px-4 py-3 transition-colors',
           disabled
             ? 'border-[var(--border-strong)]'
             : dragging
@@ -85,72 +85,58 @@ export function DocumentUpload({
               : 'border-[var(--border-strong)] hover:border-accent/60',
         )}
       >
-        <div className="flex flex-col items-center gap-2 text-center sm:gap-3">
-          <span
-            aria-hidden="true"
-            className="hidden h-10 w-10 place-items-center rounded-xl border border-[var(--accent-line)] bg-[var(--accent-weak)] text-[var(--accent-strong)] shadow-[var(--shadow-sm)] sm:grid"
-          >
-            <Icon name={disabled ? 'database' : 'file-text'} className="h-5 w-5" />
-          </span>
-
-          <div className="space-y-1">
-            <p className="text-sm font-medium text-foreground">
-              {disabled
-                ? 'Select a space to upload documents.'
-                : 'Drag documents, audio, or video here, or'}
-            </p>
-            {disabled ? (
-              <p className="hidden text-xs text-foreground-muted sm:block">
-                Every upload belongs to a Space so access permissions stay clear and auditable.
+        <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex min-w-0 items-start gap-2.5 sm:items-center">
+            <Icon
+              name={disabled ? 'database' : 'file-text'}
+              className="mt-0.5 h-4 w-4 shrink-0 text-foreground-muted sm:mt-0"
+              aria-hidden="true"
+            />
+            <div className="min-w-0">
+              <p className="text-sm font-medium text-foreground">
+                {disabled
+                  ? 'Select a space to upload documents.'
+                  : 'Drag documents, audio, or video here, or choose files.'}
               </p>
-            ) : null}
+              <p aria-label="Supported formats" className="mt-0.5 text-xs text-foreground-muted">
+                {disabled
+                  ? 'Every upload belongs to a Space so access permissions stay clear.'
+                  : SUPPORTED_FORMATS.join(', ')}
+              </p>
+            </div>
           </div>
 
-          {!disabled && (
+          {!disabled ? (
             <button
               type="button"
               onClick={() => inputRef.current?.click()}
-              className="lc-btn-primary"
+              className="lc-btn-primary shrink-0 self-start sm:self-center"
             >
               <Icon name="plus" aria-hidden="true" />
               Choose files
             </button>
-          )}
-
-          {disabled && collections && collections.length > 0 && onSelectCollection ? (
-            <div className="flex flex-wrap items-center justify-center gap-1.5 pt-0.5">
-              <span className="text-xs text-foreground-muted">Quick-select:</span>
-              {collections.slice(0, 6).map((c) => (
-                <button
-                  key={c.id}
-                  type="button"
-                  aria-label={`Upload to ${c.name}`}
-                  onClick={() => onSelectCollection(c.id)}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-border bg-[var(--surface-2)] px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:border-[var(--accent-line)] hover:bg-[var(--accent-weak)] hover:text-[var(--accent-strong)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-                >
-                  <span className="max-w-[12rem] truncate">{c.name}</span>
-                  <span className="tabular-nums text-[10px] text-foreground-muted">
-                    {c.document_count}
-                  </span>
-                </button>
-              ))}
-            </div>
           ) : null}
+        </div>
 
-          <div
-            aria-label="Supported formats"
-            className="hidden flex-wrap items-center justify-center gap-1.5 pt-1 sm:flex"
-          >
-            {SUPPORTED_FORMATS.map((fmt) => (
-              <span
-                key={fmt}
-                className="rounded-md border border-border bg-[var(--surface-2)] px-2 py-0.5 text-[11px] font-medium text-foreground-muted"
+        {disabled && collections && collections.length > 0 && onSelectCollection ? (
+          <div className="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-border pt-2.5">
+            <span className="text-xs text-foreground-muted">Quick-select:</span>
+            {collections.slice(0, 6).map((c) => (
+              <button
+                key={c.id}
+                type="button"
+                aria-label={`Upload to ${c.name}`}
+                onClick={() => onSelectCollection(c.id)}
+                className="inline-flex items-center gap-1.5 rounded-full border border-border bg-[var(--surface-2)] px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:border-[var(--accent-line)] hover:bg-[var(--accent-weak)] hover:text-[var(--accent-strong)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
               >
-                {fmt}
-              </span>
+                <span className="max-w-[12rem] truncate">{c.name}</span>
+                <span className="tabular-nums text-xs text-foreground-muted">
+                  {c.document_count}
+                </span>
+              </button>
             ))}
           </div>
-        </div>
+        ) : null}
 
         <input
           ref={inputRef}
@@ -171,31 +157,32 @@ export function DocumentUpload({
       {entries.length > 0 && (
         <div>
           <div className="mb-1.5 flex items-center justify-between">
-            <h3 className="text-xs font-semibold uppercase tracking-wide text-foreground-muted">
-              Uploads
-            </h3>
+            <h3 className="text-xs font-semibold text-foreground-muted">Uploads</h3>
             {hasFinished && (
               <button
                 type="button"
                 onClick={clearFinished}
-                className="text-xs text-foreground-muted underline hover:text-foreground"
+                className="text-xs text-foreground-muted underline transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
               >
                 Clear finished
               </button>
             )}
           </div>
-          <ul className="space-y-2" aria-label="Upload progress">
+          <ul
+            className="divide-y divide-border rounded-[var(--r-lg)] border border-border bg-surface"
+            aria-label="Upload progress"
+          >
             {entries.map((u) => (
-              <li key={u.id} className="lc-surface-card px-3.5 py-2.5 text-sm" data-state={u.state}>
+              <li key={u.id} className="px-3.5 py-2.5 text-sm" data-state={u.state}>
                 <div className="flex items-center justify-between gap-2">
-                  <span className="truncate font-medium text-foreground">{u.filename}</span>
+                  <span className="min-w-0 truncate font-medium text-foreground">{u.filename}</span>
                   <UploadStateTag state={u.state} progress={u.progress} />
                   {isCancellableUpload(u.state) ? (
                     <button
                       type="button"
                       onClick={() => uploadActions.cancel(u.id)}
                       aria-label={`Cancel ${u.filename}`}
-                      className="shrink-0 rounded-md border border-border px-2 py-0.5 text-xs text-foreground-muted hover:bg-surface-muted"
+                      className="shrink-0 rounded-md border border-border px-2 py-0.5 text-xs text-foreground-muted transition-colors hover:bg-surface-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                     >
                       Cancel
                     </button>
@@ -204,7 +191,7 @@ export function DocumentUpload({
                       type="button"
                       onClick={() => remove(u.id)}
                       aria-label={`Dismiss ${u.filename}`}
-                      className="shrink-0 rounded-md p-1 text-foreground-muted hover:bg-surface-muted hover:text-foreground"
+                      className="shrink-0 rounded-md p-1 text-foreground-muted transition-colors hover:bg-surface-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                     >
                       <Icon name="x" className="h-3.5 w-3.5" aria-hidden="true" />
                     </button>
@@ -233,7 +220,7 @@ export function DocumentUpload({
                     <button
                       type="button"
                       onClick={() => uploadActions.retry(u.id)}
-                      className="shrink-0 rounded border border-border px-2 py-0.5 text-xs hover:bg-surface-muted"
+                      className="shrink-0 rounded-md border border-border px-2 py-0.5 text-xs transition-colors hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                     >
                       {u.uploadId ? 'Resume upload' : 'Try again'}
                     </button>
@@ -247,7 +234,7 @@ export function DocumentUpload({
                     <button
                       type="button"
                       onClick={() => uploadActions.retry(u.id)}
-                      className="shrink-0 rounded border border-border px-2 py-0.5 text-xs hover:bg-surface-muted"
+                      className="shrink-0 rounded-md border border-border px-2 py-0.5 text-xs transition-colors hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                     >
                       Start again
                     </button>
@@ -271,7 +258,7 @@ function UploadStateTag({ state, progress }: { state: UploadState; progress: num
   if (state === 'resuming') return <span className="shrink-0 text-xs">Resuming…</span>;
   if (state === 'completing') return <span className="shrink-0 text-xs">Finalizing…</span>;
   return (
-    <span className="shrink-0 text-xs text-foreground-muted" aria-live="polite">
+    <span className="shrink-0 text-xs tabular-nums text-foreground-muted" aria-live="polite">
       {Math.round(progress * 100)}%
     </span>
   );

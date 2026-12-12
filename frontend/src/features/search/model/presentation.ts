@@ -5,7 +5,7 @@
  * component props. Kept pure so each mapping is unit-tested in isolation.
  */
 import type { MatchSpan, PermissionState, ResultSource, SearchResult } from '@/api';
-import type { PermissionLevel, SourcePassage } from '@/ui';
+import type { IconName, PermissionLevel, SourcePassage } from '@/ui';
 
 /**
  * Map the wire `permission` (allowed | restricted) onto the kit's
@@ -103,7 +103,7 @@ export function isStale(isoTimestamp: string, now: number = Date.now()): boolean
   return now - t >= STALE_AFTER_MS;
 }
 
-/** Emoji glyph per source kind, for the result-row affordance. */
+/** Emoji glyph per source kind (legacy helper kept for compatibility). */
 export function sourceGlyph(source: SearchResult['source']): string {
   switch (source) {
     case 'upload':
@@ -114,6 +114,20 @@ export function sourceGlyph(source: SearchResult['source']): string {
       return '🔌';
     default:
       return '📄';
+  }
+}
+
+/** Consistent SVG icon name per source kind (replaces emoji in result rows). */
+export function sourceIconName(source: SearchResult['source']): IconName {
+  switch (source) {
+    case 'upload':
+      return 'file-text';
+    case 'chat':
+      return 'message-square';
+    case 'connector':
+      return 'plug';
+    default:
+      return 'file-text';
   }
 }
 

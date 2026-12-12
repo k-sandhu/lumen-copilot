@@ -21,9 +21,9 @@ export function TrimNotice({ hiddenCount }: TrimNoticeProps) {
     <div
       role="note"
       aria-label="Permission trim notice"
-      className="flex items-center gap-2.5 rounded-xl border border-border bg-surface px-3.5 py-2.5 text-xs text-foreground-muted shadow-[var(--shadow-sm)]"
+      className="flex items-center gap-2.5 rounded-lg border border-border bg-[var(--surface-2)] px-3.5 py-2 text-xs tabular-nums text-foreground-muted"
     >
-      <Icon name="lock" aria-hidden="true" className="shrink-0 text-foreground-muted" />
+      <Icon name="lock" aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-foreground-muted" />
       <span>{message}</span>
     </div>
   );
