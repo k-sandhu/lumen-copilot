@@ -465,6 +465,10 @@ class Settings(PasswordHashingSettings):
     s3_bucket_max_objects_per_run: int = Field(
         default=5000, ge=1, alias="S3_BUCKET_MAX_OBJECTS_PER_RUN"
     )
+    # --- Google Calendar connector (Issue #1148, ADR-0019) ---
+    # Optional deployment-level Google OAuth 2.0 app registration for Calendar.
+    gcal_oauth_client_id: str = Field(default="", alias="GCAL_OAUTH_CLIENT_ID")
+    gcal_oauth_client_secret: str = Field(default="", alias="GCAL_OAUTH_CLIENT_SECRET")
     # --- Notion connector (ADR-0019 §4, issue #1129) ---
     # Optional platform OAuth registration for Notion public integrations.
     # Blank defaults let local/deployed stacks without Notion configured boot cleanly.

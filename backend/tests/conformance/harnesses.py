@@ -3220,6 +3220,280 @@ _S3_BUCKET = _S3BucketHarness(
 )
 
 
+# --- gcal --------------------------------------------------------------------
+
+_GCAL_ALICE = uuid.uuid4()
+_GCAL_BOB = uuid.uuid4()
+_GCAL_CTX = AclMappingContext(
+    email_to_user_id={
+        "alice@acme.test": _GCAL_ALICE,
+        "bob@acme.test": _GCAL_BOB,
+    },
+    evaluated_at=datetime(2026, 7, 18, tzinfo=UTC),
+)
+
+_GCAL_ACL_RULES: list[dict[str, Any]] = [
+    {"scope": {"type": "user", "value": "alice@acme.test"}, "role": "owner"},
+    {"scope": {"type": "group", "value": "eng@acme.test"}, "role": "reader"},
+]
+
+
+class _FakeGcal:
+    """Minimal scriptable Google Calendar REST v3 double for SDK conformance."""
+
+    def __init__(self) -> None:
+        self.fail_all = False
+        self.acl_rules: list[dict[str, Any]] = [dict(r) for r in _GCAL_ACL_RULES]
+        self.events: list[dict[str, Any]] = [
+            {
+                "id": "evt-standup",
+                "status": "confirmed",
+                "summary": "Weekly Standup",
+                "description": "<p>Sync on milestones.</p>",
+                "start": {"dateTime": "2026-07-20T09:00:00Z", "timeZone": "UTC"},
+                "end": {"dateTime": "2026-07-20T09:30:00Z", "timeZone": "UTC"},
+                "updated": "2026-07-18T10:00:00Z",
+                "htmlLink": "https://calendar.google.com/calendar/event?eid=evt-standup",
+                "hangoutLink": "https://meet.google.com/abc-defg-hij",
+                "organizer": {"email": "alice@acme.test", "displayName": "Alice"},
+                "attendees": [
+                    {
+                        "email": "alice@acme.test",
+                        "displayName": "Alice",
+                        "responseStatus": "accepted",
+                    },
+                    {
+                        "email": "bob@acme.test",
+                        "displayName": "Bob",
+                        "responseStatus": "tentative",
+                    },
+                ],
+            },
+            {
+                "id": "evt-private",
+                "status": "confirmed",
+                "summary": "1:1 Private Review",
+                "visibility": "private",
+                "start": {"dateTime": "2026-07-20T14:00:00Z"},
+                "end": {"dateTime": "2026-07-20T14:30:00Z"},
+                "updated": "2026-07-18T10:05:00Z",
+                "organizer": {"email": "alice@acme.test"},
+                "attendees": [{"email": "alice@acme.test", "responseStatus": "accepted"}],
+            },
+        ]
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        if self.fail_all:
+            return httpx.Response(500, json={"error": "calendar unavailable"})
+        path = request.url.path
+        params = request.url.params
+        if path == "/calendar/v3/calendars/primary":
+            return self._json({"id": "alice@acme.test", "summary": "Alice Primary"})
+        if path.endswith("/acl"):
+            return self._json({"items": self.acl_rules})
+        if path.endswith("/events"):
+            sync_token = params.get("syncToken")
+            if sync_token is None:
+                return self._json(
+                    {
+                        "summary": "Alice Primary",
+                        "items": self.events,
+                        "nextSyncToken": "gcal-sync-0",
+                    }
+                )
+            if sync_token == "tok-expired":
+                return httpx.Response(410, json={"error": "sync token expired"})
+            if sync_token == "tok-fault":
+                return httpx.Response(500, json={"error": "transient calendar error"})
+            if sync_token == "tok-1":
+                return self._json(
+                    {
+                        "summary": "Alice Primary",
+                        "items": [
+                            dict(self.events[0]),
+                            {"id": "evt-cancelled", "status": "cancelled"},
+                        ],
+                        "nextSyncToken": "tok-2",
+                    }
+                )
+            if sync_token == "tok-cascade":
+                return self._json(
+                    {
+                        "summary": "Alice Primary",
+                        "items": [],
+                        "nextSyncToken": "tok-cascade-next",
+                    }
+                )
+            if sync_token == "tok-incomplete":
+                return self._json(
+                    {
+                        "summary": "Alice Primary",
+                        "items": [{"id": "evt-mystery"}],
+                        "nextSyncToken": "tok-incomplete-next",
+                    }
+                )
+            return self._json(
+                {
+                    "summary": "Alice Primary",
+                    "items": [],
+                    "nextSyncToken": f"{sync_token}-next",
+                }
+            )
+        return httpx.Response(404, json={"error": "unrouted"})  # pragma: no cover
+
+    @staticmethod
+    def _json(payload: dict[str, Any]) -> httpx.Response:
+        return httpx.Response(
+            200, content=json.dumps(payload), headers={"content-type": "application/json"}
+        )
+
+
+def _gcal_cursor(sync_token: str, *, acl_hash: str) -> str:
+    return json.dumps(
+        {"v": 1, "calendars": {"primary": {"sync_token": sync_token, "acl_hash": acl_hash}}},
+        separators=(",", ":"),
+        sort_keys=True,
+    )
+
+
+def _gcal_default_acl_hash() -> str:
+    from app.connectors.gcal.connector import acl_fingerprint
+
+    return acl_fingerprint(_GCAL_ACL_RULES)
+
+
+class _GcalHarness(ConnectorHarness):
+    """Managed Google Calendar connector harness over the real guarded client."""
+
+    @asynccontextmanager
+    async def run(self, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[ConnectorRun]:
+        async with self._client(monkeypatch, _FakeGcal()) as http:
+            yield ConnectorRun(http=http, acl_context=_GCAL_CTX)
+
+    @asynccontextmanager
+    async def faulting_run(self, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[ConnectorRun]:
+        fake = _FakeGcal()
+        fake.fail_all = True
+        async with self._client(monkeypatch, fake) as http:
+            yield ConnectorRun(http=http, acl_context=_GCAL_CTX)
+
+    @asynccontextmanager
+    async def _client(
+        self, monkeypatch: pytest.MonkeyPatch, fake: _FakeGcal
+    ) -> AsyncIterator[httpx.AsyncClient]:
+        from app.connectors.oauth import build_authenticated_client
+        from app.connectors.registry import get_connector
+
+        monkeypatch.setattr(net_egress, "resolve_safe_ip", lambda host: "142.250.4.95")
+        monkeypatch.setattr(net_egress, "pin_url_to_ip", lambda url, ip: url)
+        spec = get_connector("gcal").oauth_spec()  # type: ignore[attr-defined]
+        client = build_authenticated_client(
+            spec,
+            access_token="gcal-conformance-token",
+            timeout=5.0,
+            inner_transport=httpx.MockTransport(fake.handler),
+        )
+        try:
+            yield client
+        finally:
+            await client.aclose()
+
+
+_GCAL_HASH = _gcal_default_acl_hash()
+
+_GCAL = _GcalHarness(
+    name="gcal",
+    valid_config={"calendar_ids": ["primary"]},
+    invalid_configs=(
+        {},
+        {"calendar_ids": []},
+        {"calendar_ids": [""]},
+        {"calendar_ids": ["../evil"]},
+        {"calendar_ids": ["primary"], "include_description": "yes"},
+        {"calendar_ids": ["primary"], "include_attendees": 1},
+        {"calendar_ids": ["primary"], "unknown_option": True},
+    ),
+    sync_fault_code="gcal_api_error",
+    changes_fault_code="gcal_api_error",
+    start_cursor=_gcal_cursor("tok-1", acl_hash=_GCAL_HASH),
+    expired_cursor=_gcal_cursor("tok-expired", acl_hash=_GCAL_HASH),
+    fault_cursor=_gcal_cursor("tok-fault", acl_hash=_GCAL_HASH),
+    cascade_cursor=_gcal_cursor("tok-cascade", acl_hash="stale-acl-fingerprint"),
+    cascade_scope_id="calendar:primary",
+    incomplete_cursor=_gcal_cursor("tok-incomplete", acl_hash=_GCAL_HASH),
+    acl_context=_GCAL_CTX,
+    acl_cases=(
+        AclCase(
+            label="attested calendar owner and explicit attendee map to those users only",
+            raw={
+                "calendar_acl": [
+                    {"scope": {"type": "user", "value": "alice@acme.test"}, "role": "owner"},
+                ],
+                "visibility": "default",
+                "attendees": [
+                    {"email": "bob@acme.test", "responseStatus": "accepted"},
+                    {"email": "unattested@acme.test", "responseStatus": "accepted"},
+                ],
+            },
+            source_allow=frozenset(
+                {f"user:{_GCAL_ALICE}", f"user:{_GCAL_BOB}", "user:<unattested>"}
+            ),
+            expected=frozenset({f"user:{_GCAL_ALICE}", f"user:{_GCAL_BOB}"}),
+        ),
+        AclCase(
+            label="public calendar default event maps to tenant",
+            raw={
+                "calendar_acl": [{"scope": {"type": "default"}, "role": "reader"}],
+                "visibility": "public",
+                "attendees": [],
+            },
+            source_allow=frozenset({"tenant"}),
+            expected=frozenset({"tenant"}),
+        ),
+        AclCase(
+            label="private event restricts to owner/explicit attendees and denies calendar readers",
+            raw={
+                "calendar_acl": [
+                    {"scope": {"type": "default"}, "role": "reader"},
+                    {"scope": {"type": "user", "value": "bob@acme.test"}, "role": "reader"},
+                ],
+                "visibility": "private",
+                "attendees": [{"email": "alice@acme.test", "responseStatus": "accepted"}],
+            },
+            source_allow=frozenset({f"user:{_GCAL_ALICE}"}),
+            expected=frozenset({f"user:{_GCAL_ALICE}"}),
+        ),
+        AclCase(
+            label="freeBusyReader calendar rule grants no event content access",
+            raw={
+                "calendar_acl": [
+                    {
+                        "scope": {"type": "user", "value": "alice@acme.test"},
+                        "role": "freeBusyReader",
+                    }
+                ],
+                "visibility": "default",
+                "attendees": [],
+            },
+            source_allow=frozenset({f"user:{_GCAL_ALICE}"}),
+            expected=frozenset(),
+        ),
+        AclCase(
+            label="domain-only calendar share grants nobody in v1",
+            raw={
+                "calendar_acl": [
+                    {"scope": {"type": "domain", "value": "acme.test"}, "role": "reader"}
+                ],
+                "visibility": "default",
+                "attendees": [],
+            },
+            source_allow=frozenset({"tenant"}),
+            expected=frozenset(),
+        ),
+    ),
+)
+
+
 _HARNESSES: dict[str, ConnectorHarness] = {
     _WEB.name: _WEB,
     _GDRIVE.name: _GDRIVE,
@@ -3232,6 +3506,7 @@ _HARNESSES: dict[str, ConnectorHarness] = {
     _GMAIL.name: _GMAIL,
     _MSTEAMS.name: _MSTEAMS,
     _S3_BUCKET.name: _S3_BUCKET,
+    _GCAL.name: _GCAL,
 }
 
 
