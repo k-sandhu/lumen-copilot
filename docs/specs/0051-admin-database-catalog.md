@@ -6,9 +6,31 @@ the operator boundary in [ADR-0037](../architecture/0037-governed-query-boundary
 The [governed query compiler](0043-direct-postgres-query.md) continues to enforce
 source identities, row scope and bounded read-only execution.
 
+## A live connector in Sources
+
+Use Sources as the entry point for PostgreSQL, alongside the document connectors.
+Present each permitted connection in the source grid with a live query action.
+Only show the logical aliases and views from the caller's current authorized
+database catalog. Opening a source selects that connection in the query editor
+after a fresh access check. If access has changed, clear the selection and
+withhold earlier results. The editor links back to Sources. Preserve existing
+query and admin deep links, and remove the standalone Databases navigation item.
+
+Admins can register, validate, curate, pause and disable PostgreSQL connections
+from Sources. Reuse the same management UI for existing admin entry points.
+Only a current admin can manage a connection. A member without a grant sees no
+private connection metadata. Keep document connectors functional while database
+metadata loads or fails. Clear state on principal changes.
+
+This connector runs live read-only queries under ADR-0037. It has no sync job,
+indexed document count or document deletion action. Keep operator credentials
+and grants in the governed catalog. Use the existing authorized query APIs
+and admin endpoints. Never copy connection details into document sync settings,
+URLs or client storage.
+
 ## Register and check a connection
 
-In Admin, open Database sources. Choose an operator-approved connection policy,
+In Sources, choose Add source and select PostgreSQL. Choose an operator-approved connection policy,
 give the source a recognizable name, and enter its structured host, port,
 database, TLS mode and credential reference. The policy belongs to the current
 tenant and fixes the destination, login, trust, credential identity and
