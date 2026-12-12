@@ -1,6 +1,6 @@
 # 29. Bounded sandbox sessions by default
 
-- **Status:** Proposed *(owner decision required in review; issue [#589](https://github.com/k-sandhu/lumen-copilot/issues/589))*
+- **Status:** Accepted for reusable sessions. The bounded-session implementation shipped in [#589](https://github.com/k-sandhu/lumen-copilot/issues/589).
 - **Date:** 2026-10-29
 - **Amends:** [ADR-0020](0020-reusable-root-sandbox-sessions.md) — reverses its unbounded-by-default resource posture only. Reusable sessions, contained root, network-none, governed package installation, and the runner boundary are unchanged.
 - **Builds on:** [ADR-0013](0013-code-execution-sandbox.md), [ADR-0004](0004-architecture-boundaries-and-adapters.md), [spec 0004](../specs/0004-security-and-domain-invariants.md).
@@ -145,9 +145,8 @@ unlimited.
   (`SANDBOX_SESSION_LIMITS_ENABLED`) plus this ADR's status; the
   accounting and persistence remain correct under either posture.
 
-## Owner decision required
+## Follow-on execution profiles
 
-This ADR reverses a deliberate sponsor decision in ADR-0020. It stays
-**Proposed** until the owner approves it in review of the #589 change;
-the implementing PR carries the same gate ("do not merge until the
-owner has reviewed").
+The accepted bounded default continues to apply to the reusable interactive
+profile. [ADR-0038](0038-kubernetes-sandbox-and-binary-staging.md) defines the
+separate analytical execution profile and Kubernetes lifecycle.

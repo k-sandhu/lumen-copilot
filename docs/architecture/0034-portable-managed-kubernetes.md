@@ -26,4 +26,8 @@ Require private PostgreSQL with pgvector and the current migrations, non-sharded
 
 The S3 gateway currently requires explicit access and secret keys. Its default credential chain cannot consume pod identity, and the templates do not substitute Azure Blob, GCS or an IAM-only OpenSearch API for an adapter with different authentication and protocol requirements. Federated identity covers credential delivery. The Compose sandbox runner requires a container-engine integration outside these profiles.
 
+[ADR-0038](0038-kubernetes-sandbox-and-binary-staging.md) defines the Kubernetes
+sandbox boundary and provider enrollment requirements. Adoption of a managed
+deployment profile alone leaves code execution disabled.
+
 Render all profiles offline and validate schema and policy. Verify the release workflow rejects provider mismatches, permissive edge exposure, optional secrets or a second scheduler. Rehearse read-back, restoration, draining and load in an isolated regional cluster before rollout. Live throughput, regional availability and cost remain unverified.
