@@ -52,11 +52,15 @@ export, model use of data, or a means to change the native source identity.
 
 An example contains a human question and one parameterized logical SELECT.
 Verify it using the same bounded compiler and approved logical field policy,
-without executing source SQL or exposing rows. Save a logical reference and
-the verification revision. Return its question, verification time and verified
-or stale status. Do not echo the statement, bind text or bind values. A
-material policy or schema change makes affected verification stale. Each view
-can retain up to 32 examples.
+without executing source SQL or exposing rows. Store the parsed logical query
+and placeholder types after successful verification. Normalize placeholder
+names in first-use order and retain references to repeated placeholders. Keep
+the original statement, physical SQL, submitted bind names and values out of storage.
+Return only the example ID, question, verification time and verified or stale
+status. Verification is bound to the curated view revision, operator policy
+generation and schema fingerprint. A policy generation change keeps old
+examples stale after revalidation even if the fingerprint is unchanged.
+Examples stay admin-only. Each view can retain up to 32 examples.
 
 ## Access, revisions and recovery
 
