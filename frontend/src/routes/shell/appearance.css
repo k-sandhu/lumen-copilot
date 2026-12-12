@@ -8,28 +8,6 @@
    panel cleanly too.
    ============================================================================ */
 
-.lc-menu.lc-appearance-popover {
-  position: absolute;
-  top: calc(100% + 8px);
-  right: 0;
-  min-width: 0;
-  width: min(calc(312px * var(--space) + 14px), 100vw - 16px);
-  max-height: calc(100dvh - var(--lc-topbar-h) - 16px);
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  display: flex;
-  flex-direction: column;
-}
-/* Keep the whole gallery on screen even when Pacific removes the toolbar blur
-   (which otherwise establishes the containing block for fixed descendants). */
-@media (max-width: 640px) {
-  .lc-menu.lc-appearance-popover {
-    position: fixed;
-    top: var(--lc-topbar-h);
-    right: 8px;
-  }
-}
-
 .lc-aps {
   flex: 1;
   min-height: 0;

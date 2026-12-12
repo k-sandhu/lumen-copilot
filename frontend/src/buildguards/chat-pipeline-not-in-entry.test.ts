@@ -70,6 +70,16 @@ const HIGHLIGHT_MARKERS = [
   'node_modules/rehype-highlight',
 ] as const;
 
+// #914: rarely-opened shell panels must stay out of the entry chunk's static
+// import closure and load via dynamic imports on first use.
+const LAZY_SHELL_MODULES = [
+  '/src/features/auth/components/LoginScreen.tsx',
+  '/src/features/preferences/components/DefaultModelSetting.tsx',
+  '/src/ui/CommandPalette.tsx',
+  '/src/routes/shell/AppearancePanel.tsx',
+  '/src/components/SecretInput.tsx',
+] as const;
+
 /** Rollup warning codes that flag a module cycle. */
 const CYCLE_WARNING_CODES = ['CIRCULAR_DEPENDENCY', 'CYCLIC_CROSS_CHUNK_REEXPORT'];
 
@@ -232,6 +242,25 @@ describe('markdown/highlight pipeline is off the first-paint path (#494 AC-5)', 
     for (const wrapper of staticImporters) {
       expect(chunks.filter((c) => c.imports.includes(wrapper.fileName))).toEqual([]);
       expect(chunks.some((c) => c.dynamicImports.includes(wrapper.fileName))).toBe(true);
+    }
+  });
+
+  it('rarely-opened shell panels are NOT in the entry’s static import closure (#914)', () => {
+    expect(entry).toBeDefined();
+    const staticIds = new Set(entryStaticClosure().flatMap((c) => moduleIdsOf(c)));
+    const leaked = LAZY_SHELL_MODULES.filter((suffix) =>
+      [...staticIds].some((id) => id.endsWith(suffix)),
+    );
+    expect(leaked).toEqual([]);
+
+    // Non-vacuity: every deferred module is still emitted in a non-entry chunk
+    // reached only dynamically.
+    for (const suffix of LAZY_SHELL_MODULES) {
+      const owners = chunks.filter((c) => moduleIdsOf(c).some((id) => id.endsWith(suffix)));
+      expect(owners.length, `${suffix} should be emitted in a lazy chunk`).toBeGreaterThan(0);
+      for (const owner of owners) {
+        expect(owner.isEntry).toBe(false);
+      }
     }
   });
 

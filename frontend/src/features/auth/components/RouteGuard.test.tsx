@@ -65,6 +65,10 @@ describe('RouteGuard', () => {
     await waitFor(() =>
       expect(screen.getByRole('button', { name: /sign in/i })).toBeInTheDocument(),
     );
+    // Verifies the lazy LoginScreen + SecretInput subtree rendered completely (#914).
+    expect(screen.getByLabelText(/email/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/^password$/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /show password/i })).toBeInTheDocument();
     expect(screen.queryByText('protected shell')).not.toBeInTheDocument();
   });
 

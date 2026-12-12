@@ -1,16 +1,28 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { CommandPalette, useCommandPalette } from '@/ui';
+import { useCommandPalette } from '@/ui';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { registerPrincipalScopedReset } from '@/lib/principalScopedState';
 import { usePrincipalScopeKey } from '@/lib/usePrincipalScopeKey';
 import { Brand } from './Brand';
 import { TopBar } from './TopBar';
 import { NavRail, MobileNavigation, NAVIGATION_ID } from './NavRail';
-import { useShellCommands } from './useShellCommands';
 import { InAppShellProvider, ShellModalProvider } from './ShellContext';
 import { useWorkspaceNarrow } from '../useWorkspaceNarrow';
 import './shell.css';
+
+const ShellCommandPalette = lazy(() =>
+  import('./ShellCommandPalette').then((m) => ({ default: m.ShellCommandPalette })),
+);
 
 export function AppShell() {
   const scope = usePrincipalScopeKey();
@@ -38,6 +50,13 @@ function AccountShell() {
   const mainRef = useRef<HTMLElement>(null);
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
+  // Keep the palette chunk unrequested until first open, then keep it mounted
+  // so closing runs CommandPalette's focus-restoration effect and subsequent
+  // opens never suspend or flicker (#914).
+  const [paletteMounted, setPaletteMounted] = useState(false);
+  if (paletteOpen && !paletteMounted) {
+    setPaletteMounted(true);
+  }
   const mobileVisible = isMobile && mobileOpen && !paletteOpen;
   const shellModalOpen = mobileVisible || paletteOpen;
   const shellModal = useMemo(
@@ -61,7 +80,7 @@ function AccountShell() {
     },
     [navigate, pathname, search, hash],
   );
-  const commands = useShellCommands(navigateFromPalette);
+  const closePalette = useCallback(() => setPaletteOpen(false), [setPaletteOpen]);
 
   const focusMain = useCallback(() => {
     mainRef.current?.focus();
@@ -124,12 +143,15 @@ function AccountShell() {
         </ErrorBoundary>
       </main>
 
-      <CommandPalette
-        open={paletteOpen}
-        onClose={() => setPaletteOpen(false)}
-        items={commands}
-        placeholder="Search commands…"
-      />
+      {paletteMounted ? (
+        <Suspense fallback={null}>
+          <ShellCommandPalette
+            open={paletteOpen}
+            onClose={closePalette}
+            onNavigate={navigateFromPalette}
+          />
+        </Suspense>
+      ) : null}
     </div>
   );
 }
