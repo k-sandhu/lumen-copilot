@@ -195,7 +195,21 @@ async def test_direct_postgres_round_trip_policy_and_teardown(
 
     groups = frozenset({GROUP})
     restricted = selected
-    selected = selected.model_copy(update={"role": _ADMIN_ROLE})
+    configured_view = restricted.views[0]
+    drifted_columns = tuple(
+        column.model_copy(update={"kind": ColumnType.INTEGER})
+        if column.alias == "label"
+        else column
+        for column in configured_view.columns
+    )
+    selected = restricted.model_copy(
+        update={"views": (configured_view.model_copy(update={"columns": drifted_columns}),)}
+    )
+    with pytest.raises(AppError) as drift:
+        await service.query(**{**kwargs, "statement": "SELECT label FROM sales"})
+    assert drift.value.code == "direct_query_view_unavailable"
+
+    selected = restricted.model_copy(update={"role": _ADMIN_ROLE})
     with pytest.raises(AppError) as invalid_role:
         await service.query(**kwargs)
     assert invalid_role.value.code == "direct_query_role_denied"

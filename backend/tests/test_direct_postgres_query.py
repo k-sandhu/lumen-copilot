@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 
@@ -174,3 +175,22 @@ def test_caller_alias_cannot_override_the_approved_sort_key() -> None:
     )
     assert 'AS "row_key"' in compiled.sql
     assert 'ORDER BY "source"."row_key" ASC NULLS LAST' in compiled.sql
+
+
+def test_grouping_cannot_sort_a_column_outside_the_declared_order_policy() -> None:
+    view = _view()
+    restricted = replace(
+        view, columns=(replace(view.columns[0], orderable=False), *view.columns[1:])
+    )
+    with pytest.raises(QueryRejected, match="Direct query was rejected") as denied:
+        compile_query(
+            parse_query("SELECT region, COUNT(*) FROM sales GROUP BY region"),
+            restricted,
+            allowed_columns=frozenset({"region"}),
+            parameters={},
+            tenant_value="tenant-a",
+            principal_value="subject-key",
+            limit=4,
+            offset=0,
+        )
+    assert denied.value.reason == "column_scope"

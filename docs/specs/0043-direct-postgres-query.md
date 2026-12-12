@@ -60,6 +60,8 @@ inferred values, extra statements, comments, joins, subqueries, arbitrary
 functions, unbounded ordering, write or export syntax and unknown constructs.
 Detailed results order by the supplied permitted columns and the configured
 unique view key. Grouped results use their grouped columns as tie-breakers.
+Each grouping column needs order permission because it participates in the
+result order, even without an explicit `ORDER BY`.
 
 ## Execution and evidence
 
@@ -68,7 +70,12 @@ connection count, waiting count and total elapsed time. Use a server deadline,
 limit rows and transferred result bytes, and retire the connection on timeout,
 cancellation or error. Reject a statement that cannot be executed within the
 budgets. An oversized row returns a truncated result without transferring its
-original field text into the response.
+original field text into the response. Lock the configured view in access-share
+mode, then verify its catalog types before opening a results cursor. Accepted
+source types are `text` or `varchar` for text and hidden scopes, `int2`, `int4`
+or `int8` for integers, `numeric` for decimals, `bool` for booleans, `date` for
+dates, and `timestamptz` for timestamps. Incompatible changes fail closed before
+retrieving row data. Cast unsupported source types in the operator-owned view.
 
 Respond with typed column metadata and rows, preserving decimal precision and
 distinguishing null, dates and timestamps. Return timestamp values in UTC and
