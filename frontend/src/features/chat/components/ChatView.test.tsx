@@ -1359,3 +1359,58 @@ it('discards a pre-save session read that finishes after the model update (#1094
   expect(queryClient.getQueryData(key)).toMatchObject({ model: 'fast/haiku' });
   expect(picker).toHaveValue('fast/haiku');
 });
+
+describe('Assistant Welcome Hero & empty-thread starter prompts', () => {
+  it('starts a new chat from the welcome hero CTA while keeping sidebar "New chat" unique', async () => {
+    const fetcher = installFetch(() => EMPTY_MESSAGES);
+    const normal = fetcher.getMockImplementation()!;
+    const created = { ...SESSIONS.items[0], id: 'sess-new', title: '' };
+    fetcher.mockImplementation((input, init) => {
+      const url = typeof input === 'string' ? input : ((input as Request).url ?? String(input));
+      if (url.endsWith('/chat/sessions') && init?.method === 'POST') {
+        return Promise.resolve(json(created, 201));
+      }
+      if (url.endsWith('/chat/sessions/sess-new')) {
+        return Promise.resolve(json(created));
+      }
+      return normal(input, init);
+    });
+    const user = userEvent.setup();
+    renderView();
+
+    expect(screen.getAllByRole('button', { name: /new chat/i })).toHaveLength(1);
+    expect(screen.getByRole('button', { name: 'New chat' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Start conversation' }));
+
+    expect(await screen.findByText(/ask a question to start/i)).toBeInTheDocument();
+    expect(useChatStore.getState().activeSessionId).toBe('sess-new');
+    expect(screen.getByRole('heading', { level: 1, name: 'Conversation' })).toBeInTheDocument();
+  });
+
+  it('exposes the active session title as an accessible h1 landmark', async () => {
+    installFetch(() => EMPTY_MESSAGES);
+    const user = userEvent.setup();
+    renderView();
+
+    await user.click(await screen.findByRole('button', { name: 'My chat' }));
+    expect(await screen.findByRole('heading', { level: 1, name: 'My chat' })).toHaveClass(
+      'sr-only',
+    );
+  });
+
+  it('prefills the composer draft when clicking an empty-thread starter prompt card', async () => {
+    installFetch(() => EMPTY_MESSAGES);
+    const user = userEvent.setup();
+    renderView();
+
+    await user.click(await screen.findByRole('button', { name: 'My chat' }));
+    await waitFor(() => expect(screen.getByLabelText('Message')).not.toBeDisabled());
+
+    const starters = screen.getByRole('group', { name: 'Starter prompts' });
+    await user.click(within(starters).getByRole('button', { name: /summarize recent files/i }));
+
+    const input = screen.getByLabelText('Message');
+    expect(input).toHaveValue('Summarize the key points from my most recent documents.');
+    expect(input).toHaveFocus();
+  });
+});

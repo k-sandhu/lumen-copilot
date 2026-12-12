@@ -327,7 +327,28 @@ describe('ProvidersPanel', () => {
     expect(screen.getByText(/req-history-1/)).toBeInTheDocument();
     expect(screen.getByText(/could not be resolved/i)).toBeInTheDocument();
     expect(screen.getByText(/last validated/i)).toBeInTheDocument();
-    expect(document.querySelector('time')).toHaveAttribute('datetime', '2026-10-29T10:00:00Z');
+    const expectedFormatted = new Intl.DateTimeFormat(undefined, {
+      dateStyle: 'medium',
+      timeStyle: 'short',
+    }).format(new Date('2026-10-29T10:00:00Z'));
+    const timeEl = document.querySelector('time');
+    expect(timeEl).toHaveAttribute('datetime', '2026-10-29T10:00:00Z');
+    expect(timeEl).toHaveAttribute('title', '2026-10-29T10:00:00Z');
+    expect(timeEl).toHaveTextContent(expectedFormatted);
+    expect(timeEl?.textContent).not.toBe('2026-10-29T10:00:00Z');
+  });
+
+  it('falls back to raw validated_at text when the timestamp cannot be parsed', async () => {
+    listLlmProviders.mockResolvedValue({
+      items: [{ ...PROVIDER_READY, validated_at: 'not-a-valid-date' }],
+    });
+    renderWithQuery(<ProvidersPanel />);
+    await screen.findByText('OpenRouter');
+
+    const timeEl = document.querySelector('time');
+    expect(timeEl).toHaveAttribute('datetime', 'not-a-valid-date');
+    expect(timeEl).toHaveAttribute('title', 'not-a-valid-date');
+    expect(timeEl).toHaveTextContent('not-a-valid-date');
   });
 
   it('renders a discovery-error provider with its last_error (never a blank pane)', async () => {
@@ -586,10 +607,33 @@ describe('ProvidersPanel', () => {
     expect(await screen.findByText(/no llm providers registered/i)).toBeInTheDocument();
   });
 
-  it('surfaces a read 403 as an actionable panel error (INV-5)', async () => {
+  it('surfaces a read 403 as a dead-end panel error without Retry or the add form (INV-5)', async () => {
     listLlmProviders.mockRejectedValue(new ApiError('forbidden', 403));
     renderWithQuery(<ProvidersPanel />);
     const alert = await screen.findByRole('alert');
     expect(within(alert).getByText(/admin role/i)).toBeInTheDocument();
+    expect(within(alert).queryByRole('button', { name: /retry/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('form', { name: /add llm provider/i })).not.toBeInTheDocument();
+  });
+
+  it('surfaces a read 401 as a dead-end panel error without Retry or the add form (INV-4)', async () => {
+    listLlmProviders.mockRejectedValue(new ApiError('unauthorized', 401));
+    renderWithQuery(<ProvidersPanel />);
+    const alert = await screen.findByRole('alert');
+    expect(within(alert).getByText(/session has expired/i)).toBeInTheDocument();
+    expect(within(alert).queryByRole('button', { name: /retry/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('form', { name: /add llm provider/i })).not.toBeInTheDocument();
+  });
+
+  it('renders cleanly when validation_checks or discovered_models are omitted at runtime', async () => {
+    const legacy = {
+      ...PROVIDER_READY,
+      validation_checks: undefined,
+      discovered_models: undefined,
+    } as unknown as LlmProvider;
+    listLlmProviders.mockResolvedValue({ items: [legacy] });
+    renderWithQuery(<ProvidersPanel />);
+    expect(await screen.findByText('OpenRouter')).toBeInTheDocument();
+    expect(screen.queryByRole('list', { name: /validation checks/i })).not.toBeInTheDocument();
   });
 });

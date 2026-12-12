@@ -16,7 +16,7 @@ export function ArtifactsRoute() {
   const [params] = useSearchParams();
   const initial = params.get(ARTIFACT_PARAM);
   return (
-    <div className="min-h-0 flex-1 bg-surface p-4 text-foreground">
+    <div className="flex min-h-0 flex-1 flex-col bg-[var(--bg)] text-foreground">
       <ErrorBoundary label="Artifacts">
         <ArtifactPanel
           key={initial ?? 'artifact-list'}

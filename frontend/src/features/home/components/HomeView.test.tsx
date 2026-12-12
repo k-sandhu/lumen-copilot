@@ -243,4 +243,64 @@ describe('Home', () => {
     ).toBeVisible();
     expect(screen.queryByRole('heading', { name: 'Start a task' })).not.toBeInTheDocument();
   });
+
+  it('prefills the Ask Lumen input when clicking a starter prompt chip without making an API call', async () => {
+    const fetch = fixture();
+    const { user } = mount();
+    await screen.findByRole('heading', { name: 'What would you like to work on?' });
+    const callsBefore = fetch.mock.calls.length;
+
+    await user.click(
+      screen.getByRole('button', { name: 'Summarize my latest uploaded documents' }),
+    );
+    const input = screen.getByRole('textbox', { name: 'Ask Lumen' });
+    expect(input).toHaveValue('Summarize my latest uploaded documents');
+    expect(input).toHaveFocus();
+    expect(fetch.mock.calls).toHaveLength(callsBefore);
+  });
+
+  it('renders contextual empty-state links when activity feeds have no rows', async () => {
+    fixture((url) => {
+      if (url.pathname.endsWith('/chat/sessions')) return json({ items: [] });
+      if (url.pathname.endsWith('/home/documents')) return json({ items: [], next_cursor: null });
+    });
+    mount();
+
+    expect(
+      await panel('Recent chats').findByText('Your conversations will appear here.'),
+    ).toBeVisible();
+    expect(panel('Recent chats').getByRole('link', { name: 'Open Assistant' })).toHaveAttribute(
+      'href',
+      '/chat',
+    );
+    expect(panel('My uploads').getByRole('link', { name: 'Go to uploads' })).toHaveAttribute(
+      'href',
+      '/documents#upload',
+    );
+    expect(panel('New files').getByRole('link', { name: 'Explore Spaces' })).toHaveAttribute(
+      'href',
+      '/documents',
+    );
+    // Keep hero quick-action links uniquely resolvable by strict role+name locators.
+    expect(screen.getAllByRole('link', { name: 'Upload a file' })).toHaveLength(1);
+  });
+
+  it('renders the Spaces card in Team workspace with an aligned heading and Browse Spaces link', async () => {
+    fixture((url) => {
+      if (url.pathname.endsWith('/preferences')) {
+        return json({ ...prefs, home_layout: 'team_workspace' });
+      }
+    });
+    mount();
+
+    expect(await screen.findByRole('heading', { name: 'Team workspace' })).toBeVisible();
+    const spacesRegion = screen.getByRole('region', { name: 'Spaces' });
+    expect(spacesRegion).toHaveAttribute('aria-labelledby', 'home-spaces-heading');
+    const heading = within(spacesRegion).getByRole('heading', { name: 'Spaces', level: 2 });
+    expect(heading).toHaveAttribute('id', 'home-spaces-heading');
+    expect(within(spacesRegion).getByRole('link', { name: 'Browse Spaces' })).toHaveAttribute(
+      'href',
+      '/documents',
+    );
+  });
 });

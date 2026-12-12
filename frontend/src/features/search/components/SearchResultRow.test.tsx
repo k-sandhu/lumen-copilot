@@ -64,6 +64,37 @@ describe('SearchResultRow', () => {
     expect(screen.queryByText('Dana Ruiz')).not.toBeInTheDocument();
   });
 
+  it('displays "You" when result.owner matches currentUserId', () => {
+    const userId = '7247a138-4c9b-4e1a-9d3a-1b2c3d4e5f60';
+    render(<SearchResultRow result={{ ...base, owner: userId }} currentUserId={userId} />);
+    expect(screen.getByText('You')).toBeInTheDocument();
+    expect(screen.queryByText(userId)).not.toBeInTheDocument();
+  });
+
+  it('sanitizes a raw UUID owner to "Workspace member" with the raw id in title', () => {
+    const otherUuid = 'a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d';
+    render(
+      <SearchResultRow
+        result={{ ...base, owner: otherUuid }}
+        currentUserId="7247a138-4c9b-4e1a-9d3a-1b2c3d4e5f60"
+      />,
+    );
+    const label = screen.getByText('Workspace member');
+    expect(label).toBeInTheDocument();
+    expect(label).toHaveAttribute('title', otherUuid);
+    expect(screen.queryByText(otherUuid)).not.toBeInTheDocument();
+  });
+
+  it('preserves real names and email addresses verbatim', () => {
+    const { rerender } = render(
+      <SearchResultRow result={{ ...base, owner: 'Maya Chen' }} currentUserId="u1" />,
+    );
+    expect(screen.getByText('Maya Chen')).toBeInTheDocument();
+
+    rerender(<SearchResultRow result={{ ...base, owner: 'alice@acme.test' }} currentUserId="u1" />);
+    expect(screen.getByText('alice@acme.test')).toBeInTheDocument();
+  });
+
   it('renders the title as an "Open …" button and fires onOpen when clicked (#375)', async () => {
     const user = userEvent.setup();
     const onOpen = vi.fn();

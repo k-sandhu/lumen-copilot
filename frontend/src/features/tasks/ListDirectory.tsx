@@ -1,39 +1,42 @@
 import { useRef, useState, type FormEvent } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQueryClient, type UseQueryResult } from '@tanstack/react-query';
 import { TaskLink, useTaskNavigate } from './TaskNavigation';
-import { createTaskList, listTaskLists, type TaskListCreate } from '@/api';
+import {
+  createTaskList,
+  type listTaskLists,
+  type TaskListCreate,
+  type TaskListSummary,
+} from '@/api';
 import { Icon } from '@/ui';
-import { listHref, listIndexKey, usePage, useTaskAction, useTaskRead } from './taskState';
+import { listHref, listIndexKey, usePage, useTaskAction } from './taskState';
 import { TaskPager, TaskReadStatus } from './TaskReadStatus';
 
 export function ListDirectory({
-  excludedLists,
-  active,
+  lists,
+  page,
+  visibleLists,
+  creating,
+  onCreatingChange,
 }: {
-  excludedLists: ReadonlySet<string>;
-  active: boolean;
+  lists: UseQueryResult<Awaited<ReturnType<typeof listTaskLists>>>;
+  page: ReturnType<typeof usePage>;
+  visibleLists: TaskListSummary[];
+  creating: boolean;
+  onCreatingChange: (open: boolean) => void;
 }) {
-  const page = usePage();
-  const lists = useTaskRead(
-    [...listIndexKey, page.cursor],
-    (signal) => listTaskLists(page.cursor, signal),
-    active,
-  );
-  const [creating, setCreating] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const visible = !lists.isFetching && !lists.isError;
-  const visibleLists = lists.data?.items.filter((list) => !excludedLists.has(list.id)) ?? [];
 
   return (
     <nav className="tasks-directory tasks-card" aria-label="Task lists">
-      <div className="tasks-card-header">
+      <div className="tasks-card-header tasks-directory__header">
         <h2>Your lists</h2>
         <button
           ref={trigger}
-          className="tasks-button"
+          className="tasks-button tasks-button--compact"
           type="button"
           aria-expanded={creating}
-          onClick={() => setCreating(!creating)}
+          onClick={() => onCreatingChange(!creating)}
         >
           <Icon name="plus" /> New list
         </button>
@@ -41,7 +44,7 @@ export function ListDirectory({
       {creating && (
         <CreateListForm
           close={() => {
-            setCreating(false);
+            onCreatingChange(false);
             trigger.current?.focus();
           }}
         />
@@ -57,11 +60,15 @@ export function ListDirectory({
       {visible && lists.data && (
         <>
           {visibleLists.length ? (
-            <ul className="tasks-rows">
+            <ul className="tasks-rows tasks-directory-rows">
               {visibleLists.map((list) => (
                 <li key={list.id}>
-                  <TaskLink className="tasks-row" to={listHref(list.id)} activeForChildren>
-                    <span className="tasks-row-icon">
+                  <TaskLink
+                    className="tasks-row tasks-list-row"
+                    to={listHref(list.id)}
+                    activeForChildren
+                  >
+                    <span className="tasks-row-icon" data-kind={list.kind}>
                       <Icon name={list.kind === 'team' ? 'user' : 'lock'} />
                     </span>
                     <span className="tasks-row-text">
@@ -73,9 +80,13 @@ export function ListDirectory({
               ))}
             </ul>
           ) : (
-            <p className="tasks-state">
-              Create a personal list to start, or a team list to work together.
-            </p>
+            <div className="tasks-empty-card tasks-empty-card--compact">
+              <span className="tasks-empty-card__icon" aria-hidden="true">
+                <Icon name="inbox" />
+              </span>
+              <strong>No lists yet</strong>
+              <p>Create a personal list to start, or a team list to work together.</p>
+            </div>
           )}
           <TaskPager page={page} next={lists.data.next_cursor} />
         </>

@@ -19,6 +19,7 @@ import {
   freshnessLabel,
   isStale,
   permissionLabel,
+  resultOwnerLabel,
   sourceGlyph,
   toPassageRuns,
   toPermissionLevel,
@@ -27,30 +28,38 @@ import { formatMediaTimestamp, validMediaTimeSpan } from '@/lib/mediaTime';
 
 interface SearchResultRowProps {
   result: SearchResult;
+  /** Signed-in user's id so their own results display "You" instead of a raw id. */
+  currentUserId?: string;
   /** Opens the result's document (present only when it resolves to one, #375). */
   onOpen?: () => void;
 }
 
-export function SearchResultRow({ result, onOpen }: SearchResultRowProps) {
+export function SearchResultRow({ result, currentUserId, onOpen }: SearchResultRowProps) {
   const passage = toPassageRuns(result.snippet, result.match_spans);
   const fresh = freshnessLabel(result.last_indexed);
   const stale = isStale(result.last_indexed);
   const level = toPermissionLevel(result.permission);
+  const owner = resultOwnerLabel(result.owner, currentUserId);
   const mediaSpan = validMediaTimeSpan(result.time_start_ms, result.time_end_ms);
 
   return (
     <article
-      className={`rounded-lg border border-border bg-surface p-4 transition-colors ${
-        onOpen ? 'hover:border-accent/50 focus-within:border-accent/50' : ''
+      className={`lc-surface-card p-4 ${
+        onOpen
+          ? 'lc-surface-card--interactive hover:border-[var(--accent-line)] focus-within:border-[var(--accent-line)]'
+          : ''
       }`}
       aria-label={`Result: ${result.title}`}
     >
-      <div className="flex items-start gap-3">
-        <span className="select-none text-lg leading-none" aria-hidden="true">
+      <div className="flex items-start gap-3.5">
+        <span
+          className="grid h-9 w-9 shrink-0 select-none place-items-center rounded-lg border border-border bg-[var(--surface-2)] text-base leading-none"
+          aria-hidden="true"
+        >
           {sourceGlyph(result.source)}
         </span>
         <div className="min-w-0 flex-1">
-          <header className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <header className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
             {onOpen ? (
               // No `truncate` (overflow-hidden) on the h3 or button: the focus
               // ring is drawn OUTSIDE the button's border box and an
@@ -61,7 +70,7 @@ export function SearchResultRow({ result, onOpen }: SearchResultRowProps) {
                   type="button"
                   onClick={onOpen}
                   aria-label={`Open ${result.title}`}
-                  className="inline-flex max-w-full items-center gap-1.5 rounded-sm text-left hover:text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                  className="inline-flex max-w-full items-center gap-1.5 rounded-sm text-left transition-colors hover:text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                 >
                   <span className="min-w-0 truncate">{result.title}</span>
                   <Icon name="arrow-up-right" aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
@@ -72,11 +81,11 @@ export function SearchResultRow({ result, onOpen }: SearchResultRowProps) {
                 {result.title}
               </h3>
             )}
-            <span className="rounded-full bg-surface-muted px-2 py-0.5 text-xs text-foreground-muted">
+            <span className="rounded-full border border-border bg-[var(--surface-3)] px-2 py-0.5 text-[11px] font-medium text-foreground-muted">
               {result.type}
             </span>
             {mediaSpan ? (
-              <span className="rounded-full bg-accent/10 px-2 py-0.5 font-mono text-xs text-accent">
+              <span className="rounded-full border border-[var(--accent-line)] bg-[var(--accent-weak)] px-2 py-0.5 font-mono text-[11px] font-medium text-[var(--accent-strong)]">
                 {formatMediaTimestamp(mediaSpan.startMs)}
               </span>
             ) : null}
@@ -85,7 +94,10 @@ export function SearchResultRow({ result, onOpen }: SearchResultRowProps) {
           <p className="mt-2 break-words text-sm leading-relaxed text-foreground-muted">
             {passage.runs.map((run, i) =>
               run.highlight ? (
-                <mark key={i} className="rounded bg-accent/20 text-foreground">
+                <mark
+                  key={i}
+                  className="rounded bg-[var(--accent-weak)] px-0.5 font-medium text-foreground"
+                >
                   {run.text}
                 </mark>
               ) : (
@@ -95,18 +107,22 @@ export function SearchResultRow({ result, onOpen }: SearchResultRowProps) {
           </p>
 
           {/* Why it matched — the rationale that makes ranking legible. */}
-          <p className="mt-2 inline-flex items-center gap-1.5 text-xs text-foreground-muted">
+          <p className="mt-2.5 inline-flex items-center gap-1.5 text-xs text-foreground-muted">
             <Icon name="search" aria-hidden="true" />
             <span>
-              <span className="font-medium">Why it matched:</span> {result.why_matched}
+              <span className="font-medium text-foreground">Why it matched:</span>{' '}
+              {result.why_matched}
             </span>
           </p>
 
-          <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
-            {result.owner ? (
-              <span className="inline-flex items-center gap-1.5 text-xs text-foreground-muted">
+          <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-border/70 pt-2.5">
+            {owner ? (
+              <span
+                className="inline-flex items-center gap-1.5 text-xs text-foreground-muted"
+                title={owner.title}
+              >
                 <Icon name="user" aria-hidden="true" />
-                {result.owner}
+                {owner.label}
               </span>
             ) : null}
             <FreshnessPill label={fresh} stale={stale} title={result.last_indexed} />

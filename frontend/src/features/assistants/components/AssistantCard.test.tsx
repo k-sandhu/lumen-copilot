@@ -12,9 +12,17 @@ import type { Assistant, ChatModelInfo, Member } from '@/api';
 import { AssistantCard } from './AssistantCard';
 
 const models: ChatModelInfo[] = [
-  { id: 'anthropic/claude', label: 'Claude', provider: 'anthropic', tier: 'frontier', is_default: true },
+  {
+    id: 'anthropic/claude',
+    label: 'Claude',
+    provider: 'anthropic',
+    tier: 'frontier',
+    is_default: true,
+  },
 ];
-const members: Member[] = [{ id: 'u1', email: 'ada@acme.com', role: ['member'], email_attested_at: null }];
+const members: Member[] = [
+  { id: 'u1', email: 'ada@acme.com', role: ['member'], email_attested_at: null },
+];
 
 function makeAssistant(overrides: Partial<Assistant> = {}): Assistant {
   return {
@@ -63,6 +71,18 @@ describe('AssistantCard', () => {
     expect(within(card).getByText('ada@acme.com')).toBeInTheDocument();
     expect(within(card).getByText('Claude')).toBeInTheDocument();
     expect(within(card).getByText('search_text')).toBeInTheDocument();
+  });
+
+  it('displays "You" when currentUserId matches assistant.owner even without a member roster', () => {
+    const ownerUuid = '7247a138-4c9b-4e1a-9d3a-1b2c3d4e5f60';
+    renderCard({
+      assistant: makeAssistant({ owner: ownerUuid }),
+      members: undefined,
+      currentUserId: ownerUuid,
+    });
+    const card = screen.getByRole('article', { name: /benefits helper/i });
+    expect(within(card).getByText('You')).toBeInTheDocument();
+    expect(within(card).queryByText(/7247a138/)).not.toBeInTheDocument();
   });
 
   it('resolves a null model to "Smart default"', () => {
@@ -168,5 +188,29 @@ describe('AssistantCard', () => {
     renderCard({ assistant: makeAssistant({ certificationState: 'none' }) });
     const card = screen.getByRole('article', { name: /benefits helper/i });
     expect(within(card).queryByText(/certified|deprecated/i)).not.toBeInTheDocument();
+  });
+
+  it('renders badges in a separate row from the heading so long titles are not squeezed', () => {
+    renderCard({
+      assistant: makeAssistant({
+        name: 'Product & Engineering Architecture Review Assistant',
+        featured: true,
+        certificationState: 'certified',
+        status: 'published',
+      }),
+    });
+    const card = screen.getByRole('article', {
+      name: /product & engineering architecture review assistant/i,
+    });
+    const heading = within(card).getByRole('heading', {
+      name: /product & engineering architecture review assistant/i,
+    });
+    const featuredBadge = within(card).getByText(/featured/i);
+    const certifiedBadge = within(card).getByText(/certified/i);
+    const publishedBadge = within(card).getByText(/published/i);
+
+    expect(heading.parentElement).not.toContainElement(featuredBadge);
+    expect(heading.parentElement).not.toContainElement(certifiedBadge);
+    expect(heading.parentElement).not.toContainElement(publishedBadge);
   });
 });

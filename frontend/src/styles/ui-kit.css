@@ -1,11 +1,11 @@
 /* ============================================================================
    Lumen Copilot — Trust-signal UI kit (ported/curated from
    docs/wireframes/assets/app.css). Token-driven: re-skins under any
-   [data-theme]/[data-mode] and every size derives from the scale multipliers
-   (--fs / --space / --radius) so the deferred density axis moves it live.
-     font-size   → calc(px * var(--fs))
+   [data-theme]/[data-mode] and scales with both density (--fs / --space /
+   --radius) and browser root font zoom (WCAG 1.4.4 200% text resize):
+     font-size   → rem  (inherits --fs via html font-size + browser 200% zoom)
      padding/gap → calc(px * var(--space))
-     control h   → calc(px * max(var(--fs), var(--space)))   (text never clips)
+     control h   → min-height: max(rem, calc(px * var(--space))) (never clips)
      radius      → via the --r-* tokens (scaled by --radius in tokens.css)
 
    Class names are prefixed `lc-` so this opt-in kit never collides with the
@@ -50,8 +50,8 @@
 
 /* -------- icons -------------------------------------------------------- */
 .lc-icon {
-  width: calc(14px * var(--fs));
-  height: calc(14px * var(--fs));
+  width: 0.875rem;
+  height: 0.875rem;
   flex: none;
   stroke: currentColor;
   fill: none;
@@ -68,10 +68,11 @@
   display: inline-flex;
   align-items: center;
   gap: calc(5px * var(--space));
-  height: calc(21px * max(var(--fs), var(--space)));
-  padding: 0 calc(8px * var(--space)) 0 calc(6px * var(--space));
+  min-height: max(1.3125rem, calc(21px * var(--space)));
+  padding: calc(2px * var(--space)) calc(8px * var(--space)) calc(2px * var(--space))
+    calc(6px * var(--space));
   border-radius: var(--r-full);
-  font-size: calc(11px * var(--fs));
+  font-size: 0.6875rem;
   font-weight: 600;
   border: 1px solid color-mix(in srgb, var(--ok) 26%, transparent);
   background: var(--ok-weak);
@@ -96,7 +97,7 @@
   display: inline-flex;
   align-items: center;
   gap: calc(5px * var(--space));
-  font-size: calc(11.5px * var(--fs));
+  font-size: 0.71875rem;
   font-weight: 540;
   color: var(--text-subtle);
 }
@@ -111,7 +112,7 @@
   display: inline-flex;
   align-items: center;
   gap: calc(6px * var(--space));
-  font-size: calc(12.5px * var(--fs));
+  font-size: 0.78125rem;
   font-weight: 540;
   color: var(--text);
 }
@@ -158,10 +159,10 @@
   display: inline-flex;
   align-items: center;
   gap: calc(5px * var(--space));
-  height: calc(21px * max(var(--fs), var(--space)));
-  padding: 0 calc(8px * var(--space));
+  min-height: max(1.3125rem, calc(21px * var(--space)));
+  padding: calc(2px * var(--space)) calc(8px * var(--space));
   border-radius: var(--r-full);
-  font-size: calc(11.5px * var(--fs));
+  font-size: 0.71875rem;
   font-weight: 600;
   border: 1px solid var(--border);
   background: var(--surface-3);
@@ -196,15 +197,15 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: calc(18px * var(--fs));
-  height: calc(18px * var(--fs));
-  padding: 0 calc(5px * var(--fs));
+  min-width: 1.125rem;
+  min-height: 1.125rem;
+  padding: 0 0.3125rem;
   margin: 0 1px;
   border-radius: var(--r-sm);
   background: var(--accent-weak);
   color: var(--accent-strong);
   border: 1px solid var(--accent-line);
-  font-size: calc(11px * var(--fs));
+  font-size: 0.6875rem;
   font-weight: 700;
   font-family: var(--ds-font-mono);
   cursor: pointer;
@@ -240,7 +241,7 @@
 }
 .lc-inspector__title {
   font-weight: 620;
-  font-size: calc(13.5px * var(--fs));
+  font-size: 0.84375rem;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -253,7 +254,7 @@
   gap: calc(12px * var(--space));
 }
 .lc-passage {
-  font-size: calc(13px * var(--fs));
+  font-size: 0.8125rem;
   line-height: 1.62;
   padding: calc(13px * var(--space)) calc(15px * var(--space));
   border-radius: var(--r-md);
@@ -271,7 +272,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: calc(6px * var(--space)) calc(14px * var(--space));
-  font-size: calc(11.5px * var(--fs));
+  font-size: 0.71875rem;
   color: var(--text-subtle);
 }
 .lc-meta-item {
@@ -280,8 +281,8 @@
   gap: calc(5px * var(--space));
 }
 .lc-meta-item .lc-icon {
-  width: calc(12px * var(--fs));
-  height: calc(12px * var(--fs));
+  width: 0.75rem;
+  height: 0.75rem;
 }
 /* web-source host chip (#221): the globe + registrable host, tinted so a
    web-sourced citation reads as distinct from a corpus document. */
@@ -299,22 +300,22 @@
   gap: calc(8px * var(--space));
   padding: calc(28px * var(--space)) calc(18px * var(--space));
   color: var(--text-subtle);
-  font-size: calc(12.5px * var(--fs));
+  font-size: 0.78125rem;
 }
 .lc-state--error {
   color: var(--danger);
 }
 .lc-state .lc-icon {
-  width: calc(22px * var(--fs));
-  height: calc(22px * var(--fs));
+  width: 1.375rem;
+  height: 1.375rem;
 }
 .lc-link {
   display: inline-flex;
   align-items: center;
   gap: calc(5px * var(--space));
-  color: var(--accent);
+  color: var(--accent-strong);
   font-weight: 560;
-  font-size: calc(12.5px * var(--fs));
+  font-size: 0.78125rem;
   background: none;
   border: none;
   padding: 0;
@@ -340,7 +341,7 @@
   width: 100%;
   text-align: left;
   padding: calc(9px * var(--space)) calc(12px * var(--space));
-  font-size: calc(12.5px * var(--fs));
+  font-size: 0.78125rem;
   font-weight: 540;
   color: var(--text);
   cursor: pointer;
@@ -364,7 +365,7 @@
   gap: calc(9px * var(--space));
   padding: calc(7px * var(--space)) calc(12px * var(--space)) calc(7px * var(--space))
     calc(14px * var(--space));
-  font-size: calc(12px * var(--fs));
+  font-size: 0.75rem;
   color: var(--text-muted);
   border-top: 1px solid var(--border);
 }
@@ -399,7 +400,7 @@
 }
 .lc-audit__id {
   font-family: var(--ds-font-mono);
-  font-size: calc(11.5px * var(--fs));
+  font-size: 0.71875rem;
   color: var(--text-subtle);
   flex: none;
 }
@@ -412,20 +413,20 @@
      sits underneath instead of running into the action text (#366). */
   display: block;
   font-weight: 560;
-  font-size: calc(13px * var(--fs));
+  font-size: 0.8125rem;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .lc-audit__sub {
   display: block;
-  font-size: calc(11.5px * var(--fs));
+  font-size: 0.71875rem;
   color: var(--text-subtle);
   margin-top: 2px;
 }
 .lc-audit__time {
   font-family: var(--ds-font-mono);
-  font-size: calc(11.5px * var(--fs));
+  font-size: 0.71875rem;
   color: var(--text-muted);
   flex: none;
 }
@@ -464,7 +465,7 @@
 }
 .lc-drawer__title {
   font-weight: 650;
-  font-size: calc(15px * var(--fs));
+  font-size: 0.9375rem;
 }
 .lc-drawer__body {
   overflow-y: auto;
@@ -478,8 +479,8 @@
 .lc-iconbtn {
   display: inline-grid;
   place-items: center;
-  width: calc(30px * max(var(--fs), var(--space)));
-  height: calc(30px * max(var(--fs), var(--space)));
+  min-width: max(1.875rem, calc(30px * var(--space)));
+  min-height: max(1.875rem, calc(30px * var(--space)));
   border-radius: var(--r-sm);
   color: var(--text-subtle);
   cursor: pointer;
@@ -494,7 +495,7 @@
   display: grid;
   grid-template-columns: minmax(96px, auto) 1fr;
   gap: calc(6px * var(--space)) calc(14px * var(--space));
-  font-size: calc(12.5px * var(--fs));
+  font-size: 0.78125rem;
 }
 .lc-kv dt {
   color: var(--text-subtle);
@@ -506,7 +507,7 @@
 }
 .lc-pre {
   font-family: var(--ds-font-mono);
-  font-size: calc(11.5px * var(--fs));
+  font-size: 0.71875rem;
   line-height: 1.6;
   padding: calc(12px * var(--space));
   border-radius: var(--r-md);
@@ -524,7 +525,7 @@
   border-radius: var(--r-sm);
   border: 1px solid var(--border);
   background: var(--surface-2);
-  font-size: calc(12.5px * var(--fs));
+  font-size: 0.78125rem;
 }
 .lc-cand__title {
   min-width: 0;
@@ -545,12 +546,12 @@
   box-shadow: var(--shadow-sm);
 }
 .lc-kpi__k {
-  font-size: calc(12px * var(--fs));
+  font-size: 0.75rem;
   color: var(--text-muted);
   font-weight: 540;
 }
 .lc-kpi__v {
-  font-size: calc(28px * var(--fs));
+  font-size: 1.75rem;
   font-weight: 700;
   font-family: var(--ds-font-display);
   letter-spacing: -0.02em;
@@ -558,7 +559,7 @@
   line-height: 1.1;
 }
 .lc-kpi__delta {
-  font-size: calc(11.5px * var(--fs));
+  font-size: 0.71875rem;
   font-weight: 600;
   margin-top: calc(4px * var(--space));
   display: inline-flex;
@@ -584,7 +585,7 @@
   background-size: 400% 100%;
   border-radius: var(--r-sm);
   animation: lc-shimmer 1.4s ease-in-out infinite;
-  height: calc(14px * var(--fs));
+  height: 0.875rem;
 }
 @keyframes lc-shimmer {
   0% {
@@ -636,20 +637,26 @@
   gap: calc(11px * var(--space));
   padding: calc(15px * var(--space)) calc(17px * var(--space));
   border-bottom: 1px solid var(--border);
+  transition: border-color var(--dur-1) var(--ease);
+}
+.lc-cmdk__input:focus-within {
+  border-bottom-color: var(--accent);
 }
 .lc-cmdk__input input {
   border: none;
   background: transparent;
   flex: 1;
-  font-size: calc(15px * var(--fs));
+  font-size: 0.9375rem;
   color: var(--text);
   font-family: var(--ds-font-sans);
 }
 .lc-cmdk__input input::placeholder {
   color: var(--text-subtle);
 }
-.lc-cmdk__input input:focus {
+.lc-cmdk__input input:focus,
+.lc-cmdk__input input:focus-visible {
   outline: none;
+  box-shadow: none;
 }
 .lc-cmdk__list {
   overflow-y: auto;
@@ -662,7 +669,7 @@
   padding: calc(28px * var(--space));
   text-align: center;
   color: var(--text-subtle);
-  font-size: calc(13px * var(--fs));
+  font-size: 0.8125rem;
 }
 .lc-cmdk__item {
   display: flex;
@@ -671,7 +678,7 @@
   padding: calc(9px * var(--space)) calc(11px * var(--space));
   border-radius: var(--r-md);
   cursor: pointer;
-  font-size: calc(13.5px * var(--fs));
+  font-size: 0.84375rem;
   color: var(--text);
   width: 100%;
   text-align: left;
@@ -680,8 +687,8 @@
 }
 .lc-cmdk__item .lc-icon {
   color: var(--text-subtle);
-  width: calc(16px * var(--fs));
-  height: calc(16px * var(--fs));
+  width: 1rem;
+  height: 1rem;
 }
 .lc-cmdk__item[aria-selected='true'],
 .lc-cmdk__item:hover {
@@ -690,11 +697,11 @@
 }
 .lc-cmdk__item[aria-selected='true'] .lc-icon,
 .lc-cmdk__item:hover .lc-icon {
-  color: var(--accent);
+  color: var(--accent-strong);
 }
 .lc-cmdk__hint {
   margin-left: auto;
-  font-size: calc(11px * var(--fs));
+  font-size: 0.6875rem;
   color: var(--text-subtle);
   font-family: var(--ds-font-mono);
 }
@@ -715,9 +722,9 @@
   background: transparent;
   color: var(--text-muted);
   font-weight: 540;
-  font-size: calc(12.5px * var(--fs));
-  height: calc(28px * max(var(--fs), var(--space)));
-  padding: 0 calc(11px * var(--space));
+  font-size: 0.78125rem;
+  min-height: max(1.75rem, calc(28px * var(--space)));
+  padding: calc(2px * var(--space)) calc(11px * var(--space));
   border-radius: var(--r-sm);
   cursor: pointer;
   display: inline-flex;
@@ -736,20 +743,301 @@
   box-shadow: var(--shadow-sm);
 }
 .lc-modetoggle .lc-icon {
-  width: calc(15px * var(--fs));
-  height: calc(15px * var(--fs));
+  width: 0.9375rem;
+  height: 0.9375rem;
 }
 
 /* keyboard hint chip */
 .lc-kbd {
   font-family: var(--ds-font-mono);
-  font-size: calc(11px * var(--fs));
+  font-size: 0.6875rem;
   padding: 1px 6px;
   border-radius: var(--r-xs);
   border: 1px solid var(--border-strong);
   background: var(--surface);
   color: var(--text-muted);
   line-height: 1.5;
+}
+
+/* ============================================================================
+   PAGE LAYOUT & SURFACE PRIMITIVES (unified visual hierarchy across screens)
+   ============================================================================ */
+
+/* Editorial page header band — gives every screen clear title hierarchy,
+   optional eyebrow tag, subtitle, and right-aligned actions with subtle depth. */
+.lc-page-header {
+  flex: none;
+  border-bottom: 1px solid var(--border);
+  background: radial-gradient(
+      ellipse 46% 120% at 96% 0%,
+      color-mix(in srgb, var(--accent) 9%, transparent),
+      transparent 72%
+    ),
+    var(--surface);
+  padding: calc(18px * var(--space)) calc(24px * var(--space));
+}
+@media (max-width: 767px) {
+  .lc-page-header {
+    padding: calc(12px * var(--space)) calc(14px * var(--space));
+  }
+}
+.lc-page-header__inner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: calc(12px * var(--space)) calc(18px * var(--space));
+}
+.lc-page-header__eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.6875rem;
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--accent-strong);
+  margin-bottom: calc(4px * var(--space));
+}
+.lc-page-header__title {
+  margin: 0;
+  font-size: clamp(1.25rem, 1.8vw, 1.55rem);
+  font-weight: 680;
+  letter-spacing: -0.025em;
+  line-height: 1.2;
+  color: var(--text);
+}
+.lc-page-header__sub {
+  margin: calc(4px * var(--space)) 0 0;
+  font-size: 0.84375rem;
+  color: var(--text-muted);
+  max-width: 66ch;
+  line-height: 1.45;
+}
+.lc-page-header__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: calc(8px * var(--space));
+}
+
+/* Elevated surface card on the tinted canvas */
+.lc-surface-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-sm);
+}
+.lc-surface-card--interactive {
+  transition:
+    border-color var(--dur-1) var(--ease),
+    box-shadow var(--dur-2) var(--ease),
+    transform var(--dur-2) var(--ease);
+}
+.lc-surface-card--interactive:hover {
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-md);
+}
+
+/* Rich empty-state hero card — turns blank canvases into purposeful,
+   actionable workspaces with an icon medallion, CTA, and capability cards. */
+.lc-empty-hero {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: calc(14px * var(--space));
+  padding: clamp(2rem, 4.5vw, 3.25rem) clamp(1.25rem, 3.5vw, 2.5rem);
+  border: 1px solid var(--border);
+  border-radius: var(--r-xl);
+  background: radial-gradient(
+      ellipse 68% 58% at 50% 0%,
+      color-mix(in srgb, var(--accent) 11%, transparent),
+      transparent 72%
+    ),
+    var(--surface);
+  box-shadow: var(--shadow-sm);
+}
+.lc-empty-hero__icon {
+  width: 3.25rem;
+  height: 3.25rem;
+  border-radius: var(--r-lg);
+  display: grid;
+  place-items: center;
+  background: var(--accent-weak);
+  border: 1px solid var(--accent-line);
+  color: var(--accent-strong);
+  box-shadow: var(--shadow-sm);
+}
+.lc-empty-hero__icon .lc-icon {
+  width: 1.5rem;
+  height: 1.5rem;
+}
+.lc-empty-hero__title {
+  margin: 0;
+  font-size: 1.0625rem;
+  font-weight: 660;
+  letter-spacing: -0.02em;
+  color: var(--text);
+}
+.lc-empty-hero__body {
+  margin: calc(5px * var(--space)) auto 0;
+  max-width: 48ch;
+  font-size: 0.84375rem;
+  line-height: 1.55;
+  color: var(--text-muted);
+}
+.lc-empty-hero__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: calc(10px * var(--space));
+  margin-top: calc(2px * var(--space));
+}
+.lc-empty-hero__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(13.5rem, 100%), 1fr));
+  gap: calc(12px * var(--space));
+  width: 100%;
+  max-width: 52rem;
+  margin-top: calc(14px * var(--space));
+  padding-top: calc(18px * var(--space));
+  border-top: 1px solid var(--border);
+  text-align: left;
+}
+.lc-empty-hero__tile {
+  display: flex;
+  flex-direction: column;
+  gap: calc(6px * var(--space));
+  padding: calc(14px * var(--space));
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+  transition:
+    border-color var(--dur-1) var(--ease),
+    background var(--dur-1) var(--ease);
+}
+.lc-empty-hero__tile:hover {
+  border-color: var(--border-strong);
+  background: var(--surface-3);
+}
+.lc-empty-hero__tile-head {
+  display: flex;
+  align-items: center;
+  gap: calc(8px * var(--space));
+  font-size: 0.8125rem;
+  font-weight: 620;
+  color: var(--text);
+}
+.lc-empty-hero__tile-head .lc-icon {
+  color: var(--accent-strong);
+}
+.lc-empty-hero__tile p {
+  margin: 0;
+  font-size: 0.75rem;
+  line-height: 1.48;
+  color: var(--text-muted);
+}
+
+/* Primary & secondary button primitives */
+.lc-btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: calc(7px * var(--space));
+  min-height: max(2.25rem, calc(36px * var(--space)));
+  padding: calc(4px * var(--space)) calc(14px * var(--space));
+  border-radius: var(--r-md);
+  border: 1px solid transparent;
+  background: var(--accent);
+  color: var(--accent-contrast);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: var(--shadow-sm);
+  transition:
+    filter var(--dur-1) var(--ease),
+    box-shadow var(--dur-1) var(--ease);
+}
+.lc-btn-primary:hover:not(:disabled) {
+  filter: brightness(1.06);
+  box-shadow: var(--shadow-md);
+}
+.lc-btn-primary:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+
+.lc-btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: calc(7px * var(--space));
+  min-height: max(2.25rem, calc(36px * var(--space)));
+  padding: calc(4px * var(--space)) calc(13px * var(--space));
+  border-radius: var(--r-md);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.8125rem;
+  font-weight: 560;
+  cursor: pointer;
+  transition:
+    background var(--dur-1) var(--ease),
+    border-color var(--dur-1) var(--ease);
+}
+.lc-btn-secondary:hover:not(:disabled) {
+  background: var(--surface-3);
+  border-color: var(--border-strong);
+}
+.lc-btn-secondary:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+/* Accessible pure-CSS pill toggle for input[type="checkbox"][role="switch"] */
+.lc-switch {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  display: inline-block;
+  width: 2.25rem;
+  height: 1.25rem;
+  flex: none;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-3);
+  cursor: pointer;
+  vertical-align: middle;
+  transition:
+    background var(--dur-1) var(--ease),
+    border-color var(--dur-1) var(--ease);
+}
+.lc-switch::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 0.9rem;
+  height: 0.9rem;
+  border-radius: 50%;
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+  transition: transform var(--dur-1) var(--ease);
+}
+.lc-switch:checked {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.lc-switch:checked::after {
+  transform: translateX(0.95rem);
+  background: var(--accent-contrast);
+}
+.lc-switch:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 /* Pacific (#986). Keep the fixed chrome opaque so scrolling and streaming
@@ -776,11 +1064,11 @@
 [data-theme='pacific'] :is(.lc-rail__group-label, .lc-histday, .lc-aps__label) {
   text-transform: none;
   letter-spacing: normal;
-  font-size: calc(12px * var(--fs));
+  font-size: 0.75rem;
 }
 [data-theme='pacific'] .lc-navlink {
   color: var(--text);
-  font-size: calc(14px * var(--fs));
+  font-size: 0.875rem;
   font-weight: 450;
 }
 [data-theme='pacific'] .lc-navlink .lc-icon {
@@ -815,7 +1103,7 @@
   border-radius: var(--r-xl);
 }
 [data-theme='pacific'] .lc-chat-empty__title {
-  font-size: calc(24px * var(--fs));
+  font-size: 1.5rem;
   letter-spacing: -0.025em;
 }
 [data-theme='pacific'] .lc-turn--user .lc-turn__body {

@@ -127,11 +127,12 @@ describe('SandboxGovernancePanel', () => {
     expect(within(alert).getByText(/policy value/i)).toBeInTheDocument();
   });
 
-  it('surfaces a read 403 as an actionable panel error (INV-5)', async () => {
+  it('surfaces a read 403 as a dead-end panel error without Retry (INV-5)', async () => {
     getSandboxPolicy.mockRejectedValue(new ApiError('forbidden', 403));
     renderWithQuery(<SandboxGovernancePanel />);
     const alert = await screen.findByRole('alert');
     expect(within(alert).getByText(/admin role/i)).toBeInTheDocument();
+    expect(within(alert).queryByRole('button', { name: /retry/i })).not.toBeInTheDocument();
   });
 });
 

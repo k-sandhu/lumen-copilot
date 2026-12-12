@@ -27,9 +27,14 @@
     @apply bg-surface text-foreground antialiased;
   }
 
-  /* Visible focus everywhere (a11y quality bar). */
+  /* Visible focus everywhere (a11y quality bar). Suppress programmatic focus rings
+   * on non-interactive landmarks/headings (tabIndex={-1}) when not keyboard-navigated. */
   :focus-visible {
     @apply outline-none ring-2 ring-accent ring-offset-2 ring-offset-surface;
+  }
+  [tabindex='-1']:focus:not(:focus-visible) {
+    outline: none;
+    box-shadow: none;
   }
 }
 

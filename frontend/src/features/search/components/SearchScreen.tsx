@@ -25,12 +25,19 @@
  * (never mirrored into a store). The results pane scrolls independently of the
  * pinned composer (min-h-0 + ScrollArea).
  */
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { ApiError } from '@/api';
-import type { SavedSearch, SearchResult } from '@/api';
+import type { Collection, SavedSearch, SearchResult } from '@/api';
+import { useCurrentUser } from '@/features/auth';
 import { ScrollArea } from '@/components/ScrollArea';
+import { cn } from '@/lib/cn';
 import { Icon } from '@/ui';
-import { useCreateSavedSearch, useSearch, useSearchCollections } from '../model/queries';
+import {
+  useCreateSavedSearch,
+  useRecentSearches,
+  useSearch,
+  useSearchCollections,
+} from '../model/queries';
 import { SearchTypeahead } from './SearchTypeahead';
 import { DirectAnswerBlock } from './DirectAnswerBlock';
 import { ResultPreviewDrawer } from './ResultPreviewDrawer';
@@ -67,6 +74,7 @@ export function SearchScreen() {
   const [submitted, setSubmitted] = useState('');
   const [filters, setFilters] = useState<SearchFilterState>({});
   const [preview, setPreview] = useState<OpenPreview | null>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
 
   // Collection, source AND content-type are ALL server params: routing every
   // facet through `/search` keeps results + direct_answer + hidden_count coherent
@@ -79,11 +87,16 @@ export function SearchScreen() {
     type: filters.type,
   });
   const collections = useSearchCollections();
+  const recentSearches = useRecentSearches();
+  const me = useCurrentUser();
+  const currentUserId = me.data?.id;
   const data = query.data;
+  const collectionItems = useMemo(() => collections.data?.items ?? [], [collections.data]);
   const collectionNames = useMemo(
-    () => Object.fromEntries((collections.data?.items ?? []).map((c) => [c.id, c.name])),
-    [collections.data],
+    () => Object.fromEntries(collectionItems.map((c) => [c.id, c.name])),
+    [collectionItems],
   );
+  const recentItems = useMemo(() => recentSearches.data?.items ?? [], [recentSearches.data]);
 
   // Applying a saved search (typeahead or the saved list, #385) re-runs `/search`
   // with its query AND its recorded filters (spec 0005 §2).
@@ -95,6 +108,22 @@ export function SearchScreen() {
       ...(s.type ? { type: s.type } : {}),
     });
     setSubmitted(s.query.trim());
+  };
+
+  const resetSearch = () => {
+    setDraft('');
+    setSubmitted('');
+    setFilters({});
+    setPreview(null);
+    searchInputRef.current?.focus();
+  };
+
+  const scopeToSpace = (collectionId: string) => {
+    setFilters((current) => ({
+      ...current,
+      collectionId: current.collectionId === collectionId ? undefined : collectionId,
+    }));
+    searchInputRef.current?.focus();
   };
 
   const results = useMemo(() => data?.results ?? [], [data]);
@@ -109,6 +138,7 @@ export function SearchScreen() {
 
   const hasQuery = submitted.trim().length > 0;
   const hasFilter = Boolean(filters.collectionId || filters.source || filters.type);
+  const activeSpaceName = filters.collectionId ? collectionNames[filters.collectionId] : undefined;
   const announcement = !hasQuery
     ? 'Ready to search.'
     : query.isFetching
@@ -124,35 +154,62 @@ export function SearchScreen() {
     hasQuery && query.isSuccess && (data?.results.length ?? 0) === 0 && !data?.direct_answer;
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
+    <div className="flex h-full min-h-0 flex-col bg-[var(--bg)]">
       {/* Page head + pinned composer — stay put while results scroll below. */}
-      <div className="shrink-0 border-b border-border bg-surface px-6 pb-4 pt-5">
-        <div className="mx-auto w-full max-w-5xl">
-          <header className="mb-4">
-            <h1 className="text-xl font-semibold text-foreground">Search</h1>
-            <p className="mt-1 text-sm text-foreground-muted">
-              One permissioned box across your connected sources and uploaded documents.
-            </p>
-          </header>
-          <SearchTypeahead
-            value={draft}
-            onChange={(next) => {
-              setDraft(next);
-              if (!next.trim()) {
-                setSubmitted('');
-                setFilters({});
-                setPreview(null);
-              }
-            }}
-            onRunQuery={(q) => {
-              setDraft(q);
-              setSubmitted(q.trim());
-            }}
-            onApplySaved={applySaved}
-            busy={hasQuery && (isLoading || query.isFetching)}
-          />
+      <header className="lc-page-header">
+        <div className="mx-auto w-full max-w-6xl">
+          <div className="lc-page-header__inner">
+            <div>
+              <div className="lc-page-header__eyebrow">
+                <Icon name="shield-check" />
+                Permissioned Search
+              </div>
+              <h1 className="lc-page-header__title">Search</h1>
+              <p className="lc-page-header__sub">
+                Find answers, passages, and files across your connected sources and uploaded
+                documents.
+              </p>
+            </div>
+          </div>
+
+          <div className="mt-4">
+            <SearchTypeahead
+              inputRef={searchInputRef}
+              value={draft}
+              onChange={(next) => {
+                setDraft(next);
+                if (!next.trim()) {
+                  setSubmitted('');
+                  setFilters({});
+                  setPreview(null);
+                }
+              }}
+              onRunQuery={(q) => {
+                setDraft(q);
+                setSubmitted(q.trim());
+              }}
+              onApplySaved={applySaved}
+              busy={hasQuery && (isLoading || query.isFetching)}
+            />
+            {!hasQuery && activeSpaceName ? (
+              <div className="mt-2.5 flex flex-wrap items-center gap-2 text-xs text-foreground-muted">
+                <span>Searching in space:</span>
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--accent-line)] bg-[var(--accent-weak)] px-2.5 py-0.5 font-medium text-[var(--accent-strong)]">
+                  <span>{activeSpaceName}</span>
+                  <button
+                    type="button"
+                    aria-label={`Remove ${activeSpaceName} space filter`}
+                    onClick={() => setFilters((cur) => ({ ...cur, collectionId: undefined }))}
+                    className="rounded-full p-0.5 hover:bg-surface/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                  >
+                    <Icon name="x" className="h-3 w-3" />
+                  </button>
+                </span>
+              </div>
+            ) : null}
+          </div>
         </div>
-      </div>
+      </header>
 
       <p role="status" aria-live="polite" className="sr-only">
         {announcement}
@@ -161,16 +218,27 @@ export function SearchScreen() {
           horizontal axis would let one wide child stretch the pane past a
           mobile viewport and clip the answer, chips and inspector. */}
       <ScrollArea horizontal={false} viewportClassName="px-6 py-6">
-        <div className="mx-auto w-full max-w-5xl">
+        <div className="mx-auto w-full max-w-6xl">
           {!hasQuery ? (
-            <InitialState collectionNames={collectionNames} onRunSaved={applySaved} />
+            <InitialState
+              collections={collectionItems}
+              activeCollectionId={filters.collectionId}
+              recentQueries={recentItems.map((r) => r.query)}
+              collectionNames={collectionNames}
+              onSelectSpace={scopeToSpace}
+              onRunQuery={(q) => {
+                setDraft(q);
+                setSubmitted(q.trim());
+              }}
+              onRunSaved={applySaved}
+            />
           ) : isLoading ? (
             <LoadingState />
           ) : isError ? (
             <ErrorState message={errorMessage(query.error)} onRetry={() => void query.refetch()} />
           ) : isEmpty && !hasFilter ? (
-            // Truly nothing matched (no active scope) — a plain empty state.
-            <EmptyState query={data?.query ?? submitted} />
+            // Truly nothing matched (no active scope) — a rich recovery empty state.
+            <EmptyState query={data?.query ?? submitted} onClearSearch={resetSearch} />
           ) : data ? (
             <div className="flex flex-col gap-6 md:flex-row">
               {/* LEFT: filter sidebar — backed by the real contract only. Kept
@@ -181,15 +249,15 @@ export function SearchScreen() {
                 workspace="search"
                 panel="filters"
                 label="Search filters"
-                initialWidth={240}
+                initialWidth={248}
                 maxWideWidth={0.38}
                 className="shrink-0"
               >
-                <div className="rounded-lg border border-border bg-surface p-4 md:sticky md:top-0">
+                <div className="lc-surface-card p-4 md:sticky md:top-0">
                   <SearchFilters
                     state={filters}
                     onChange={setFilters}
-                    collections={collections.data?.items ?? []}
+                    collections={collectionItems}
                     collectionsLoading={collections.isLoading}
                     results={results}
                   />
@@ -202,7 +270,11 @@ export function SearchScreen() {
                   // The active scope filtered every row away. Keep the sidebar
                   // (above) so the user can see and clear the scope, and offer a
                   // one-click reset here.
-                  <FilteredEmptyState query={data.query} onClear={() => setFilters({})} />
+                  <FilteredEmptyState
+                    query={data.query}
+                    onClearFilters={() => setFilters({})}
+                    onClearSearch={resetSearch}
+                  />
                 ) : (
                   <>
                     {data.direct_answer ? (
@@ -241,6 +313,7 @@ export function SearchScreen() {
                           <li key={result.id}>
                             <SearchResultRow
                               result={result}
+                              currentUserId={currentUserId}
                               {...(documentId
                                 ? {
                                     onOpen: () =>
@@ -383,7 +456,7 @@ function SaveSearchControl({ query, filters }: { query: string; filters: SearchF
       <button
         type="submit"
         disabled={create.isPending || name.trim().length === 0}
-        className="rounded-md bg-accent px-2.5 py-1 text-xs font-medium text-white hover:bg-accent/90 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+        className="rounded-md bg-accent px-2.5 py-1 text-xs font-medium text-[var(--accent-contrast)] hover:bg-accent/90 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
       >
         {create.isPending ? 'Saving…' : 'Save'}
       </button>
@@ -407,30 +480,130 @@ function SaveSearchControl({ query, filters }: { query: string; filters: SearchF
 }
 
 function InitialState({
+  collections,
+  activeCollectionId,
+  recentQueries,
   collectionNames,
+  onSelectSpace,
+  onRunQuery,
   onRunSaved,
 }: {
+  collections: Collection[];
+  activeCollectionId?: string;
+  recentQueries: string[];
   collectionNames: Readonly<Record<string, string>>;
+  onSelectSpace: (collectionId: string) => void;
+  onRunQuery: (query: string) => void;
   onRunSaved: (saved: SavedSearch) => void;
 }) {
   return (
-    <div className="flex flex-col items-center gap-8 py-12">
-      <div className="flex flex-col items-center gap-2 text-center text-foreground-muted">
-        <Icon name="search" aria-hidden="true" />
-        <p className="text-sm">Search across your connected sources and uploaded documents.</p>
-        <p className="text-xs">
-          Results are permission-trimmed — you only ever see what you can access.
-        </p>
+    <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-12">
+      {/* Main column: elevated welcome hero + Space quick-filters + Recent searches + capabilities */}
+      <div className="lg:col-span-7">
+        <div className="lc-empty-hero">
+          <div className="lc-empty-hero__icon" aria-hidden="true">
+            <Icon name="search" />
+          </div>
+          <div>
+            <h2 className="lc-empty-hero__title">
+              Search across your connected sources and uploaded documents.
+            </h2>
+            <p className="lc-empty-hero__body">
+              Results are permission-trimmed with cited answers drawn strictly from passages you can
+              access.
+            </p>
+          </div>
+
+          {collections.length > 0 ? (
+            <div className="w-full space-y-2 pt-1">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-foreground-muted">
+                Browse by Space
+              </p>
+              <div className="flex flex-wrap justify-center gap-2">
+                {collections.map((c) => {
+                  const active = activeCollectionId === c.id;
+                  return (
+                    <button
+                      key={c.id}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => onSelectSpace(c.id)}
+                      className={cn(
+                        'inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent',
+                        active
+                          ? 'border-[var(--accent-line)] bg-[var(--accent-weak)] text-[var(--accent-strong)]'
+                          : 'border-border bg-surface text-foreground hover:border-[var(--border-strong)] hover:bg-surface-muted',
+                      )}
+                    >
+                      <Icon name="database" className="h-3 w-3 shrink-0" aria-hidden="true" />
+                      <span className="max-w-[14rem] truncate">{c.name}</span>
+                      <span className="rounded-full bg-[var(--surface-3)] px-1.5 py-0.25 text-[10px] tabular-nums text-foreground-muted">
+                        {c.document_count}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ) : null}
+
+          {recentQueries.length > 0 ? (
+            <div className="w-full space-y-2 pt-1">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-foreground-muted">
+                Recent searches
+              </p>
+              <div className="flex flex-wrap justify-center gap-2">
+                {recentQueries.slice(0, 6).map((q) => (
+                  <button
+                    key={q}
+                    type="button"
+                    onClick={() => onRunQuery(q)}
+                    className="inline-flex max-w-[16rem] items-center gap-1.5 rounded-full border border-border bg-[var(--surface-2)] px-3 py-1 text-xs text-foreground transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--surface-3)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                  >
+                    <Icon name="clock" className="h-3 w-3 shrink-0 text-foreground-muted" />
+                    <span className="truncate">{q}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : null}
+
+          <div className="lc-empty-hero__grid">
+            <div className="lc-empty-hero__tile">
+              <div className="lc-empty-hero__tile-head">
+                <Icon name="file-text" />
+                Uploaded documents
+              </div>
+              <p>
+                Search PDFs, decks, spreadsheets, notes, and media transcripts with highlighted
+                passages and citations.
+              </p>
+            </div>
+            <div className="lc-empty-hero__tile">
+              <div className="lc-empty-hero__tile-head">
+                <Icon name="message-square" />
+                Chat messages
+              </div>
+              <p>
+                Revisit grounded answers, summaries, and follow-ups from your permitted assistant
+                conversations.
+              </p>
+            </div>
+          </div>
+        </div>
       </div>
-      <WorkspacePanel
-        workspace="search"
-        panel="saved"
-        label="Saved searches"
-        initialWidth={640}
-        className="w-full max-w-2xl"
-      >
-        <SavedSearchesPanel collectionNames={collectionNames} onRun={onRunSaved} />
-      </WorkspacePanel>
+
+      {/* Side column: elevated Saved searches card */}
+      <div className="lg:col-span-5">
+        <WorkspacePanel
+          workspace="search"
+          panel="saved"
+          label="Saved searches"
+          className="lc-surface-card w-full p-4"
+        >
+          <SavedSearchesPanel collectionNames={collectionNames} onRun={onRunSaved} />
+        </WorkspacePanel>
+      </div>
     </div>
   );
 }
@@ -439,7 +612,7 @@ function LoadingState() {
   return (
     <div aria-busy="true" aria-label="Searching" className="space-y-3">
       {[0, 1, 2].map((i) => (
-        <div key={i} className="rounded-lg border border-border bg-surface p-4">
+        <div key={i} className="lc-surface-card p-5">
           <div className="lc-skeleton" style={{ width: '40%' }} />
           <div className="lc-skeleton" style={{ width: '100%', marginTop: 10 }} />
           <div className="lc-skeleton" style={{ width: '85%', marginTop: 8 }} />
@@ -453,29 +626,44 @@ function ErrorState({ message, onRetry }: { message: string; onRetry: () => void
   return (
     <div
       role="alert"
-      className="flex flex-col items-center gap-3 rounded-lg border border-danger/40 bg-danger/10 p-6 text-center"
+      className="lc-surface-card flex flex-col items-center gap-3 border-danger/40 p-8 text-center"
+      style={{
+        background: 'color-mix(in srgb, var(--danger) 6%, var(--surface))',
+      }}
     >
-      <Icon name="alert-triangle" aria-hidden="true" />
-      <p className="text-sm text-danger">{message}</p>
-      <button
-        type="button"
-        onClick={onRetry}
-        className="rounded-md border border-border bg-surface px-3 py-1.5 text-sm text-foreground hover:bg-surface-muted"
+      <span
+        aria-hidden="true"
+        className="grid h-11 w-11 place-items-center rounded-xl border border-danger/30 bg-[var(--danger-weak)] text-danger"
       >
+        <Icon name="alert-triangle" className="h-5 w-5" />
+      </span>
+      <p className="text-sm font-medium text-danger">{message}</p>
+      <button type="button" onClick={onRetry} className="lc-btn-secondary">
         Try again
       </button>
     </div>
   );
 }
 
-function EmptyState({ query }: { query: string }) {
+function EmptyState({ query, onClearSearch }: { query: string; onClearSearch: () => void }) {
   return (
-    <div className="flex flex-col items-center gap-2 py-16 text-center text-foreground-muted">
-      <Icon name="search" aria-hidden="true" />
-      <p className="text-sm">
-        No results for <span className="font-medium text-foreground">“{query}”</span>.
-      </p>
-      <p className="text-xs">Try different words, or check that the source has been indexed.</p>
+    <div className="lc-empty-hero">
+      <div className="lc-empty-hero__icon" aria-hidden="true">
+        <Icon name="search" />
+      </div>
+      <div>
+        <h2 className="lc-empty-hero__title">
+          No results for <span className="text-[var(--accent-strong)]">“{query}”</span>.
+        </h2>
+        <p className="lc-empty-hero__body">
+          Try broader wording, check spelling, or verify the file has finished indexing.
+        </p>
+      </div>
+      <div className="lc-empty-hero__actions">
+        <button type="button" onClick={onClearSearch} className="lc-btn-secondary">
+          Start a new search
+        </button>
+      </div>
     </div>
   );
 }
@@ -485,23 +673,35 @@ function EmptyState({ query }: { query: string }) {
  * keep the sidebar (rendered alongside) and offer a one-click reset of the scope
  * so the user is never stranded with an empty pane and an invisible filter.
  */
-function FilteredEmptyState({ query, onClear }: { query: string; onClear: () => void }) {
+function FilteredEmptyState({
+  query,
+  onClearFilters,
+  onClearSearch,
+}: {
+  query: string;
+  onClearFilters: () => void;
+  onClearSearch: () => void;
+}) {
   return (
-    <div
-      role="status"
-      className="rounded-lg border border-border bg-surface p-6 text-center text-sm text-foreground-muted"
-    >
-      <p>
-        No results for <span className="font-medium text-foreground">“{query}”</span> under the
-        active filters.
-      </p>
-      <button
-        type="button"
-        onClick={onClear}
-        className="mt-2 rounded-md border border-border bg-surface px-3 py-1.5 text-foreground hover:bg-surface-muted"
-      >
-        Clear filters
-      </button>
+    <div role="status" className="lc-empty-hero">
+      <div className="lc-empty-hero__icon" aria-hidden="true">
+        <Icon name="filter" />
+      </div>
+      <div>
+        <h2 className="lc-empty-hero__title">No matching results</h2>
+        <p className="lc-empty-hero__body">
+          No results for <span className="font-medium text-foreground">“{query}”</span> under the
+          active filters.
+        </p>
+      </div>
+      <div className="lc-empty-hero__actions">
+        <button type="button" onClick={onClearFilters} className="lc-btn-primary">
+          Clear filters
+        </button>
+        <button type="button" onClick={onClearSearch} className="lc-btn-secondary">
+          Start a new search
+        </button>
+      </div>
     </div>
   );
 }

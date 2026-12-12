@@ -26,12 +26,26 @@ interface SavedSearchesPanelProps {
 
 export function SavedSearchesPanel({ collectionNames, onRun }: SavedSearchesPanelProps) {
   const query = useSavedSearches();
+  const count = query.data?.items.length ?? 0;
 
   return (
     <section aria-labelledby="saved-searches-heading" className="w-full text-left">
-      <h2 id="saved-searches-heading" className="mb-2 text-sm font-semibold text-foreground">
-        Saved searches
-      </h2>
+      <div className="mb-3 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <span
+            aria-hidden="true"
+            className="grid h-7 w-7 place-items-center rounded-lg border border-[var(--accent-line)] bg-[var(--accent-weak)] text-[var(--accent-strong)]"
+          >
+            <Icon name="list" className="h-3.5 w-3.5" />
+          </span>
+          <h2 id="saved-searches-heading" className="text-sm font-semibold text-foreground">
+            Saved searches
+          </h2>
+        </div>
+        {query.isSuccess && count > 0 ? (
+          <span className="lc-badge tabular-nums">{count}</span>
+        ) : null}
+      </div>
       <SavedSearchesBody query={query} collectionNames={collectionNames} onRun={onRun} />
     </section>
   );
@@ -83,15 +97,24 @@ function SavedSearchesBody({
   const items = query.data.items;
   if (items.length === 0) {
     return (
-      <p className="rounded-md border border-dashed border-border px-3 py-4 text-sm text-foreground-muted">
-        No saved searches yet. Run a search, then choose <b>Save search</b> above the results to
-        keep it here.
-      </p>
+      <div className="flex flex-col items-center gap-2 rounded-xl border border-dashed border-border bg-[var(--surface-2)] px-4 py-7 text-center">
+        <span
+          aria-hidden="true"
+          className="grid h-9 w-9 place-items-center rounded-lg border border-border bg-surface text-foreground-muted shadow-[var(--shadow-sm)]"
+        >
+          <Icon name="inbox" className="h-4 w-4" />
+        </span>
+        <p className="text-sm leading-relaxed text-foreground-muted">
+          No saved searches yet. Run a search, then choose{' '}
+          <b className="font-semibold text-foreground">Save search</b> above the results to keep it
+          here.
+        </p>
+      </div>
     );
   }
 
   return (
-    <ul className="divide-y divide-border rounded-md border border-border">
+    <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-surface">
       {items.map((saved) => (
         <SavedSearchRow
           key={saved.id}
@@ -128,7 +151,7 @@ function SavedSearchRow({
   const remove = useDeleteSavedSearch();
 
   return (
-    <li className="flex items-center gap-3 px-3 py-2">
+    <li className="flex items-center gap-3 px-3.5 py-2.5 transition-colors hover:bg-surface-muted/70">
       <Icon name="list" className="h-4 w-4 shrink-0 text-foreground-muted" aria-hidden="true" />
       <div className="min-w-0 flex-1">
         <p className="truncate text-sm font-medium text-foreground" title={saved.name}>
@@ -147,7 +170,7 @@ function SavedSearchRow({
         type="button"
         onClick={onRun}
         aria-label={`Run saved search ${saved.name}`}
-        className="shrink-0 rounded-md border border-border px-2.5 py-1 text-xs font-medium text-foreground hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+        className="shrink-0 rounded-md border border-border bg-surface px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:border-[var(--border-strong)] hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
       >
         Run
       </button>
@@ -156,7 +179,7 @@ function SavedSearchRow({
         onClick={() => remove.mutate(saved.id)}
         disabled={remove.isPending}
         aria-label={`Delete saved search ${saved.name}`}
-        className="shrink-0 rounded-md px-2 py-1 text-xs text-foreground-muted hover:text-danger disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+        className="shrink-0 rounded-md px-2 py-1 text-xs text-foreground-muted transition-colors hover:bg-danger/10 hover:text-danger disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
       >
         {remove.isPending ? 'Deleting…' : 'Delete'}
       </button>

@@ -65,8 +65,8 @@ export function RiskTierPanel() {
   const tiers = query.data?.items ?? [];
 
   return (
-    <section aria-labelledby="admin-risk-heading" className="rounded-lg border border-border">
-      <header className="border-b border-border px-4 py-3">
+    <section aria-labelledby="admin-risk-heading" className="lc-surface-card overflow-hidden">
+      <header className="border-b border-border px-5 py-4">
         <h2 id="admin-risk-heading" className="text-sm font-semibold text-foreground">
           Approvals &amp; risk tiers
         </h2>
@@ -82,6 +82,7 @@ export function RiskTierPanel() {
         isEmpty={tiers.length === 0}
         emptyMessage="No risk tiers are configured."
         onRetry={() => void query.refetch()}
+        deadEndStatuses={[401, 403]}
         loadingRows={4}
       >
         <RiskTierTable tiers={tiers} />

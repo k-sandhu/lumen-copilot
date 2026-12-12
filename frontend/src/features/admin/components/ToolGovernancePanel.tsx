@@ -62,7 +62,7 @@ function ToggleSwitch({
         disabled={disabled}
         aria-label={label}
         onChange={onToggle}
-        className="h-4 w-4 accent-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50"
+        className="lc-switch"
       />
       <span className="text-xs font-medium text-foreground-muted">{checked ? 'On' : 'Off'}</span>
     </label>
@@ -138,7 +138,7 @@ function ToolRow({
                 Disabled for this tenant. Clearing approval does not enable the tool.
               </p>
             ) : tool.requires_approval ? (
-              <p className="mt-1 max-w-[22rem] text-xs text-warning" role="note">
+              <p className="mt-1 max-w-[22rem] text-xs text-warn" role="note">
                 No approver exists yet, so this <strong>refuses every call</strong> for the whole
                 tenant. Clear it to pre-approve the tool.
               </p>
@@ -240,8 +240,8 @@ export function ToolGovernancePanel() {
   const savingTool = mutation.isPending ? (mutation.variables?.tool_name ?? null) : null;
 
   return (
-    <section aria-labelledby="admin-tools-heading" className="rounded-lg border border-border">
-      <header className="border-b border-border px-4 py-3">
+    <section aria-labelledby="admin-tools-heading" className="lc-surface-card overflow-hidden">
+      <header className="border-b border-border px-5 py-4">
         <h2 id="admin-tools-heading" className="text-sm font-semibold text-foreground">
           Tool governance
         </h2>
@@ -278,6 +278,7 @@ export function ToolGovernancePanel() {
         isEmpty={tools.length === 0}
         emptyMessage="No tools are registered."
         onRetry={() => void query.refetch()}
+        deadEndStatuses={[401, 403]}
         loadingRows={5}
       >
         <ToolPolicyTable tools={tools} savingTool={savingTool} onSet={handleSet} />

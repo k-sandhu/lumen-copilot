@@ -119,13 +119,13 @@ export function TaskMembers({
       <ul className="tasks-member-rows">
         {list.members.map((member) => (
           <li key={member.id}>
-            <span>
-              {member.email}
-              {member.id === list.owner_id && <small> · Owner</small>}
+            <span className="tasks-member-identity">
+              <span>{member.email}</span>
+              {member.id === list.owner_id && <span className="tasks-owner-badge">Owner</span>}
             </span>
             {ownsList && member.id !== list.owner_id && (
               <button
-                className="tasks-button"
+                className="tasks-button tasks-button--compact"
                 type="button"
                 disabled={action.busy}
                 aria-label={`Remove access for ${member.email}`}

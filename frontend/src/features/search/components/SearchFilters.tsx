@@ -172,22 +172,35 @@ function FilterRow({
       aria-checked={active}
       onClick={onClick}
       className={cn(
-        'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm transition-colors hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent',
-        active ? 'text-foreground' : 'text-foreground-muted',
+        'flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent',
+        active
+          ? 'bg-[var(--accent-weak)] font-medium text-[var(--accent-strong)]'
+          : 'text-foreground-muted hover:bg-surface-muted hover:text-foreground',
       )}
     >
       <span
         aria-hidden="true"
         className={cn(
-          'flex h-4 w-4 shrink-0 items-center justify-center rounded border',
-          active ? 'border-accent bg-accent text-white' : 'border-border bg-surface',
+          'flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors',
+          active
+            ? 'border-accent bg-accent text-[var(--accent-contrast)]'
+            : 'border-border bg-surface',
         )}
       >
         {active ? <Icon name="check" /> : null}
       </span>
       <span className={cn('min-w-0 flex-1 truncate', capitalize && 'capitalize')}>{label}</span>
       {count !== undefined ? (
-        <span className="shrink-0 text-xs tabular-nums text-foreground-muted">{count}</span>
+        <span
+          className={cn(
+            'shrink-0 rounded-full px-1.5 py-0.5 text-[11px] tabular-nums',
+            active
+              ? 'bg-surface/80 text-[var(--accent-strong)]'
+              : 'bg-[var(--surface-3)] text-foreground-muted',
+          )}
+        >
+          {count}
+        </span>
       ) : null}
     </button>
   );

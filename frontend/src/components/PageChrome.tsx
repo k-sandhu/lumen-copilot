@@ -31,10 +31,12 @@ export function PageChrome({ title, actions, onToggleNav, navOpen, children }: P
   const inShell = useInAppShell();
 
   // Inside the shell the chrome is redundant — render only the body, filling the
-  // shell's main and owning its own scroll (min-h-0 contained overflow).
+  // shell's main and owning its own scroll (min-h-0 contained overflow). Using
+  // the shell's tinted canvas (`--bg`) lets elevated `bg-surface` cards and
+  // panels stand out cleanly in every theme and mode.
   if (inShell) {
     return (
-      <div className="flex min-h-0 flex-1 flex-col bg-surface text-foreground">{children}</div>
+      <div className="flex min-h-0 flex-1 flex-col bg-[var(--bg)] text-foreground">{children}</div>
     );
   }
 

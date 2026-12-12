@@ -9,7 +9,7 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ScrollArea } from '@/components/ScrollArea';
-import { Icon } from '@/ui';
+import { Icon, KpiCard } from '@/ui';
 import { useMarkDeliveryRead, useRunDeliveries } from '../model/queries';
 import { DeliveryRow } from './DeliveryRow';
 import { EmptyState, ErrorState, Pagination, SkeletonRows } from './StateViews';
@@ -19,10 +19,7 @@ export function RunInbox() {
   const [cursorStack, setCursorStack] = useState<(string | undefined)[]>([undefined]);
 
   const cursor = cursorStack[cursorStack.length - 1];
-  const query = useMemo(
-    () => ({ unread: unreadOnly || undefined, cursor }),
-    [unreadOnly, cursor],
-  );
+  const query = useMemo(() => ({ unread: unreadOnly || undefined, cursor }), [unreadOnly, cursor]);
 
   const deliveries = useRunDeliveries(query);
   const markRead = useMarkDeliveryRead();
@@ -34,55 +31,67 @@ export function RunInbox() {
   };
   const prevPage = () => setCursorStack((s) => (s.length > 1 ? s.slice(0, -1) : s));
 
+  const items = deliveries.data?.items ?? [];
+  const unreadCount = items.filter((d) => d.status !== 'read').length;
+  const readCount = items.length - unreadCount;
+  const showPagination = items.length > 0 || cursorStack.length > 1;
+
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="shrink-0 space-y-3 border-b border-border px-4 pb-4 pt-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <p className="text-sm text-foreground-muted">
-            Completed runs delivered to you — open one for its full cited transcript.
-          </p>
-          <Link
-            to="/runs"
-            className="inline-flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-sm hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-          >
-            <Icon name="calendar" className="shrink-0" />
-            Run history
-          </Link>
-        </div>
-
-        <label className="flex w-fit items-center gap-2 text-sm text-foreground-muted">
-          <input
-            type="checkbox"
-            checked={unreadOnly}
-            onChange={(e) => {
-              setUnreadOnly(e.target.checked);
-              resetPaging();
-            }}
-            className="rounded border-border"
-          />
-          Unread only
-        </label>
-      </div>
-
       <div className="min-h-0 flex-1">
-        <ScrollArea viewportClassName="px-4 py-3">
-          <InboxBody
-            query={deliveries}
-            unreadOnly={unreadOnly}
-            onMarkRead={(id) => markRead.mutate(id)}
-            markingRead={markRead.isPending}
-          />
+        <ScrollArea viewportClassName="px-6 py-6">
+          <div className="mx-auto max-w-6xl space-y-5">
+            {deliveries.isSuccess && items.length > 0 ? (
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <KpiCard label="Deliveries" value={items.length} />
+                <KpiCard
+                  label="Unread"
+                  value={unreadCount}
+                  delta={unreadCount > 0 ? 'Awaiting review' : 'All caught up'}
+                  trend={unreadCount > 0 ? 'up' : 'flat'}
+                />
+                <KpiCard label="Read" value={readCount} />
+              </div>
+            ) : null}
+
+            <div className="lc-surface-card flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+              <p className="text-sm text-foreground-muted">
+                Completed runs delivered to you — open one for its full cited transcript.
+              </p>
+              <label className="inline-flex cursor-pointer items-center gap-2.5 text-sm font-medium text-foreground">
+                <input
+                  type="checkbox"
+                  checked={unreadOnly}
+                  onChange={(e) => {
+                    setUnreadOnly(e.target.checked);
+                    resetPaging();
+                  }}
+                  className="lc-switch"
+                />
+                Unread only
+              </label>
+            </div>
+
+            <InboxBody
+              query={deliveries}
+              unreadOnly={unreadOnly}
+              onMarkRead={(id) => markRead.mutate(id)}
+              markingRead={markRead.isPending}
+            />
+          </div>
         </ScrollArea>
       </div>
 
-      <Pagination
-        label="Inbox pagination"
-        page={cursorStack.length}
-        canPrev={cursorStack.length > 1}
-        canNext={Boolean(deliveries.data?.next_cursor)}
-        onPrev={prevPage}
-        onNext={nextPage}
-      />
+      {showPagination ? (
+        <Pagination
+          label="Inbox pagination"
+          page={cursorStack.length}
+          canPrev={cursorStack.length > 1}
+          canNext={Boolean(deliveries.data?.next_cursor)}
+          onPrev={prevPage}
+          onNext={nextPage}
+        />
+      ) : null}
     </div>
   );
 }
@@ -114,13 +123,38 @@ function InboxBody({
   if (query.data.items.length === 0) {
     return unreadOnly ? (
       <EmptyState
+        icon="check"
         title="You’re all caught up"
         message="No unread run deliveries. Uncheck “Unread only” to see everything."
       />
     ) : (
       <EmptyState
+        icon="inbox"
         title="No run deliveries yet"
         message="When a scheduled or manual run completes, its result lands here."
+        action={
+          <Link to="/schedules" className="lc-btn-primary">
+            <Icon name="calendar" className="shrink-0" />
+            Create a schedule
+          </Link>
+        }
+        tiles={[
+          {
+            icon: 'inbox',
+            title: 'Inbox briefings',
+            body: 'Completed scheduled runs deliver concise executive summaries straight to your inbox.',
+          },
+          {
+            icon: 'file-text',
+            title: 'Cited transcripts',
+            body: 'Open any delivery in one click to inspect the complete grounded answer and sources.',
+          },
+          {
+            icon: 'check',
+            title: 'Read tracking',
+            body: 'Filter down to unread deliveries and mark briefings read as you work through them.',
+          },
+        ]}
       />
     );
   }

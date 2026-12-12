@@ -341,9 +341,7 @@ export function GroupsPanel() {
     };
     try {
       await remove.mutateAsync(group.id);
-      finish(
-        `Deleted ${group.name}. Anything shared with it is no longer reachable through it.`,
-      );
+      finish(`Deleted ${group.name}. Anything shared with it is no longer reachable through it.`);
     } catch (error) {
       // A 404 means someone else already deleted it — that IS the outcome the
       // admin asked for, so report it as done rather than as a failure they
@@ -360,8 +358,8 @@ export function GroupsPanel() {
   };
 
   return (
-    <section aria-labelledby="admin-groups-heading" className="rounded-lg border border-border">
-      <header className="border-b border-border px-4 py-3">
+    <section aria-labelledby="admin-groups-heading" className="lc-surface-card overflow-hidden">
+      <header className="border-b border-border px-5 py-4">
         <h2 id="admin-groups-heading" className="text-sm font-semibold text-foreground">
           Groups
         </h2>
@@ -455,9 +453,7 @@ export function GroupsPanel() {
         the read was REFUSED: offering a write that can only be refused too is
         the same dead end the retry button would have been.
       */}
-      {readForbidden ? null : (
-        <CreateGroupForm busy={create.isPending} onCreate={handleCreate} />
-      )}
+      {readForbidden ? null : <CreateGroupForm busy={create.isPending} onCreate={handleCreate} />}
 
       {/*
         Keyed by group id so switching selection REMOUNTS the section. Without

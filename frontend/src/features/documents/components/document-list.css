@@ -2,6 +2,22 @@
   container: lc-document-list / inline-size;
 }
 
+.lc-document-filename {
+  max-width: clamp(14rem, 32cqi, 26rem);
+}
+
+@media (max-width: 767px) {
+  .lc-page-header.lc-documents-header {
+    padding: 0.5rem 0.75rem;
+  }
+
+  .lc-workspace-panel.lc-documents-files-panel:not([data-panel-hidden='true']) {
+    --lc-panel-default-height: auto;
+    block-size: auto;
+    max-block-size: none;
+  }
+}
+
 .lc-document-open {
   display: inline-flex;
   width: 100%;
@@ -47,9 +63,11 @@
     padding: 0.65rem;
   }
 
-  .lc-document-row td {
+  .lc-document-table .lc-document-row td {
+    width: auto;
     min-width: 0;
     padding: 0;
+    white-space: normal;
     overflow-wrap: anywhere;
   }
 
@@ -76,8 +94,14 @@
   }
 
   .lc-document-cell--name .lc-document-filename {
+    max-width: none;
     white-space: normal;
     overflow-wrap: anywhere;
+  }
+
+  .lc-document-cell--space .lc-document-space {
+    max-width: none;
+    white-space: normal;
   }
 
   .lc-document-cell--status,

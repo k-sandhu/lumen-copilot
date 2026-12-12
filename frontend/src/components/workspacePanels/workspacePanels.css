@@ -9,7 +9,6 @@
   block-size: var(--lc-panel-height, var(--lc-panel-default-height, auto));
   max-inline-size: min(100%, var(--lc-panel-limit-width, 100%));
   max-block-size: var(--lc-panel-limit-height, calc(100dvh - 4.5rem));
-  isolation: isolate;
 }
 
 .lc-workspace-panel--organizer {
@@ -32,40 +31,57 @@
 }
 
 .lc-workspace-panel[data-panel-hidden='true'] {
+  align-self: flex-start;
   inline-size: fit-content;
   block-size: auto;
   max-inline-size: 100%;
   max-block-size: none;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md, 0.5rem);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
 }
 
 .lc-workspace-panel__tools {
   display: flex;
   min-inline-size: 0;
-  min-block-size: 2rem;
+  min-block-size: 1.6rem;
   flex: 0 0 auto;
+  align-items: center;
   justify-content: flex-end;
-  gap: 0.2rem;
-  padding: 0.15rem 0.55rem;
-  border-block-end: 1px solid var(--border);
-  background: var(--surface);
+  gap: 0.15rem;
+  padding: 0.15rem 0.45rem;
+  background: transparent;
+  opacity: 0.76;
+  transition: opacity var(--dur-1, 0.12s) var(--ease, ease);
+}
+
+.lc-workspace-panel:hover > .lc-workspace-panel__tools,
+.lc-workspace-panel:focus-within > .lc-workspace-panel__tools,
+.lc-workspace-panel[data-panel-hidden='true'] > .lc-workspace-panel__tools {
+  opacity: 1;
 }
 
 .lc-workspace-panel__tools button {
   display: inline-flex;
-  min-inline-size: 1.8rem;
-  min-block-size: 1.8rem;
+  min-inline-size: 1.55rem;
+  min-block-size: 1.55rem;
   align-items: center;
   justify-content: center;
-  gap: 0.4rem;
-  padding-inline: 0.4rem;
-  border-radius: var(--r-sm, 0.3rem);
+  gap: 0.35rem;
+  padding-inline: 0.35rem;
+  border-radius: var(--r-sm, 0.35rem);
   color: var(--text-muted);
-  font-size: 0.8rem;
+  font-size: 0.78rem;
+  font-weight: 500;
   overflow-wrap: anywhere;
+  transition:
+    background var(--dur-1, 0.12s),
+    color var(--dur-1, 0.12s);
 }
 
 .lc-workspace-panel__tools button:disabled {
-  opacity: 0.5;
+  opacity: 0.45;
 }
 .lc-workspace-panel__tools button:not(:disabled):hover {
   background: var(--surface-3);
@@ -103,12 +119,21 @@
 .lc-workspace-panel__handle::after {
   border-radius: 999px;
   background: var(--border-strong);
+  opacity: 0.32;
+  transition:
+    background var(--dur-1, 0.12s),
+    opacity var(--dur-1, 0.12s);
   content: '';
+}
+
+.lc-workspace-panel:hover > .lc-workspace-panel__handle::after {
+  opacity: 0.72;
 }
 
 .lc-workspace-panel__handle:hover::after,
 .lc-workspace-panel__handle:focus-visible::after {
   background: var(--accent);
+  opacity: 1;
 }
 
 .lc-workspace-panel__handle--width {
@@ -143,6 +168,10 @@
 }
 
 @media (pointer: coarse) {
+  .lc-workspace-panel__tools {
+    opacity: 1;
+  }
+
   .lc-workspace-panel__tools button {
     min-inline-size: 2.5rem;
     min-block-size: 2.5rem;

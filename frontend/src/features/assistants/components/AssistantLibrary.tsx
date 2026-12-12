@@ -21,10 +21,11 @@ import { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ApiError, createChatSession } from '@/api';
 import type { Assistant, AssistantStatus } from '@/api';
+import { useCurrentUser } from '@/features/auth';
 import { useChatStore } from '@/features/chat/controls';
 import { chatSessionPath } from '@/features/chat/launch';
 import { ScrollArea } from '@/components/ScrollArea';
-import { Icon } from '@/ui';
+import { Icon, KpiCard } from '@/ui';
 import { usePrincipalAbortScope } from '@/lib/usePrincipalAbortScope';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { assistantKeys, useAssistants, useMembers, useModels } from '../model/queries';
@@ -44,6 +45,8 @@ export function AssistantLibrary() {
   const query = useAssistants();
   const models = useModels();
   const members = useMembers();
+  const me = useCurrentUser();
+  const currentUserId = me.data?.id;
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const lifetime = usePrincipalAbortScope();
@@ -72,6 +75,17 @@ export function AssistantLibrary() {
   const data = query.data?.items;
   const items = useMemo(() => data ?? [], [data]);
   const filtered = useMemo(() => filterAssistants(items, search, status), [items, search, status]);
+  const summary = useMemo(() => {
+    let published = 0;
+    let drafts = 0;
+    let featured = 0;
+    for (const a of items) {
+      if (a.status === 'published') published += 1;
+      else if (a.status === 'draft') drafts += 1;
+      if (a.featured) featured += 1;
+    }
+    return { total: items.length, published, drafts, featured };
+  }, [items]);
 
   const handleStart = (assistant: Assistant) => {
     const signal = lifetime.current?.signal;
@@ -111,87 +125,120 @@ export function AssistantLibrary() {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <header className="flex shrink-0 flex-wrap items-start justify-between gap-3 border-b border-border px-5 py-4">
-        <div className="min-w-0">
-          <h1 className="text-base font-semibold">Assistants</h1>
-          <p className="mt-0.5 text-sm text-foreground-muted">
-            Saved, governed chat configurations — pick one to start a grounded chat, or build your
-            own.
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Link
-            to="/assistants/skills"
-            className="inline-flex items-center rounded-md border border-border px-3 py-1.5 text-sm font-medium hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-          >
-            Built-in skills
-          </Link>
-          <Link
-            to="/assistants/describe"
-            className="inline-flex items-center gap-1.5 rounded-md border border-accent px-3 py-1.5 text-sm font-medium text-accent hover:bg-accent/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-          >
-            <Icon name="sparkles" className="shrink-0" />
-            Describe your assistant
-          </Link>
-          <Link
-            to="/assistants/new"
-            className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-white hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-          >
-            <Icon name="plus" className="shrink-0" />
-            New assistant
-          </Link>
+      <header className="lc-page-header">
+        <div className="lc-page-header__inner">
+          <div className="min-w-0">
+            <span className="lc-page-header__eyebrow">
+              <Icon name="sparkles" aria-hidden="true" />
+              AI Workforce
+            </span>
+            <h1 className="lc-page-header__title">Assistants</h1>
+            <p className="lc-page-header__sub">
+              Saved, governed chat configurations — pick one to start a grounded chat, or build your
+              own.
+            </p>
+          </div>
+          <div className="lc-page-header__actions">
+            <Link to="/assistants/skills" className="lc-btn-secondary">
+              Built-in skills
+            </Link>
+            <Link
+              to="/assistants/describe"
+              className="lc-btn-secondary border-[var(--accent-line)] text-[var(--accent-strong)]"
+            >
+              <Icon name="sparkles" className="shrink-0" />
+              Describe your assistant
+            </Link>
+            <Link to="/assistants/new" className="lc-btn-primary">
+              <Icon name="plus" className="shrink-0" />
+              New assistant
+            </Link>
+          </div>
         </div>
       </header>
 
-      {/* Search + status filter — only meaningful once there are assistants. */}
-      {query.isSuccess && items.length > 0 ? (
-        <div className="flex shrink-0 flex-wrap items-center gap-3 border-b border-border px-5 py-3">
-          <label className="relative min-w-0 flex-1">
-            <span className="sr-only">Search assistants</span>
-            <Icon
-              name="search"
-              className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-foreground-muted"
-            />
-            <input
-              type="search"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search by name, description, or owner"
-              className="w-full rounded-md border border-border bg-surface py-1.5 pl-8 pr-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-accent"
-            />
-          </label>
-          <div className="flex items-center gap-1" role="group" aria-label="Filter by status">
-            {STATUS_FILTERS.map((f) => (
-              <button
-                key={f.value}
-                type="button"
-                aria-pressed={status === f.value}
-                onClick={() => setStatus(f.value)}
-                className={
-                  status === f.value
-                    ? 'rounded-md bg-accent px-2.5 py-1 text-xs font-medium text-white'
-                    : 'rounded-md border border-border px-2.5 py-1 text-xs hover:bg-surface-muted'
-                }
-              >
-                {f.label}
-              </button>
-            ))}
-          </div>
-        </div>
-      ) : null}
-
       <div className="min-h-0 flex-1">
-        <ScrollArea viewportClassName="px-5 py-5">
-          <Body
-            query={query}
-            items={items}
-            filtered={filtered}
-            models={models.data?.items}
-            members={members.data?.items}
-            startingId={startingId}
-            startError={startError}
-            onStart={handleStart}
-          />
+        <ScrollArea viewportClassName="px-6 py-6">
+          <div className="mx-auto max-w-7xl space-y-5">
+            {/* Summary KPIs + search/filter — only meaningful once there are assistants. */}
+            {query.isSuccess && items.length > 0 ? (
+              <>
+                <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+                  <KpiCard label="Total assistants" value={summary.total} />
+                  <KpiCard
+                    label="Published"
+                    value={summary.published}
+                    delta={`${Math.round((summary.published / summary.total) * 100)}% ready`}
+                    trend={summary.published > 0 ? 'up' : 'flat'}
+                  />
+                  <KpiCard
+                    label="Drafts"
+                    value={summary.drafts}
+                    delta={summary.drafts > 0 ? 'Pending publish' : 'None waiting'}
+                  />
+                  <KpiCard
+                    label="Featured"
+                    value={summary.featured}
+                    delta={summary.featured > 0 ? 'Library picks' : 'Not pinned yet'}
+                  />
+                </div>
+
+                <div className="lc-surface-card flex flex-wrap items-center gap-3 p-3.5">
+                  <label className="relative min-w-[14rem] flex-1">
+                    <span className="sr-only">Search assistants</span>
+                    <Icon
+                      name="search"
+                      className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-foreground-muted"
+                    />
+                    <input
+                      type="search"
+                      value={search}
+                      onChange={(e) => setSearch(e.target.value)}
+                      placeholder="Search by name, description, or owner"
+                      className="w-full rounded-lg border border-border bg-[var(--surface-2)] py-2 pl-9 pr-3 text-sm outline-none transition-colors focus:bg-surface focus-visible:ring-2 focus-visible:ring-accent"
+                    />
+                  </label>
+                  <div
+                    className="inline-flex flex-wrap items-center gap-1 rounded-lg border border-border bg-[var(--surface-3)] p-1"
+                    role="group"
+                    aria-label="Filter by status"
+                  >
+                    {STATUS_FILTERS.map((f) => (
+                      <button
+                        key={f.value}
+                        type="button"
+                        aria-pressed={status === f.value}
+                        onClick={() => setStatus(f.value)}
+                        className={
+                          status === f.value
+                            ? 'rounded-md bg-accent px-3 py-1 text-xs font-semibold text-[var(--accent-contrast)] shadow-sm transition-colors'
+                            : 'rounded-md px-3 py-1 text-xs font-medium text-foreground-muted transition-colors hover:text-foreground'
+                        }
+                      >
+                        {f.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </>
+            ) : null}
+
+            <Body
+              query={query}
+              items={items}
+              filtered={filtered}
+              models={models.data?.items}
+              members={members.data?.items}
+              currentUserId={currentUserId}
+              startingId={startingId}
+              startError={startError}
+              onStart={handleStart}
+              onClearFilters={() => {
+                setSearch('');
+                setStatus('all');
+              }}
+            />
+          </div>
         </ScrollArea>
       </div>
     </div>
@@ -230,18 +277,22 @@ function Body({
   filtered,
   models,
   members,
+  currentUserId,
   startingId,
   startError,
   onStart,
+  onClearFilters,
 }: {
   query: AssistantsQuery;
   items: Assistant[];
   filtered: Assistant[];
   models: Parameters<typeof AssistantCard>[0]['models'];
   members: Parameters<typeof AssistantCard>[0]['members'];
+  currentUserId?: string;
   startingId: string | null;
   startError: { id: string; message: string } | null;
   onStart: (assistant: Assistant) => void;
+  onClearFilters: () => void;
 }) {
   if (query.isPending) return <LoadingGrid />;
   if (query.isError) {
@@ -254,7 +305,7 @@ function Body({
     );
   }
   if (items.length === 0) return <EmptyState />;
-  if (filtered.length === 0) return <NoMatches />;
+  if (filtered.length === 0) return <NoMatches onClear={onClearFilters} />;
 
   return (
     <ul aria-label="Assistants" className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
@@ -264,6 +315,7 @@ function Body({
             assistant={assistant}
             models={models}
             members={members}
+            currentUserId={currentUserId}
             starting={startingId === assistant.id}
             startError={startError?.id === assistant.id ? startError.message : null}
             onStart={onStart}
@@ -284,19 +336,16 @@ function LoadingGrid() {
     >
       <span className="sr-only">Loading assistants…</span>
       {[0, 1, 2, 3, 4, 5].map((i) => (
-        <div
-          key={i}
-          className="h-56 rounded-lg border border-border bg-surface p-4"
-          aria-hidden="true"
-        >
+        <div key={i} className="lc-surface-card h-56 p-5" aria-hidden="true">
           <div className="flex gap-3">
-            <div className="lc-skeleton" style={{ width: 36, height: 36, borderRadius: 8 }} />
+            <div className="lc-skeleton" style={{ width: 40, height: 40, borderRadius: 10 }} />
             <div className="grow space-y-2">
               <div className="lc-skeleton" style={{ width: '55%' }} />
               <div className="lc-skeleton" style={{ width: '80%' }} />
             </div>
           </div>
-          <div className="lc-skeleton" style={{ width: '100%', marginTop: 24, height: 36 }} />
+          <div className="lc-skeleton" style={{ width: '100%', marginTop: 24, height: 48 }} />
+          <div className="lc-skeleton" style={{ width: '65%', marginTop: 18, height: 34 }} />
         </div>
       ))}
     </div>
@@ -305,41 +354,83 @@ function LoadingGrid() {
 
 function EmptyState() {
   return (
-    <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed border-border px-6 py-20 text-center">
-      <span className="grid h-12 w-12 place-items-center rounded-xl bg-surface-muted text-foreground-muted">
-        <Icon name="sparkles" />
-      </span>
-      <div>
-        <p className="text-sm font-medium">Create your first assistant</p>
-        <p className="mx-auto mt-1 max-w-sm text-sm text-foreground-muted">
-          Give it plain-language instructions, pick a model and the sources it can read, and share
-          it with your team — no code required.
-        </p>
-      </div>
-      <div className="flex flex-wrap items-center justify-center gap-2">
-        <Link
-          to="/assistants/describe"
-          className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-white hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-        >
-          <Icon name="sparkles" className="shrink-0" />
-          Describe your assistant
-        </Link>
-        <Link
-          to="/assistants/new"
-          className="inline-flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-sm font-medium hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-        >
-          <Icon name="plus" className="shrink-0" />
-          Start from a blank form
-        </Link>
+    <div className="mx-auto max-w-4xl py-2">
+      <div className="lc-empty-hero">
+        <span className="lc-empty-hero__icon" aria-hidden="true">
+          <Icon name="sparkles" />
+        </span>
+        <div>
+          <h2 className="lc-empty-hero__title">Create your first assistant</h2>
+          <p className="lc-empty-hero__body">
+            Give it plain-language instructions, pick a model and the sources it can read, and share
+            it with your team — no code required.
+          </p>
+        </div>
+        <div className="lc-empty-hero__actions">
+          <Link to="/assistants/describe" className="lc-btn-primary">
+            <Icon name="sparkles" className="shrink-0" />
+            Describe your assistant
+          </Link>
+          <Link to="/assistants/new" className="lc-btn-secondary">
+            <Icon name="plus" className="shrink-0" />
+            Start from a blank form
+          </Link>
+        </div>
+        <div className="lc-empty-hero__grid" aria-label="Starter blueprints">
+          <div className="lc-empty-hero__tile">
+            <div className="lc-empty-hero__tile-head">
+              <Icon name="message-square" aria-hidden="true" />
+              <span>Knowledge Q&amp;A</span>
+            </div>
+            <p>
+              Answer policy and handbook questions with verified inline citations scoped to approved
+              team spaces.
+            </p>
+          </div>
+          <div className="lc-empty-hero__tile">
+            <div className="lc-empty-hero__tile-head">
+              <Icon name="file-text" aria-hidden="true" />
+              <span>Document Analyst</span>
+            </div>
+            <p>
+              Compare contracts, extract key terms, and synthesize lengthy reports across connected
+              repositories.
+            </p>
+          </div>
+          <div className="lc-empty-hero__tile">
+            <div className="lc-empty-hero__tile-head">
+              <Icon name="calendar" aria-hidden="true" />
+              <span>Scheduled Digest</span>
+            </div>
+            <p>
+              Pair an assistant with a recurring schedule to deliver cited status briefings straight
+              to your run inbox.
+            </p>
+          </div>
+        </div>
       </div>
     </div>
   );
 }
 
-function NoMatches() {
+function NoMatches({ onClear }: { onClear: () => void }) {
   return (
-    <div className="rounded-xl border border-dashed border-border px-6 py-16 text-center text-sm text-foreground-muted">
-      No assistants match your search or filter.
+    <div className="lc-surface-card mx-auto flex max-w-xl flex-col items-center gap-3 px-6 py-14 text-center">
+      <span
+        aria-hidden="true"
+        className="grid h-11 w-11 place-items-center rounded-xl border border-border bg-[var(--surface-2)] text-foreground-muted"
+      >
+        <Icon name="search" />
+      </span>
+      <div>
+        <p className="text-sm font-medium">No assistants match your search or filter.</p>
+        <p className="mt-1 text-xs text-foreground-muted">
+          Try a different keyword or reset the status filter.
+        </p>
+      </div>
+      <button type="button" onClick={onClear} className="lc-btn-secondary">
+        Clear filters
+      </button>
     </div>
   );
 }
@@ -366,18 +457,13 @@ function ErrorState({
   return (
     <div
       role="alert"
-      className="flex flex-col items-center gap-3 rounded-xl border border-danger/40 bg-danger/10 p-8 text-center"
+      className="mx-auto flex max-w-2xl flex-col items-center gap-3 rounded-xl border border-danger/40 bg-danger/10 p-8 text-center shadow-sm"
     >
-      <Icon name="alert-triangle" aria-hidden="true" />
-      <p className="text-sm font-medium text-danger">Couldn’t load assistants</p>
+      <Icon name="alert-triangle" aria-hidden="true" className="text-danger" />
+      <p className="text-sm font-semibold text-danger">Couldn’t load assistants</p>
       <p className="max-w-sm text-sm text-foreground-muted">{message}</p>
       {!unauthorized ? (
-        <button
-          type="button"
-          onClick={onRetry}
-          disabled={busy}
-          className="rounded-md border border-border bg-surface px-3 py-1.5 text-sm hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-60"
-        >
+        <button type="button" onClick={onRetry} disabled={busy} className="lc-btn-secondary">
           {busy ? 'Retrying…' : 'Retry'}
         </button>
       ) : null}

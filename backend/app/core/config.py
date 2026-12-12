@@ -511,7 +511,8 @@ class Settings(PasswordHashingSettings):
     # process-level allow-list instead, so Compose explicitly marks that setting
     # externally managed after wiring the same origin set into the MinIO service.
     s3_cors_allowed_origins: Annotated[frozenset[str], NoDecode] = Field(
-        default=frozenset({"http://localhost:47180"}), alias="S3_CORS_ALLOWED_ORIGINS"
+        default=frozenset({"http://localhost:47180", "http://127.0.0.1:47180"}),
+        alias="S3_CORS_ALLOWED_ORIGINS",
     )
     s3_cors_managed_externally: bool = Field(default=False, alias="S3_CORS_MANAGED_EXTERNALLY")
     # AWS-compatible stores install AbortIncompleteMultipartUpload through the

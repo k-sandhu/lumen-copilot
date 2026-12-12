@@ -9,7 +9,7 @@ import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { Assistant, RunStatus, Schedule } from '@/api';
 import { ScrollArea } from '@/components/ScrollArea';
-import { Icon } from '@/ui';
+import { Icon, KpiCard } from '@/ui';
 import { useAssistantsList, useRuns, useSchedules } from '../model/queries';
 import { RUN_STATUS_LABEL } from '../model/presentation';
 import { RunRow } from './RunRow';
@@ -52,101 +52,144 @@ export function RunHistory() {
   const prevPage = () => setCursorStack((s) => (s.length > 1 ? s.slice(0, -1) : s));
 
   const hasFilters = assistantId !== '' || scheduleId !== '' || status !== '';
+  const dataItems = runs.data?.items;
+  const items = useMemo(() => dataItems ?? [], [dataItems]);
+  const kpis = useMemo(() => {
+    let succeeded = 0;
+    let running = 0;
+    let needsReview = 0;
+    for (const r of items) {
+      if (r.status === 'succeeded') succeeded += 1;
+      else if (r.status === 'queued' || r.status === 'running') running += 1;
+      else if (r.status === 'failed' || r.status === 'escalated') needsReview += 1;
+    }
+    return { total: items.length, succeeded, running, needsReview };
+  }, [items]);
+  const showPagination = items.length > 0 || cursorStack.length > 1;
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="shrink-0 space-y-3 border-b border-border px-4 pb-4 pt-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <p className="text-sm text-foreground-muted">
-            Every scheduled and manual run — status, transcript, citations, and outputs.
-          </p>
-          <Link
-            to="/schedules"
-            className="inline-flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-sm hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-          >
-            <Icon name="calendar" className="shrink-0" />
-            Schedules
-          </Link>
-        </div>
-
-        <form
-          aria-label="Run filters"
-          className="flex flex-wrap items-end gap-3"
-          onSubmit={(e) => e.preventDefault()}
-        >
-          <Filter label="Assistant" htmlFor="runs-assistant">
-            <select
-              id="runs-assistant"
-              value={assistantId}
-              onChange={(e) => {
-                setAssistantId(e.target.value);
-                resetPaging();
-              }}
-              className="w-48 rounded-md border border-border bg-surface px-3 py-1.5 text-sm"
-            >
-              <option value="">All assistants</option>
-              {assistants.data?.items.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.name}
-                </option>
-              ))}
-            </select>
-          </Filter>
-
-          <Filter label="Schedule" htmlFor="runs-schedule">
-            <select
-              id="runs-schedule"
-              value={scheduleId}
-              onChange={(e) => {
-                setScheduleId(e.target.value);
-                resetPaging();
-              }}
-              className="w-48 rounded-md border border-border bg-surface px-3 py-1.5 text-sm"
-            >
-              <option value="">All (incl. manual)</option>
-              {schedules.data?.items.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {scheduleLabel(s.id)}
-                </option>
-              ))}
-            </select>
-          </Filter>
-
-          <Filter label="Status" htmlFor="runs-status">
-            <select
-              id="runs-status"
-              value={status}
-              onChange={(e) => {
-                setStatus(e.target.value as RunStatus | '');
-                resetPaging();
-              }}
-              className="w-40 rounded-md border border-border bg-surface px-3 py-1.5 text-sm"
-            >
-              <option value="">All statuses</option>
-              {STATUSES.map((s) => (
-                <option key={s} value={s}>
-                  {RUN_STATUS_LABEL[s]}
-                </option>
-              ))}
-            </select>
-          </Filter>
-        </form>
-      </div>
-
       <div className="min-h-0 flex-1">
-        <ScrollArea viewportClassName="px-4 py-3">
-          <RunHistoryBody query={runs} hasFilters={hasFilters} assistantName={assistantName} />
+        <ScrollArea viewportClassName="px-6 py-6">
+          <div className="mx-auto max-w-6xl space-y-5">
+            {runs.isSuccess && items.length > 0 ? (
+              <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+                <KpiCard label="Runs on page" value={kpis.total} />
+                <KpiCard
+                  label="Succeeded"
+                  value={kpis.succeeded}
+                  delta={`${Math.round((kpis.succeeded / kpis.total) * 100)}% pass rate`}
+                  trend={kpis.succeeded > 0 ? 'up' : 'flat'}
+                />
+                <KpiCard
+                  label="Running"
+                  value={kpis.running}
+                  delta={kpis.running > 0 ? 'In progress' : 'Idle'}
+                />
+                <KpiCard
+                  label="Needs review"
+                  value={kpis.needsReview}
+                  delta={kpis.needsReview > 0 ? 'Failed or escalated' : 'All clear'}
+                  trend={kpis.needsReview > 0 ? 'down' : 'flat'}
+                />
+              </div>
+            ) : null}
+
+            {runs.isSuccess && (items.length > 0 || hasFilters) ? (
+              <form
+                aria-label="Run filters"
+                className="lc-surface-card flex flex-wrap items-end gap-3 p-4"
+                onSubmit={(e) => e.preventDefault()}
+              >
+                <Filter label="Assistant" htmlFor="runs-assistant">
+                  <select
+                    id="runs-assistant"
+                    value={assistantId}
+                    onChange={(e) => {
+                      setAssistantId(e.target.value);
+                      resetPaging();
+                    }}
+                    className="w-48 rounded-lg border border-border bg-[var(--surface-2)] px-3 py-1.5 text-sm text-foreground outline-none transition-colors focus:bg-surface focus-visible:ring-2 focus-visible:ring-accent"
+                  >
+                    <option value="">All assistants</option>
+                    {assistants.data?.items.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.name}
+                      </option>
+                    ))}
+                  </select>
+                </Filter>
+
+                <Filter label="Schedule" htmlFor="runs-schedule">
+                  <select
+                    id="runs-schedule"
+                    value={scheduleId}
+                    onChange={(e) => {
+                      setScheduleId(e.target.value);
+                      resetPaging();
+                    }}
+                    className="w-48 rounded-lg border border-border bg-[var(--surface-2)] px-3 py-1.5 text-sm text-foreground outline-none transition-colors focus:bg-surface focus-visible:ring-2 focus-visible:ring-accent"
+                  >
+                    <option value="">All (incl. manual)</option>
+                    {schedules.data?.items.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {scheduleLabel(s.id)}
+                      </option>
+                    ))}
+                  </select>
+                </Filter>
+
+                <Filter label="Status" htmlFor="runs-status">
+                  <select
+                    id="runs-status"
+                    value={status}
+                    onChange={(e) => {
+                      setStatus(e.target.value as RunStatus | '');
+                      resetPaging();
+                    }}
+                    className="w-40 rounded-lg border border-border bg-[var(--surface-2)] px-3 py-1.5 text-sm text-foreground outline-none transition-colors focus:bg-surface focus-visible:ring-2 focus-visible:ring-accent"
+                  >
+                    <option value="">All statuses</option>
+                    {STATUSES.map((s) => (
+                      <option key={s} value={s}>
+                        {RUN_STATUS_LABEL[s]}
+                      </option>
+                    ))}
+                  </select>
+                </Filter>
+
+                {hasFilters ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAssistantId('');
+                      setScheduleId('');
+                      setStatus('');
+                      resetPaging();
+                    }}
+                    className="lc-btn-secondary ml-auto min-h-[34px] px-3 text-xs"
+                  >
+                    Clear filters
+                  </button>
+                ) : null}
+              </form>
+            ) : null}
+
+            <RunHistoryBody query={runs} hasFilters={hasFilters} assistantName={assistantName} />
+          </div>
         </ScrollArea>
       </div>
 
-      <Pagination
-        label="Run pagination"
-        page={cursorStack.length}
-        canPrev={cursorStack.length > 1}
-        canNext={Boolean(runs.data?.next_cursor)}
-        onPrev={prevPage}
-        onNext={nextPage}
-      />
+      {showPagination ? (
+        <Pagination
+          label="Run pagination"
+          page={cursorStack.length}
+          canPrev={cursorStack.length > 1}
+          canNext={Boolean(runs.data?.next_cursor)}
+          onPrev={prevPage}
+          onNext={nextPage}
+        />
+      ) : null}
     </div>
   );
 }
@@ -176,13 +219,38 @@ function RunHistoryBody({
   if (query.data.items.length === 0) {
     return hasFilters ? (
       <EmptyState
+        icon="filter"
         title="No matching runs"
         message="No runs match these filters. Clear a filter to see the full history."
       />
     ) : (
       <EmptyState
+        icon="clock"
         title="No runs yet"
-        message="When a schedule fires — or you run one now — its run will appear here."
+        message="When a schedule fires — or you run one now — its execution log, transcript, and citations will appear here."
+        action={
+          <Link to="/schedules" className="lc-btn-primary">
+            <Icon name="calendar" className="shrink-0" />
+            Manage schedules
+          </Link>
+        }
+        tiles={[
+          {
+            icon: 'list',
+            title: 'Full transcripts',
+            body: 'Review every tool call, retrieval step, and generated answer from automated runs.',
+          },
+          {
+            icon: 'shield-check',
+            title: 'Verified citations',
+            body: 'Open any citation chip to inspect the exact permissioned source passage side by side.',
+          },
+          {
+            icon: 'alert-triangle',
+            title: 'Escalation controls',
+            body: 'Failed or escalated runs surface inline with typed errors and human handoff actions.',
+          },
+        ]}
       />
     );
   }

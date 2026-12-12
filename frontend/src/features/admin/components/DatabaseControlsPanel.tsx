@@ -14,7 +14,7 @@ import { PanelBody } from './PanelState';
 
 const controlsKey = ['admin', 'database-controls'] as const;
 const controlButton =
-  'min-h-10 rounded-md border border-border px-3 py-1.5 text-sm font-medium hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent aria-disabled:opacity-50';
+  'lc-btn-secondary !min-h-10 aria-disabled:opacity-50 aria-disabled:cursor-not-allowed';
 
 export function DatabaseControlsPanel() {
   const queryClient = useQueryClient();
@@ -109,14 +109,14 @@ export function DatabaseControlsPanel() {
     (accessError ? controls.error : new Error('Refresh the controls to try again.'));
 
   return (
-    <section
-      className="overflow-hidden rounded-lg border border-border bg-surface"
-      aria-label="Database query availability"
-    >
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3">
-        <p className="max-w-prose text-sm text-foreground-muted">
-          Pause or resume queries for each database connection.
-        </p>
+    <section className="lc-surface-card overflow-hidden" aria-label="Database query availability">
+      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-4">
+        <div className="min-w-0">
+          <h2 className="text-sm font-semibold text-foreground">Database controls</h2>
+          <p className="mt-0.5 max-w-prose text-xs text-foreground-muted">
+            Pause or resume queries for each database connection.
+          </p>
+        </div>
         <button
           type="button"
           className={controlButton}
@@ -127,7 +127,7 @@ export function DatabaseControlsPanel() {
         >
           Refresh controls
         </button>
-      </div>
+      </header>
       {feedback && (
         <p role={feedback.error ? 'alert' : 'status'} className="px-4 pt-3 text-sm">
           {feedback.message}

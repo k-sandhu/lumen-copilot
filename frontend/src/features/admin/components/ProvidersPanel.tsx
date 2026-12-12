@@ -87,6 +87,16 @@ function safeCorrelationId(value: string): string {
   return /^[a-zA-Z0-9_-]{1,100}$/.test(value) ? value : 'unavailable';
 }
 
+/** Format an ISO validation timestamp into a clean local date+time, falling back to raw text if invalid. */
+function formatValidatedAt(iso: string): string {
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return iso;
+  return new Intl.DateTimeFormat(undefined, {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  }).format(parsed);
+}
+
 function validationDiagnostics(validation: ProviderValidationResult): string {
   const stage =
     validation.stage === 'connection_test'
@@ -98,8 +108,8 @@ function validationDiagnostics(validation: ProviderValidationResult): string {
 }
 
 /** The independent validation checks for one provider (spec 0029). */
-function ValidationChecks({ checks }: { checks: ProviderValidationCheck[] }) {
-  if (checks.length === 0) return null;
+function ValidationChecks({ checks }: { checks?: ProviderValidationCheck[] | null }) {
+  if (!checks || checks.length === 0) return null;
   return (
     <ul className="mt-1 space-y-0.5" aria-label="Validation checks">
       {checks.map((check) => (
@@ -152,7 +162,7 @@ function ToggleSwitch({
         disabled={disabled}
         aria-label={label}
         onChange={onToggle}
-        className="h-4 w-4 accent-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50"
+        className="lc-switch"
       />
       <span className="text-xs font-medium text-foreground-muted">{checked ? 'On' : 'Off'}</span>
     </label>
@@ -176,7 +186,7 @@ function ProviderRow({
   onTest: (model: string) => void;
   onDelete: () => void;
 }) {
-  const models = provider.discovered_models;
+  const models = provider.discovered_models ?? [];
   const [testModel, setTestModel] = useState('');
   const selectedModel = models.some((model) => model.id === testModel)
     ? testModel
@@ -202,7 +212,10 @@ function ProviderRow({
         <ValidationChecks checks={provider.validation_checks} />
         {validatedAt ? (
           <p className="mt-1 text-xs text-foreground-muted">
-            Last validated: <time dateTime={validatedAt}>{validatedAt}</time>
+            Last validated:{' '}
+            <time dateTime={validatedAt} title={validatedAt}>
+              {formatValidatedAt(validatedAt)}
+            </time>
           </p>
         ) : null}
         {provider.status === 'error' ? (
@@ -483,11 +496,7 @@ function AddProviderForm({
         />
       </div>
       <div className="sm:col-span-2">
-        <button
-          type="submit"
-          disabled={!canSubmit}
-          className="inline-flex items-center gap-1 rounded-md border border-accent bg-accent/10 px-3 py-1.5 text-sm font-medium text-accent hover:bg-accent/20 disabled:opacity-50"
-        >
+        <button type="submit" disabled={!canSubmit} className="lc-btn-primary">
           <Icon name="plus" className="h-4 w-4" aria-hidden="true" />
           {submitting ? 'Adding…' : 'Add provider'}
         </button>
@@ -593,9 +602,19 @@ export function ProvidersPanel() {
     (testMutation.isPending ? (testMutation.variables?.id ?? null) : null) ??
     (deleteMutation.isPending ? (deleteMutation.variables ?? null) : null);
 
+  // A 401/403 read is an access dead-end: retrying or submitting the create
+  // form could only be refused too (INV-4/INV-5).
+  const isAuthError =
+    query.error instanceof ApiError && (query.error.status === 401 || query.error.status === 403);
+  const panelError = query.error
+    ? isAuthError
+      ? query.error
+      : new Error('Could not load the providers. Please try again.')
+    : null;
+
   return (
-    <section aria-labelledby="admin-providers-heading" className="rounded-lg border border-border">
-      <header className="border-b border-border px-4 py-3">
+    <section aria-labelledby="admin-providers-heading" className="lc-surface-card overflow-hidden">
+      <header className="border-b border-border px-5 py-4">
         <h2 id="admin-providers-heading" className="text-sm font-semibold text-foreground">
           LLM providers
         </h2>
@@ -639,18 +658,11 @@ export function ProvidersPanel() {
       <PanelBody
         label="LLM providers"
         isLoading={query.isLoading}
-        error={
-          query.error
-            ? new Error(
-                query.error instanceof ApiError && [401, 403].includes(query.error.status)
-                  ? describeWriteError(query.error)
-                  : 'Could not load the providers. Please try again.',
-              )
-            : null
-        }
+        error={panelError}
         isEmpty={providers.length === 0}
         emptyMessage="No LLM providers registered yet. Add one below."
         onRetry={() => void query.refetch()}
+        deadEndStatuses={[401, 403]}
         loadingRows={4}
       >
         <ProviderTable
@@ -663,7 +675,9 @@ export function ProvidersPanel() {
           onDelete={handleDelete}
         />
       </PanelBody>
-      <AddProviderForm onSubmit={handleCreate} submitting={createMutation.isPending} />
+      {isAuthError ? null : (
+        <AddProviderForm onSubmit={handleCreate} submitting={createMutation.isPending} />
+      )}
     </section>
   );
 }

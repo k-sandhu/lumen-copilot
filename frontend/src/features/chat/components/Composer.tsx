@@ -94,6 +94,8 @@ export interface ComposerProps {
   onUnpinDocument?: (id: string) => void;
   /** The unsent text to restore on mount (#381); read once. */
   initialDraft?: string;
+  /** One-shot draft prefill request (e.g. clicking an empty-thread starter prompt). */
+  prefill?: { text: string; seq: number } | null;
   /** Called with the current draft whenever it changes (`''` after a send). */
   onDraftChange?: (draft: string) => void;
 }
@@ -122,6 +124,7 @@ function ComposerComponent({
   onPinDocument,
   onUnpinDocument,
   initialDraft = '',
+  prefill = null,
   // Aliased: `onDraftChange` is also the textarea's local change handler below.
   onDraftChange: reportDraft,
 }: ComposerProps) {
@@ -137,6 +140,15 @@ function ComposerComponent({
   // restored when navigating back past the newest entry (or on Escape).
   const [historyIndex, setHistoryIndex] = useState<number | null>(null);
   const stashRef = useRef('');
+  const lastPrefillSeq = useRef<number | null>(null);
+  useEffect(() => {
+    if (!prefill || prefill.seq === lastPrefillSeq.current) return;
+    lastPrefillSeq.current = prefill.seq;
+    setDraft(prefill.text);
+    setHistoryIndex(null);
+    stashRef.current = '';
+    inputRef.current?.focus();
+  }, [prefill]);
   const canSend = !!model && draft.trim().length > 0 && !busy && !disabled;
 
   // @-mention document picker (spec 0007 #432, AC-4): active while the draft

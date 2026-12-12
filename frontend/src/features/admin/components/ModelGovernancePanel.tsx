@@ -42,7 +42,9 @@ function GovernanceTable({ rows }: { rows: GovernanceRow[] }) {
   return (
     <div className="overflow-x-auto">
       <table className="w-full border-collapse text-left text-sm">
-        <caption className="sr-only">Models allowed for this tenant and their governance tier</caption>
+        <caption className="sr-only">
+          Models allowed for this tenant and their governance tier
+        </caption>
         <thead>
           <tr className="border-b border-border text-xs uppercase tracking-wide text-foreground-muted">
             <th scope="col" className="px-4 py-2 font-medium">
@@ -97,8 +99,8 @@ export function ModelGovernancePanel() {
     (query.data?.allowed_models.length ?? 0) === 0 && (query.data?.tiers.length ?? 0) === 0;
 
   return (
-    <section aria-labelledby="admin-governance-heading" className="rounded-lg border border-border">
-      <header className="border-b border-border px-4 py-3">
+    <section aria-labelledby="admin-governance-heading" className="lc-surface-card overflow-hidden">
+      <header className="border-b border-border px-5 py-4">
         <h2 id="admin-governance-heading" className="text-sm font-semibold text-foreground">
           Model governance
         </h2>

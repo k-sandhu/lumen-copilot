@@ -10,6 +10,7 @@ import {
   hasInlineCitations,
   isStale,
   permissionLabel,
+  resultOwnerLabel,
   segmentAnswer,
   sourceFacets,
   sourceGlyph,
@@ -198,5 +199,35 @@ describe('segmentAnswer / hasInlineCitations', () => {
     expect(hasInlineCitations('answer [1]', 1)).toBe(true);
     expect(hasInlineCitations('answer with no markers', 1)).toBe(false);
     expect(hasInlineCitations('answer [3]', 1)).toBe(false);
+  });
+});
+
+describe('resultOwnerLabel', () => {
+  const meUuid = '7247a138-4c9b-4e1a-9d3a-1b2c3d4e5f60';
+  const otherUuid = 'a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d';
+
+  it('returns null when owner is missing', () => {
+    expect(resultOwnerLabel(null, meUuid)).toBeNull();
+    expect(resultOwnerLabel(undefined, meUuid)).toBeNull();
+  });
+
+  it('labels the signed-in user as "You"', () => {
+    expect(resultOwnerLabel(meUuid, meUuid)).toEqual({ label: 'You' });
+  });
+
+  it('sanitizes an unrecognized raw UUID to "Workspace member" with title', () => {
+    expect(resultOwnerLabel(otherUuid, meUuid)).toEqual({
+      label: 'Workspace member',
+      title: otherUuid,
+    });
+    expect(resultOwnerLabel(otherUuid)).toEqual({
+      label: 'Workspace member',
+      title: otherUuid,
+    });
+  });
+
+  it('keeps human names and emails verbatim', () => {
+    expect(resultOwnerLabel('Maya Chen', meUuid)).toEqual({ label: 'Maya Chen' });
+    expect(resultOwnerLabel('alice@acme.test', meUuid)).toEqual({ label: 'alice@acme.test' });
   });
 });

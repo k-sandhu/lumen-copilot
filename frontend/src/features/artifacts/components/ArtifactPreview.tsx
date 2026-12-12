@@ -101,7 +101,11 @@ export function ArtifactPreview({ artifactId, filename, mimeType }: ArtifactPrev
 
   if (state.kind === 'loading') {
     return (
-      <div role="status" aria-live="polite" className="flex h-full items-center justify-center p-6">
+      <div
+        role="status"
+        aria-live="polite"
+        className="flex h-full flex-1 items-center justify-center p-6"
+      >
         <span className="text-sm text-foreground-muted">Loading preview…</span>
       </div>
     );
@@ -109,7 +113,7 @@ export function ArtifactPreview({ artifactId, filename, mimeType }: ArtifactPrev
 
   if (state.kind === 'download') {
     return (
-      <div className="flex h-full flex-col items-center justify-center gap-1 p-6 text-center">
+      <div className="flex h-full flex-1 flex-col items-center justify-center gap-1 p-6 text-center">
         <p className="text-sm text-foreground-muted">No inline preview for this file type.</p>
         <p className="text-xs text-foreground-muted">Use Download to open “{filename}”.</p>
       </div>
@@ -118,7 +122,7 @@ export function ArtifactPreview({ artifactId, filename, mimeType }: ArtifactPrev
 
   if (state.kind === 'gone') {
     return (
-      <div role="alert" className="flex h-full items-center justify-center p-6 text-center">
+      <div role="alert" className="flex h-full flex-1 items-center justify-center p-6 text-center">
         <p className="text-sm text-foreground-muted">This artifact is no longer available.</p>
       </div>
     );
@@ -128,7 +132,7 @@ export function ArtifactPreview({ artifactId, filename, mimeType }: ArtifactPrev
     return (
       <div
         role="alert"
-        className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center"
+        className="flex h-full flex-1 flex-col items-center justify-center gap-3 p-6 text-center"
       >
         <p className="text-sm font-medium text-danger">Couldn’t preview “{filename}”</p>
         <p className="text-sm text-foreground-muted">{state.message}</p>
@@ -145,12 +149,12 @@ export function ArtifactPreview({ artifactId, filename, mimeType }: ArtifactPrev
 
   if (state.kind === 'image') {
     return (
-      <div className="flex h-full items-center justify-center overflow-auto bg-surface-muted/30 p-3">
+      <div className="flex h-full flex-1 items-center justify-center overflow-auto bg-[var(--surface-inset)] p-4">
         {/* A blob: image; raster only (svg is routed to download, never inline). */}
         <img
           src={state.url}
           alt={`Preview of ${filename}`}
-          className="max-h-full max-w-full object-contain"
+          className="max-h-full max-w-full rounded-lg border border-border bg-surface object-contain shadow-[var(--shadow-sm)]"
         />
       </div>
     );
@@ -158,18 +162,18 @@ export function ArtifactPreview({ artifactId, filename, mimeType }: ArtifactPrev
 
   // Text (markdown / csv / json / plain) — sanitized, never raw HTML.
   return (
-    <div className="flex h-full flex-col">
+    <div className="flex h-full min-h-0 flex-1 flex-col">
       {state.truncated && (
-        <p className="shrink-0 border-b border-border bg-surface-muted/40 px-3 py-1 text-[11px] text-foreground-muted">
+        <p className="shrink-0 border-b border-border bg-[var(--surface-2)] px-4 py-1.5 text-[11px] text-foreground-muted">
           Large file — preview truncated. Download the original for the full content.
         </p>
       )}
       {state.markdown ? (
-        <div className="min-h-0 flex-1 overflow-auto p-3">
-          <MarkdownView className="text-sm">{state.text}</MarkdownView>
+        <div className="min-h-0 flex-1 overflow-auto p-5">
+          <MarkdownView className="text-sm leading-relaxed">{state.text}</MarkdownView>
         </div>
       ) : (
-        <pre className="min-h-0 flex-1 overflow-auto whitespace-pre-wrap break-words p-3 font-mono text-xs leading-relaxed text-foreground">
+        <pre className="min-h-0 flex-1 overflow-auto whitespace-pre-wrap break-words bg-[var(--surface-inset)] p-4 font-mono text-xs leading-relaxed text-foreground">
           {state.text}
         </pre>
       )}

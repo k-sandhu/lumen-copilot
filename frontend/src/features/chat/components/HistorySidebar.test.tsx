@@ -234,4 +234,13 @@ describe('HistorySidebar', () => {
     const del = fetchSpy.mock.calls.find((c) => (c[1] as RequestInit)?.method === 'DELETE');
     expect(del).toBeTruthy();
   });
+
+  it('pins the history scroll viewport width so long titles truncate without clipping row actions', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(json(SESSIONS));
+    const { container } = render();
+    await screen.findByText('Budget questions');
+    const viewport = container.querySelector<HTMLElement>('[data-radix-scroll-area-viewport]');
+    expect(viewport).not.toBeNull();
+    expect(viewport?.style.overflowX).toBe('hidden');
+  });
 });

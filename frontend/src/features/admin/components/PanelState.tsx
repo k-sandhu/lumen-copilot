@@ -11,14 +11,22 @@
  */
 import type { ReactNode } from 'react';
 import { ApiError } from '@/api';
+import { Icon } from '@/ui';
 
 /** Rows of shimmer placeholders while a panel's data is in flight. */
 export function PanelLoading({ rows = 3, label }: { rows?: number; label: string }) {
   return (
-    <div role="status" aria-live="polite" aria-label={`Loading ${label}`} className="space-y-2 p-4">
+    <div role="status" aria-live="polite" aria-label={`Loading ${label}`} className="space-y-3 p-5">
       <span className="sr-only">Loading {label}…</span>
       {Array.from({ length: rows }).map((_, i) => (
-        <div key={i} aria-hidden="true" className="h-8 animate-pulse rounded-md bg-surface-muted" />
+        <div
+          key={i}
+          aria-hidden="true"
+          className="flex items-center gap-3 rounded-[var(--r-md)] border border-border/60 bg-surface-muted/40 px-3.5 py-3"
+        >
+          <div className="lc-skeleton" style={{ width: `${55 + ((i * 17) % 30)}%`, height: 14 }} />
+          <div className="lc-skeleton ml-auto" style={{ width: 64, height: 12 }} />
+        </div>
       ))}
     </div>
   );
@@ -27,9 +35,15 @@ export function PanelLoading({ rows = 3, label }: { rows?: number; label: string
 /** Neutral empty state — the read succeeded but returned nothing. */
 export function PanelEmpty({ message }: { message: string }) {
   return (
-    <p className="p-6 text-center text-sm text-foreground-muted" role="note">
-      {message}
-    </p>
+    <div className="flex flex-col items-center gap-3 px-6 py-12 text-center" role="note">
+      <span
+        aria-hidden="true"
+        className="grid h-11 w-11 place-items-center rounded-xl border border-border bg-surface-muted text-foreground-muted"
+      >
+        <Icon name="inbox" className="!h-5 !w-5" />
+      </span>
+      <p className="max-w-md text-sm text-foreground-muted">{message}</p>
+    </div>
   );
 }
 
@@ -83,11 +97,7 @@ export function PanelError({
       <p className="font-medium text-foreground">{headline}</p>
       <p className="mt-1 text-foreground-muted">{message}</p>
       {deadEnd ? null : (
-        <button
-          type="button"
-          onClick={onRetry}
-          className="mt-3 rounded-md border border-border px-3 py-1 text-sm hover:bg-surface-muted"
-        >
+        <button type="button" onClick={onRetry} className="lc-btn-secondary mt-3 !min-h-[32px]">
           Retry
         </button>
       )}
@@ -123,7 +133,8 @@ export function PanelBody({
   children: ReactNode;
 }) {
   if (isLoading) return <PanelLoading label={label} rows={loadingRows} />;
-  if (error) return <PanelError error={error} onRetry={onRetry} deadEndStatuses={deadEndStatuses} />;
+  if (error)
+    return <PanelError error={error} onRetry={onRetry} deadEndStatuses={deadEndStatuses} />;
   if (isEmpty) return <PanelEmpty message={emptyMessage} />;
   return <>{children}</>;
 }

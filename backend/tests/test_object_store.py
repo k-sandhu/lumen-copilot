@@ -1048,7 +1048,10 @@ def _integration_settings() -> Settings:
         S3_PUBLIC_ENDPOINT_URL=os.environ.get("S3_PUBLIC_ENDPOINT_URL", _INTEGRATION_ENDPOINT),
         # This fixture targets Community MinIO, not generic S3. Match ADR-0023
         # and Compose ownership; explicit shell values still win for diagnosis.
-        S3_CORS_ALLOWED_ORIGINS=os.environ.get("S3_CORS_ALLOWED_ORIGINS", "http://localhost:47180"),
+        S3_CORS_ALLOWED_ORIGINS=os.environ.get(
+            "S3_CORS_ALLOWED_ORIGINS",
+            "http://localhost:47180,http://127.0.0.1:47180",
+        ),
         S3_CORS_MANAGED_EXTERNALLY=os.environ.get("S3_CORS_MANAGED_EXTERNALLY", "true"),
         S3_INCOMPLETE_MULTIPART_CLEANUP_MANAGED_EXTERNALLY=os.environ.get(
             "S3_INCOMPLETE_MULTIPART_CLEANUP_MANAGED_EXTERNALLY", "true"
@@ -1057,16 +1060,22 @@ def _integration_settings() -> Settings:
 
 
 def test_minio_fixture_defaults_match_compose_ownership(monkeypatch: pytest.MonkeyPatch) -> None:
+    expected_default_origins = frozenset({"http://localhost:47180", "http://127.0.0.1:47180"})
     for name in (
+        "S3_CORS_ALLOWED_ORIGINS",
         "S3_CORS_MANAGED_EXTERNALLY",
         "S3_INCOMPLETE_MULTIPART_CLEANUP_MANAGED_EXTERNALLY",
     ):
         monkeypatch.delenv(name, raising=False)
     settings = _integration_settings()
+    assert settings.s3_cors_allowed_origins == expected_default_origins
+    assert "*" not in settings.s3_cors_allowed_origins
     assert settings.s3_cors_managed_externally is True
     assert settings.s3_incomplete_multipart_cleanup_managed_externally is True
     # General S3 defaults must continue installing both bucket controls.
     ordinary_s3 = _unit_settings()
+    assert ordinary_s3.s3_cors_allowed_origins == expected_default_origins
+    assert "*" not in ordinary_s3.s3_cors_allowed_origins
     assert ordinary_s3.s3_cors_managed_externally is False
     assert ordinary_s3.s3_incomplete_multipart_cleanup_managed_externally is False
 

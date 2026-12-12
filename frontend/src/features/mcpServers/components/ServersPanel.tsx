@@ -59,26 +59,27 @@ export function ServersPanel() {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <header className="flex shrink-0 flex-wrap items-start justify-between gap-3 border-b border-border px-5 py-4">
-        <div className="min-w-0">
-          <h1 className="text-base font-semibold">MCP servers</h1>
-          <p className="mt-0.5 text-sm text-foreground-muted">
-            Remote Model Context Protocol servers whose tools your assistants can use — each
-            registered, tested, and scoped to you within your tenant.
-          </p>
+      <header className="lc-page-header">
+        <div className="lc-page-header__inner">
+          <div className="min-w-0">
+            <span className="lc-page-header__eyebrow">Extensibility</span>
+            <h1 className="lc-page-header__title">MCP servers</h1>
+            <p className="lc-page-header__sub">
+              Remote Model Context Protocol servers whose tools your assistants can use — each
+              registered, tested, and scoped to you within your tenant.
+            </p>
+          </div>
+          <div className="lc-page-header__actions">
+            <button type="button" onClick={() => setRegisterOpen(true)} className="lc-btn-primary">
+              <Icon name="plus" className="shrink-0" />
+              Register server
+            </button>
+          </div>
         </div>
-        <button
-          type="button"
-          onClick={() => setRegisterOpen(true)}
-          className="inline-flex shrink-0 items-center gap-1.5 rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-white hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-        >
-          <Icon name="plus" className="shrink-0" />
-          Register server
-        </button>
       </header>
 
       <div className="min-h-0 flex-1">
-        <ScrollArea viewportClassName="px-5 py-5">
+        <ScrollArea viewportClassName="px-6 py-6">
           <Body
             query={query}
             items={items}
@@ -158,7 +159,11 @@ function Body({
   if (query.isPending) return <LoadingGrid />;
   if (query.isError) {
     return (
-      <ErrorState error={query.error} onRetry={() => void query.refetch()} busy={query.isFetching} />
+      <ErrorState
+        error={query.error}
+        onRetry={() => void query.refetch()}
+        busy={query.isFetching}
+      />
     );
   }
   if (items.length === 0) return <EmptyState onRegister={onRegister} />;
@@ -299,7 +304,7 @@ function LoadingGrid() {
       <span className="sr-only">Loading MCP servers…</span>
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         {[0, 1, 2, 3].map((i) => (
-          <div key={i} className="rounded-xl border border-border bg-surface p-4" aria-hidden="true">
+          <div key={i} className="lc-surface-card p-4" aria-hidden="true">
             <div className="lc-skeleton" style={{ width: '60%' }} />
             <div className="lc-skeleton" style={{ width: '40%', marginTop: 12, height: 24 }} />
           </div>
@@ -307,13 +312,9 @@ function LoadingGrid() {
       </div>
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
         {[0, 1, 2, 3, 4, 5].map((i) => (
-          <div
-            key={i}
-            className="h-52 rounded-xl border border-border bg-surface p-4"
-            aria-hidden="true"
-          >
+          <div key={i} className="lc-surface-card h-56 p-5" aria-hidden="true">
             <div className="flex gap-3">
-              <div className="lc-skeleton" style={{ width: 40, height: 40, borderRadius: 8 }} />
+              <div className="lc-skeleton" style={{ width: 42, height: 42, borderRadius: 10 }} />
               <div className="grow space-y-2">
                 <div className="lc-skeleton" style={{ width: '50%' }} />
                 <div className="lc-skeleton" style={{ width: '80%' }} />
@@ -329,25 +330,55 @@ function LoadingGrid() {
 
 function EmptyState({ onRegister }: { onRegister: () => void }) {
   return (
-    <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed border-border px-6 py-20 text-center">
-      <span className="grid h-12 w-12 place-items-center rounded-xl bg-surface-muted text-foreground-muted">
-        <Icon name="plug" />
+    <div className="lc-empty-hero">
+      <span className="lc-empty-hero__icon" aria-hidden="true">
+        <Icon name="database" />
       </span>
       <div>
-        <p className="text-sm font-medium">Register your first MCP server</p>
-        <p className="mx-auto mt-1 max-w-sm text-sm text-foreground-muted">
+        <h2 className="lc-empty-hero__title">Register your first MCP server</h2>
+        <p className="lc-empty-hero__body">
           Connect a remote Model Context Protocol server and Lumen will discover its tools so your
           assistants can use them — permissioned, tested, and scoped to you.
         </p>
       </div>
-      <button
-        type="button"
-        onClick={onRegister}
-        className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-white hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-      >
-        <Icon name="plus" className="shrink-0" />
-        Register server
-      </button>
+      <div className="lc-empty-hero__actions">
+        <button type="button" onClick={onRegister} className="lc-btn-primary">
+          <Icon name="plus" className="shrink-0" />
+          Register server
+        </button>
+      </div>
+      <div className="lc-empty-hero__grid">
+        <div className="lc-empty-hero__tile">
+          <div className="lc-empty-hero__tile-head">
+            <Icon name="sparkles" />
+            <span>Tool discovery</span>
+          </div>
+          <p>
+            Automatically inspect schemas, descriptions, and capabilities advertised by each remote
+            server.
+          </p>
+        </div>
+        <div className="lc-empty-hero__tile">
+          <div className="lc-empty-hero__tile-head">
+            <Icon name="shield-check" />
+            <span>Risk-tier governance</span>
+          </div>
+          <p>
+            Read-only tools run smoothly while consequential write actions stay gated behind
+            explicit approval.
+          </p>
+        </div>
+        <div className="lc-empty-hero__tile">
+          <div className="lc-empty-hero__tile-head">
+            <Icon name="check" />
+            <span>Connection health</span>
+          </div>
+          <p>
+            Run on-demand probes, toggle availability per server, and keep credentials write-only
+            with masked hints.
+          </p>
+        </div>
+      </div>
     </div>
   );
 }
@@ -397,10 +428,15 @@ function RegisterTile({ onRegister }: { onRegister: () => void }) {
     <button
       type="button"
       onClick={onRegister}
-      className="flex h-full min-h-[13rem] w-full flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border bg-surface text-sm text-foreground-muted hover:border-accent/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+      className="group flex h-full min-h-[13.5rem] w-full flex-col items-center justify-center gap-2.5 rounded-[var(--r-lg)] border border-dashed border-[var(--border-strong)] bg-surface/70 p-5 text-sm font-medium text-foreground-muted transition-colors hover:border-accent/60 hover:bg-surface hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
     >
-      <Icon name="plus" />
-      Register a server
+      <span
+        aria-hidden="true"
+        className="grid h-10 w-10 place-items-center rounded-xl border border-border bg-surface-muted text-foreground-muted transition-colors group-hover:border-[var(--accent-line)] group-hover:bg-[var(--accent-weak)] group-hover:text-[var(--accent-strong)]"
+      >
+        <Icon name="plus" />
+      </span>
+      <span>Register a server</span>
     </button>
   );
 }

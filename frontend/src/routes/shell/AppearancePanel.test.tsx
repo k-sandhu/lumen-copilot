@@ -78,7 +78,7 @@ describe('AppearancePanel', () => {
     expect(api.setDensity).toHaveBeenCalledWith('comfortable');
 
     await user.click(screen.getByRole('button', { name: 'Teal' }));
-    expect(api.setAccent).toHaveBeenCalledWith('20 184 166');
+    expect(api.setAccent).toHaveBeenCalledWith('15 118 110');
   });
 
   it('gates Reset on whether an accent override is set', async () => {

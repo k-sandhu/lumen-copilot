@@ -14,9 +14,17 @@ import {
 } from './presentation';
 
 const models: ChatModelInfo[] = [
-  { id: 'anthropic/claude', label: 'Claude', provider: 'anthropic', tier: 'frontier', is_default: true },
+  {
+    id: 'anthropic/claude',
+    label: 'Claude',
+    provider: 'anthropic',
+    tier: 'frontier',
+    is_default: true,
+  },
 ];
-const members: Member[] = [{ id: 'u-123456789', email: 'ada@acme.com', role: ['member'], email_attested_at: null }];
+const members: Member[] = [
+  { id: 'u-123456789', email: 'ada@acme.com', role: ['member'], email_attested_at: null },
+];
 
 describe('statusTone', () => {
   it('maps each lifecycle status to a tone', () => {
@@ -59,6 +67,10 @@ describe('modelLabel', () => {
 describe('ownerLabel', () => {
   it('resolves a known owner to their email', () => {
     expect(ownerLabel('u-123456789', members)).toBe('ada@acme.com');
+  });
+  it('displays "You" when owner matches currentUserId', () => {
+    expect(ownerLabel('u-123456789', undefined, 'u-123456789')).toBe('You');
+    expect(ownerLabel('u-123456789', members, 'u-123456789')).toBe('You');
   });
   it('falls back to a short id when the roster is unavailable', () => {
     expect(ownerLabel('u-123456789', undefined)).toBe(shortId('u-123456789'));

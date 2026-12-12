@@ -14,6 +14,7 @@ const DETAILS: Record<
     empty: string;
     emptyPage: string;
     failure: string;
+    emptyAction: { label: string; to: string };
   }
 > = {
   chats: {
@@ -22,6 +23,7 @@ const DETAILS: Record<
     empty: 'Your conversations will appear here.',
     emptyPage: 'No chats on this page.',
     failure: 'Couldn’t load recent chats.',
+    emptyAction: { label: 'Open Assistant', to: '/chat' },
   },
   uploads: {
     title: 'My uploads',
@@ -29,6 +31,7 @@ const DETAILS: Record<
     empty: 'Your files will appear here when they’re ready.',
     emptyPage: 'No uploads on this page.',
     failure: 'Couldn’t load uploads.',
+    emptyAction: { label: 'Go to uploads', to: '/documents#upload' },
   },
   additions: {
     title: 'New files',
@@ -36,6 +39,7 @@ const DETAILS: Record<
     empty: 'No new files yet.',
     emptyPage: 'No new files on this page.',
     failure: 'Couldn’t load new files.',
+    emptyAction: { label: 'Explore Spaces', to: '/documents' },
   },
 };
 
@@ -63,13 +67,23 @@ export function ActivityPanel({ feed, iteration }: { feed: ActivityFeed; iterati
       aria-labelledby={headingId}
     >
       <h2 id={headingId} ref={heading} tabIndex={-1}>
-        <Icon name={details.icon} />
+        <span className="lc-home-feed__head-icon" aria-hidden="true">
+          <Icon name={details.icon} />
+        </span>
         {details.title}
       </h2>
       <div className="lc-home-feed__body" aria-busy={page.isFetching}>
         {page.isError && !page.isFetching ? (
-          <div className="lc-home-feed__state">
-            <p role="alert">{details.failure}</p>
+          <div className="lc-home-feed__empty lc-home-feed__empty--error">
+            <div
+              className="lc-home-feed__empty-icon lc-home-feed__empty-icon--error"
+              aria-hidden="true"
+            >
+              <Icon name="alert-triangle" />
+            </div>
+            <p className="lc-home-feed__state" role="alert">
+              {details.failure}
+            </p>
             <button
               className="lc-home__text-button"
               type="button"
@@ -79,23 +93,41 @@ export function ActivityPanel({ feed, iteration }: { feed: ActivityFeed; iterati
             </button>
           </div>
         ) : !current ? (
-          <p className="lc-home-feed__state" role="status">
-            Loading {details.title.toLowerCase()}…
-          </p>
+          <div className="lc-home-feed__empty">
+            <p className="lc-home-feed__state" role="status">
+              Loading {details.title.toLowerCase()}…
+            </p>
+          </div>
         ) : current.rows.length === 0 ? (
-          <p className="lc-home-feed__state" role="status">
-            {cursor ? details.emptyPage : details.empty}
-          </p>
+          <div className="lc-home-feed__empty">
+            <div className="lc-home-feed__empty-icon" aria-hidden="true">
+              <Icon name={details.icon} />
+            </div>
+            <p className="lc-home-feed__state" role="status">
+              {cursor ? details.emptyPage : details.empty}
+            </p>
+            {!cursor && (
+              <Link to={details.emptyAction.to} className="lc-home-feed__empty-link">
+                {details.emptyAction.label}
+                <Icon name="arrow-up-right" />
+              </Link>
+            )}
+          </div>
         ) : (
           <ul>
             {current.rows.map((row) => (
               <li key={row.id}>
                 <Link to={row.href} aria-label={row.label}>
-                  <span className="lc-home-feed__name">{row.label}</span>
-                  {Number.isFinite(Date.parse(row.time)) && (
-                    <time dateTime={row.time}>{DATE.format(new Date(row.time))}</time>
-                  )}
-                  <Icon name="arrow-up-right" />
+                  <span className="lc-home-feed__item-icon" aria-hidden="true">
+                    <Icon name={details.icon} />
+                  </span>
+                  <span className="lc-home-feed__item-main">
+                    <span className="lc-home-feed__name">{row.label}</span>
+                    {Number.isFinite(Date.parse(row.time)) && (
+                      <time dateTime={row.time}>{DATE.format(new Date(row.time))}</time>
+                    )}
+                  </span>
+                  <Icon name="arrow-up-right" className="lc-home-feed__item-arrow" />
                 </Link>
               </li>
             ))}

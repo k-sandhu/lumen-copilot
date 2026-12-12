@@ -19,12 +19,13 @@
                              Tailwind utilities and the derived kit shades follow)
      • --fs --space --radius text / spacing / roundness multipliers (density)
 
-   Accent shades are DERIVED from --accent via color-mix in :root, so a theme
-   default and a future override behave identically in both modes. ui-kit.css
-   expresses sizes as calc(px * var(--fs|--space)) so the density axis moves the
-   whole kit at once. To add a theme, copy a [data-theme][data-mode] block pair
-   below and set its neutrals + --c-accent; the derived shades and every screen
-   follow automatically. (src/styles/tokens.test.ts guards the invariants;
+   Accent shades are DERIVED from --accent via color-mix in :root / [data-mode],
+   so a theme default and a user accent override behave identically in both
+   modes. ui-kit.css expresses typography in rem (which inherits --fs via html
+   font-size and scales cleanly at 200% browser zoom) and spacing via
+   calc(px * var(--space)). To add a theme, copy a [data-theme][data-mode] block
+   pair below and set its neutrals + --c-accent; the derived shades and every
+   screen follow automatically. (src/styles/tokens.test.ts guards the invariants;
    src/styles/accentContrast.test.ts requires every theme x mode accent to clear
    WCAG AA 4.5:1 as small text on each surface it sits on — #779.)
    ============================================================================ */
@@ -74,7 +75,7 @@
   --surface-3: #eff2f8;
   --surface-inset: #f4f6fb;
   --border-strong: #d3d8e6;
-  --text-subtle: #8b93a7;
+  --text-subtle: #5e677e;
 
   /* DERIVED accent shades — recompute from whatever --accent resolves to, so a
      theme default and an inline --c-accent override behave identically. */
@@ -92,16 +93,16 @@
 
   /* default semantics = light (overridden by [data-mode]) */
   color-scheme: light;
-  --c-ok: 21 163 74;
-  --c-warn: 183 121 31;
-  --c-danger: 220 38 38;
+  --c-ok: 14 98 46;
+  --c-warn: 146 64 14;
+  --c-danger: 165 24 24;
   --ok: rgb(var(--c-ok));
   --warn: rgb(var(--c-warn));
   --danger: rgb(var(--c-danger));
   --ok-weak: #e7f6ec;
   --warn-weak: #fbf2dd;
   --danger-weak: #fdecec;
-  --info: #2563eb;
+  --info: #1d4ed8;
   --info-weak: #e8f0fe;
   --shadow-sm: 0 1px 2px rgba(17, 19, 24, 0.06), 0 1px 1px rgba(17, 19, 24, 0.04);
   --shadow-md: 0 4px 12px -2px rgba(17, 19, 24, 0.1), 0 2px 4px -2px rgba(17, 19, 24, 0.06);
@@ -113,16 +114,17 @@
 /* ═══ MODE: semantics, shadows, backdrop ════════════════════════════════ */
 [data-mode='light'] {
   color-scheme: light;
-  --c-ok: 21 163 74;
-  --c-warn: 183 121 31;
-  --c-danger: 220 38 38;
+  --accent-strong: color-mix(in srgb, var(--accent), var(--text) 22%);
+  --c-ok: 14 98 46;
+  --c-warn: 146 64 14;
+  --c-danger: 165 24 24;
   --ok: rgb(var(--c-ok));
   --warn: rgb(var(--c-warn));
   --danger: rgb(var(--c-danger));
   --ok-weak: #e7f6ec;
   --warn-weak: #fbf2dd;
   --danger-weak: #fdecec;
-  --info: #2563eb;
+  --info: #1d4ed8;
   --info-weak: #e8f0fe;
   --shadow-sm: 0 1px 2px rgba(17, 19, 24, 0.06), 0 1px 1px rgba(17, 19, 24, 0.04);
   --shadow-md: 0 4px 12px -2px rgba(17, 19, 24, 0.1), 0 2px 4px -2px rgba(17, 19, 24, 0.06);
@@ -132,6 +134,10 @@
 }
 [data-mode='dark'] {
   color-scheme: dark;
+  /* Stronger mix toward --text in dark mode so AA-light accent overrides (e.g.
+     Red/Teal/Blue swatches) still clear WCAG AA 4.5:1 on --accent-weak and
+     dark surfaces while keeping button --accent-contrast white >= 4.5:1. */
+  --accent-strong: color-mix(in srgb, var(--accent), var(--text) 45%);
   --c-ok: 74 222 128;
   --c-warn: 251 191 36;
   --c-danger: 248 113 113;
@@ -173,7 +179,7 @@
   --surface-3: #eff2f8;
   --surface-inset: #f4f6fb;
   --border-strong: #d3d8e6;
-  --text-subtle: #8b93a7;
+  --text-subtle: #5e677e;
 }
 [data-theme='aurora'][data-mode='dark'] {
   /* Tailwind-consumed colors as RGB triples (single source of truth) */
@@ -195,7 +201,7 @@
   --surface-3: #232a3e;
   --surface-inset: #10131e;
   --border-strong: #394063;
-  --text-subtle: #6b7193;
+  --text-subtle: #949cb8;
   --accent-contrast: #0c0e16;
 }
 
@@ -222,7 +228,7 @@
   --surface-3: #eceef1;
   --surface-inset: #f2f3f5;
   --border-strong: #cfd2da;
-  --text-subtle: #888e9a;
+  --text-subtle: #5e6470;
 }
 [data-theme='graphite'][data-mode='dark'] {
   /* Tailwind-consumed colors as RGB triples (single source of truth) */
@@ -244,7 +250,7 @@
   --surface-3: #1d222e;
   --surface-inset: #0e1117;
   --border-strong: #323b4b;
-  --text-subtle: #69728a;
+  --text-subtle: #929cb2;
   --accent-contrast: #0a0c11;
 }
 
@@ -271,7 +277,7 @@
   --surface-3: #eae4d6;
   --surface-inset: #f1ede2;
   --border-strong: #d0c6ad;
-  --text-subtle: #968d77;
+  --text-subtle: #665f4d;
 }
 [data-theme='meridian'][data-mode='dark'] {
   /* Tailwind-consumed colors as RGB triples (single source of truth) */
@@ -293,7 +299,7 @@
   --surface-3: #2d2917;
   --surface-inset: #100f08;
   --border-strong: #463f27;
-  --text-subtle: #847d63;
+  --text-subtle: #a8a084;
   --accent-contrast: #14130c;
 }
 
@@ -318,7 +324,7 @@
   --surface-3: #ecedfb;
   --surface-inset: #f3f3fc;
   --border-strong: #cdcef0;
-  --text-subtle: #8b8aa6;
+  --text-subtle: #5e5d78;
 }
 [data-theme='indigo'][data-mode='dark'] {
   /* Tailwind-consumed colors as RGB triples (single source of truth) */
@@ -340,7 +346,7 @@
   --surface-3: #271f52;
   --surface-inset: #100c22;
   --border-strong: #3d3470;
-  --text-subtle: #726e9a;
+  --text-subtle: #9c98c2;
   --accent-contrast: #0d0a1a;
 }
 
@@ -367,7 +373,7 @@
   --surface-3: #f6e0d3;
   --surface-inset: #fdf2ec;
   --border-strong: #e2c0a8;
-  --text-subtle: #a98d7c;
+  --text-subtle: #765546;
 }
 [data-theme='sunset'][data-mode='dark'] {
   /* Tailwind-consumed colors as RGB triples (single source of truth) */
@@ -389,7 +395,7 @@
   --surface-3: #341c17;
   --surface-inset: #110907;
   --border-strong: #512c22;
-  --text-subtle: #8c7164;
+  --text-subtle: #b49688;
   --accent-contrast: #170d0a;
 }
 
@@ -416,7 +422,7 @@
   --surface-3: #e6efe6;
   --surface-inset: #f1f6f1;
   --border-strong: #c2d6c2;
-  --text-subtle: #86988a;
+  --text-subtle: #526458;
 }
 [data-theme='forest'][data-mode='dark'] {
   /* Tailwind-consumed colors as RGB triples (single source of truth) */
@@ -438,7 +444,7 @@
   --surface-3: #1c2c22;
   --surface-inset: #0b140e;
   --border-strong: #2f4838;
-  --text-subtle: #6a8576;
+  --text-subtle: #8dab9a;
   --accent-contrast: #08110b;
 }
 
@@ -463,7 +469,7 @@
   --surface-3: #eceef1;
   --surface-inset: #f3f4f6;
   --border-strong: #cdd0d6;
-  --text-subtle: #8a909b;
+  --text-subtle: #5c626d;
 }
 [data-theme='slate'][data-mode='dark'] {
   /* Tailwind-consumed colors as RGB triples (single source of truth) */
@@ -485,7 +491,7 @@
   --surface-3: #20252d;
   --surface-inset: #0e1014;
   --border-strong: #353c47;
-  --text-subtle: #687180;
+  --text-subtle: #9099a8;
   --accent-contrast: #0b0d10;
 }
 

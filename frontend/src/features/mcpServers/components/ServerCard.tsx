@@ -61,21 +61,27 @@ export function ServerCard({
     <article
       aria-label={`MCP server: ${server.name}`}
       data-status={server.status}
-      className="flex min-w-0 flex-col gap-3 rounded-xl border border-border bg-surface p-4"
+      className="lc-surface-card lc-surface-card--interactive flex h-full min-w-0 flex-col gap-3.5 p-5"
     >
-      {/* Top: glyph + name/host + status badge */}
+      {/* Top: server medallion + name/host + status badge */}
       <div className="flex min-w-0 items-start gap-3">
         <span
           aria-hidden="true"
-          className="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-surface-muted text-xs font-bold text-foreground-muted"
+          className="relative grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-[var(--accent-line)] bg-[var(--accent-weak)] text-xs font-bold text-[var(--accent-strong)]"
         >
-          {glyph}
+          <span className="lc-mono">{glyph}</span>
+          <span className="absolute -bottom-1 -right-1 grid h-4 w-4 place-items-center rounded-full border border-border bg-surface text-accent shadow-sm">
+            <Icon name="database" className="!h-2.5 !w-2.5" />
+          </span>
         </span>
         <div className="min-w-0 grow">
-          <h3 className="truncate text-sm font-semibold" title={server.name}>
+          <h3 className="truncate text-sm font-semibold tracking-tight" title={server.name}>
             {server.name}
           </h3>
-          <p className="truncate text-xs text-foreground-muted" title={server.endpoint_url}>
+          <p
+            className="lc-mono mt-0.5 truncate text-xs text-foreground-muted"
+            title={server.endpoint_url}
+          >
             {host}
           </p>
         </div>
@@ -101,16 +107,16 @@ export function ServerCard({
       ) : null}
 
       {/* Stats: discovered tools · enabled toggle */}
-      <dl className="grid grid-cols-2 gap-2 border-t border-border pt-3 text-xs">
+      <dl className="grid grid-cols-2 gap-3 border-t border-border pt-3 text-xs">
         <div className="min-w-0">
           <dt className="text-foreground-muted">Discovered tools</dt>
-          <dd className="mt-0.5 font-semibold tabular-nums">
+          <dd className="mt-1 font-semibold tabular-nums">
             {server.status === 'pending' ? '—' : server.discovered_tool_count.toLocaleString()}
           </dd>
         </div>
         <div className="min-w-0">
           <dt className="text-foreground-muted">Enabled</dt>
-          <dd className="mt-0.5">
+          <dd className="mt-1">
             <label className="inline-flex cursor-pointer items-center gap-2">
               <input
                 type="checkbox"
@@ -119,7 +125,7 @@ export function ServerCard({
                 disabled={busy}
                 aria-label={`${server.enabled ? 'Disable' : 'Enable'} ${server.name}`}
                 onChange={() => onToggle(server)}
-                className="h-4 w-4 accent-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50"
+                className="lc-switch"
               />
               <span className="font-medium">
                 {toggling ? 'Saving…' : server.enabled ? 'On' : 'Off'}
@@ -130,12 +136,12 @@ export function ServerCard({
       </dl>
 
       {/* Actions: test + view details + remove */}
-      <div className="mt-auto flex flex-wrap items-center gap-2 pt-1">
+      <div className="mt-auto flex flex-wrap items-center gap-2 border-t border-border pt-3">
         <button
           type="button"
           onClick={() => onTest(server)}
           disabled={busy}
-          className="inline-flex items-center gap-1.5 rounded-md border border-border px-2.5 py-1.5 text-xs font-medium hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50"
+          className="lc-btn-secondary !min-h-[30px] !px-2.5 !text-xs"
         >
           <Icon name="sparkles" className="shrink-0" />
           {testing ? 'Testing…' : 'Test connection'}
@@ -143,7 +149,7 @@ export function ServerCard({
         <button
           type="button"
           onClick={() => onOpen(server)}
-          className="inline-flex items-center gap-1.5 rounded-md border border-border px-2.5 py-1.5 text-xs font-medium hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          className="lc-btn-secondary !min-h-[30px] !px-2.5 !text-xs"
         >
           <Icon name="list" className="shrink-0" />
           Details
@@ -153,7 +159,7 @@ export function ServerCard({
           onClick={() => onRemove(server)}
           disabled={removing}
           aria-label={`Remove ${server.name}`}
-          className="ml-auto inline-flex items-center gap-1.5 rounded-md border border-border px-2.5 py-1.5 text-xs font-medium text-danger hover:bg-danger/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-danger disabled:opacity-50"
+          className="ml-auto inline-flex min-h-[30px] items-center gap-1.5 rounded-[var(--r-md)] border border-border bg-surface px-2.5 text-xs font-medium text-danger transition-colors hover:border-danger/40 hover:bg-danger/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-danger disabled:opacity-50"
         >
           <Icon name="trash" className="shrink-0" />
           Remove

@@ -92,8 +92,8 @@ export function HistorySidebar({
         </div>
       </div>
 
-      <div className="min-h-0 flex-1">
-        <ScrollArea viewportClassName="lc-subrail__scroll-pad">
+      <div className="min-h-0 min-w-0 flex-1">
+        <ScrollArea horizontal={false} viewportClassName="lc-subrail__scroll-pad">
           {sessions.isLoading && (
             <p role="status" className="lc-subrail__state">
               Loading chats…

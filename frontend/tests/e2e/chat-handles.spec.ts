@@ -339,7 +339,7 @@ test('zero-citation refusal has no source UI (#436)', async ({ page }) => {
   await signIn(page, false);
   await expect(page).toHaveURL(new RegExp(`/c/${SESSION_ID}$`));
   const persisted = page
-    .getByRole('article', { name: 'assistant message' })
+    .getByRole('article', { name: /^(?:assistant message|Answer \d+)$/ })
     .filter({ hasText: REFUSAL });
   await expect(persisted).toHaveCount(1);
   await expect(persisted.getByText('No sources were cited for this answer.')).toBeVisible();

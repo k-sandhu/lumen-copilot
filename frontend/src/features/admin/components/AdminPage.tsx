@@ -101,28 +101,41 @@ export function AdminPage() {
 
   return (
     <PageChrome title="Admin">
-      <ScrollArea viewportClassName="px-4 py-5 sm:px-6 sm:py-6">
-        <div
-          className={`mx-auto flex flex-col gap-6 ${active === 'database-sources' ? 'max-w-6xl' : 'max-w-4xl'}`}
-        >
-          <AdminHeader />
-          <AdminTabs
-            tabs={canArrange ? ALL_TABS : TABS}
-            value={active}
-            onChange={(id) => setActive(id as TabId)}
-            idPrefix={TAB_PREFIX}
-          />
-          <div role="tabpanel" id={ids.panel} aria-labelledby={ids.tab} tabIndex={0}>
-            {canArrange && active !== 'database-sources' ? (
-              <WorkspacePanel workspace="admin" panel={active} label={panel.label}>
-                {content}
-              </WorkspacePanel>
-            ) : (
-              content
-            )}
-          </div>
+      <div className="flex h-full min-h-0 flex-col">
+        <AdminHeader />
+        <div className="min-h-0 flex-1">
+          <ScrollArea viewportClassName="px-6 py-6 lg:pt-8">
+            <div className="mx-auto grid max-w-6xl grid-cols-1 items-start gap-6 lg:grid-cols-[240px_minmax(0,1fr)]">
+              <AdminTabs
+                tabs={canArrange ? ALL_TABS : TABS}
+                value={active}
+                onChange={(id) => setActive(id as TabId)}
+                idPrefix={TAB_PREFIX}
+              />
+              <div
+                role="tabpanel"
+                id={ids.panel}
+                aria-labelledby={ids.tab}
+                tabIndex={0}
+                className="min-w-0 rounded-[var(--r-lg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg)] [&_.lc-surface-card]:min-h-[320px]"
+              >
+                {canArrange && active !== 'database-sources' ? (
+                  <WorkspacePanel
+                    workspace="admin"
+                    panel={active}
+                    label={panel.label}
+                    className="lg:-mt-[1.85rem]"
+                  >
+                    {content}
+                  </WorkspacePanel>
+                ) : (
+                  content
+                )}
+              </div>
+            </div>
+          </ScrollArea>
         </div>
-      </ScrollArea>
+      </div>
     </PageChrome>
   );
 }
