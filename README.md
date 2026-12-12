@@ -28,7 +28,7 @@ flowchart LR
     API --> PG[("Postgres 16 + pgvector<br/>row-level security")]
     API -. "signed upload/playback capabilities" .-> S3[("MinIO<br/>uploads & artifacts")]
     SPA -- "multipart PUT + Range GET<br/>(bytes bypass API)" --> S3
-    API --> LLM["LiteLLM gateway<br/>→ OpenRouter"]
+    API --> LLM["Model gateway<br/>→ OpenRouter, managed or direct chat"]
     API -- "Redis broker" --> WK["Celery general + bounded media workers · redbeat"]
     WK --> S3
     WK --> STT["app/llm STT adapter<br/>→ OpenRouter"]
@@ -54,7 +54,9 @@ docker compose up --build       # Postgres+pgvector, OpenSearch, Redis, MinIO+re
 docker compose exec backend python -m app.auth.seed   # dev user: dev@acme.test / devpass
 ```
 
-Then open the app at **http://localhost:47180** (API docs at http://localhost:47181/docs). Chat/embedding calls and media transcription route through OpenRouter — export `OPENROUTER_API_KEY` in your shell or set it in `.env`; everything else runs with the shipped local-dev defaults. Uploaded document and media bytes travel directly between the browser and MinIO as resumable multipart PUTs, and native audio/video playback uses signed Range GETs; FastAPI remains the authenticated control plane.
+Then open the app at **http://localhost:47180** (API docs at http://localhost:47181/docs). By default chat, embeddings and media transcription use OpenRouter — export `OPENROUTER_API_KEY` in your shell or set it in `.env`; everything else runs with the shipped local-dev defaults. Uploaded document and media bytes travel directly between the browser and MinIO as resumable multipart PUTs, and native audio/video playback uses signed Range GETs; FastAPI remains the authenticated control plane.
+
+To try a newer model in the chat picker, use the [local direct chat profile](docs/specs/0050-direct-chat-providers.md#local-test-deployment). It supports OpenAI, Anthropic and Google with separate credentials. The profile leaves embedding settings and the existing index alone.
 
 If a dirty Windows checkout fails while loading the backend build context, run the [read-only context preflight and recovery steps](docs/runbooks/backend-build-context.md).
 
@@ -86,7 +88,7 @@ as artifacts for 90 days.
 | Frontend | React 18 · Vite · TypeScript · generated OpenAPI client |
 | Contract | OpenAPI 3 + WebSocket envelope JSON Schemas (`contracts/`) |
 | Data | PostgreSQL 16 + pgvector (RLS) · OpenSearch 2.19 (BM25 + kNN) · Redis 7.4 · MinIO |
-| LLM | LiteLLM gateway → OpenRouter (chat/embeddings/tools); narrow `app/llm` OpenRouter STT adapter for diarized word timestamps (ADR-0023) |
+| LLM | Model gateway → OpenRouter (chat/embeddings/tools), [optional direct chat](docs/specs/0050-direct-chat-providers.md#local-test-deployment) and managed model routes, narrow `app/llm` OpenRouter STT adapter for diarized word timestamps (ADR-0023) |
 | Media | FFmpeg/ffprobe worker pipeline · diarized transcript segments · timestamped citations · native audio/video playback |
 | Web search | Self-hosted SearXNG (off by default) |
 | Sandbox | Dedicated runner service + ephemeral OCI containers (compose profile `sandbox`) |
