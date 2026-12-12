@@ -210,6 +210,8 @@ FORBIDDEN_SETTINGS: dict[str, str] = {
     ),
     "database_catalog_policies": "approved database destinations, credential refs and grants",
     "direct_postgres_targets": "operator-owned direct database identities and credentials",
+    "direct_warehouse_targets": "operator-owned cloud warehouse endpoints and credentials",
+    "warehouse_allowed_regions": "operator-owned cloud warehouse regional residency allowlist",
     "redis_url": "Lumen's Redis (cache / broker / WS backplane)",
     "celery_broker_url": "Lumen's task broker — a connector does not enqueue its own work",
     "celery_result_backend": "Lumen's task result backend",

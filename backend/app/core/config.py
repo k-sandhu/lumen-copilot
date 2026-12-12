@@ -32,6 +32,7 @@ from app import __version__ as _APP_VERSION
 from app.core.database_catalog_settings import DatabaseCatalogPolicy
 from app.core.direct_postgres_settings import DirectPostgresTarget, QueryCeiling
 from app.core.managed_model_settings import ManagedModelSetting, ManagedProvider
+from app.core.warehouse_settings import DirectWarehouseTarget
 from app.domain.models import ModelTier
 from app.domain.tools import ApprovalMode
 
@@ -518,6 +519,7 @@ class Settings(PasswordHashingSettings):
                 "ZENDESK_OAUTH_SUBDOMAIN must be a single lowercase Zendesk subdomain label"
             )
         return cleaned
+
     # --- Notion connector (ADR-0019 §4, issue #1129) ---
     # Optional platform OAuth registration for Notion public integrations.
     # Blank defaults let local/deployed stacks without Notion configured boot cleanly.
@@ -670,6 +672,12 @@ class Settings(PasswordHashingSettings):
     direct_postgres_targets: tuple[DirectPostgresTarget, ...] = Field(
         default=(), alias="DIRECT_POSTGRES_TARGETS", repr=False
     )
+    direct_warehouse_targets: tuple[DirectWarehouseTarget, ...] = Field(
+        default=(), alias="DIRECT_WAREHOUSE_TARGETS", max_length=100, repr=False
+    )
+    warehouse_allowed_regions: dict[str, tuple[str, ...]] = Field(
+        default_factory=dict, alias="WAREHOUSE_ALLOWED_REGIONS", repr=False
+    )
     database_catalog_policies: tuple[DatabaseCatalogPolicy, ...] = Field(
         default=(), alias="DATABASE_CATALOG_POLICIES", max_length=100, repr=False
     )
@@ -677,6 +685,7 @@ class Settings(PasswordHashingSettings):
     @model_validator(mode="after")
     def _database_catalog_aliases(self) -> Self:
         aliases = [target.alias for target in self.direct_postgres_targets]
+        aliases.extend(target.alias for target in self.direct_warehouse_targets)
         aliases.extend(policy.policy_alias for policy in self.database_catalog_policies)
         if len(set(aliases)) != len(aliases):
             raise ValueError("Database source and catalog policy aliases must be distinct.")
@@ -689,6 +698,15 @@ class Settings(PasswordHashingSettings):
     ) -> tuple[DirectPostgresTarget, ...]:
         if len({target.alias for target in targets}) != len(targets):
             raise ValueError("Direct PostgreSQL target aliases must be unique.")
+        return targets
+
+    @field_validator("direct_warehouse_targets")
+    @classmethod
+    def _direct_warehouse_target_aliases(
+        cls, targets: tuple[DirectWarehouseTarget, ...]
+    ) -> tuple[DirectWarehouseTarget, ...]:
+        if len({target.alias for target in targets}) != len(targets):
+            raise ValueError("Direct cloud warehouse target aliases must be unique.")
         return targets
 
     # Authenticated denials must survive the request rollback without ever

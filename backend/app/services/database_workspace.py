@@ -15,9 +15,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth import Principal
 from app.connectors.postgres import PostgresConnector
 from app.connectors.postgres_sql import compile_query
+from app.connectors.sql_protocol import validate_readonly_sql
 from app.core.config import Settings
-from app.core.direct_postgres_settings import DirectPostgresTarget, DirectViewSetting
+from app.core.direct_postgres_settings import DirectViewSetting
 from app.core.errors import AppError, DependencyError, NotFoundError, ValidationError
+from app.core.warehouse_settings import DirectWarehouseTarget
 from app.db.repositories import GroupRepository
 from app.domain.audit import AuditAction, AuditActor
 from app.domain.direct_query import Column, QueryRejected, parse_query
@@ -30,7 +32,8 @@ from app.services.direct_postgres_service import (
     build_direct_postgres_service,
     granted_columns,
 )
-from app.services.query_governor import QueryGovernor, bounded_target
+from app.services.query_governor import GovernedTarget, QueryGovernor, bounded_target
+from app.services.warehouse_query_service import build_warehouse_query_service
 
 
 @lru_cache(maxsize=1)
@@ -54,7 +57,7 @@ class AvailableSource:
 
 @dataclass(frozen=True, slots=True)
 class _Selection:
-    target: DirectPostgresTarget
+    target: GovernedTarget
     setting: DirectViewSetting
     visible: AvailableView
 
@@ -99,13 +102,20 @@ class DatabaseWorkspace:
 
     async def _selections(self) -> list[_Selection]:
         principal = self.principal
-        targets = [
+        targets: list[GovernedTarget] = [
             t
             for t in self.settings.direct_postgres_targets
             if t.enabled
             and t.tenant_id == principal.tenant_id
             and principal.user_id in t.source_principals
         ]
+        targets.extend(
+            t
+            for t in self.settings.direct_warehouse_targets
+            if t.enabled
+            and t.tenant_id == principal.tenant_id
+            and principal.user_id in t.source_principals
+        )
         managed = CatalogRuntime(
             principal=principal,
             settings=self.settings,
@@ -182,8 +192,13 @@ class DatabaseWorkspace:
             if current.visible != selection.visible or current.target != selection.target:
                 raise NotFoundError("Direct data source is unavailable.")
             try:
+                parsed_query = (
+                    validate_readonly_sql(statement, dialect=current.target.sql_dialect)
+                    if isinstance(current.target, DirectWarehouseTarget)
+                    else parse_query(statement)
+                )
                 compile_query(
-                    parse_query(statement),
+                    parsed_query,
                     current.setting.view(),
                     allowed_columns=frozenset(c.alias for c in current.visible.columns),
                     parameters=parameters,
@@ -207,6 +222,26 @@ class DatabaseWorkspace:
         cursor: str | None,
         operation_id: UUID | None = None,
     ) -> DirectQueryPage:
+        warehouse_aliases = {target.alias for target in self.settings.direct_warehouse_targets}
+        if connection in warehouse_aliases:
+            warehouse_service = build_warehouse_query_service(
+                principal=self.principal,
+                settings=self.settings,
+                session=self.session,
+                audit=self.audit,
+                request_id=self.request_id,
+                source_ip=self.source_ip,
+            )
+            return await warehouse_service.query(
+                principal=self.principal,
+                connection=connection,
+                selected_view=view,
+                statement=statement,
+                parameters=parameters,
+                limit=limit,
+                cursor=cursor,
+                operation_id=operation_id,
+            )
         service = build_direct_postgres_service(
             principal=self.principal,
             settings=self.settings,
