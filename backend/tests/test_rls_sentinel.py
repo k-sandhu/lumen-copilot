@@ -8,6 +8,7 @@ from uuid import uuid4
 import pytest
 from alembic import command
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.core.config import get_settings
@@ -56,7 +57,7 @@ async def test_real_restricted_discovery_and_tenant_dml(monkeypatch: pytest.Monk
             env.setenv("DATABASE_URL", url)
             get_settings.cache_clear()
             config = _alembic_config(url)
-            await asyncio.to_thread(command.upgrade, config, "head")
+            await asyncio.to_thread(command.upgrade, config, "0059_rls_sentinel")
             factory = async_sessionmaker(db, expire_on_commit=False)
             now = datetime.now(UTC)
             async with factory.begin() as seed:
@@ -114,6 +115,14 @@ async def test_real_restricted_discovery_and_tenant_dml(monkeypatch: pytest.Monk
                         text("UPDATE collections SET name='Scoped' RETURNING tenant_id")
                     )
                     assert list(changed) == [tenants[1]]
+                    # An otherwise visible row cannot be moved to another tenant.
+                    with pytest.raises(DBAPIError) as denied:
+                        async with session.begin_nested():
+                            await session.execute(
+                                text("UPDATE collections SET tenant_id=:other"),
+                                {"other": tenants[0]},
+                            )
+                    assert getattr(denied.value.orig, "sqlstate", None) == "42501"
                     gone = await session.scalars(
                         text("DELETE FROM document_uploads RETURNING tenant_id")
                     )
