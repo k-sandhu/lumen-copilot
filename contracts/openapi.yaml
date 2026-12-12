@@ -250,6 +250,86 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
 
+  # --- Database workspace (spec 0044, #1039) -------------------------------
+  /database/catalog:
+    get:
+      operationId: listDatabaseSources
+      summary: List accessible database views and columns.
+      tags: [sources]
+      description: |
+        Reauthorize the current tenant and account on each request. Disconnect
+        to cancel the in-flight operation. No cached results or automatic retry.
+      responses:
+        "200":
+          description: List accessible database views and columns.
+          headers:
+            Cache-Control:
+              required: true
+              schema: { type: string, const: "private, no-store" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DatabaseCatalog" }
+        "401": { $ref: "#/components/responses/DatabaseProblem" }
+        "503": { $ref: "#/components/responses/DatabaseProblem" }
+
+  /database/plan:
+    post:
+      operationId: planDatabaseQuery
+      summary: Draft an editable read from a question without executing it.
+      tags: [sources]
+      description: |
+        Reauthorize the current tenant and account on each request. Disconnect
+        to cancel the in-flight operation. No cached results or automatic retry.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DatabaseQuestion" }
+      responses:
+        "200":
+          description: Draft an editable read from a question without executing it.
+          headers:
+            Cache-Control:
+              required: true
+              schema: { type: string, const: "private, no-store" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DatabaseDraft" }
+        "401": { $ref: "#/components/responses/DatabaseProblem" }
+        "403": { $ref: "#/components/responses/DatabaseProblem" }
+        "404": { $ref: "#/components/responses/DatabaseProblem" }
+        "422": { $ref: "#/components/responses/DatabaseProblem" }
+        "503": { $ref: "#/components/responses/DatabaseProblem" }
+
+  /database/query:
+    post:
+      operationId: runDatabaseQuery
+      summary: Execute one bounded read-only page against an authorized view.
+      tags: [sources]
+      description: |
+        Reauthorize the current tenant and account on each request. Disconnect
+        to cancel the in-flight operation. No cached results or automatic retry.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DatabaseQuery" }
+      responses:
+        "200":
+          description: Execute one bounded read-only page against an authorized view.
+          headers:
+            Cache-Control:
+              required: true
+              schema: { type: string, const: "private, no-store" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DatabasePage" }
+        "401": { $ref: "#/components/responses/DatabaseProblem" }
+        "403": { $ref: "#/components/responses/DatabaseProblem" }
+        "404": { $ref: "#/components/responses/DatabaseProblem" }
+        "422": { $ref: "#/components/responses/DatabaseProblem" }
+        "503": { $ref: "#/components/responses/DatabaseProblem" }
+
   # --- Home (spec 0034, #987) ----------------------------------------------
   /home/documents:
     get:
@@ -3819,6 +3899,117 @@ components:
           description: Number of indexed chunks (0 until ingestion completes).
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+
+    DatabaseAlias:
+      type: string
+      pattern: "^[a-z][a-z0-9_]{0,47}$"
+    DatabaseCell:
+      description: Integers and decimals are exact strings. Dates and timestamps use ISO 8601.
+      type: [string, boolean, "null"]
+    DatabaseParameters:
+      type: object
+      maxProperties: 8
+      propertyNames: { pattern: "^[a-z_][a-z_0-9]{0,39}$" }
+      additionalProperties:
+        oneOf:
+          - { type: string, maxLength: 4096 }
+          - { type: integer, minimum: -9007199254740991, maximum: 9007199254740991 }
+          - { type: boolean }
+    DatabaseCatalog:
+      type: object
+      additionalProperties: false
+      required: [sources]
+      properties:
+        sources: { type: array, items: { $ref: "#/components/schemas/DatabaseSource" } }
+    DatabaseSource:
+      type: object
+      additionalProperties: false
+      required: [connection, label, max_rows, views]
+      properties:
+        connection: { $ref: "#/components/schemas/DatabaseAlias" }
+        label: { type: string }
+        max_rows: { type: integer, minimum: 1, maximum: 100 }
+        views: { type: array, maxItems: 100, items: { $ref: "#/components/schemas/DatabaseView" } }
+    DatabaseView:
+      type: object
+      additionalProperties: false
+      required: [view, label, columns]
+      properties:
+        view: { $ref: "#/components/schemas/DatabaseAlias" }
+        label: { type: string }
+        columns: { type: array, maxItems: 32, items: { $ref: "#/components/schemas/DatabaseColumn" } }
+    DatabaseColumn:
+      type: object
+      additionalProperties: false
+      required: [name, kind, unit, precision, label, filterable, orderable, aggregatable]
+      properties:
+        name: { type: string }
+        kind: { type: string, enum: [text, integer, decimal, boolean, date, timestamp] }
+        unit: { type: [string, "null"] }
+        precision: { type: [integer, "null"] }
+        label: { type: string }
+        filterable: { type: boolean }
+        orderable: { type: boolean }
+        aggregatable: { type: boolean }
+    DatabaseQuestion:
+      type: object
+      additionalProperties: false
+      required: [connection, view, question]
+      properties:
+        connection: { $ref: "#/components/schemas/DatabaseAlias" }
+        view: { $ref: "#/components/schemas/DatabaseAlias" }
+        question: { type: string, minLength: 1, maxLength: 2000 }
+    DatabaseDraft:
+      type: object
+      additionalProperties: false
+      required: [connection, view, statement, parameters]
+      properties:
+        connection: { $ref: "#/components/schemas/DatabaseAlias" }
+        view: { $ref: "#/components/schemas/DatabaseAlias" }
+        statement: { type: string, minLength: 1, maxLength: 2048 }
+        parameters: { $ref: "#/components/schemas/DatabaseParameters" }
+    DatabaseQuery:
+      type: object
+      additionalProperties: false
+      required: [connection, view, statement, parameters]
+      properties:
+        connection: { $ref: "#/components/schemas/DatabaseAlias" }
+        view: { $ref: "#/components/schemas/DatabaseAlias" }
+        statement: { type: string, minLength: 1, maxLength: 2048 }
+        parameters: { $ref: "#/components/schemas/DatabaseParameters" }
+        limit: { type: integer, minimum: 1, maximum: 100 }
+        cursor: { type: string, minLength: 1, maxLength: 512 }
+    DatabaseOutput:
+      type: object
+      additionalProperties: false
+      required: [name, kind, unit, precision]
+      properties:
+        name: { type: string }
+        kind: { type: string, enum: [text, integer, decimal, boolean, date, timestamp] }
+        unit: { type: [string, "null"] }
+        precision: { type: [integer, "null"] }
+    DatabaseEvidence:
+      type: object
+      additionalProperties: false
+      required: [id, connection, view, occurred_at]
+      properties:
+        id: { type: string, format: uuid }
+        connection: { $ref: "#/components/schemas/DatabaseAlias" }
+        view: { $ref: "#/components/schemas/DatabaseAlias" }
+        occurred_at: { type: string, format: date-time }
+    DatabasePage:
+      type: object
+      additionalProperties: false
+      required: [columns, rows, evidence, display_timezone, elapsed_ms, completed_at, truncated, next_cursor]
+      properties:
+        columns: { type: array, maxItems: 16, items: { $ref: "#/components/schemas/DatabaseOutput" } }
+        rows: { type: array, maxItems: 100, items: { type: array, maxItems: 16, items: { $ref: "#/components/schemas/DatabaseCell" } } }
+        evidence: { $ref: "#/components/schemas/DatabaseEvidence" }
+        display_timezone: { type: string }
+        elapsed_ms: { type: integer, minimum: 0 }
+        completed_at: { type: string, format: date-time }
+        truncated: { type: boolean }
+        next_cursor: { type: [string, "null"], maxLength: 512 }
 
     HomeDocument:
       type: object
@@ -7455,6 +7646,18 @@ components:
           description: Rotate the write-only API key, or null to clear it.
 
   responses:
+    DatabaseProblem:
+      description: |
+        Sanitized problem. Authentication required (401), policy forbids
+        planning (403), source unavailable to this account (404), invalid
+        input or cursor (422), or unavailable dependency (503).
+      headers:
+        Cache-Control:
+          required: true
+          schema: { type: string, const: "private, no-store" }
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
     Problem:
       description: Error (problem+json).
       content:
