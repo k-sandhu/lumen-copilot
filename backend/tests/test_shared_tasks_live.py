@@ -124,9 +124,17 @@ async def test_task_migration_permissions_and_concurrent_edits(
                 page = await client.get(path + "/tasks?mine=true&limit=100", headers=peer)
                 assert len(page.json()["items"]) == 100 and page.json()["next_cursor"]
                 print(f"100 of 2001 tasks via ASGI in {1000*(perf_counter()-start):.1f} ms")
-                remove = await client.delete(
-                    path + "/members/" + member + "?version=2", headers=owner
+                # Either assignment wins the list lock and succeeds, or removal
+                # increments the task revision before that stale edit arrives.
+                remove, assign = await asyncio.gather(
+                    client.delete(path + "/members/" + member + "?version=2", headers=owner),
+                    client.patch(
+                        detail,
+                        headers=owner,
+                        json={"version": 2, "assignee_id": roster.json()["owner_id"]},
+                    ),
                 )
+                assert assign.status_code in {200, 409}, assign.text
                 assert remove.status_code == 200, remove.text
                 assert (
                     await client.patch(detail, headers=peer, json={"version": 2, "done": True})

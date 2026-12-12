@@ -35,7 +35,8 @@ The HTTP contract in `contracts/openapi.yaml` uses the normal authenticated
   forced RLS and indexed list and assignment lookups per [spec 0004](0004-security-and-domain-invariants.md).
 * List name, title and optional notes are plain text. Trim leading and
   trailing whitespace. Reject blank names and titles. Render no HTML, embeds
-  or link previews. Due dates are calendar dates without a time zone. A
+  or link previews. Reject null bytes in text. Due dates must be valid
+  calendar dates in YYYY-MM-DD format. Reject numeric timestamps. A
   completed task records its server completion timestamp. Reopen clears it.
   An omitted field on edit keeps its value. Empty notes clear them and
   a null due date removes it. New tasks default to empty notes and no date.
@@ -95,6 +96,9 @@ navigation and adjustable, restorable detail panes. Hide owner-only controls
 from members. Explain an empty list and offer an action. Give loading,
 retry, stale-edit and unavailable states their own accessible feedback.
 Clear prior content immediately on account or list change and after a denial.
+On a task denial, hide the parent list and roster until a fresh read confirms
+access. Suppress each denied list in cached pages for this account until that
+specific list is authorized again. A missing task may belong to another list.
 Recheck on focus and before writes. Never persist task text in browser storage.
 
 Exercise concurrent edits, reassignment versus revocation, wrong-list IDs,

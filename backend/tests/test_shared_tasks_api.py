@@ -130,6 +130,8 @@ async def test_personal_boundaries_paging_and_validation(client):
         {"title": " "},
         {"title": "Plan", "source_id": str(uuid4())},
         {"title": "Plan", "due_date": "not-a-date"},
+        {"title": "Plan", "due_date": "0000086400"},
+        {"title": "Plan", "due_date": "1704067200"},
     ):
         assert (await client.post(tasks, headers=owner, json=bad)).status_code == 422
     ids = set()
@@ -158,6 +160,19 @@ async def test_personal_boundaries_paging_and_validation(client):
         {"done": True},
     ):
         assert (await client.patch(tasks + "/" + task, headers=owner, json=edit)).status_code == 422
+
+
+async def test_reject_nul_at_the_wire_boundary(client):
+    owner, _, _, path = await _setup(client)
+    for endpoint, body in (
+        (BASE, {"name": "private\x00name", "kind": "personal"}),
+        (path + "/members", {"email": "private\x00email@example.test", "version": 1}),
+        (path + "/tasks", {"title": "private\x00title"}),
+        (path + "/tasks", {"title": "Check", "notes": "private\x00notes"}),
+    ):
+        response = await client.post(endpoint, headers=owner, json=body)
+        assert response.status_code == 422
+        assert "private" not in response.text
 
 
 async def test_failed_audit_rolls_back_mutation(client, monkeypatch):

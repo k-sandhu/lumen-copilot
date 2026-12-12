@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import date
 from typing import Annotated
 from uuid import UUID
@@ -39,6 +40,13 @@ Notes = Annotated[str, Field(max_length=4000)]
 class Payload(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
+    @field_validator("*", mode="before")
+    @classmethod
+    def reject_nul(cls, value: object) -> object:
+        if isinstance(value, str) and "\x00" in value:
+            raise ValueError("Null characters are not allowed.")
+        return value
+
 
 class TaskListCreate(Payload):
     name: str = Field(min_length=1, max_length=100)
@@ -57,7 +65,9 @@ class TaskFields(Payload):
     @field_validator("due_date", mode="before")
     @classmethod
     def calendar_date(cls, value: object) -> object:
-        if value is not None and (not isinstance(value, str) or len(value) != 10):
+        if value is not None and (
+            not isinstance(value, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value)
+        ):
             raise ValueError("Use a calendar date.")
         return value
 
