@@ -532,7 +532,322 @@ _GDRIVE = _GdriveHarness(
 )
 
 
-_HARNESSES: dict[str, ConnectorHarness] = {_WEB.name: _WEB, _GDRIVE.name: _GDRIVE}
+# --- confluence --------------------------------------------------------------
+
+
+class _FakeConfluence:
+    """Minimal scriptable Confluence Cloud REST double for SDK conformance."""
+
+    def __init__(self) -> None:
+        self.fail_all = False
+        self.space_permissions: list[dict[str, Any]] = [
+            {
+                "subjects": {
+                    "user": {"results": [{"email": "alice@acme.test"}]},
+                    "group": {"results": [{"name": "confluence-users"}]},
+                },
+                "operation": {"operation": "read", "targetType": "space"},
+                "anonymousAccess": False,
+            }
+        ]
+        self.pages: dict[str, dict[str, Any]] = {
+            "page-parent": {
+                "id": "page-parent",
+                "type": "page",
+                "status": "current",
+                "title": "Architecture",
+                "ancestors": [],
+                "version": {"when": "2026-07-18T10:05:00Z"},
+                "body": {"storage": {"value": "<h2>Overview</h2><p>Confluence architecture.</p>"}},
+                "_links": {"webui": "/spaces/ENG/pages/page-parent/Architecture"},
+            },
+            "page-child": {
+                "id": "page-child",
+                "type": "page",
+                "status": "current",
+                "title": "Restricted Child",
+                "ancestors": [{"id": "page-parent", "title": "Architecture"}],
+                "version": {"when": "2026-07-18T10:06:00Z"},
+                "body": {"storage": {"value": "<p>Sensitive runbook.</p>"}},
+                "_links": {"webui": "/spaces/ENG/pages/page-child/Restricted+Child"},
+            },
+        }
+        self.restrictions: dict[str, dict[str, Any]] = {
+            "page-parent": {
+                "operation": "read",
+                "restrictions": {"user": {"results": []}, "group": {"results": []}},
+            },
+            "page-child": {
+                "operation": "read",
+                "restrictions": {
+                    "user": {"results": [{"email": "alice@acme.test"}]},
+                    "group": {"results": []},
+                },
+            },
+        }
+        self.descendants: dict[str, list[dict[str, Any]]] = {
+            "page-parent": [self.pages["page-child"]],
+            "page-child": [],
+        }
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        if self.fail_all:
+            return httpx.Response(500, json={"error": "confluence unavailable"})
+        path = request.url.path
+        params = request.url.params
+        if path == "/me":
+            return self._json({"email": "admin@acme.test"})
+        if path.endswith("/space/ENG"):
+            return self._json(
+                {
+                    "key": "ENG",
+                    "name": "Engineering",
+                    "permissions": self.space_permissions,
+                    "_links": {"base": "https://acme.atlassian.net/wiki"},
+                }
+            )
+        if path.endswith("/space/ENG/content/page"):
+            return self._json({"results": list(self.pages.values()), "_links": {}})
+        if path.endswith("/content/search"):
+            cql = params.get("cql", "")
+            if "2020-01-01 00:00" in cql:
+                return httpx.Response(410, json={"message": "cursor expired"})
+            if "2021-01-01 00:00" in cql:
+                return httpx.Response(500, json={"message": "transient failure"})
+            if "2026-07-18 10:00" in cql:
+                return self._json(
+                    {
+                        "results": [
+                            dict(self.pages["page-child"]),
+                            {
+                                "id": "page-archived",
+                                "type": "page",
+                                "status": "archived",
+                                "version": {"when": "2026-07-18T10:07:00Z"},
+                            },
+                        ],
+                        "_links": {},
+                    }
+                )
+            if "2026-07-18 11:00" in cql:
+                return self._json({"results": [dict(self.pages["page-parent"])], "_links": {}})
+            if "2026-07-18 12:00" in cql:
+                return self._json(
+                    {"results": [{"id": "page-mystery", "type": "page"}], "_links": {}}
+                )
+            return self._json({"results": [], "_links": {}})
+        if path.endswith("/restriction/byOperation/read"):
+            page_id = path.split("/content/")[1].split("/")[0]
+            return self._json(
+                self.restrictions.get(
+                    page_id,
+                    {
+                        "operation": "read",
+                        "restrictions": {"user": {"results": []}, "group": {"results": []}},
+                    },
+                )
+            )
+        if path.endswith("/descendant/page"):
+            page_id = path.split("/content/")[1].split("/")[0]
+            return self._json({"results": self.descendants.get(page_id, []), "_links": {}})
+        if path.endswith("/child/attachment"):
+            return self._json({"results": [], "_links": {}})
+        if path.endswith("/child/comment"):
+            return self._json({"results": [], "_links": {}})
+        return httpx.Response(404, json={"error": "unrouted"})  # pragma: no cover
+
+    @staticmethod
+    def _json(payload: dict[str, Any]) -> httpx.Response:
+        return httpx.Response(
+            200, content=json.dumps(payload), headers={"content-type": "application/json"}
+        )
+
+
+_CONFLUENCE_ALICE = uuid.uuid4()
+_CONFLUENCE_BOB = uuid.uuid4()
+_CONFLUENCE_CTX = AclMappingContext(
+    email_to_user_id={
+        "alice@acme.test": _CONFLUENCE_ALICE,
+        "bob@acme.test": _CONFLUENCE_BOB,
+    },
+    evaluated_at=datetime(2026, 7, 18, tzinfo=UTC),
+)
+
+
+class _ConfluenceHarness(ConnectorHarness):
+    """Managed Confluence Cloud connector harness over the real guarded client."""
+
+    @asynccontextmanager
+    async def run(self, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[ConnectorRun]:
+        async with self._client(monkeypatch, _FakeConfluence()) as http:
+            yield ConnectorRun(http=http, acl_context=_CONFLUENCE_CTX)
+
+    @asynccontextmanager
+    async def faulting_run(self, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[ConnectorRun]:
+        fake = _FakeConfluence()
+        fake.fail_all = True
+        async with self._client(monkeypatch, fake) as http:
+            yield ConnectorRun(http=http, acl_context=_CONFLUENCE_CTX)
+
+    @asynccontextmanager
+    async def _client(
+        self, monkeypatch: pytest.MonkeyPatch, fake: _FakeConfluence
+    ) -> AsyncIterator[httpx.AsyncClient]:
+        from app.connectors.oauth import build_authenticated_client
+        from app.connectors.registry import get_connector
+
+        monkeypatch.setattr(net_egress, "resolve_safe_ip", lambda host: "104.192.141.1")
+        monkeypatch.setattr(net_egress, "pin_url_to_ip", lambda url, ip: url)
+        spec = get_connector("confluence").oauth_spec()  # type: ignore[attr-defined]
+        client = build_authenticated_client(
+            spec,
+            access_token="confluence-conformance-token",
+            timeout=5.0,
+            inner_transport=httpx.MockTransport(fake.handler),
+        )
+        try:
+            yield client
+        finally:
+            await client.aclose()
+
+
+_CONFLUENCE = _ConfluenceHarness(
+    name="confluence",
+    valid_config={
+        "cloud_id": "cloud-123",
+        "space_keys": ["ENG"],
+        "site_url": "https://acme.atlassian.net/wiki",
+    },
+    invalid_configs=(
+        {},
+        {"cloud_id": "", "space_keys": ["ENG"]},
+        {"cloud_id": "../evil", "space_keys": ["ENG"]},
+        {"cloud_id": "cloud-123", "space_keys": []},
+        {"cloud_id": "cloud-123", "space_keys": ["ENG OR 1=1"]},
+        {
+            "cloud_id": "cloud-123",
+            "space_keys": ["ENG"],
+            "site_url": "http://acme.atlassian.net/wiki",
+        },
+        {
+            "cloud_id": "cloud-123",
+            "space_keys": ["ENG"],
+            "include_attachments": "yes",
+        },
+    ),
+    sync_fault_code="confluence_api_error",
+    changes_fault_code="confluence_api_error",
+    start_cursor='{"v":1,"spaces":{"ENG":"2026-07-18T10:00:00Z"}}',
+    expired_cursor='{"v":1,"spaces":{"ENG":"2020-01-01T00:00:00Z"}}',
+    fault_cursor='{"v":1,"spaces":{"ENG":"2021-01-01T00:00:00Z"}}',
+    cascade_cursor='{"v":1,"spaces":{"ENG":"2026-07-18T11:00:00Z"}}',
+    cascade_scope_id="page:page-parent",
+    incomplete_cursor='{"v":1,"spaces":{"ENG":"2026-07-18T12:00:00Z"}}',
+    acl_context=_CONFLUENCE_CTX,
+    acl_cases=(
+        AclCase(
+            label="unrestricted page in space maps attested space readers",
+            raw={
+                "space_permissions": [
+                    {
+                        "subject": {"type": "user", "email": "alice@acme.test"},
+                        "operation": {"key": "read", "targetType": "space"},
+                    },
+                    {
+                        "subject": {"type": "user", "email": "unattested@acme.test"},
+                        "operation": {"key": "read", "targetType": "space"},
+                    },
+                ],
+                "read_restrictions": [],
+            },
+            source_allow=frozenset({f"user:{_CONFLUENCE_ALICE}", "user:<unattested>"}),
+            expected=frozenset({f"user:{_CONFLUENCE_ALICE}"}),
+        ),
+        AclCase(
+            label="anonymous public space without page restrictions maps to tenant",
+            raw={
+                "space_permissions": [
+                    {
+                        "subject": {"type": "anonymous"},
+                        "operation": {"key": "read", "targetType": "space"},
+                    }
+                ],
+                "read_restrictions": [],
+            },
+            source_allow=frozenset({"tenant"}),
+            expected=frozenset({"tenant"}),
+        ),
+        AclCase(
+            label="restricted child page intersects space grant and never leaks bob or tenant",
+            raw={
+                "space_permissions": [
+                    {
+                        "subject": {"type": "anonymous"},
+                        "operation": {"key": "read", "targetType": "space"},
+                    },
+                    {
+                        "subject": {"type": "user", "email": "bob@acme.test"},
+                        "operation": {"key": "read", "targetType": "space"},
+                    },
+                ],
+                "read_restrictions": [
+                    {
+                        "operation": "read",
+                        "restrictions": {
+                            "user": {"results": [{"email": "alice@acme.test"}]},
+                            "group": {"results": []},
+                        },
+                    }
+                ],
+            },
+            source_allow=frozenset({f"user:{_CONFLUENCE_ALICE}"}),
+            expected=frozenset({f"user:{_CONFLUENCE_ALICE}"}),
+        ),
+        AclCase(
+            label="group-only page restriction fails closed even with space read",
+            raw={
+                "space_permissions": [
+                    {
+                        "subject": {"type": "user", "email": "alice@acme.test"},
+                        "operation": {"key": "read", "targetType": "space"},
+                    }
+                ],
+                "read_restrictions": [
+                    {
+                        "operation": "read",
+                        "restrictions": {
+                            "user": {"results": []},
+                            "group": {"results": [{"name": "exec-only"}]},
+                        },
+                    }
+                ],
+            },
+            source_allow=frozenset({f"user:{_CONFLUENCE_ALICE}"}),
+            expected=frozenset(),
+        ),
+        AclCase(
+            label="domain-only space permission grants nobody in v1",
+            raw={
+                "space_permissions": [
+                    {
+                        "subject": {"type": "domain", "domain": "acme.test"},
+                        "operation": {"key": "read", "targetType": "space"},
+                    }
+                ],
+                "read_restrictions": [],
+            },
+            source_allow=frozenset({"tenant"}),
+            expected=frozenset(),
+        ),
+    ),
+)
+
+
+_HARNESSES: dict[str, ConnectorHarness] = {
+    _WEB.name: _WEB,
+    _GDRIVE.name: _GDRIVE,
+    _CONFLUENCE.name: _CONFLUENCE,
+}
 
 
 def harness_names() -> frozenset[str]:
