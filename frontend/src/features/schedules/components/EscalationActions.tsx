@@ -1,9 +1,10 @@
 /**
- * EscalationActions (E7-5, #239) — the human handoff on an **escalated** run's
- * detail. An escalated run is not silently dropped: the owner resumes it
- * (re-enqueue from the escalation point), cancels it (acknowledge + close), or
- * reroutes it to another owner (reassign the run's execution principal, re-enqueue
- * as them — INV-2, never widening access).
+ * EscalationActions (E7-5, #239; #900) — the human handoff on an **escalated**
+ * run's detail. An escalated run is not silently dropped: the owner resumes it
+ * (re-enqueue from the escalation point), cancels it (acknowledge + close behind
+ * an accessible ConfirmDialog — cancel is irreversible), or reroutes it to another
+ * owner (reassign the run's execution principal, re-enqueue as them — INV-2, never
+ * widening access).
  *
  * Server-state via the slice mutation hooks (the ONLY backend caller is `@/api`).
  * All three async states are surfaced (idle / pending / error) and the controls are
@@ -12,9 +13,10 @@
  * escalated — e.g. someone already acted — a 404 if it moved out of view). Rendered
  * only for a run whose status is `escalated`.
  */
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { Run } from '@/api';
 import { ApiError } from '@/api';
+import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { Icon } from '@/ui';
 import { useCancelRun, useRerouteRun, useResumeRun } from '../model/queries';
 
@@ -36,11 +38,41 @@ export function EscalationActions({ run }: { run: Run }) {
   const reroute = useRerouteRun(run.id);
   const [rerouteOpen, setRerouteOpen] = useState(false);
   const [toOwnerId, setToOwnerId] = useState('');
+  const [confirmingCancel, setConfirmingCancel] = useState(false);
+  const cancelInFlight = useRef(false);
 
   const busy = resume.isPending || cancel.isPending || reroute.isPending;
   const targetValid = UUID_RE.test(toOwnerId.trim());
+  const cancelError = actionError(cancel.error);
   const error =
-    actionError(resume.error) ?? actionError(cancel.error) ?? actionError(reroute.error);
+    actionError(resume.error) ??
+    actionError(reroute.error) ??
+    (!confirmingCancel ? cancelError : null);
+
+  const handleRequestCancel = () => {
+    if (busy) return;
+    cancel.reset();
+    setConfirmingCancel(true);
+  };
+
+  const handleDismissCancel = () => {
+    if (cancel.isPending) return;
+    setConfirmingCancel(false);
+    cancel.reset();
+  };
+
+  const handleConfirmCancel = () => {
+    if (cancelInFlight.current || cancel.isPending) return;
+    cancelInFlight.current = true;
+    cancel.mutate(run.id, {
+      onSuccess: () => {
+        setConfirmingCancel(false);
+      },
+      onSettled: () => {
+        cancelInFlight.current = false;
+      },
+    });
+  };
 
   return (
     <div className="space-y-3 border-t border-warn/30 pt-3">
@@ -68,7 +100,7 @@ export function EscalationActions({ run }: { run: Run }) {
 
         <button
           type="button"
-          onClick={() => cancel.mutate(run.id)}
+          onClick={handleRequestCancel}
           disabled={busy}
           className="lc-btn-secondary border-danger/50 text-danger hover:bg-danger/10"
         >
@@ -109,6 +141,21 @@ export function EscalationActions({ run }: { run: Run }) {
           {error}
         </p>
       ) : null}
+
+      <ConfirmDialog
+        open={confirmingCancel}
+        title="Cancel this run?"
+        description="It closes as cancelled and won’t produce output. This can’t be undone."
+        cancelLabel="Keep run"
+        confirmLabel="Yes, cancel run"
+        tone="danger"
+        initialFocus="cancel"
+        busy={cancel.isPending}
+        busyLabel="Cancelling…"
+        error={cancelError}
+        onConfirm={handleConfirmCancel}
+        onCancel={handleDismissCancel}
+      />
     </div>
   );
 }

@@ -15,6 +15,8 @@ interface ConfirmDialogProps {
   title: string;
   description: string;
   confirmLabel: string;
+  /** Label shown on the dismiss button (defaults to `"Cancel"`). */
+  cancelLabel?: string;
   tone?: 'primary' | 'danger';
   /** Which button receives initial focus on open (defaults to `'confirm'`). */
   initialFocus?: 'confirm' | 'cancel';
@@ -39,6 +41,7 @@ export function ConfirmDialog({
   title,
   description,
   confirmLabel,
+  cancelLabel = 'Cancel',
   tone = 'danger',
   initialFocus = 'confirm',
   confirmationDisabled = false,
@@ -115,7 +118,7 @@ export function ConfirmDialog({
             disabled={busy}
             className="rounded-md border border-border px-3 py-1.5 text-sm hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50"
           >
-            Cancel
+            {cancelLabel}
           </button>
           <button
             ref={confirmRef}
