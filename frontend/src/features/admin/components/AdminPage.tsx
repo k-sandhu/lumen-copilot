@@ -37,6 +37,7 @@ import { SandboxGovernancePanel } from './SandboxGovernancePanel';
 import { AutonomyGovernancePanel } from './AutonomyGovernancePanel';
 import { DataMinimizationPanel } from './DataMinimizationPanel';
 import { BrandingPanel } from './BrandingPanel';
+import { DatabaseCatalogPanel } from './DatabaseCatalogPanel';
 
 const TAB_PREFIX = 'admin';
 
@@ -50,7 +51,8 @@ type TabId =
   | 'sandbox'
   | 'autonomy'
   | 'data'
-  | 'branding';
+  | 'branding'
+  | 'database-sources';
 
 const TABS: AdminTab[] = [
   { id: 'members', label: 'Members & roles', icon: 'user' },
@@ -63,6 +65,7 @@ const TABS: AdminTab[] = [
   { id: 'autonomy', label: 'Autonomy', icon: 'shield-check' },
   { id: 'branding', label: 'Branding', icon: 'sparkles' },
   { id: 'data', label: 'Data minimization', icon: 'lock' },
+  { id: 'database-sources', label: 'Database sources', icon: 'database' },
 ];
 
 const PANELS: Record<TabId, { label: string; render: () => ReactNode }> = {
@@ -76,28 +79,33 @@ const PANELS: Record<TabId, { label: string; render: () => ReactNode }> = {
   autonomy: { label: 'Autonomy cap', render: () => <AutonomyGovernancePanel /> },
   branding: { label: 'Branding', render: () => <BrandingPanel /> },
   data: { label: 'Data minimization', render: () => <DataMinimizationPanel /> },
+  'database-sources': { label: 'Database sources', render: () => <DatabaseCatalogPanel /> },
 };
 
 export function AdminPage() {
-  const [active, setActive] = useState<TabId>('members');
+  const [section, setActive] = useState<TabId>('members');
+  const me = useCurrentUser();
+  const canArrange = !me.isError && (me.data?.roles.includes('admin') ?? false);
+  const active = section === 'database-sources' && !canArrange ? 'members' : section;
   const panel = PANELS[active];
   const ids = adminTabIds(TAB_PREFIX, active);
-  const canArrange = useCurrentUser().data?.roles.includes('admin') ?? false;
   const content = <ErrorBoundary label={panel.label}>{panel.render()}</ErrorBoundary>;
 
   return (
     <PageChrome title="Admin">
-      <ScrollArea viewportClassName="px-6 py-6">
-        <div className="mx-auto flex max-w-4xl flex-col gap-6">
+      <ScrollArea viewportClassName="px-4 py-5 sm:px-6 sm:py-6">
+        <div
+          className={`mx-auto flex flex-col gap-6 ${active === 'database-sources' ? 'max-w-6xl' : 'max-w-4xl'}`}
+        >
           <AdminHeader />
           <AdminTabs
-            tabs={TABS}
+            tabs={canArrange ? TABS : TABS.filter((tab) => tab.id !== 'database-sources')}
             value={active}
             onChange={(id) => setActive(id as TabId)}
             idPrefix={TAB_PREFIX}
           />
           <div role="tabpanel" id={ids.panel} aria-labelledby={ids.tab} tabIndex={0}>
-            {canArrange ? (
+            {canArrange && active !== 'database-sources' ? (
               <WorkspacePanel workspace="admin" panel={active} label={panel.label}>
                 {content}
               </WorkspacePanel>

@@ -9,6 +9,7 @@ import {
   type DatabaseParameters,
   type DatabaseQuery,
 } from '@/api';
+import { parseDatabaseParameters } from '@/api/databaseParameters';
 import { registerPrincipalScopedReset } from '@/lib/principalScopedState';
 
 type Scope = { connection: string; view: string };
@@ -22,35 +23,6 @@ export interface DatabaseResult {
 }
 
 const emptyScope: Scope = { connection: '', view: '' };
-const parameterName = /^[a-z_][a-z0-9_]{0,39}$/;
-
-function parseParameters(text: string): DatabaseParameters {
-  const value: unknown = JSON.parse(text);
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
-    throw new Error('Enter parameters as a JSON object.');
-  }
-  const entries = Object.entries(value) as Array<[string, unknown]>;
-  if (entries.length > 8) throw new Error('Use up to eight parameters.');
-  const parameters: Array<[string, string | number | boolean]> = [];
-  for (const [name, item] of entries) {
-    if (!parameterName.test(name)) throw new Error('Use lowercase parameter names.');
-    if (
-      typeof item === 'string' &&
-      new TextEncoder().encode(item).length <= 4096 &&
-      !item.includes('\0')
-    ) {
-      parameters.push([name, item]);
-    } else if (
-      typeof item === 'boolean' ||
-      (typeof item === 'number' && Number.isSafeInteger(item))
-    ) {
-      parameters.push([name, item]);
-    } else {
-      throw new Error('Use strings, exact integers, or booleans for parameters.');
-    }
-  }
-  return Object.fromEntries(parameters);
-}
 
 function matchesScope(a: Scope, b: Scope) {
   return a.connection === b.connection && a.view === b.view;
@@ -216,7 +188,7 @@ export function useDatabaseWorkspace() {
     if (!selectedView || !statement.trim() || operation.current) return;
     let parsed: DatabaseParameters;
     try {
-      parsed = parseParameters(parameters);
+      parsed = parseDatabaseParameters(parameters);
     } catch (cause) {
       setNotice(null);
       setError(
