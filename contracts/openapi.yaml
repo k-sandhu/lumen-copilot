@@ -5012,6 +5012,15 @@ components:
         - auth.login
         - auth.login_failed
         - auth.logout
+        - task.create
+        - task.index
+        - task.read
+        - task.update
+        - task_list.create
+        - task_list.index
+        - task_list.invite
+        - task_list.read
+        - task_list.revoke
         - autonomy_cap.updated
         - code_run.cancelled
         - code_run.denied

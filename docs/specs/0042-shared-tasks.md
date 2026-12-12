@@ -80,6 +80,13 @@ user remains authorized. Never retry a mutation automatically.
 
 ## Workspace and verification
 
+The additive audit vocabulary includes `task_list.index`, `task_list.read`,
+`task_list.create`, `task_list.invite`, `task_list.revoke`, `task.index`,
+`task.read`, `task.create` and `task.update`. Use the existing `permission.denied`
+event for refused resource access and the standard request correlation fields.
+The audit filter includes these event types via the generated enum. A failed
+audit write rolls back the entire operation.
+
 Use `/tasks`, `/tasks/:listId` and `/tasks/:listId/:taskId`. Distinguish
 personal and team lists in text, show who is responsible, allow filtering by
 assignee (mine or everyone) and status, and keep completed work reachable.
