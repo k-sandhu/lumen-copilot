@@ -1,6 +1,6 @@
 # ADR-0039 — Task planning and single-lane workers
 
-- **Status** Proposed for independent review
+- **Status** Accepted
 - **Date** 2026-12-11
 - **Issue** [#1056](https://github.com/k-sandhu/lumen-copilot/issues/1056) under [#1051](https://github.com/k-sandhu/lumen-copilot/issues/1051)
 - **Builds on** [ADR-0011](0011-assistant-and-agent-runtime.md), [ADR-0014](0014-web-search-provider.md), [ADR-0016](0016-context-engine-and-cache-first-prompting.md), [ADR-0018](0018-sub-agent-orchestration.md), [ADR-0024](0024-agent-tool-contract-v2.md), [ADR-0027](0027-llm-observability-phoenix-and-metrics.md), [spec 0004](../specs/0004-security-and-domain-invariants.md) and [spec 0028](../specs/0028-cancellation-lifecycle.md)
