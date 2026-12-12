@@ -15,7 +15,7 @@
  * (type + size) before the PUT, a saving indicator, and a dismissible success/error
  * toast so an audited action's outcome is always visible.
  */
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { ApiError } from '@/api';
 import { useAccountImage } from '@/api/useAccountImage';
 import { useCurrentUser } from '@/features/auth';
@@ -57,20 +57,9 @@ export function BrandingPanel() {
   const clearMutation = useClearTenantBranding();
 
   const [file, setFile] = useState<File | null>(null);
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const previewUrl = useAccountImage(file);
   const [toast, setToast] = useState<{ kind: 'ok' | 'error'; message: string } | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
-
-  // Mint (and revoke) an object URL for the selected file's preview.
-  useEffect(() => {
-    if (file === null) {
-      setPreviewUrl(null);
-      return;
-    }
-    const url = URL.createObjectURL(file);
-    setPreviewUrl(url);
-    return () => URL.revokeObjectURL(url);
-  }, [file]);
 
   const currentLogoUrl = me.data?.logo_url ?? null;
   const visibleImage = useAccountImage(currentLogoUrl);
@@ -128,8 +117,8 @@ export function BrandingPanel() {
           Application logo
         </h2>
         <p className="mt-0.5 text-xs text-foreground-muted">
-          Upload a logo shown in the top-left of the app for everyone in this tenant. PNG,
-          JPEG, or SVG, up to 1 MiB. Remove it to fall back to the default mark.
+          Upload a logo shown in the top-left of the app for everyone in this tenant. PNG, JPEG, or
+          SVG, up to 1 MiB. Remove it to fall back to the default mark.
         </p>
       </header>
 

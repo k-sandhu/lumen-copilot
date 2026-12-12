@@ -10,6 +10,43 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it('publishes only raster bytes for SVG account images and selected previews', async () => {
+  const create = vi.fn((blob: Blob) => 'blob:' + blob.type);
+  vi.stubGlobal(
+    'URL',
+    class extends URL {
+      static createObjectURL = create;
+      static revokeObjectURL = vi.fn();
+    },
+  );
+  const svg = new File(['<svg/>'], 'avatar.svg', { type: 'image/svg+xml' });
+  vi.stubGlobal(
+    'fetch',
+    vi.fn().mockResolvedValue({
+      ok: true,
+      headers: new Headers(),
+      blob: async () => svg,
+    }),
+  );
+  vi.stubGlobal(
+    'Image',
+    class {
+      naturalWidth = 80;
+      naturalHeight = 80;
+      decode = vi.fn().mockResolvedValue(undefined);
+    },
+  );
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+    drawImage: vi.fn(),
+  } as unknown as CanvasRenderingContext2D);
+  vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation((ready) =>
+    ready(new Blob(['pixels'], { type: 'image/png' })),
+  );
+  const { result } = renderHook(() => useAccountImage('https://storage.test/avatar.svg'));
+  await waitFor(() => expect(result.current).toBe('blob:image/png'));
+  expect(create).toHaveBeenCalledTimes(1);
+});
+
 it.each(['nginx.fast.conf', '../deploy/kubernetes/v1/base/edge.nginx'])(
   'applies the same security policy at every cache location in %s',
   (path) => {
