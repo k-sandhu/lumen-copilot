@@ -6,11 +6,13 @@ from uuid import uuid4
 
 import pytest
 from sqlalchemy import text, update
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_settings_dep
 from app.auth import hash_password, verify_access_token
 from app.connectors.postgres import DirectReadFailure, PostgresConnector, RowPage
 from app.core.config import get_settings
+from app.core.errors import DependencyError
 from app.db.models import QueryLease
 from app.db.repositories import GroupRepository, UserRepository
 from app.domain.entities import Role
@@ -205,7 +207,8 @@ async def test_final_commit_rechecks_group_membership(app, client, sessionmaker,
         entries = (
             await db.execute(
                 text(
-                    "SELECT outcome, metadata FROM audit_events WHERE resource_type='direct_postgres'"
+                    "SELECT outcome, metadata FROM audit_events "
+                    "WHERE resource_type='direct_postgres'"
                 )
             )
         ).all()
@@ -294,3 +297,51 @@ async def test_stop_holds_capacity_and_terminal_audit_until_recovery(
             {"run": str(disconnected_run)},
         )
     assert count == 1
+
+
+async def test_lost_commit_acknowledgment_cannot_publish_or_duplicate_audit(
+    app, client, sessionmaker, monkeypatch
+):
+    headers = await configure(app, client)
+    operation = uuid4()
+
+    async def read(self, **kwargs):
+        return RowPage((("content withheld after unknown commit",),), has_more=False)
+
+    original_finish = QueryGovernor._finish
+    original_commit = AsyncSession.commit
+
+    async def mark_terminal(self, *args):
+        await original_finish(self, *args)
+        self.store.db.info["lose_terminal_acknowledgment"] = True
+
+    async def lose_acknowledgment(self):
+        await original_commit(self)
+        if self.info.pop("lose_terminal_acknowledgment", False):
+            raise DependencyError("Could not confirm query settlement.")
+
+    monkeypatch.setattr(PostgresConnector, "rows", read)
+    monkeypatch.setattr(QueryGovernor, "_finish", mark_terminal)
+    monkeypatch.setattr(AsyncSession, "commit", lose_acknowledgment)
+
+    request = {**QUERY, "operation_id": str(operation)}
+    failed = await client.post(BASE + "query", headers=headers, json=request)
+    assert failed.status_code == 503 and "content withheld" not in failed.text
+    assert (await client.post(BASE + "query", headers=headers, json=request)).json()["code"] == (
+        "database_operation_conflict"
+    )
+    stopped = await client.post(
+        BASE + "cancel", headers=headers, json={"operation_id": str(operation)}
+    )
+    assert stopped.json() == {"status": "settled"}
+    async with sessionmaker() as db:
+        result = await db.execute(
+            text(
+                "SELECT a.metadata FROM query_leases q JOIN audit_events a "
+                "ON replace(a.resource_id, '-', '') = q.id "
+                "WHERE q.operation=:operation AND a.resource_type='direct_postgres'"
+            ),
+            {"operation": operation.hex},
+        )
+        audits = result.all()
+    assert len(audits) == 1 and "content withheld" not in str(audits)

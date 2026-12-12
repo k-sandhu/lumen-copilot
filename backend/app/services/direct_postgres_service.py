@@ -193,7 +193,7 @@ class DirectPostgresService:
                 raise NotFoundError("Direct data source is unavailable.")
             try:
                 groups = await self._groups(principal)
-            except Exception:  # noqa: BLE001 â€” membership failure cannot authorize a page
+            except Exception:  # noqa: BLE001 — membership failure cannot authorize a page
                 raise DirectReadFailure("direct_query_membership_unavailable") from None
             allowed = granted_columns(config, principal, groups)
             if not allowed:

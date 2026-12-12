@@ -98,7 +98,12 @@ same tenant and target generation. Never signal an unrelated backend.
 No assumed success on lease timeout. Emit one content-free terminal
 audit in the settlement transaction, even across repeated Stop requests
 or a lost commit acknowledgment. Reconcile expired and abandoned work
-without relying on an in-memory task registry.
+without relying on an in-memory task registry. A fresh authorized read
+checks expired reservations for its configured source before admission.
+If that source is unreachable or its generation changes before
+disappearance can be verified, the previous reservation still consumes
+capacity. Confirm cleanup before retiring or replacing the source
+configuration. Apply migration 0062 before starting the new API.
 
 Use two tenants and multiple independent admission clients. Exercise
 capacity races, expiry, daily boundaries, stale control revisions, pause
@@ -111,3 +116,22 @@ Measure exact answers on a fixed synthetic corpus with decimal, integer,
 date, timezone, null, zero, empty, truncated and restricted cases. Report
 attempts, passes, unrun cases, latency and sanitized failures separately.
 Any chat or cloud provider evaluation remains unrun until enabled.
+
+### Disposable PostgreSQL checks
+
+Use two empty loopback PostgreSQL 16 databases with the vector extension
+image available. Point `DATABASE_URL` at the disposable
+`lumentest_query_governor_app` database as `fixture_admin`. Give that
+fixture account migration and role creation privileges. Create the
+separate `lumentest_direct_postgres` source fixture using the fixture
+credentials in `backend/tests/test_direct_postgres_live.py`. Set
+`DIRECT_POSTGRES_FIXTURE=1`, `DIRECT_POSTGRES_FIXTURE_PORT` to its local port
+and `DIRECT_QUERY_GOVERNOR_LIVE=1`.
+
+```text
+uv run --extra dev pytest -o addopts="" -n 0 -q -s tests/test_database_governor_live.py tests/test_direct_postgres_live.py tests/test_database_workspace_live.py
+```
+
+The tests apply migration 0062, use an application login subject to RLS,
+check the source session from a separate connection and downgrade to
+0061. Remove the disposable databases after the run.

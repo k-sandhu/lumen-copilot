@@ -2,13 +2,13 @@
 
 Two layers, both offline-safe:
 
-* **Offline DDL** (no DB) â€” render the ``0002`` upgrade *and* downgrade to SQL via
+* **Offline DDL** (no DB) — render the ``0002`` upgrade *and* downgrade to SQL via
   Alembic's offline mode and assert the headline shapes are present: all nine
   MVP tables created, the ``vector(1024)`` embedding column, every ``tenant_id``
   FK, and the append-only ``REVOKE`` on ``audit_events``. The ``0003`` step
   (``refresh_tokens``, issue #19) gets its own round-trip check. This proves the
   migrations are *reversible* (AC-3: a downgrade exists and renders) offline.
-* **Live apply/reverse** (compose Postgres) â€” actually run ``upgrade head`` then
+* **Live apply/reverse** (compose Postgres) — actually run ``upgrade head`` then
   ``downgrade base`` against a real database and assert the schema appears and
   fully disappears. Skipped automatically when Postgres is unreachable, matching
   the offline-safe pattern in ``test_object_store.py``.
@@ -52,10 +52,10 @@ _MVP_TABLES = {
 }
 
 # Every table the ORM registry now carries: the MVP set plus refresh_tokens
-# (0003, issue #19, spec 0004 Â§2.3), sources (0006, issue #109, ADR-0009 Â§4),
-# grants (0008, issue #18, spec 0004 Â§2.2 â€” explicit ACL grants), the spec-0005
-# preferences/saved-search/recent tables (0009â€“0011, epic #144), and
-# tool_invocations (0013, issue #207 â€” the governed tool platform trace).
+# (0003, issue #19, spec 0004 §2.3), sources (0006, issue #109, ADR-0009 §4),
+# grants (0008, issue #18, spec 0004 §2.2 — explicit ACL grants), the spec-0005
+# preferences/saved-search/recent tables (0009–0011, epic #144), and
+# tool_invocations (0013, issue #207 — the governed tool platform trace).
 _ALL_TABLES = _MVP_TABLES | {
     "query_controls",
     "query_leases",
@@ -83,17 +83,17 @@ _ALL_TABLES = _MVP_TABLES | {
     "tenant_sandbox_policy",
     "tenant_autonomy_policy",
     "llm_providers",
-    # #416 (ADR-0016 Â§3.2): the rolling session summary + evidence digest.
+    # #416 (ADR-0016 §3.2): the rolling session summary + evidence digest.
     "session_summaries",
     "run_deliveries",
-    # 0032, issue #409 â€” per-answer token & cache usage accounting.
+    # 0032, issue #409 — per-answer token & cache usage accounting.
     "llm_usage",
-    # 0041, ADR-0022 â€” group principals behind grants (spec 0004 Â§2.2's
+    # 0041, ADR-0022 — group principals behind grants (spec 0004 §2.2's
     # `group`/`role` follow-up). `grants` needed no migration: `principal_type`
     # was modelled wide from the start.
     "groups",
     "group_members",
-    # 0044, issue #571 â€” direct multipart control-plane state and durable,
+    # 0044, issue #571 — direct multipart control-plane state and durable,
     # timestamped media transcription provenance.
     "document_uploads",
     "transcript_speakers",
@@ -101,7 +101,7 @@ _ALL_TABLES = _MVP_TABLES | {
     "transcription_checkpoints",
     # 0044 lossless connector-revision rollback archive.
     "embedding_legacy_archive_0044",
-    # 0048, #436 â€” durable conversation evidence identities + web citations.
+    # 0048, #436 — durable conversation evidence identities + web citations.
     "source_handles",
     "web_citations",
 }
@@ -180,7 +180,7 @@ def test_provider_validation_migration_grandfathers_and_scrubs_with_rls(
 
 
 def test_every_revision_id_fits_alembic_version_column() -> None:
-    """Every revision id must fit ``alembic_version.version_num`` â€” varchar(32).
+    """Every revision id must fit ``alembic_version.version_num`` — varchar(32).
 
     The #402 lesson: a 39-char revision id passes every offline test (offline
     DDL never touches ``alembic_version``), then crash-loops the backend at
@@ -190,13 +190,13 @@ def test_every_revision_id_fits_alembic_version_column() -> None:
     script = ScriptDirectory.from_config(_alembic_config())
     for rev in script.walk_revisions():
         assert len(rev.revision) <= 32, (
-            f"revision id {rev.revision!r} is {len(rev.revision)} chars â€” "
+            f"revision id {rev.revision!r} is {len(rev.revision)} chars — "
             "alembic_version.version_num is varchar(32); shorten the id."
         )
 
 
 def test_migration_chain_is_linear_single_head() -> None:
-    """The migration chain has a SINGLE head (ADR-0008 Â§4).
+    """The migration chain has a SINGLE head (ADR-0008 §4).
 
     The single-head invariant is the whole point of the one-migration-owner-per-wave
     rule: two new migrations would fork into two heads. ``get_heads()`` returning a
@@ -451,7 +451,7 @@ def test_offline_downgrade_sql_drops_all_tables(
 def test_offline_refresh_tokens_migration_round_trips(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """0003 creates refresh_tokens (FK â†’ users) and the downgrade drops it."""
+    """0003 creates refresh_tokens (FK → users) and the downgrade drops it."""
     from alembic import command
 
     cfg = _alembic_config("postgresql+asyncpg://u:p@localhost/db")
@@ -522,7 +522,7 @@ def test_offline_embedding_contract_migration_is_lossless_and_reversible(
     assert "subvector" not in down
 
 
-# The three composite (tenant_id, <filter>, ts) audit indexes 0005 adds â€” the
+# The three composite (tenant_id, <filter>, ts) audit indexes 0005 adds — the
 # names are stable and shared by the migration and the AuditEvent model so
 # autogenerate stays clean.
 _AUDIT_QUERY_INDEXES = (
@@ -560,7 +560,7 @@ def test_offline_sources_migration_round_trips(
     AC: the upgrade renders the tenant/owner-scoped ``sources`` table (with its
     JSONB ``config`` and the tenant-leading index), and the nullable
     ``source_id`` FK on ``documents`` with ``ON DELETE CASCADE``; the downgrade
-    drops the column and the table. Offline DDL render (Postgres dialect) â€” the
+    drops the column and the table. Offline DDL render (Postgres dialect) — the
     structural check that proves reversibility without a DB (#70 lesson).
     """
     from alembic import command
@@ -591,7 +591,7 @@ def test_offline_sources_migration_round_trips(
 
 
 # Every tenant-scoped table 0007 puts under RLS (the parent ``tenants`` is
-# excluded â€” it has no ``tenant_id``). Kept in lockstep with the migration's
+# excluded — it has no ``tenant_id``). Kept in lockstep with the migration's
 # ``_SCOPED_TABLES`` and ``app.db.models``' ``TenantScopedMixin`` users.
 _RLS_TABLES = (
     "users",
@@ -612,12 +612,12 @@ def test_offline_tenancy_rls_migration_round_trips(
 ) -> None:
     """0007 enables+forces RLS with a per-table policy; the downgrade reverses (#17).
 
-    AC (INV-1 backstop, spec 0004 Â§2.1): the upgrade renders, for **every**
+    AC (INV-1 backstop, spec 0004 §2.1): the upgrade renders, for **every**
     tenant-scoped table, ``ENABLE`` + ``FORCE ROW LEVEL SECURITY`` and a
     ``CREATE POLICY`` whose predicate is keyed off the ``app.tenant_id`` GUC with
     the fail-closed ``current_setting(..., true)`` form; ``tenants`` (the
     isolation root) is left alone. The downgrade drops every policy and disables
-    RLS. Offline DDL render (Postgres dialect) â€” structural reversibility without
+    RLS. Offline DDL render (Postgres dialect) — structural reversibility without
     a DB (#70 lesson); the behavioural proof is the live RLS negative tests.
     """
     from alembic import command
@@ -631,7 +631,7 @@ def test_offline_tenancy_rls_migration_round_trips(
         assert f"alter table {table} force row level security" in up, f"no FORCE for {table}"
         assert f"create policy rls_{table} on {table}" in up, f"no policy for {table}"
     # The fail-closed GUC predicate + the explicit bypass sentinel (the only
-    # tenant-agnostic exemption). ``current_setting(..., true)`` â†’ NULL when unset.
+    # tenant-agnostic exemption). ``current_setting(..., true)`` → NULL when unset.
     assert "current_setting('app.tenant_id', true)" in up
     assert "= 'bypass'" in up
     assert "with check" in up
@@ -650,13 +650,13 @@ def test_offline_grants_migration_round_trips(
 ) -> None:
     """0008 creates the tenant/owner-scoped ``grants`` table + RLS; down() reverses (#18).
 
-    AC (spec 0004 Â§2.2, CC-1): the upgrade renders the ``grants`` table with its
+    AC (spec 0004 §2.2, CC-1): the upgrade renders the ``grants`` table with its
     ``resource_type``/``resource_id`` + ``principal_type``/``principal_id`` columns,
     the UNIQUE on the (resource, principal) tuple, the two composite indexes (by
     principal for the retrieval filter, by resource for the grant service), and the
     same fail-closed RLS policy the 0007 backstop uses (``grants`` is tenant-scoped,
     INV-1). The downgrade drops the policy, disables RLS, and drops the table.
-    Offline DDL render (Postgres dialect) â€” structural reversibility without a DB
+    Offline DDL render (Postgres dialect) — structural reversibility without a DB
     (#70 lesson); the behavioural proof is the live grant retrieval tests.
     """
     from alembic import command
@@ -678,7 +678,7 @@ def test_offline_grants_migration_round_trips(
         "create index ix_grants_tenant_resource on grants "
         "(tenant_id, resource_type, resource_id)" in up
     )
-    # The RLS backstop (grants is tenant-scoped) â€” same fail-closed GUC policy as 0007.
+    # The RLS backstop (grants is tenant-scoped) — same fail-closed GUC policy as 0007.
     assert "alter table grants enable row level security" in up
     assert "alter table grants force row level security" in up
     assert "create policy rls_grants on grants" in up
@@ -699,8 +699,8 @@ def test_offline_tenant_max_tool_turns_migration_round_trips(
     """0012 adds ``tenants.max_tool_turns`` (+ its range check); down() reverses (#148).
 
     AC: the upgrade renders the nullable ``max_tool_turns`` column on ``tenants``
-    and the ``ck_tenants_max_tool_turns_range`` 1â€“50 check; the downgrade drops the
-    constraint and the column. Offline DDL render (Postgres dialect) â€” structural
+    and the ``ck_tenants_max_tool_turns_range`` 1–50 check; the downgrade drops the
+    constraint and the column. Offline DDL render (Postgres dialect) — structural
     reversibility without a DB (#70 lesson).
     """
     from alembic import command
@@ -722,13 +722,13 @@ def test_offline_tool_invocations_migration_round_trips(
 ) -> None:
     """0013 creates the ``tool_invocations`` trace table + RLS; down() reverses (#207).
 
-    AC (issue #207 Â§4): the upgrade renders the tenant-scoped ``tool_invocations``
+    AC (issue #207 §4): the upgrade renders the tenant-scoped ``tool_invocations``
     table with its ``session_id``/``message_id`` FKs (SET NULL), the ``args_hash``
     + ``ok``/``error`` + ``duration_ms`` columns, the non-negative-duration check,
     the two tenant-leading indexes (by session for the trace, by tool for
     analytics), and the same fail-closed RLS policy the 0007 backstop uses
     (tenant-scoped, INV-1). The downgrade drops the policy, disables RLS, and drops
-    the table. Offline DDL render (Postgres dialect) â€” structural reversibility
+    the table. Offline DDL render (Postgres dialect) — structural reversibility
     without a DB (#70 lesson); the behavioural proof is the runner tests.
     """
     from alembic import command
@@ -751,7 +751,7 @@ def test_offline_tool_invocations_migration_round_trips(
         "create index ix_tool_invocations_tenant_tool on tool_invocations "
         "(tenant_id, tool_name)" in up
     )
-    # The RLS backstop â€” same fail-closed GUC policy as 0007.
+    # The RLS backstop — same fail-closed GUC policy as 0007.
     assert "alter table tool_invocations enable row level security" in up
     assert "alter table tool_invocations force row level security" in up
     assert "create policy rls_tool_invocations on tool_invocations" in up
@@ -771,13 +771,13 @@ def test_offline_artifacts_migration_round_trips(
 ) -> None:
     """0014 creates the tenant/owner-scoped ``artifacts`` table + RLS; down() reverses (#208).
 
-    AC (CC-12, spec 0004 Â§2.1/Â§2.2): the upgrade renders the ``artifacts`` table
+    AC (CC-12, spec 0004 §2.1/§2.2): the upgrade renders the ``artifacts`` table
     with its ``produced_by`` + storage-key/sha256 columns, the nullable link ids
     (only ``session_id`` an FK), the size + ``produced_by`` CHECKs, the tenant/owner
     + session + retention indexes, and the same fail-closed RLS policy the 0007
     backstop uses (``artifacts`` is tenant-scoped, INV-1). The downgrade drops the
     policy, disables RLS, drops the indexes, and drops the table. Offline DDL render
-    (Postgres dialect) â€” structural reversibility without a DB (#70 lesson).
+    (Postgres dialect) — structural reversibility without a DB (#70 lesson).
     """
     from alembic import command
 
@@ -802,7 +802,7 @@ def test_offline_artifacts_migration_round_trips(
     # The retention sweep index is partial on Postgres (keep-forever rows excluded).
     assert "create index ix_artifacts_retention on artifacts (retention_expires_at)" in up
     assert "where retention_expires_at is not null" in up
-    # The RLS backstop â€” same fail-closed GUC policy as 0007.
+    # The RLS backstop — same fail-closed GUC policy as 0007.
     assert "alter table artifacts enable row level security" in up
     assert "alter table artifacts force row level security" in up
     assert "create policy rls_artifacts on artifacts" in up
@@ -823,12 +823,12 @@ def test_offline_secrets_migration_round_trips(
 ) -> None:
     """0015 creates the tenant/owner-scoped ``secrets`` table + RLS; down() reverses (#209).
 
-    AC (issue #209 Â§1): the upgrade renders the ``secrets`` table with its
+    AC (issue #209 §1): the upgrade renders the ``secrets`` table with its
     ``bytea`` ``ciphertext``/``nonce`` envelope columns, ``key_version``, the
     ``kind`` check, the per-owner-name UNIQUE, the tenant/owner index, and the same
     fail-closed RLS policy the 0007 backstop uses (``secrets`` is tenant-scoped,
     INV-1). The downgrade drops the policy, disables RLS, and drops the table.
-    Offline DDL render (Postgres dialect) â€” structural reversibility without a DB
+    Offline DDL render (Postgres dialect) — structural reversibility without a DB
     (#70 lesson); the behavioural proof is the crypto + service tests.
     """
     from alembic import command
@@ -840,7 +840,7 @@ def test_offline_secrets_migration_round_trips(
     assert "create table secrets" in up
     assert "references tenants" in up  # tenant-scoped (INV-1)
     assert "references users" in up  # owner_id + created_by FKs
-    # The envelope columns are bytea â€” never a plaintext column (#209).
+    # The envelope columns are bytea — never a plaintext column (#209).
     assert "ciphertext bytea" in up
     assert "nonce bytea" in up
     assert "key_version" in up
@@ -850,7 +850,7 @@ def test_offline_secrets_migration_round_trips(
     # A secret name is a per-owner singleton (re-store rotates in place).
     assert "uq_secrets_owner_name" in up
     assert "create index ix_secrets_tenant_owner on secrets (tenant_id, owner_id)" in up
-    # The RLS backstop (secrets is tenant-scoped) â€” same fail-closed GUC policy as 0007.
+    # The RLS backstop (secrets is tenant-scoped) — same fail-closed GUC policy as 0007.
     assert "alter table secrets enable row level security" in up
     assert "alter table secrets force row level security" in up
     assert "create policy rls_secrets on secrets" in up
@@ -869,14 +869,14 @@ def test_offline_assistants_migration_round_trips(
 ) -> None:
     """0016 creates assistants + immutable assistant_versions + chat FKs; down() reverses (#211).
 
-    AC (ADR-0011 Â§1): the upgrade renders the tenant/owner-scoped ``assistants``
+    AC (ADR-0011 §1): the upgrade renders the tenant/owner-scoped ``assistants``
     head (with its jsonb ``knowledge_scope``/``tool_allowlist`` and the autonomy /
     status CHECKs), the immutable ``assistant_versions`` table (UNIQUE per
     assistant, the version-positive CHECK, and the append-only UPDATE/DELETE
     REVOKE), the two nullable pin FKs on ``chat_sessions`` (SET NULL), and the same
     fail-closed RLS policy the 0007 backstop uses on both new tables. The downgrade
     re-grants the version write perms, drops the policies, drops the chat FK
-    columns, and drops the tables. Offline DDL render (Postgres dialect) â€”
+    columns, and drops the tables. Offline DDL render (Postgres dialect) —
     structural reversibility without a DB (#70 lesson); the behavioural proof is
     the service + repository tests.
     """
@@ -906,7 +906,7 @@ def test_offline_assistants_migration_round_trips(
     assert "alter table chat_sessions add column assistant_id" in up
     assert "alter table chat_sessions add column assistant_version_id" in up
     assert "on delete set null" in up
-    # The RLS backstop on both new tables â€” same fail-closed GUC policy as 0007.
+    # The RLS backstop on both new tables — same fail-closed GUC policy as 0007.
     assert "alter table assistants enable row level security" in up
     assert "alter table assistants force row level security" in up
     assert "create policy rls_assistants on assistants" in up
@@ -929,16 +929,16 @@ def test_offline_assistants_migration_round_trips(
 def test_offline_runs_migration_round_trips(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """0017 creates runs + run_steps + RLS; down() reverses (#235, ADR-0015 Â§2).
+    """0017 creates runs + run_steps + RLS; down() reverses (#235, ADR-0015 §2).
 
-    AC (ADR-0015 Â§2): the upgrade renders the tenant/owner-scoped ``runs`` table
+    AC (ADR-0015 §2): the upgrade renders the tenant/owner-scoped ``runs`` table
     (with its jsonb ``inputs``/``error``, the trigger + status CHECKs, the pinned
     ``assistant_version_id`` + ``session_id`` + ``message_id`` SET-NULL FKs, and the
     four tenant-leading filter indexes), the ``run_steps`` transcript (the per-run
     ``(run_id, seq)`` UNIQUE, the seq-nonneg + kind CHECKs), and the same fail-closed
     RLS policy the 0007 backstop uses on both new tables. The downgrade drops the
-    policies, disables RLS, and drops the tables (children â†’ parents). Offline DDL
-    render (Postgres dialect) â€” structural reversibility without a DB (#70 lesson);
+    policies, disables RLS, and drops the tables (children → parents). Offline DDL
+    render (Postgres dialect) — structural reversibility without a DB (#70 lesson);
     the behavioural proof is the runtime + service tests.
     """
     from alembic import command
@@ -971,7 +971,7 @@ def test_offline_runs_migration_round_trips(
     assert "create index ix_runs_tenant_assistant on runs (tenant_id, assistant_id)" in up
     assert "create index ix_runs_tenant_schedule on runs (tenant_id, schedule_id)" in up
     assert "create index ix_runs_tenant_status on runs (tenant_id, status)" in up
-    # The RLS backstop on both new tables â€” same fail-closed GUC policy as 0007.
+    # The RLS backstop on both new tables — same fail-closed GUC policy as 0007.
     assert "alter table runs enable row level security" in up
     assert "alter table runs force row level security" in up
     assert "create policy rls_runs on runs" in up
@@ -992,14 +992,14 @@ def test_offline_schedules_migration_round_trips(
 ) -> None:
     """0018 creates schedules + the runs.schedule_id FK + RLS; down() reverses (#236).
 
-    AC (ADR-0015 Â§2): the upgrade renders the tenant/owner-scoped ``schedules`` table
+    AC (ADR-0015 §2): the upgrade renders the tenant/owner-scoped ``schedules`` table
     (with its jsonb ``input_params``/``delivery``/``cadence_structured``, the
     normalized ``cadence_cron``, the ``timezone``, the overlap-policy + last-status
     CHECKs, the ``assistant_id`` CASCADE FK + the ``owner_id`` SET-NULL FK, and the
-    three tenant-leading indexes), the ``runs.schedule_id`` â†’ ``schedules.id``
+    three tenant-leading indexes), the ``runs.schedule_id`` → ``schedules.id``
     ``ON DELETE SET NULL`` FK (the #235 residual), and the same fail-closed RLS policy
     the 0007 backstop uses. The downgrade drops the FK, the policy, disables RLS, and
-    drops the table. Offline DDL render (Postgres dialect) â€” structural reversibility
+    drops the table. Offline DDL render (Postgres dialect) — structural reversibility
     without a DB (#70 lesson); the behavioural proof is the service + scheduler tests.
     """
     from alembic import command
@@ -1026,10 +1026,10 @@ def test_offline_schedules_migration_round_trips(
         "create index ix_schedules_tenant_assistant on schedules " "(tenant_id, assistant_id)" in up
     )
     assert "create index ix_schedules_tenant_enabled on schedules (tenant_id, enabled)" in up
-    # The #235 residual FK: runs.schedule_id â†’ schedules.id, SET NULL.
+    # The #235 residual FK: runs.schedule_id → schedules.id, SET NULL.
     assert "alter table runs add constraint fk_runs_schedule_id" in up
     assert "foreign key(schedule_id) references schedules (id) on delete set null" in up
-    # The RLS backstop â€” same fail-closed GUC policy as 0007.
+    # The RLS backstop — same fail-closed GUC policy as 0007.
     assert "alter table schedules enable row level security" in up
     assert "alter table schedules force row level security" in up
     assert "create policy rls_schedules on schedules" in up
@@ -1050,14 +1050,14 @@ def test_offline_code_runs_migration_round_trips(
 ) -> None:
     """0019 creates the tenant/owner-scoped ``code_runs`` table + RLS; down() reverses (#230).
 
-    AC (ADR-0013 Â§4, spec 0004 Â§2.1/Â§2.2): the upgrade renders the ``code_runs`` table
+    AC (ADR-0013 §4, spec 0004 §2.1/§2.2): the upgrade renders the ``code_runs`` table
     with its ``owner_id`` (SET NULL) + ``session_id`` (SET NULL) FKs, the status +
     exit-code/duration CHECKs, the ``code``/``stdout``/``stderr``/``image_digest``
     columns, the ``resource_usage`` jsonb, the ``artifact_ids`` array, the three
     tenant-leading indexes (owner history, status filter, session link), and the same
     fail-closed RLS policy the 0007 backstop uses (``code_runs`` is tenant-scoped,
     INV-1). The downgrade drops the policy, disables RLS, drops the indexes, and drops
-    the table. Offline DDL render (Postgres dialect) â€” structural reversibility without
+    the table. Offline DDL render (Postgres dialect) — structural reversibility without
     a DB (#70 lesson); the behavioural proof is the sandbox service + isolation tests.
     """
     from alembic import command
@@ -1085,7 +1085,7 @@ def test_offline_code_runs_migration_round_trips(
     assert "create index ix_code_runs_tenant_owner on code_runs (tenant_id, owner_id)" in up
     assert "create index ix_code_runs_tenant_status on code_runs (tenant_id, status)" in up
     assert "create index ix_code_runs_session_id on code_runs (session_id)" in up
-    # The RLS backstop â€” same fail-closed GUC policy as 0007.
+    # The RLS backstop — same fail-closed GUC policy as 0007.
     assert "alter table code_runs enable row level security" in up
     assert "alter table code_runs force row level security" in up
     assert "create policy rls_code_runs on code_runs" in up
@@ -1106,15 +1106,15 @@ def test_offline_mcp_servers_migration_round_trips(
 ) -> None:
     """0020 creates the tenant/owner-scoped ``mcp_servers`` table + RLS; down() reverses (#226).
 
-    AC (ADR-0012 Â§5, spec 0004 Â§2.1/Â§2.2): the upgrade renders the ``mcp_servers``
-    table with its ``owner_id`` (CASCADE) FK, the ``auth_secret_ref`` FK â†’ ``secrets``
-    (SET NULL â€” the credential lives in the CC-C vault, never this row), the
-    transport + status CHECKs (remote transports only â€” ``stdio`` can never be
+    AC (ADR-0012 §5, spec 0004 §2.1/§2.2): the upgrade renders the ``mcp_servers``
+    table with its ``owner_id`` (CASCADE) FK, the ``auth_secret_ref`` FK → ``secrets``
+    (SET NULL — the credential lives in the CC-C vault, never this row), the
+    transport + status CHECKs (remote transports only — ``stdio`` can never be
     stored), the ``endpoint_url`` / ``secret_hint`` / ``last_error`` columns, the
     ``discovered_tools`` jsonb, the tenant-leading indexes, and the same fail-closed
     RLS policy the 0007 backstop uses (``mcp_servers`` is tenant-scoped, INV-1). The
     downgrade drops the policy, disables RLS, drops the indexes, and drops the table.
-    Offline DDL render (Postgres dialect) â€” structural reversibility without a DB
+    Offline DDL render (Postgres dialect) — structural reversibility without a DB
     (#70 lesson); the behavioural proof is the mcp_servers API/service tests.
     """
     from alembic import command
@@ -1126,7 +1126,7 @@ def test_offline_mcp_servers_migration_round_trips(
     assert "create table mcp_servers" in up
     assert "references tenants" in up  # tenant-scoped (INV-1)
     assert "references users" in up  # owner_id FK (the registering user, CASCADE)
-    assert "references secrets" in up  # auth_secret_ref FK (â†’ CC-C vault, SET NULL)
+    assert "references secrets" in up  # auth_secret_ref FK (→ CC-C vault, SET NULL)
     # The endpoint + secret-hint + health columns (never the credential value).
     assert "endpoint_url text" in up
     assert "secret_hint" in up
@@ -1137,7 +1137,7 @@ def test_offline_mcp_servers_migration_round_trips(
     assert "ck_mcp_servers_status" in up
     # The tenant-leading index (owner list/lookup path).
     assert "create index ix_mcp_servers_tenant_owner on mcp_servers (tenant_id, owner_id)" in up
-    # The RLS backstop â€” same fail-closed GUC policy as 0007.
+    # The RLS backstop — same fail-closed GUC policy as 0007.
     assert "alter table mcp_servers enable row level security" in up
     assert "alter table mcp_servers force row level security" in up
     assert "create policy rls_mcp_servers on mcp_servers" in up
@@ -1156,14 +1156,14 @@ def test_offline_tenant_tool_policy_migration_round_trips(
 ) -> None:
     """0021 creates the tenant-scoped ``tenant_tool_policy`` table + RLS; down() reverses (#223).
 
-    AC (issue #223, spec 0004 Â§2.1/Â§2.5): the upgrade renders the ``tenant_tool_policy``
+    AC (issue #223, spec 0004 §2.1/§2.5): the upgrade renders the ``tenant_tool_policy``
     table with its ``tool_name`` + ``enabled`` / ``requires_approval`` columns, the
-    ``updated_by`` FK â†’ ``users`` (SET NULL â€” a deprovisioned admin does not
+    ``updated_by`` FK → ``users`` (SET NULL — a deprovisioned admin does not
     cascade-delete the tenant's live policy), the per-tenant-per-tool UNIQUE (a
     per-tenant upsert), the tenant-leading index, and the same fail-closed RLS policy
     the 0007 backstop uses (``tenant_tool_policy`` is tenant-scoped, INV-1). The
     downgrade drops the policy, disables RLS, drops the index, and drops the table.
-    Offline DDL render (Postgres dialect) â€” structural reversibility without a DB
+    Offline DDL render (Postgres dialect) — structural reversibility without a DB
     (#70 lesson); the behavioural proof is the tool-policy service + gate tests.
     """
     from alembic import command
@@ -1181,7 +1181,7 @@ def test_offline_tenant_tool_policy_migration_round_trips(
     assert "uq_tenant_tool_policy_tenant_tool" in up
     # Tenant-leading index (the INV-1 predicate column).
     assert "create index ix_tenant_tool_policy_tenant_id on tenant_tool_policy (tenant_id)" in up
-    # The RLS backstop â€” same fail-closed GUC policy as 0007.
+    # The RLS backstop — same fail-closed GUC policy as 0007.
     assert "alter table tenant_tool_policy enable row level security" in up
     assert "alter table tenant_tool_policy force row level security" in up
     assert "create policy rls_tenant_tool_policy on tenant_tool_policy" in up
@@ -1200,14 +1200,14 @@ def test_offline_tenant_sandbox_policy_migration_round_trips(
 ) -> None:
     """0022 creates the tenant-scoped ``tenant_sandbox_policy`` table + RLS; down() reverses (#233).
 
-    AC (issue #233, spec 0004 Â§2.1/Â§2.5): the upgrade renders the ``tenant_sandbox_policy``
+    AC (issue #233, spec 0004 §2.1/§2.5): the upgrade renders the ``tenant_sandbox_policy``
     table with its ``enabled`` + package/egress + runtime/memory/quota columns, the
-    ``updated_by`` FK â†’ ``users`` (SET NULL â€” a deprovisioned admin does not
+    ``updated_by`` FK → ``users`` (SET NULL — a deprovisioned admin does not
     cascade-delete the tenant's live policy), the per-tenant UNIQUE (a per-tenant
     singleton), the positive-cap CHECKs, the tenant-leading index, and the same
     fail-closed RLS policy the 0007 backstop uses (``tenant_sandbox_policy`` is
     tenant-scoped, INV-1). The downgrade drops the policy, disables RLS, drops the index,
-    and drops the table. Offline DDL render (Postgres dialect) â€” structural reversibility
+    and drops the table. Offline DDL render (Postgres dialect) — structural reversibility
     without a DB (#70 lesson); the behavioural proof is the sandbox policy service +
     admission tests.
     """
@@ -1230,7 +1230,7 @@ def test_offline_tenant_sandbox_policy_migration_round_trips(
     assert (
         "create index ix_tenant_sandbox_policy_tenant_id on tenant_sandbox_policy (tenant_id)" in up
     )
-    # The RLS backstop â€” same fail-closed GUC policy as 0007.
+    # The RLS backstop — same fail-closed GUC policy as 0007.
     assert "alter table tenant_sandbox_policy enable row level security" in up
     assert "alter table tenant_sandbox_policy force row level security" in up
     assert "create policy rls_tenant_sandbox_policy on tenant_sandbox_policy" in up
@@ -1295,11 +1295,11 @@ _live = pytest.mark.skipif(
 async def test_live_upgrade_then_downgrade_round_trip() -> None:
     """AC-1 + AC-3: apply head, assert tables exist, then fully reverse.
 
-    Runs the project's real async migration path (env.py â†’ asyncpg) against a
-    **disposable throwaway database** â€” NEVER the app/CI database. A migration
+    Runs the project's real async migration path (env.py → asyncpg) against a
+    **disposable throwaway database** — NEVER the app/CI database. A migration
     round-trip ends in ``downgrade base`` (every table dropped), so pointing it
     at a populated DB would destroy data; we CREATE a temp database, run
-    upgradeâ†’inspectâ†’downgradeâ†’inspect there, and DROP it in teardown. The
+    upgrade→inspect→downgrade→inspect there, and DROP it in teardown. The
     ``alembic`` commands run in a worker thread because env.py spins up its own
     event loop (``asyncio.run``); env.py reads the URL from Settings, so we
     redirect the run via ``DATABASE_URL`` + a settings-cache reset.
@@ -2030,14 +2030,14 @@ def test_offline_tenant_autonomy_policy_migration_round_trips(
 ) -> None:
     """0023 creates the ``tenant_autonomy_policy`` table + RLS; down() reverses (#218).
 
-    AC (issue #218, spec 0004 Â§2.1/Â§2.5): the upgrade renders the ``tenant_autonomy_policy``
-    table with its ``max_autonomy`` column, the ``updated_by`` FK â†’ ``users`` (SET NULL
-    â€” a deprovisioned admin does not cascade-delete the tenant's live cap), the
+    AC (issue #218, spec 0004 §2.1/§2.5): the upgrade renders the ``tenant_autonomy_policy``
+    table with its ``max_autonomy`` column, the ``updated_by`` FK → ``users`` (SET NULL
+    — a deprovisioned admin does not cascade-delete the tenant's live cap), the
     per-tenant UNIQUE (a per-tenant singleton), the enum CHECK (no free-text ceiling),
     the tenant-leading index, and the same fail-closed RLS policy the 0007 backstop uses
     (``tenant_autonomy_policy`` is tenant-scoped, INV-1). The downgrade drops the policy,
     disables RLS, drops the index, and drops the table. Offline DDL render (Postgres
-    dialect) â€” structural reversibility without a DB (#70 lesson); the behavioural proof
+    dialect) — structural reversibility without a DB (#70 lesson); the behavioural proof
     is the autonomy policy service + runner autonomy tests.
     """
     from alembic import command
@@ -2058,7 +2058,7 @@ def test_offline_tenant_autonomy_policy_migration_round_trips(
         "create index ix_tenant_autonomy_policy_tenant_id on tenant_autonomy_policy (tenant_id)"
         in up
     )
-    # The RLS backstop â€” same fail-closed GUC policy as 0007.
+    # The RLS backstop — same fail-closed GUC policy as 0007.
     assert "alter table tenant_autonomy_policy enable row level security" in up
     assert "alter table tenant_autonomy_policy force row level security" in up
     assert "create policy rls_tenant_autonomy_policy on tenant_autonomy_policy" in up
@@ -2079,10 +2079,10 @@ def test_offline_user_settings_migration_round_trips(
 
     AC (user settings): the upgrade renders the nullable ``custom_instructions`` TEXT
     column on ``user_preferences`` and the nullable ``avatar_key`` column on ``users``;
-    the downgrade drops both. Both are plain add/drop-column steps on existing tables â€”
+    the downgrade drops both. Both are plain add/drop-column steps on existing tables —
     no RLS policy change (the parent ``users`` table is outside the backstop, and adding
     a column to ``user_preferences`` does not alter its 0009 policy). Offline DDL render
-    (Postgres dialect) â€” structural reversibility without a DB (#70 lesson).
+    (Postgres dialect) — structural reversibility without a DB (#70 lesson).
     """
     from alembic import command
 
@@ -2107,7 +2107,7 @@ def test_offline_toolinv_trace_migrations_round_trip(
     (backend/AGENTS.md "Data & migrations"): the upgrades render the nullable
     ``result_summary``, the NOT NULL DEFAULT 0 ``ordinal``, and the
     ``(tenant_id, message_id)`` hydration index; the downgrades drop them in
-    reverse. Offline DDL render (Postgres dialect) â€” no DB needed (#70 lesson).
+    reverse. Offline DDL render (Postgres dialect) — no DB needed (#70 lesson).
     """
     from alembic import command
 
@@ -2132,13 +2132,13 @@ def test_offline_llm_usage_migration_round_trips(
     """0032 creates ``llm_usage`` with its structure; the downgrade reverses it (#409).
 
     The executable reversibility + structure mechanism (backend/AGENTS.md; #419
-    review â€” the head-pin alone left the table's shape untested). Offline DDL
+    review — the head-pin alone left the table's shape untested). Offline DDL
     render (Postgres dialect) asserts every load-bearing property: the FKs +
     ON DELETE behaviour, the non-negative CHECK, the three tenant-leading
     indexes, the PARTIAL unique on ``(tenant_id, message_id)`` that makes "one
     row per answer" structural, and the ENABLE/FORCE RLS policy consistent with
     the 0007 backstop. Downgrade drops the policy, disables RLS, and drops the
-    table â€” no DB needed (#70 lesson).
+    table — no DB needed (#70 lesson).
     """
     from alembic import command
 
@@ -2150,7 +2150,7 @@ def test_offline_llm_usage_migration_round_trips(
     assert "references messages" in up
     assert "references chat_sessions" in up
     assert "references tenants" in up
-    assert "deferrable" not in up  # #419 review â€” no forward ref, so no deferral
+    assert "deferrable" not in up  # #419 review — no forward ref, so no deferral
     # Non-negative token CHECK.
     assert "ck_llm_usage_tokens_nonneg" in up
     # The three read-path indexes + the partial-unique "one row per answer".
@@ -2174,7 +2174,7 @@ def test_offline_tenant_fallback_models_migration_round_trips(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """0035 adds ``tenants.fallback_models`` (nullable JSON); the downgrade
-    drops it (#413). Offline DDL render â€” additive, reversible, no DB."""
+    drops it (#413). Offline DDL render — additive, reversible, no DB."""
     from alembic import command
 
     cfg = _alembic_config("postgresql+asyncpg://u:p@localhost/db")
@@ -2191,7 +2191,7 @@ def test_offline_tenant_fallback_models_migration_round_trips(
 def test_offline_llm_usage_answer_id_migration_round_trips(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """0036 adds ``llm_usage.answer_id`` (nullable uuid, no FK â€” the answer may
+    """0036 adds ``llm_usage.answer_id`` (nullable uuid, no FK — the answer may
     have produced no message); the downgrade drops it (#413 / #440 NEW-1)."""
     from alembic import command
 
@@ -2235,12 +2235,12 @@ def test_offline_gdrive_acl_migration_drops_the_mode_default(
 ) -> None:
     """0040 adds the mirrored-ACL surface AND removes the backfill default (#453).
 
-    ADR-0019 Â§2's write-time discipline â€” *the mode is never defaulted* â€” only
+    ADR-0019 §2's write-time discipline — *the mode is never defaulted* — only
     holds if the ``server_default false`` that backfills the pre-existing
     upload/``web`` rows is dropped again in the same migration. Left in place,
     any future insert path that omits ``acl_enforced`` silently produces an
     owner/grant-governed document out of connector content. Offline DDL render
-    (Postgres dialect), reversible â€” no DB needed (#70 lesson).
+    (Postgres dialect), reversible — no DB needed (#70 lesson).
     """
     from alembic import command
 
