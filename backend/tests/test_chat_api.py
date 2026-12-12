@@ -49,6 +49,7 @@ from app.db.repositories import (
     LlmProviderRepository,
     MessageRepository,
     TenantRepository,
+    ToolInvocationRepository,
     UserRepository,
 )
 from app.domain.entities import DocumentStatus, LlmProviderStatus, MessageRole, Role, SecretKind
@@ -1455,6 +1456,7 @@ async def test_session_usage_empty_then_404_foreign(client: AsyncClient, seeded:
         "cached_prompt_tokens": 0,
         "cache_write_tokens": 0,
     }
+    assert body["tool_counts"] == []
     assert "last" not in body  # response_model_exclude_none drops the null
     assert body["input_budget_tokens"] > 0
     assert isinstance(body["window_known"], bool)
@@ -1485,6 +1487,45 @@ async def test_send_accepts_pinned_document_ids(client: AsyncClient, seeded: _Se
         json={"content": "x", "document_ids": [str(uuid.uuid4()) for _ in range(21)]},
     )
     assert too_many.status_code == 422
+
+
+async def test_session_tool_totals_span_message_pages(
+    sessionmaker: async_sessionmaker[AsyncSession], seeded: _Seeded, client: AsyncClient
+) -> None:
+    owner = _auth(await _login(client, seeded.alice_email))
+    created = await client.post("/api/v1/chat/sessions", headers=owner, json={})
+    assert created.status_code == 201
+    session_id = uuid.UUID(created.json()["id"])
+    async with sessionmaker() as db:
+        messages = MessageRepository(db, seeded.tenant_a)
+        invocations = ToolInvocationRepository(db, seeded.tenant_a)
+        for succeeded in (True, False):
+            message = await messages.add(
+                session_id=session_id, role=MessageRole.ASSISTANT, content="Fixture answer"
+            )
+            await invocations.record(
+                session_id=session_id,
+                message_id=message.id,
+                tool_name="run_python",
+                args_hash="identical args",
+                ok=succeeded,
+                duration_ms=5,
+            )
+        await db.commit()
+    page = await client.get(f"/api/v1/chat/sessions/{session_id}/messages?limit=1", headers=owner)
+    assert page.status_code == 200
+    assert len(page.json()["items"]) == 1 and page.json()["next_cursor"]
+    usage = await client.get(f"/api/v1/chat/sessions/{session_id}/usage", headers=owner)
+    assert usage.status_code == 200
+    assert usage.json()["tool_counts"] == [
+        {"tool_name": "run_python", "invocations": 2, "failures": 1}
+    ]
+    for email in (seeded.bob_email, seeded.carol_email):
+        response = await client.get(
+            f"/api/v1/chat/sessions/{session_id}/usage",
+            headers=_auth(await _login(client, email)),
+        )
+        assert response.status_code == 404
 
 
 async def test_session_usage_budget_resolves_provider_model_window(
@@ -1773,7 +1814,7 @@ async def test_late_stop_of_completed_stream_is_noop(
     assert not await backplane.is_cancelled(stream_id)
 
 
-def test_websocket_stop_keeps_one_cancelled_partial_without_summary(
+def test_websocket_stop_withholds_the_candidate_and_keeps_one_cancelled_turn(
     app: FastAPI,
     seeded: _Seeded,
     backplane: InMemoryBackplane,
@@ -1783,7 +1824,7 @@ def test_websocket_stop_keeps_one_cancelled_partial_without_summary(
         async def stream_tools(
             self, messages: object, **kwargs: object
         ) -> AsyncIterator[StreamEvent]:
-            yield StreamEvent(text="Kept partial.")
+            yield StreamEvent(text="Unverified partial [S999].")
             self.entered.set()
             await asyncio.Event().wait()
             yield StreamEvent(text="Late output")  # pragma: no cover
@@ -1822,6 +1863,8 @@ def test_websocket_stop_keeps_one_cancelled_partial_without_summary(
             assert [
                 env["type"] for env in received if env["type"] in ("done", "error", "cancelled")
             ] == ["cancelled"]
+            assert not [env for env in received if env["type"] == "delta"]
+            assert "Unverified partial" not in str(received)
         again = client.post(f"/api/v1/chat/streams/{stream_id}/cancel", headers=headers)
         assert again.json() == response.json()
         client.portal.call(_drain_answer_task, app)
@@ -1831,7 +1874,7 @@ def test_websocket_stop_keeps_one_cancelled_partial_without_summary(
         ]
         partials = [message for message in history if message["role"] == "assistant"]
         assert len(partials) == 1
-        assert partials[0]["content"] == "Kept partial."
+        assert partials[0]["content"] == ""
         assert partials[0]["finish_reason"] == "cancelled"
         assert partials[0]["citations"] == []
         assert [

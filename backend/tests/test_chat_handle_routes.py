@@ -5,15 +5,24 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
+import os
+import socket
+import time
 from collections.abc import AsyncIterator
 from typing import cast
 from uuid import UUID
 
 import pytest
+import uvicorn
+from fastapi import FastAPI
 from httpx import AsyncClient
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from websockets.asyncio.client import connect
 
+from tests.test_chat_api import _PASSWORD, _auth, _drain_answer_task, _Seeded
 from tests.test_chat_api import app as app
 from tests.test_chat_api import backplane as backplane
 from tests.test_chat_api import client as client
@@ -39,6 +48,7 @@ def _install_real_permission_read(
     *,
     answer: str,
     revoke_before_answer: bool = False,
+    marker_delay: float = 0.0,
 ) -> None:
     from app.domain.llm import StreamEvent, ToolCall
     from app.retrieval.service import RetrievalService
@@ -91,7 +101,13 @@ def _install_real_permission_read(
                     .values(acl_enforced=True, acl_synced_at=None)
                 )
                 await session.commit()
-        yield StreamEvent(text=answer)
+        prefix, delimiter, tail = answer.partition(" [")
+        if marker_delay and delimiter:
+            yield StreamEvent(text=prefix)
+            await asyncio.sleep(marker_delay)
+            yield StreamEvent(text=delimiter + tail)
+        else:
+            yield StreamEvent(text=answer)
         yield StreamEvent(finish_reason="stop")
 
     # Bound at test call time to the seeded document for this route fixture.
@@ -225,6 +241,8 @@ async def test_route_rechecks_current_permission_before_persisting_a_handle_cita
     done = next(event for event in events if event["type"] == "done")
     assert done["data"]["citationCount"] == 0  # type: ignore[index]
     assert _visible_answer(events) == NO_SOURCES_FALLBACK
+    assert "The answer was 42" not in str(events)
+    assert not any(e.get("name") in {"answer_retract", "citation"} for e in events)
     assistants = [item for item in history["items"] if item["role"] == "assistant"]  # type: ignore[index]
     assert len(assistants) == 1
     assert assistants[0]["content"] == NO_SOURCES_FALLBACK
@@ -267,6 +285,9 @@ async def test_route_rechecks_current_permission_before_persisting_a_handle_cita
     assert web_citations == []
     answer = [event for event in audit if event.action == "answer.generated"]
     assert answer and answer[0].metadata["citation_count"] == 0
+    assert answer[0].metadata["evidence_withheld"] is True
+    assert answer[0].metadata["document_ids"] == []
+    assert str(seeded.alice_doc) not in str(answer[0].metadata)  # type: ignore[attr-defined]
     rehydration = [
         event
         for event in audit
@@ -275,3 +296,92 @@ async def test_route_rechecks_current_permission_before_persisting_a_handle_cita
     ]
     assert rehydration
     assert rehydration[0].metadata["permitted_passages"] == 0
+
+
+@pytest.mark.live
+@pytest.mark.skipif(os.getenv("RUN_LIVE") != "1", reason="loopback HTTP and WebSocket fixture")
+async def test_live_evidence_gate_delays_answer_but_not_progress(
+    app: FastAPI,
+    seeded: _Seeded,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.services.prompts import NO_SOURCES_FALLBACK
+
+    claim = "Fixture reports a standard deduction of $14,600."
+    samples: dict[str, list[tuple[float, float, float]]] = {"valid": [], "unknown": []}
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        port = listener.getsockname()[1]
+        server = uvicorn.Server(
+            uvicorn.Config(app, lifespan="off", access_log=False, log_level="warning")
+        )
+        serving = asyncio.create_task(server.serve(sockets=[listener]))
+        try:
+            async with asyncio.timeout(30):
+                while not server.started:
+                    if serving.done():
+                        await serving
+                        pytest.fail("Loopback fixture stopped during startup.")
+                    await asyncio.sleep(0.01)
+            async with AsyncClient(base_url=f"http://127.0.0.1:{port}") as http:
+                login = await http.post(
+                    "/api/v1/auth/login",
+                    json={"email": seeded.alice_email, "password": _PASSWORD},
+                )
+                assert login.status_code == 200
+                token = login.json()["access_token"]
+                headers = _auth(token)
+                for kind, handle in (("valid", "S1"), ("unknown", "S999")):
+                    for _ in range(3):
+                        answer = f"{claim} [{handle}]"
+                        _install_real_permission_read(
+                            monkeypatch, sessionmaker, answer=answer, marker_delay=0.15
+                        )
+                        created = await http.post("/api/v1/chat/sessions", headers=headers, json={})
+                        assert created.status_code == 201
+                        path = f"/api/v1/chat/sessions/{created.json()['id']}/messages"
+                        start = time.perf_counter()
+                        sent = await http.post(
+                            path, headers=headers, json={"content": "Deduction?"}
+                        )
+                        assert sent.status_code == 202
+                        stream_id = sent.json()["stream_id"]
+                        events: list[dict[str, object]] = []
+                        progress_ms = delta_ms = None
+                        async with connect(
+                            f"ws://127.0.0.1:{port}/ws/chat/{stream_id}?access_token={token}"
+                        ) as ws:
+                            async with asyncio.timeout(45):
+                                async for event in ws:
+                                    envelope = json.loads(event)
+                                    events.append(envelope)
+                                    elapsed = (time.perf_counter() - start) * 1_000
+                                    if envelope.get("name") == "step" and progress_ms is None:
+                                        progress_ms = elapsed
+                                    if envelope["type"] == "delta" and delta_ms is None:
+                                        delta_ms = elapsed
+                                    if envelope["type"] in {"done", "error", "cancelled"}:
+                                        break
+                        assert events[-1]["type"] == "done"
+                        assert progress_ms is not None and delta_ms is not None
+                        samples[kind].append((progress_ms, delta_ms, elapsed))
+                        assert progress_ms < delta_ms <= elapsed
+                        expected = answer if kind == "valid" else NO_SOURCES_FALLBACK
+                        assert _visible_answer(events) == expected
+                        if kind == "unknown":
+                            assert claim not in str(events)
+                        reloaded = await http.get(path, headers=headers)
+                        assert reloaded.status_code == 200
+                        saved = next(
+                            item for item in reloaded.json()["items"] if item["role"] == "assistant"
+                        )
+                        assert saved["content"] == expected
+                        assert len(saved["citations"]) == (1 if kind == "valid" else 0)
+        finally:
+            try:
+                await asyncio.wait_for(_drain_answer_task(app), timeout=10)
+            finally:
+                server.should_exit = True
+                await asyncio.wait_for(serving, timeout=10)
+    print(f"Loopback send to progress, first delta, terminal (ms) {samples}")

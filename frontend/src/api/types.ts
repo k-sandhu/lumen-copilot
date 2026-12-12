@@ -353,6 +353,8 @@ export interface Artifact {
   run_id?: string | null;
   /** The tool/code invocation that emitted this artifact, when applicable. */
   tool_invocation_id?: string | null;
+  /** Exact sandbox execution that emitted this artifact, when verified. */
+  code_run_id?: string;
 }
 
 /** 200 from GET /artifacts — a cursor page of produced artifacts. */
@@ -470,6 +472,8 @@ export interface WebCitation {
 export interface MessageToolInvocation {
   id: string;
   tool_name: string;
+  /** Verified execution for this persisted invocation. */
+  code_run_id?: string;
   /** False for a governance denial or a tool failure. */
   ok: boolean;
   /** Stable machine-readable code when ok=false (never a raw vendor string). */
@@ -651,6 +655,8 @@ export interface SessionUsage {
   /** Window − output headroom − safety margin (the assembler's own formula). */
   input_budget_tokens: number;
   window_known: boolean;
+  /** Full-session durable counts, omitted on older servers. */
+  tool_counts?: { tool_name: string; invocations: number; failures: number }[];
 }
 
 /** 202 from POST /chat/sessions/{id}/messages. */
@@ -1937,6 +1943,9 @@ export interface RunReroute {
 // are created by the `run_python` tool off the request path — there is no public
 // execute endpoint. Tenant- and owner-scoped (INV-1/INV-2): a foreign id → 404.
 
+/** Whether the sandbox's output files were captured. */
+export type SandboxOutputCaptureStatus = 'complete' | 'partial' | 'failed' | 'not_attempted';
+
 /**
  * The lifecycle of a sandbox code run (ADR-0020 `code_runs.status`).
  * `queued`/`running` are non-terminal; `succeeded` = exit 0; `failed` = non-zero
@@ -1976,6 +1985,10 @@ export interface ResourceUsage {
  */
 export interface CodeRun {
   id: string;
+  message_id?: string;
+  tool_invocation_id?: string;
+  /** Background run identity, separate from this code execution ID. */
+  run_id?: string;
   /** Parent chat session. */
   session_id?: string | null;
   /** Opaque reusable sandbox identity and generation used for this run. */
@@ -1996,7 +2009,9 @@ export interface CodeRun {
   duration_ms?: number | null;
   /** Measured resource consumption; null until the run finishes. */
   resource_usage?: ResourceUsage | null;
-  /** Ids of artifacts the run emitted (CC-B #208); empty until it produces files. */
+  /** Durable file capture outcome, absent for pending and legacy unknown results. */
+  output_capture_status?: SandboxOutputCaptureStatus;
+  /** Committed artifact IDs. Empty confirms no files only with complete capture. */
   artifact_ids: string[];
   /** The pinned base-image digest actually used (reproducibility, E3-7); null until start. */
   image_digest?: string | null;
@@ -2347,7 +2362,9 @@ export interface CodeResult {
   exitCode?: number | null;
   /** Wall-clock execution time in milliseconds; null when the run never started (denied). */
   durationMs?: number | null;
-  /** Ids of artifacts the run emitted (CC-B #208); empty when it produced none. */
+  /** Durable file capture outcome, absent for legacy unknown results. */
+  outputCaptureStatus?: SandboxOutputCaptureStatus;
+  /** Committed artifact IDs. Empty confirms no files only with complete capture. */
   artifactIds: string[];
 }
 

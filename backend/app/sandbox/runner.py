@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import binascii
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -27,6 +28,7 @@ from app.sandbox.spec import OutputFile, RunResult, RunSpec, SandboxSessionSpec
 #: network, not a user credential, so nothing downstream should treat it as a bearer
 #: token to helpfully forward elsewhere.
 RUNNER_TOKEN_HEADER = "X-Lumen-Runner-Token"
+_MAX_OUTPUT_FILES = 64
 
 log = get_logger(__name__)
 
@@ -360,17 +362,34 @@ class HttpSandboxRunner:
     @staticmethod
     def _from_wire(body: dict[str, object], status: CodeRunStatus) -> RunResult:
         raw_files = body.get("output_files")
-        output_files: tuple[OutputFile, ...] = ()
+        flag = body.get("output_collection_incomplete")
+        incomplete = flag if isinstance(flag, bool) else None
+        if flag is not None and not isinstance(flag, bool):
+            incomplete = True
+        output_files: list[OutputFile] = []
         if isinstance(raw_files, list):
-            output_files = tuple(
-                OutputFile(
-                    filename=str(value["filename"]),
-                    content_type=str(value.get("content_type", "application/octet-stream")),
-                    data=_unb64(str(value["data_b64"])),
-                )
-                for value in raw_files
-                if isinstance(value, dict) and "filename" in value and "data_b64" in value
-            )
+            if len(raw_files) > _MAX_OUTPUT_FILES:
+                incomplete = True
+            for value in raw_files[:_MAX_OUTPUT_FILES]:
+                if not isinstance(value, dict):
+                    incomplete = True
+                    continue
+                filename = value.get("filename")
+                media = value.get("content_type", "application/octet-stream")
+                data = value.get("data_b64")
+                if not all(isinstance(member, str) for member in (filename, media, data)):
+                    incomplete = True
+                    continue
+                try:
+                    output_files.append(
+                        OutputFile(
+                            str(filename), str(media), base64.b64decode(str(data), validate=True)
+                        )
+                    )
+                except (ValueError, binascii.Error):
+                    incomplete = True
+        elif incomplete is not None or "output_files" in body:
+            incomplete = True
         raw_exit = body.get("exit_code")
         raw_duration = body.get("duration_ms")
         raw_digest = body.get("image_digest")
@@ -380,7 +399,8 @@ class HttpSandboxRunner:
             stdout=str(body.get("stdout", "")),
             stderr=str(body.get("stderr", "")),
             duration_ms=raw_duration if isinstance(raw_duration, int) else 0,
-            output_files=output_files,
+            output_files=tuple(output_files),
+            output_collection_incomplete=incomplete,
             image_digest=raw_digest if isinstance(raw_digest, str) else None,
             resolved_packages=_resolved_packages(body.get("resolved_packages")),
             resource_usage=ResourceUsage.from_dict(body.get("resource_usage")),
@@ -422,10 +442,6 @@ def _resolved_packages(raw: object) -> tuple[dict[str, str], ...]:
 
 def _b64(data: bytes) -> str:
     return base64.b64encode(data).decode("ascii")
-
-
-def _unb64(value: str) -> bytes:
-    return base64.b64decode(value.encode("ascii"))
 
 
 __all__ = [

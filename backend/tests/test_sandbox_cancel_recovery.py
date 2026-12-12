@@ -339,7 +339,7 @@ async def test_failed_sandbox_kill_stays_unconfirmed_until_same_execution_is_rea
             events = backplane._replay[stream_id]
             assert [event["type"] for event in events if is_terminal(event)] == ["cancelled"]
             assert not any(event.get("name") in {"code_result", "tool_result"} for event in events)
-            await _assert_cancelled_database(ctx, stream_id, partial="")
+            await _assert_cancelled_database(ctx, stream_id)
             async with ctx.sessionmaker() as check:
                 run = (await check.scalars(select(models.CodeRun))).one()
                 assert run.status == CodeRunStatus.KILLED.value

@@ -131,6 +131,7 @@ interface DerivedRow {
   traceSummary: string | undefined;
   traceSteps: TraceStep[];
   tools: ToolActivity[];
+  codeRunIds: string[];
   chosenAnswer: string | undefined;
   answeredAt: string | undefined;
   showNoCitationsNotice: boolean;
@@ -202,6 +203,15 @@ const PersistedMessages = memo(function PersistedMessages({
         traceSummary: isAssistant && trace.hasContent ? trace.summary : undefined,
         traceSteps: trace.steps,
         tools,
+        codeRunIds: isAssistant
+          ? (message.tool_invocations ?? []).flatMap((invocation) =>
+              invocation.tool_name === 'run_python' &&
+              typeof invocation.code_run_id === 'string' &&
+              invocation.code_run_id.length > 0
+                ? [invocation.code_run_id]
+                : [],
+            )
+          : [],
         chosenAnswer,
         // The footer's "answered <ago>" (#120) is the message/answer time — when
         // this answer was produced, never presented as source provenance.
@@ -237,6 +247,7 @@ const PersistedMessages = memo(function PersistedMessages({
               traceSummary={row.traceSummary}
               traceSteps={row.traceSteps}
               tools={row.tools}
+              codeRunIds={row.codeRunIds}
               question={message.question}
               questionActive={questionActive}
               chosenAnswer={row.chosenAnswer}

@@ -28,10 +28,11 @@ import structlog
 
 from app.core.config import Settings, get_settings
 from app.db.repositories import CodeRunRepository
-from app.db.session import tenant_session_scope
+from app.db.session import get_sessionmaker, tenant_session_scope
 from app.domain.entities import CodeRunStatus
 from app.sandbox.runner import HttpSandboxRunner
 from app.sandbox.service import SandboxService
+from app.services.artifacts_service import ArtifactWriteJournal
 from app.storage import ObjectStore
 from app.tasks.celery_app import celery_app
 from app.tasks.runner import run_task
@@ -55,7 +56,11 @@ async def execute_code_run_async(
     """
     runner = HttpSandboxRunner(settings.sandbox_runner_url, token=settings.sandbox_runner_token)
     object_store = ObjectStore(settings)
-    async with tenant_session_scope(tenant_id) as session:
+    writes = ArtifactWriteJournal(tenant_id, object_store)
+    async with (
+        writes.until_session_closed(get_sessionmaker(settings)),
+        tenant_session_scope(tenant_id) as session,
+    ):
         run = await CodeRunRepository(session, tenant_id).get(code_run_id)
         if run is None:
             # The run row was deleted / never existed in this tenant — idempotent no-op.
@@ -66,8 +71,15 @@ async def execute_code_run_async(
             runner=runner,
             object_store=object_store,
             settings=settings,
+            artifact_writes=writes,
         )
-        return await service.execute(session, code_run_id)
+        try:
+            status = await service.execute(session, code_run_id)
+            await session.commit()
+            return status
+        except Exception:
+            terminal = await service.recover_result(session, code_run_id)
+            return terminal.status if terminal is not None else CodeRunStatus.FAILED
 
 
 @celery_app.task(  # type: ignore[misc]  # celery's task decorator is untyped

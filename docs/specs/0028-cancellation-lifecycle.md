@@ -110,8 +110,8 @@ Terminal classification is deterministic: the first established cause wins the c
 run's `termination_reason`. An accounting loss latched before a Stop stays
 `sandbox_accounting_unavailable` (with a `code_run.finished` error audit and never
 an allowed `code_run.cancelled`) even when the Stop is what interrupts cleanup,
-while the chat message and turn still reflect the user's Stop — the partial answer
-kept, marked cancelled. A Stop observed before any accounting failure stays
+while the chat message and turn still reflect the user's Stop. A Stop observed
+before any accounting failure stays
 `cancelled` even if a later renewal tick fails. "First" is decided when the producer
 first observes the cancellation: if a renewal failure and a Stop land in the same
 event-loop turn, before the producer resumes, the pending Stop wins the tie and the run
@@ -139,16 +139,15 @@ an answer the user intends to reattach to. Explicit Stop cancels backend work.
 A process-shutdown task cancellation without a user-cancel request retains the
 existing retryable 503 `error` outcome; it is not labelled user cancellation.
 
-The accepted owner decision is: **Stop keeps the partial answer, marked
-cancelled.** The runtime persists the partial under the pre-minted message id with
+The runtime persists a cancelled turn under the pre-minted message id with
 `finish_reason="cancelled"` (reversible migration `0053_message_finish_reason`).
-The text snapshot includes any pre-cancellation coalescer tail flushed before the
-terminal; output returned after cancellation is observed is discarded. A Stop
-before the first answer token persists an empty cancelled turn so history retains
-the stopped state. A cancelled partial has no attached citations. The frontend
-retains the partial while Stop is pending, labels the acknowledged cancelled turn,
-and renders the same status after history reload. It must not claim Stop succeeded
-when acknowledgement is unavailable.
+The [evidence gate](0025-inline-evidence-handles.md) withholds unfinished
+candidate text. Any already published delta from a validated answer that fails
+to commit is retracted before the cancelled terminal. The stopped turn keeps its
+status in history with empty content and no citations. The frontend labels the
+acknowledged cancellation and clears uncommitted text and citations, including
+when the HTTP acknowledgement arrives before the WebSocket retraction. Reload
+shows the same stopped state. A failed acknowledgement leaves the running state.
 
 To reverse the owner decision, remove partial-message persistence and the nullable
 finish-reason column and render a transient stopped state. The task cancellation,

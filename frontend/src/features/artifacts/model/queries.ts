@@ -16,8 +16,8 @@ import {
   useQueryClient,
   type UseQueryResult,
 } from '@tanstack/react-query';
-import { deleteArtifact, listArtifacts } from '@/api';
-import type { ArtifactList, ArtifactListQuery, ArtifactProducedBy } from '@/api';
+import { ApiError, deleteArtifact, getArtifact, listArtifacts } from '@/api';
+import type { Artifact, ArtifactList, ArtifactListQuery, ArtifactProducedBy } from '@/api';
 
 /** Filters the panel exposes (session scope + write origin). */
 export interface ArtifactFilters {
@@ -30,6 +30,8 @@ export interface ArtifactFilters {
 /** Stable query keys for the slice. */
 export const artifactKeys = {
   all: ['artifacts'] as const,
+  globalLists: ['artifacts', 'list', null] as const,
+  detail: (id: string) => [...artifactKeys.all, 'detail', id] as const,
   sessionLists: (sessionId: string) => [...artifactKeys.all, 'list', sessionId] as const,
   list: (filters: ArtifactFilters) =>
     [...artifactKeys.all, 'list', filters.sessionId ?? null, filters.producedBy ?? null] as const,
@@ -48,6 +50,23 @@ export function useArtifacts(filters: ArtifactFilters = {}): UseQueryResult<Arti
     // Keep the previous rows on screen while a refined filter loads, so toggling
     // the origin filter never flashes the list to skeletons.
     placeholderData: keepPreviousData,
+  });
+}
+
+/** Resolve an explicit link against the owned detail endpoint, independent of any list page. */
+export function useArtifactDetail(id: string | null): UseQueryResult<Artifact> {
+  return useQuery<Artifact>({
+    queryKey: artifactKeys.detail(id ?? '∅'),
+    queryFn: async ({ signal }) => {
+      if (id === null) throw new ApiError('This artifact is unavailable.', 404);
+      const artifact = await getArtifact(id, signal);
+      if (artifact.id.toLowerCase() !== id)
+        throw new ApiError('This artifact is unavailable.', 404);
+      return artifact;
+    },
+    enabled: id !== null,
+    retry: false,
+    refetchOnMount: 'always',
   });
 }
 

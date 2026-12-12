@@ -840,6 +840,59 @@ async def test_real_stream_span_is_parented_under_turn(
     assert llm.status.status_code is StatusCode.OK
 
 
+async def test_chat_candidate_content_never_reaches_exporter_before_validation(
+    telemetry: _Telemetry, ctx: _Ctx, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.services.assistant_runtime import AssistantRunConfig
+    from app.services.prompts import NO_SOURCES_FALLBACK
+
+    rejected = "PRIVATE-CANDIDATE [S999]"
+    scripted = iter(
+        [
+            _Stream([_Chunk([_Choice(_Delta(content=rejected), "length")], usage=_Usage())]),
+            _Stream([_Chunk([_Choice(_Delta(content="."), "stop")], usage=_Usage())]),
+        ]
+    )
+    prompts: list[list[dict[str, Any]]] = []
+
+    async def complete(**kwargs: Any) -> object:
+        prompts.append(kwargs["messages"])
+        return next(scripted)
+
+    monkeypatch.setattr(litellm, "acompletion", complete)
+    runtime = _runtime(
+        ctx,
+        gateway=LLMGateway(_settings()),
+        retrieval=_FakeRetrieval([]),
+        backplane=InMemoryBackplane(),
+    )
+    assert await runtime.run(
+        stream_id=uuid.uuid4().hex,
+        session_id=ctx.session_id,
+        question="What was the result?",
+        model="openrouter/openai/gpt-4o-mini",
+        history=[],
+        collection_ids=None,
+        assistant_config=AssistantRunConfig(
+            system_prompt="Use reliable evidence.",
+            allowed=frozenset(),
+            collection_ids=None,
+            model=None,
+        ),
+    )
+    assert len(prompts) == 2 and rejected in str(prompts[1])
+    assert rejected not in _all_attribute_text(telemetry.spans)
+    [first, second] = telemetry.named("llm.stream_tools")
+    for span in (first, second):
+        attrs = span.attributes or {}
+        assert "input.value" not in attrs
+        assert "output.value" not in attrs
+        assert attrs["llm.token_count.total"] == 150
+        assert "lumen.llm.time_to_first_token_ms" in attrs
+    [turn] = telemetry.named("chat.turn")
+    assert (turn.attributes or {})["output.value"] == NO_SOURCES_FALLBACK
+
+
 async def test_headless_chain_parents_a_real_runtime_turn(telemetry: _Telemetry, ctx: _Ctx) -> None:
     from app.services.run_sink import RunTranscriptSink
 

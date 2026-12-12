@@ -29,6 +29,7 @@ import type {
   ChatWebCitation,
   CodeOutput,
   CodeResult,
+  SandboxOutputCaptureStatus,
   CodeRunStatus,
   WsEnvelope,
   WsProblem,
@@ -83,8 +84,9 @@ export interface CodeRunActivity {
   exitCode?: number | null;
   /** Wall-clock duration (ms) from the code_result; absent until it finishes. */
   durationMs?: number | null;
-  /** Artifact ids from the code_result; empty until (and unless) it emits files. */
+  /** Committed output file identities from the terminal event. */
   artifactIds: string[];
+  outputCaptureStatus?: SandboxOutputCaptureStatus;
 }
 
 export interface StreamState {
@@ -228,9 +230,30 @@ function asCodeOutput(data: unknown): CodeOutput | null {
 function asCodeResult(data: unknown): CodeResult | null {
   if (typeof data !== 'object' || data === null) return null;
   const c = data as Record<string, unknown>;
-  if (typeof c.runId !== 'string' || typeof c.status !== 'string') return null;
-  if (!Array.isArray(c.artifactIds)) return null;
-  return data as CodeResult;
+  if (typeof c.runId !== 'string' || !Array.isArray(c.artifactIds)) return null;
+  if (
+    c.status !== 'succeeded' &&
+    c.status !== 'failed' &&
+    c.status !== 'timeout' &&
+    c.status !== 'killed' &&
+    c.status !== 'denied'
+  )
+    return null;
+  const { outputCaptureStatus: _capture, ...result } = data as CodeResult;
+  const capture = c.outputCaptureStatus;
+  const artifacts = c.artifactIds.filter(
+    (id): id is string => typeof id === 'string' && id.length > 0 && id !== c.runId,
+  );
+  return {
+    ...result,
+    ...(capture === 'complete' ||
+    capture === 'partial' ||
+    capture === 'failed' ||
+    capture === 'not_attempted'
+      ? { outputCaptureStatus: capture }
+      : {}),
+    artifactIds: capture === 'failed' || capture === 'not_attempted' ? [] : [...new Set(artifacts)],
+  };
 }
 
 /**
@@ -276,6 +299,9 @@ function applyCodeResult(runs: CodeRunActivity[], res: CodeResult): CodeRunActiv
     exitCode: res.exitCode ?? null,
     durationMs: res.durationMs ?? null,
     artifactIds: res.artifactIds,
+    ...(res.outputCaptureStatus !== undefined
+      ? { outputCaptureStatus: res.outputCaptureStatus }
+      : {}),
     sandboxSessionId: res.sandboxSessionId ?? null,
     sandboxGeneration: res.sandboxGeneration ?? null,
   });
@@ -380,14 +406,9 @@ export function reduceStream(state: StreamState, envelope: WsEnvelope): StreamSt
 
     case 'event': {
       if (envelope.name === 'answer_retract') {
-        // Speculative-streaming retraction (#488): every answer `delta` for the
-        // CURRENTLY streaming turn was narration, not answer — discard the live
-        // answer text. The server re-emits the same text as event:narration
-        // right after (surfaced by the existing #414 narration affordance), so
-        // nothing is lost, only re-classified. The turn is still streaming, and
-        // the seq is consumed (return `base`, never identity) so a same-seq
-        // replay cannot re-clear later answer text.
-        return { ...base, text: '' };
+        // Clear the uncommitted answer and its citations. Consuming the seq
+        // keeps an older replay from clearing a later answer.
+        return { ...base, text: '', citations: [], webCitations: [] };
       }
       if (envelope.name === 'citation') {
         const citation = asCitation(envelope.data);
@@ -497,11 +518,13 @@ export function reduceStream(state: StreamState, envelope: WsEnvelope): StreamSt
       return { ...base, phase: 'error', problem: envelope.problem };
 
     case 'cancelled':
-      // User Stop settled server-side (#574): the partial in `text` is kept
-      // verbatim (it is exactly what the server persisted, marked cancelled).
+      // The HTTP acknowledgement can resolve before a WebSocket retraction.
       return {
         ...base,
         phase: 'cancelled',
+        text: '',
+        citations: [],
+        webCitations: [],
         cancelled: (envelope.data ?? null) as unknown as ChatCancelledData | null,
       };
 

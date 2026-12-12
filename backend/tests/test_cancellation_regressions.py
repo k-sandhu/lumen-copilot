@@ -134,11 +134,11 @@ async def _run(runtime: ChatRuntime, context: _Ctx, stream_id: str, **kwargs: An
     )
 
 
-async def _assert_cancelled_database(context: _Ctx, stream_id: str, *, partial: str) -> None:
+async def _assert_cancelled_database(context: _Ctx, stream_id: str) -> None:
     async with context.sessionmaker() as session:
         messages = list((await session.scalars(select(models.Message))).all())
         assert len(messages) == 1
-        assert messages[0].content == partial
+        assert messages[0].content == ""
         assert messages[0].finish_reason == "cancelled"
         assert messages[0].tenant_id == context.tenant_id
         for model in (models.Citation, models.WebCitation, models.Artifact):
@@ -154,9 +154,10 @@ async def _assert_cancelled_database(context: _Ctx, stream_id: str, *, partial: 
         assert audits[0].tenant_id == context.tenant_id
         assert audits[0].actor_id == context.principal.user_id
         assert audits[0].event_metadata["stream_id"] == stream_id
+        assert audits[0].event_metadata["partial_chars"] == 0
 
 
-async def test_remote_stop_interrupts_provider_and_keeps_only_cancelled_partial(ctx: _Ctx) -> None:
+async def test_remote_stop_interrupts_provider_and_keeps_only_cancelled_state(ctx: _Ctx) -> None:
     """The remote signal interrupts I/O; releasing it later cannot save new output."""
     backplane = InMemoryBackplane()
     gateway = _ParkedGateway()
@@ -185,11 +186,11 @@ async def test_remote_stop_interrupts_provider_and_keeps_only_cancelled_partial(
         assert [env["type"] for env in envelopes if is_terminal(env)] == ["cancelled"]
         assert envelopes[-1]["type"] == "cancelled"
         assert gateway.calls == 1
-        assert "LATE OUTPUT" not in str(envelopes)
-        await _assert_cancelled_database(ctx, stream_id, partial="Partial answer. ")
+        assert not any(env["type"] == "delta" for env in envelopes)
+        await _assert_cancelled_database(ctx, stream_id)
         # A delayed provider result has no surviving consumer after acknowledgement.
         gateway.release.set()
-        await _assert_cancelled_database(ctx, stream_id, partial="Partial answer. ")
+        await _assert_cancelled_database(ctx, stream_id)
     finally:
         gateway.release.set()
         if not task.done():
@@ -263,7 +264,7 @@ async def test_remote_stop_discards_late_tool_result_and_prevents_serial_tail(
         envelopes = await _drain(backplane, stream_id)
         assert [env["type"] for env in envelopes if is_terminal(env)] == ["cancelled"]
         assert not any(env.get("name") == "tool_result" for env in envelopes)
-        await _assert_cancelled_database(ctx, stream_id, partial="")
+        await _assert_cancelled_database(ctx, stream_id)
         async with ctx.sessionmaker() as session:
             assert list((await session.scalars(select(models.ToolInvocation))).all()) == []
     finally:
@@ -283,7 +284,7 @@ async def test_stop_already_signalled_before_start_makes_no_model_call(ctx: _Ctx
     assert gateway.calls == 0
     envelopes = await _drain(backplane, stream_id)
     assert [env["type"] for env in envelopes if is_terminal(env)] == ["cancelled"]
-    await _assert_cancelled_database(ctx, stream_id, partial="")
+    await _assert_cancelled_database(ctx, stream_id)
 
 
 class _RetryingGateway:
@@ -315,7 +316,7 @@ async def test_cancel_between_retry_attempts_prevents_another_gateway_call(ctx: 
     assert gateway.calls == 1
     envelopes = await _drain(backplane, stream_id)
     assert [env["type"] for env in envelopes if is_terminal(env)] == ["cancelled"]
-    await _assert_cancelled_database(ctx, stream_id, partial="")
+    await _assert_cancelled_database(ctx, stream_id)
 
 
 async def test_model_call_budget_counts_retry_attempts(ctx: _Ctx) -> None:
@@ -649,7 +650,8 @@ async def test_shutdown_drains_user_cancellation_finalizer_before_producer_exits
         assert finalizer_tasks and all(child.done() for child in finalizer_tasks)
         envelopes = await _drain(backplane, stream_id)
         assert [env["type"] for env in envelopes if is_terminal(env)] == ["cancelled"]
-        await _assert_cancelled_database(ctx, stream_id, partial="Partial answer. ")
+        assert not any(env["type"] == "delta" for env in envelopes)
+        await _assert_cancelled_database(ctx, stream_id)
     finally:
         gateway.release.set()
         release_finalizer.set()
@@ -868,8 +870,8 @@ async def test_accepted_stop_survives_provider_translating_cancel_to_terminal_er
         assert gateway.calls == 1
         envelopes = await _drain(backplane, stream_id)
         assert [env["type"] for env in envelopes if is_terminal(env)] == ["cancelled"]
-        assert "Late output" not in str(envelopes)
-        await _assert_cancelled_database(ctx, stream_id, partial="Partial answer. ")
+        assert not any(env["type"] == "delta" for env in envelopes)
+        await _assert_cancelled_database(ctx, stream_id)
     finally:
         gateway.release.set()
         if not task.done():

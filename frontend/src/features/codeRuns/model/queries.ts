@@ -11,7 +11,7 @@
  * (INV-4).
  */
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
-import { cancelCodeRun, getCodeRun } from '@/api';
+import { ApiError, cancelCodeRun, getCodeRun } from '@/api';
 import type { CodeRun } from '@/api';
 import { isTerminalCodeRun } from './presentation';
 
@@ -35,7 +35,12 @@ export function useCodeRun(
   const pollMs = options?.pollMs ?? 3_000;
   return useQuery<CodeRun>({
     queryKey: codeRunKeys.detail(id ?? '∅'),
-    queryFn: ({ signal }) => getCodeRun(id as string, signal),
+    queryFn: async ({ signal }) => {
+      const run = await getCodeRun(id as string, signal);
+      if (run.id !== id) throw new ApiError('This code run is unavailable.', 404);
+      return run;
+    },
+    retry: false,
     enabled: id !== null && options?.enabled !== false,
     refetchInterval: (query) => {
       const status = query.state.data?.status;

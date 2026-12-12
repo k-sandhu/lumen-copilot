@@ -4491,7 +4491,8 @@ components:
         A file an agent/run produced (CC-B #208), distinct from a user-uploaded
         `Document`. Immutable (a new version is a new row — no `updated_at`).
         Tenant- and owner-scoped. `produced_by` records the write origin and pins
-        which back-link id is set (`session_id` / `run_id` / `tool_invocation_id`).
+        which producing context supplied the back-links. The background run and
+        code execution use distinct identifiers.
       required:
         [id, filename, mime_type, size_bytes, owner_id, produced_by, created_at]
       properties:
@@ -4510,6 +4511,10 @@ components:
           type: [string, "null"]
           format: uuid
           description: The background run that produced this artifact, when applicable.
+        code_run_id:
+          type: string
+          format: uuid
+          description: Exact code execution that emitted this file, when verified (#577).
         tool_invocation_id:
           type: [string, "null"]
           format: uuid
@@ -4740,6 +4745,10 @@ components:
       properties:
         id: { type: string, format: uuid }
         tool_name: { type: string }
+        code_run_id:
+          type: string
+          format: uuid
+          description: Owner-visible code execution for this exact invocation, when verified (#577).
         ok:
           type: boolean
           description: False for a governance denial or a tool failure.
@@ -4815,9 +4824,9 @@ components:
         finish_reason:
           type: [string, "null"]
           description: >
-            How an assistant turn ended (#574): `cancelled` for a partial
-            answer the user stopped (rendered with a stopped marker after
-            reload); absent/null for ordinary completed turns and legacy rows.
+            How an assistant turn ended. A stopped turn has `cancelled` and
+            keeps its history marker with empty content (#1042). Ordinary
+            completed turns and legacy rows may omit this field or set it null.
         question:
           $ref: "#/components/schemas/AskUserQuestion"
           description: >
@@ -4950,6 +4959,19 @@ components:
             (window − output headroom − safety margin — the same formula answers
             are assembled under).
         window_known: { type: boolean }
+        tool_counts:
+          type: array
+          description: >
+            Persisted invocations grouped by name over the entire authorized session.
+            Empty when no invocations exist. Absent on older servers.
+          items:
+            type: object
+            additionalProperties: false
+            required: [tool_name, invocations, failures]
+            properties:
+              tool_name: { type: string }
+              invocations: { type: integer, minimum: 1 }
+              failures: { type: integer, minimum: 0 }
 
     SendMessageRequest:
       type: object
@@ -7116,6 +7138,15 @@ components:
           type: object
           additionalProperties: { type: string, enum: [deployment_default, tenant_override] }
 
+    SandboxOutputCaptureStatus:
+      type: string
+      enum: [complete, partial, failed, not_attempted]
+      description: >
+        Durable file collection state, independent of Python process status. Complete
+        confirms a full scan, partial confirms some files with omissions, failed means
+        capture was incomplete and no files were committed, and not_attempted means
+        collection did not run. Absent for pending or legacy unknown completeness.
+
     CodeRun:
       type: object
       additionalProperties: false
@@ -7133,6 +7164,18 @@ components:
           type: [string, "null"]
           format: uuid
           description: Parent chat session id.
+        message_id:
+          type: string
+          format: uuid
+          description: Originating assistant message, when verified (#577).
+        tool_invocation_id:
+          type: string
+          format: uuid
+          description: Originating governed tool invocation, when assigned (#577).
+        run_id:
+          type: string
+          format: uuid
+          description: Parent background run, when present. Code execution identity is id.
         sandbox_session_id:
           type: [string, "null"]
           format: uuid
@@ -7177,12 +7220,14 @@ components:
         termination_reason:
           type: [string, "null"]
           description: completed, cancelled, a sandbox_limit_* code, or typed admission/runner failure.
+        output_capture_status:
+          $ref: "#/components/schemas/SandboxOutputCaptureStatus"
         artifact_ids:
           type: array
           description: >
             Ids of artifacts the run emitted (files collected from the output dir and
-            persisted via CC-B #208, tenant-scoped). Empty until (and unless) the run
-            produces output files.
+            persisted via CC-B #208, tenant and owner scoped). An empty list confirms
+            zero output files only when output_capture_status is complete.
           items: { type: string, format: uuid }
         image_digest:
           type: [string, "null"]
