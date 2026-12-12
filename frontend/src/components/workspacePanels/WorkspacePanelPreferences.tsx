@@ -110,10 +110,13 @@ function load(account: string | null, key: string): PanelOptions {
 export function usePanelOptions(workspace: string, panel: string) {
   const { account, sizeClass, revision, isCurrent } = useWorkspacePanelPreferences();
   const key = JSON.stringify([workspace, panel, sizeClass]);
-  const identity = JSON.stringify([account, key, revision]);
   const [local, setLocal] = useState<{ identity: string; options: PanelOptions }>();
-  const saved = useMemo(() => load(account, key), [account, key, revision]);
-  const options = local?.identity === identity ? local.options : saved;
+  const saved = useMemo(
+    () => ({ identity: JSON.stringify([account, key, revision]), options: load(account, key) }),
+    [account, key, revision],
+  );
+  const { identity } = saved;
+  const options = local?.identity === identity ? local.options : saved.options;
   function commit(next: PanelOptions) {
     if (account !== null && !isCurrent(account)) return;
     setLocal({ identity, options: next });

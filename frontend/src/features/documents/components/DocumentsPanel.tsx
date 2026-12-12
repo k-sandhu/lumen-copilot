@@ -14,8 +14,8 @@
 import { useId, useMemo, useRef, useState } from 'react';
 import type { Document } from '@/api';
 import { useCurrentUser } from '@/features/auth';
+import { WorkspacePanel } from '@/components/workspacePanels/WorkspacePanel';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
-import { cn } from '@/lib/cn';
 import { ScrollArea } from '@/components/ScrollArea';
 import { useCollections } from '../model/queries';
 import { CollectionsSidebar } from './CollectionsSidebar';
@@ -59,7 +59,7 @@ export function DocumentsPanel({ focusUpload = false }: { focusUpload?: boolean 
     <div
       className="flex h-full min-h-0 min-w-0 flex-col md:flex-row"
       onKeyDown={(event) => {
-        if (collectionsOpen && event.key === 'Escape') {
+        if (!event.defaultPrevented && collectionsOpen && event.key === 'Escape') {
           event.preventDefault();
           closeCollections();
         }
@@ -84,13 +84,17 @@ export function DocumentsPanel({ focusUpload = false }: { focusUpload?: boolean 
         </button>
       </div>
       {/* Left: collections sidebar — independently scrollable */}
-      <aside
+      <WorkspacePanel
+        as="aside"
+        workspace="spaces"
+        panel="organizer"
+        label="Spaces organizer"
+        maxWideWidth={0.4}
+        clampParentHeight
         id={collectionPanelId}
         aria-label="Document spaces"
-        className={cn(
-          'h-64 max-h-[50%] w-full shrink-0 flex-col border-b border-border md:flex md:h-full md:max-h-none md:w-72 md:border-b-0 md:border-r',
-          collectionsOpen ? 'flex' : 'hidden',
-        )}
+        data-open={collectionsOpen}
+        className="lc-workspace-panel--organizer border-border border-b md:border-b-0 md:border-r"
       >
         <ErrorBoundary label="Spaces">
           <CollectionsSidebar
@@ -101,7 +105,7 @@ export function DocumentsPanel({ focusUpload = false }: { focusUpload?: boolean 
             }}
           />
         </ErrorBoundary>
-      </aside>
+      </WorkspacePanel>
 
       {/* Right: page heading + upload + document list */}
       <main className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -112,9 +116,11 @@ export function DocumentsPanel({ focusUpload = false }: { focusUpload?: boolean 
               Upload many file types — each is parsed, chunked, embedded, and permission-scoped.
             </p>
           </header>
-          <ErrorBoundary label="Upload">
-            <DocumentUpload collectionId={effectiveId} focusUpload={focusUpload} />
-          </ErrorBoundary>
+          <WorkspacePanel workspace="spaces" panel="upload" label="Upload" reveal={focusUpload}>
+            <ErrorBoundary label="Upload">
+              <DocumentUpload collectionId={effectiveId} focusUpload={focusUpload} />
+            </ErrorBoundary>
+          </WorkspacePanel>
         </div>
         {!noCollections && (
           <h2 className="shrink-0 truncate px-4 pt-3 text-sm font-semibold text-foreground">
@@ -123,15 +129,23 @@ export function DocumentsPanel({ focusUpload = false }: { focusUpload?: boolean 
         )}
         <div className="min-h-0 flex-1">
           {!noCollections ? (
-            <ErrorBoundary label="Documents">
-              <DocumentList
-                collectionId={effectiveId}
-                collectionName={selectedCollection?.name}
-                collectionNames={collectionNames}
-                currentUserId={currentUserId}
-                onOpen={setOpenDoc}
-              />
-            </ErrorBoundary>
+            <WorkspacePanel
+              workspace="spaces"
+              panel="files"
+              label="Document list"
+              clampParentHeight
+              className="lc-workspace-panel--fill"
+            >
+              <ErrorBoundary label="Documents">
+                <DocumentList
+                  collectionId={effectiveId}
+                  collectionName={selectedCollection?.name}
+                  collectionNames={collectionNames}
+                  currentUserId={currentUserId}
+                  onOpen={setOpenDoc}
+                />
+              </ErrorBoundary>
+            </WorkspacePanel>
           ) : (
             <ScrollArea viewportClassName="p-6">
               <p className="text-sm text-foreground-muted">

@@ -33,6 +33,8 @@ interface Options extends Omit<ComponentPropsWithoutRef<'section'>, 'children' |
   clampParentHeight?: boolean;
   widthEdge?: 'start' | 'end';
   toolbar?: ReactNode;
+  reveal?: boolean;
+  canHide?: boolean;
   onVisibilityChange?: (hidden: boolean) => void;
   children: ReactNode;
 }
@@ -59,6 +61,10 @@ function clamp(value: number, { min, max }: { min: number; max: number }) {
   return Math.round(Math.max(min, Math.min(value, max)));
 }
 
+function pixels(value: string) {
+  return Number.parseFloat(value) || 0;
+}
+
 function property(axis: Axis) {
   return `--lc-panel-${axis}`;
 }
@@ -82,6 +88,8 @@ export function WorkspacePanel({
   clampParentHeight = false,
   widthEdge = 'end',
   toolbar,
+  reveal = false,
+  canHide = true,
   onVisibilityChange,
   ...attributes
 }: Options) {
@@ -95,7 +103,8 @@ export function WorkspacePanel({
     width: { min: MIN_WIDTH, max: 1200, actual: initialWidth ?? 360 },
     height: { min: MIN_HEIGHT, max: 800, actual: initialHeight ?? 360 },
   }));
-  const hidden = options.hidden === true;
+  const [closedAfterReveal, setClosedAfterReveal] = useState(false);
+  const hidden = canHide && options.hidden === true && (!reveal || closedAfterReveal);
   useLayoutEffect(() => onVisibilityChange?.(hidden), [hidden, onVisibilityChange]);
 
   useLayoutEffect(() => {
@@ -106,11 +115,13 @@ export function WorkspacePanel({
       if (drag.current) return;
       const box = parent.getBoundingClientRect();
       const shape = node.getBoundingClientRect();
-      const availableWidth = Math.max(
-        1,
-        Math.min(box.width || window.innerWidth, window.innerWidth),
-      );
+      const style = getComputedStyle(parent);
+      const insetWidth = pixels(style.paddingLeft) + pixels(style.paddingRight);
+      const insetHeight = pixels(style.paddingTop) + pixels(style.paddingBottom);
+      const parentWidth = parent.clientWidth || box.width || window.innerWidth;
       const viewportHeight = Math.max(1, window.innerHeight - 72);
+      const parentHeight = parent.clientHeight || box.height || viewportHeight;
+      const availableWidth = Math.max(1, Math.min(parentWidth - insetWidth, window.innerWidth));
       const maxWidth = Math.max(
         1,
         Math.floor(availableWidth * (sizeClass === 'wide' ? maxWideWidth : 1)),
@@ -118,9 +129,7 @@ export function WorkspacePanel({
       const maxHeight = Math.max(
         1,
         Math.floor(
-          clampParentHeight
-            ? Math.min(box.height || viewportHeight, viewportHeight)
-            : viewportHeight,
+          clampParentHeight ? Math.min(parentHeight - insetHeight, viewportHeight) : viewportHeight,
         ),
       );
       const next = {
@@ -183,6 +192,7 @@ export function WorkspacePanel({
   }, [explicitHeight, explicitWidth, identity]);
 
   function setHidden(next: boolean) {
+    if (next && reveal) setClosedAfterReveal(true);
     commit({ ...options, hidden: next });
     toggle.current?.focus();
   }
@@ -217,7 +227,7 @@ export function WorkspacePanel({
     if (event.key === 'Enter') {
       event.preventDefault();
       stop(false);
-      setHidden(true);
+      if (canHide) setHidden(true);
       return;
     }
 
@@ -321,6 +331,7 @@ export function WorkspacePanel({
         <button
           type="button"
           ref={toggle}
+          disabled={!canHide}
           title={`${hidden ? 'Show' : 'Hide'} ${label}`}
           aria-label={`${hidden ? 'Show' : 'Hide'} ${label}`}
           aria-expanded={!hidden}

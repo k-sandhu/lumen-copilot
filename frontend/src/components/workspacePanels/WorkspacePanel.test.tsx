@@ -1,7 +1,9 @@
+import { useState } from 'react';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { WorkspacePanel } from './WorkspacePanel';
+import { WorkspaceDrawer } from './WorkspaceDrawer';
 import {
   WorkspacePanelPreferences,
   useWorkspacePanelPreferences,
@@ -110,6 +112,62 @@ describe('workspace panel', () => {
     await user.click(screen.getByRole('button', { name: 'Reset panel layouts' }));
     expect(handle('width')).toHaveAttribute('aria-valuenow', '300');
     width.mockRestore();
+  });
+
+  it('rejects corrupt or out-of-range saved dimensions', () => {
+    localStorage.setItem(
+      'lumen:workspace-panels:v1:account-a',
+      JSON.stringify({
+        [JSON.stringify(['chat', 'history', 'wide'])]: {
+          width: -500,
+          height: 20000,
+          hidden: 'true',
+        },
+      }),
+    );
+    render(<Fixture />);
+    expect(handle('width')).toHaveAttribute('aria-valuenow', '300');
+    expect(handle('height')).toHaveAttribute('aria-valuenow', '360');
+    expect(screen.getByRole('textbox', { name: 'Unsent note' })).toBeVisible();
+  });
+
+  it('minimizes a drawer and restores its opener and preserved input', async () => {
+    function DrawerFixture() {
+      const [open, setOpen] = useState(false);
+      return (
+        <>
+          <button onClick={() => setOpen(true)}>Open details</button>
+          {open && (
+            <WorkspaceDrawer
+              workspace="test"
+              panel="detail"
+              label="Details"
+              dialogName="File details"
+              onClose={() => setOpen(false)}
+            >
+              <label>
+                Draft
+                <input />
+              </label>
+            </WorkspaceDrawer>
+          )}
+        </>
+      );
+    }
+
+    render(<DrawerFixture />);
+    const user = userEvent.setup();
+    const opener = screen.getByRole('button', { name: 'Open details' });
+    await user.click(opener);
+    const input = screen.getByRole('textbox', { name: 'Draft' });
+    await user.type(input, 'Keep this note');
+    await user.click(screen.getByRole('button', { name: 'Hide Details' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(opener).toHaveFocus();
+    await user.click(screen.getByRole('button', { name: 'Show Details' }));
+    expect(screen.getByRole('dialog', { name: 'File details' })).toBeVisible();
+    expect(screen.getByRole('textbox', { name: 'Draft' })).toBe(input);
+    expect(input).toHaveValue('Keep this note');
   });
 
   it('uses a cancelled touch drag only as a transient adjustment', () => {

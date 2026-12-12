@@ -196,7 +196,12 @@ function EditorForm({
       ) : null}
 
       {/* --- Assistant --- */}
-      <WorkspacePanel workspace="schedules" panel="assistant" label="Schedule assistant">
+      <WorkspacePanel
+        workspace="schedules"
+        panel="assistant"
+        label="Schedule assistant"
+        canHide={!errors.assistantId}
+      >
         <section className="space-y-2">
           <label htmlFor="sched-form-assistant" className="block text-sm font-medium">
             Assistant<span className="text-danger"> *</span>
@@ -225,7 +230,12 @@ function EditorForm({
       </WorkspacePanel>
 
       {/* --- Cadence + timezone --- */}
-      <WorkspacePanel workspace="schedules" panel="cadence" label="Schedule cadence">
+      <WorkspacePanel
+        workspace="schedules"
+        panel="cadence"
+        label="Schedule cadence"
+        canHide={!errors.cadence && !errors.timezone}
+      >
         <section className="space-y-4 rounded-lg border border-border p-4">
           <CadenceInput
             value={form.cadence}

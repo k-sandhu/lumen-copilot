@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useParams } from 'react-router-dom';
 import { ApiError, getDocument, type Document } from '@/api';
+import { WorkspacePanel } from '@/components/workspacePanels/WorkspacePanel';
 import { DocumentPreviewBody } from '@/components/DocumentPreviewBody';
 import { usePrincipalScopeKey } from '@/lib/usePrincipalScopeKey';
 
@@ -64,14 +65,20 @@ function FilePreview({ document }: { document: Document }) {
       {access === 'unavailable' ? (
         <p role="status">This file isn’t available.</p>
       ) : (
-        <div className="min-h-0 flex-1 overflow-hidden rounded-xl border border-border">
+        <WorkspacePanel
+          workspace="spaces"
+          panel="direct-preview"
+          label="File preview"
+          clampParentHeight
+          className="lc-workspace-panel--fill min-h-0 overflow-hidden rounded-xl border border-border"
+        >
           <DocumentPreviewBody
             documentId={document.id}
             filename={filename ?? 'File'}
             mimeType={document.mime_type}
             onAccessResult={setAccess}
           />
-        </div>
+        </WorkspacePanel>
       )}
     </DocumentPage>
   );

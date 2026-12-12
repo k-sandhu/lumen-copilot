@@ -12,6 +12,21 @@
   isolation: isolate;
 }
 
+.lc-workspace-panel--organizer {
+  --lc-panel-default-width: 288px;
+  --lc-panel-default-height: 100%;
+}
+
+@media (max-width: 767px) {
+  .lc-workspace-panel--organizer {
+    --lc-panel-default-width: 100%;
+    --lc-panel-default-height: 16rem;
+  }
+  .lc-workspace-panel--organizer[data-open='false'] {
+    display: none;
+  }
+}
+
 .lc-workspace-panel--fill {
   --lc-panel-default-height: 100%;
 }
@@ -49,7 +64,10 @@
   overflow-wrap: anywhere;
 }
 
-.lc-workspace-panel__tools button:hover {
+.lc-workspace-panel__tools button:disabled {
+  opacity: 0.5;
+}
+.lc-workspace-panel__tools button:not(:disabled):hover {
   background: var(--surface-3);
   color: var(--text);
 }

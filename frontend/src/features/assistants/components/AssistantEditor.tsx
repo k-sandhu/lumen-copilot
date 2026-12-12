@@ -315,7 +315,12 @@ function EditorForm({
         ) : null}
 
         {/* --- Identity --- */}
-        <WorkspacePanel workspace="assistants" panel="identity" label="Assistant identity">
+        <WorkspacePanel
+          workspace="assistants"
+          panel="identity"
+          label="Assistant identity"
+          canHide={!nameError}
+        >
           <section className="space-y-4">
             <Field label="Name" htmlFor="assistant-name" required error={nameError}>
               <input
@@ -519,9 +524,14 @@ function EditorForm({
       {/* Version history + rollback (#214) — edit mode only; a draft with no id
         has no history to show. Publishing above appends a version here. */}
       {!isNew && current ? (
-        <div className="border-t border-border pt-6">
+        <WorkspacePanel
+          workspace="assistants"
+          panel="versions"
+          label="Assistant version history"
+          className="border-t border-border pt-6"
+        >
           <VersionHistory assistant={current} members={members.data?.items} />
-        </div>
+        </WorkspacePanel>
       ) : null}
 
       {/* Delete (#601) — owner/admin only; a never-published draft is deletable,
