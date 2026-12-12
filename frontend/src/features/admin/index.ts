@@ -19,6 +19,8 @@ export { RiskTierPanel } from './components/RiskTierPanel';
 export { ToolGovernancePanel } from './components/ToolGovernancePanel';
 export { SandboxGovernancePanel } from './components/SandboxGovernancePanel';
 export { DataMinimizationPanel } from './components/DataMinimizationPanel';
+export { DatabaseCatalogPanel } from './components/DatabaseCatalogPanel';
+export { DatabaseControlsPanel } from './components/DatabaseControlsPanel';
 export {
   useMembers,
   useAttestMemberIdentity,

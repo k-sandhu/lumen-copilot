@@ -23,7 +23,8 @@
  * grid scrolls independently inside a min-h-0 column so many sources / long
  * URLs never force a whole-page scroll.
  */
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { ApiError } from '@/api';
 import { ScrollArea } from '@/components/ScrollArea';
 import { Icon, KpiCard } from '@/ui';
@@ -40,18 +41,36 @@ import {
 } from '../model/presentation';
 import { navigateToConsent } from '../model/browser';
 import { useConnectReturn } from '../model/useConnectReturn';
+import type { useLiveDatabaseSources } from '../model/useLiveDatabaseSources';
 import type { Source } from '../model/types';
 import { SourceCard } from './SourceCard';
+import { LiveDatabaseCard } from './LiveDatabaseCard';
 import { AddSourceModal } from './AddSourceModal';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 
-export function SourcesPanel() {
+interface SourcesPanelProps {
+  live?: ReturnType<typeof useLiveDatabaseSources>;
+  onRegisterPostgres?: () => void;
+  focusOnMount?: boolean;
+}
+
+export function SourcesPanel({
+  live,
+  onRegisterPostgres,
+  focusOnMount = false,
+}: SourcesPanelProps = {}) {
   const query = useSources();
   const sync = useSyncSource();
   const connect = useConnectSource();
   const remove = useDeleteSource();
   const currentUser = useCurrentUser();
   const connectReturn = useConnectReturn();
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (!focusOnMount) return;
+    const frame = requestAnimationFrame(() => heading.current?.focus({ preventScroll: true }));
+    return () => cancelAnimationFrame(frame);
+  }, [focusOnMount]);
 
   // Managed-connector affordances are tenant-admin only (ADR-0019 §1, INV-5).
   const isAdmin =
@@ -148,34 +167,48 @@ export function SourcesPanel() {
       {/* Header */}
       <header className="flex shrink-0 flex-wrap items-start justify-between gap-3 border-b border-border px-5 py-4">
         <div className="min-w-0">
-          <h1 className="text-base font-semibold">Sources</h1>
+          <h1
+            ref={heading}
+            tabIndex={focusOnMount ? -1 : undefined}
+            className="text-base font-semibold"
+          >
+            Sources
+          </h1>
           <p className="mt-0.5 text-sm text-foreground-muted">
             Connected systems Lumen reads from. Synced documents appear in Spaces with source
             permissions applied.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => setAddOpen(true)}
-          className="inline-flex shrink-0 items-center gap-1.5 rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-white hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-        >
-          <Icon name="plug" className="shrink-0" />
-          Add source
-        </button>
+        <div className="flex flex-wrap gap-2">
+          {onRegisterPostgres && (
+            <Link
+              to="/sources?postgresql=manage"
+              className="inline-flex min-h-10 items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-sm font-medium hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            >
+              <Icon name="database" /> Manage PostgreSQL
+            </Link>
+          )}
+          <button
+            type="button"
+            onClick={() => setAddOpen(true)}
+            className="inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-[var(--accent-contrast)] hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          >
+            <Icon name="plug" className="shrink-0" />
+            Add source
+          </button>
+        </div>
       </header>
 
       {/* OAuth consent return banner (the frozen ?connect=ok|error contract) */}
       {connectReturn.result ? (
-        <ConnectReturnBanner
-          result={connectReturn.result}
-          onDismiss={connectReturn.dismiss}
-        />
+        <ConnectReturnBanner result={connectReturn.result} onDismiss={connectReturn.dismiss} />
       ) : null}
 
       <div className="min-h-0 flex-1">
         <ScrollArea viewportClassName="px-5 py-5">
           <Body
             query={query}
+            live={live}
             items={items}
             isAdmin={isAdmin}
             syncingId={syncingId}
@@ -191,7 +224,18 @@ export function SourcesPanel() {
         </ScrollArea>
       </div>
 
-      <AddSourceModal open={addOpen} onClose={closeAdd} isAdmin={isAdmin} />
+      <AddSourceModal
+        open={addOpen}
+        onClose={closeAdd}
+        isAdmin={isAdmin}
+        onPostgres={
+          onRegisterPostgres &&
+          (() => {
+            closeAdd();
+            onRegisterPostgres();
+          })
+        }
+      />
       <ConfirmDialog
         open={pendingRemove !== null}
         title="Remove this source?"
@@ -250,6 +294,7 @@ type SourcesQuery = ReturnType<typeof useSources>;
 
 function Body({
   query,
+  live,
   items,
   isAdmin,
   syncingId,
@@ -263,6 +308,7 @@ function Body({
   onRemove,
 }: {
   query: SourcesQuery;
+  live?: SourcesPanelProps['live'];
   items: Source[];
   isAdmin: boolean;
   syncingId: string | null;
@@ -275,48 +321,88 @@ function Body({
   onConnect: (source: Source) => void;
   onRemove: (source: Source) => void;
 }) {
-  if (query.isPending) return <LoadingGrid />;
-  if (query.isError) {
-    return <ErrorState error={query.error} onRetry={() => void query.refetch()} busy={query.isFetching} />;
-  }
-  if (items.length === 0) return <EmptyState onAdd={onAdd} isAdmin={isAdmin} />;
+  const documentCards = query.isSuccess ? items : [];
+  const databaseCards =
+    live?.isSuccess && live.isFetchedAfterMount && !live.isFetching ? live.data.sources : [];
+  const showGrid = documentCards.length > 0 || databaseCards.length > 0;
+  const liveLoading = Boolean(live?.isFetching);
 
   return (
     <div className="space-y-5">
-      <KpiRow items={items} />
-      <ul
-        aria-label="Connected sources"
-        className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3"
-      >
-        {items.map((source) => (
-          <li key={source.id} className="min-w-0">
-            <SourceCard
-              source={source}
-              isAdmin={isAdmin}
-              syncing={syncingId === source.id}
-              syncError={syncError?.id === source.id ? syncError.error : null}
-              connecting={connectingId === source.id}
-              connectError={connectError?.id === source.id ? connectError.error : null}
-              removing={removingId === source.id}
-              onSync={onSync}
-              onConnect={onConnect}
-              onRemove={onRemove}
-            />
+      {query.isPending && <LoadingGrid />}
+      {query.isError && (
+        <ErrorState
+          error={query.error}
+          onRetry={() => void query.refetch()}
+          busy={query.isFetching}
+        />
+      )}
+      {documentCards.length > 0 && <KpiRow items={documentCards} includesLive={Boolean(live)} />}
+      {liveLoading && (
+        <p role="status" className="text-sm text-foreground-muted">
+          Checking live database access…
+        </p>
+      )}
+      {live?.isError && !liveLoading && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center gap-3 rounded-lg border border-border p-3 text-sm"
+        >
+          <p>Could not load live database sources.</p>
+          <button
+            type="button"
+            onClick={() => void live.refetch()}
+            className="min-h-10 rounded-md border border-border px-3 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          >
+            Retry live sources
+          </button>
+        </div>
+      )}
+      {showGrid ? (
+        <ul
+          aria-label="Connected sources"
+          className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3"
+        >
+          {documentCards.map((source) => (
+            <li key={source.id} className="min-w-0">
+              <SourceCard
+                source={source}
+                isAdmin={isAdmin}
+                syncing={syncingId === source.id}
+                syncError={syncError?.id === source.id ? syncError.error : null}
+                connecting={connectingId === source.id}
+                connectError={connectError?.id === source.id ? connectError.error : null}
+                removing={removingId === source.id}
+                onSync={onSync}
+                onConnect={onConnect}
+                onRemove={onRemove}
+              />
+            </li>
+          ))}
+          {databaseCards.map((source) => (
+            <li key={`postgresql:${source.connection}`} className="min-w-0">
+              <LiveDatabaseCard source={source} />
+            </li>
+          ))}
+          <li className="min-w-0">
+            <AddTile onAdd={onAdd} />
           </li>
-        ))}
-        <li className="min-w-0">
-          <AddTile onAdd={onAdd} />
-        </li>
-      </ul>
+        </ul>
+      ) : query.isSuccess && !liveLoading && !live?.isError ? (
+        <EmptyState onAdd={onAdd} isAdmin={isAdmin} />
+      ) : null}
     </div>
   );
 }
 
-function KpiRow({ items }: { items: Source[] }) {
+function KpiRow({ items, includesLive }: { items: Source[]; includesLive: boolean }) {
   const { connected, indexed, attention, lastSynced } = useMemo(() => summarize(items), [items]);
   return (
     <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-      <KpiCard label="Connected sources" value={connected.toLocaleString()} />
+      <KpiCard
+        label={includesLive ? 'Document sources' : 'Connected sources'}
+        value={connected.toLocaleString()}
+      />
       <KpiCard label="Objects indexed" value={indexed.toLocaleString()} />
       <KpiCard
         label="Needs attention"
@@ -366,7 +452,11 @@ function LoadingGrid() {
       <span className="sr-only">Loading connected sources…</span>
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         {[0, 1, 2, 3].map((i) => (
-          <div key={i} className="rounded-xl border border-border bg-surface p-4" aria-hidden="true">
+          <div
+            key={i}
+            className="rounded-xl border border-border bg-surface p-4"
+            aria-hidden="true"
+          >
             <div className="lc-skeleton" style={{ width: '60%' }} />
             <div className="lc-skeleton" style={{ width: '40%', marginTop: 12, height: 24 }} />
           </div>
@@ -435,12 +525,11 @@ function ErrorState({
   // message it honestly. Everything else is transient — offer a retry.
   const status = error instanceof ApiError ? error.status : 0;
   const unauthorized = status === 401;
-  const message =
-    unauthorized
-      ? 'Your session expired. Sign in again to manage your sources.'
-      : error instanceof ApiError
-        ? error.displayMessage || 'Could not load your sources.'
-        : 'Could not load your sources.';
+  const message = unauthorized
+    ? 'Your session expired. Sign in again to manage your sources.'
+    : error instanceof ApiError
+      ? error.displayMessage || 'Could not load your sources.'
+      : 'Could not load your sources.';
 
   return (
     <div

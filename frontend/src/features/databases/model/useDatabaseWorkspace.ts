@@ -12,8 +12,9 @@ import {
 } from '@/api';
 import { parseDatabaseParameters } from '@/api/databaseParameters';
 import { registerPrincipalScopedReset } from '@/lib/principalScopedState';
+import type { DatabaseScope } from '../links';
 
-type Scope = { connection: string; view: string };
+type Scope = DatabaseScope;
 type Catalog = { status: 'loading' | 'error' } | { status: 'ready'; data: DatabaseCatalog };
 type Operation = { kind: 'planning' | 'stopping' } | { kind: 'querying'; operationId: string };
 type Pending = Operation['kind'];
@@ -49,7 +50,7 @@ function queryErrorMessage(cause: unknown) {
   }
 }
 
-export function useDatabaseWorkspace() {
+export function useDatabaseWorkspace(initialScope?: Scope) {
   const [catalog, setCatalog] = useState<Catalog>({ status: 'loading' });
   const [scope, setScope] = useState<Scope>(emptyScope);
   const [question, setQuestion] = useState('');
@@ -60,6 +61,7 @@ export function useDatabaseWorkspace() {
   const [notice, setNotice] = useState<string | null>(null);
   const [result, setResult] = useState<DatabaseResult | null>(null);
   const catalogJob = useRef<AbortController>();
+  const linkedScope = useRef(initialScope);
   const operation = useRef<Operation & { controller: AbortController }>();
 
   const dismissOperation = useCallback(() => {
@@ -87,12 +89,14 @@ export function useDatabaseWorkspace() {
     void listDatabaseSources(controller.signal)
       .then((data) => {
         if (controller.signal.aborted) return;
+        const requested = linkedScope.current;
+        linkedScope.current = undefined;
         setScope((current) => {
-          const source = data.sources.find((item) => item.connection === current.connection);
+          const target = requested ?? current;
+          const source = data.sources.find((item) => item.connection === target.connection);
           if (!source) return emptyScope;
-          return source.views.some((item) => item.view === current.view)
-            ? current
-            : { connection: current.connection, view: '' };
+          if (!target.view || source.views.some((item) => item.view === target.view)) return target;
+          return requested ? emptyScope : { connection: target.connection, view: '' };
         });
         setCatalog({ status: 'ready', data });
       })
@@ -137,6 +141,15 @@ export function useDatabaseWorkspace() {
   const sources = catalog.status === 'ready' ? catalog.data.sources : [];
   const selectedSource = sources.find((item) => item.connection === scope.connection);
   const selectedView = selectedSource?.views.find((item) => item.view === scope.view);
+  const linkUnavailable =
+    catalog.status === 'ready' &&
+    initialScope !== undefined &&
+    !scope.connection &&
+    !sources.some(
+      (source) =>
+        source.connection === initialScope.connection &&
+        (!initialScope.view || source.views.some((view) => view.view === initialScope.view)),
+    );
 
   function select(next: Scope) {
     if (!matchesScope(scope, next)) clearScopeData();
@@ -281,6 +294,7 @@ export function useDatabaseWorkspace() {
     sources,
     selectedSource,
     selectedView,
+    linkUnavailable,
     scope,
     select,
     question,

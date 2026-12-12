@@ -37,14 +37,18 @@ function Availability({ source }: { source: CatalogSource }) {
   );
 }
 
-export function DatabaseCatalogPanel() {
+export function DatabaseCatalogPanel({
+  startRegistration = false,
+}: { startRegistration?: boolean } = {}) {
   const account = usePrincipalScopeKey();
-  return <AccountCatalog key={account} />;
+  return <AccountCatalog key={account} startRegistration={startRegistration} />;
 }
 
-function AccountCatalog() {
+function AccountCatalog({ startRegistration }: { startRegistration: boolean }) {
   const catalog = useDatabaseCatalogAdmin();
-  const [editing, setEditing] = useState<'registration' | 'connection'>();
+  const [editing, setEditing] = useState<'registration' | 'connection' | undefined>(
+    startRegistration ? 'registration' : undefined,
+  );
   const [confirmation, setConfirmation] = useState(false);
   const register = useRef<HTMLButtonElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
