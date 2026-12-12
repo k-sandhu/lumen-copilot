@@ -109,11 +109,12 @@ export function useChatSession(sessionId: string | null) {
 }
 
 /** Message history for the open session (AC-2 reload-from-server). */
-export function useMessages(sessionId: string | null) {
+export function useMessages(sessionId: string | null, fresh = false) {
   return useQuery<MessageList>({
     queryKey: chatKeys.messages(sessionId ?? '∅'),
     queryFn: ({ signal }) => listMessages(sessionId as string, undefined, signal),
     enabled: sessionId !== null,
+    refetchOnMount: fresh ? 'always' : true,
   });
 }
 

@@ -10,6 +10,8 @@
  * (better) re-export from the generated types.
  */
 
+import type { components } from './generated/schema';
+
 // --- REST: GET /health (HealthStatus) ---
 export interface HealthStatus {
   status: 'ok';
@@ -560,6 +562,8 @@ export interface EffectiveKnowledgeScope {
   adjustable: EffectiveKnowledgeScopeAdjustable;
 }
 
+export type ChatForkOrigin = NonNullable<components['schemas']['ChatSession']['fork_origin']>;
+
 export interface ChatSession {
   id: string;
   title: string;
@@ -571,6 +575,7 @@ export interface ChatSession {
   updated_at: string;
   /** Pinned assistant version's effective scope (#581); null for ad-hoc chat. */
   effective_scope?: EffectiveKnowledgeScope | null;
+  fork_origin?: ChatForkOrigin | null;
 }
 
 export interface ChatSessionList {

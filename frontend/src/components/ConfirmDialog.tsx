@@ -15,6 +15,8 @@ interface ConfirmDialogProps {
   title: string;
   description: string;
   confirmLabel: string;
+  tone?: 'primary' | 'danger';
+  confirmationDisabled?: boolean;
   /** Disable buttons + show a pending label while the action runs. */
   busy?: boolean;
   /** Label shown on the confirm button while `busy` (e.g. "Deleting…"). */
@@ -35,6 +37,8 @@ export function ConfirmDialog({
   title,
   description,
   confirmLabel,
+  tone = 'danger',
+  confirmationDisabled = false,
   busy = false,
   busyLabel = 'Removing…',
   error = null,
@@ -63,6 +67,12 @@ export function ConfirmDialog({
       // (`container.focus()`) works while both buttons are disabled (`busy`).
       tabIndex={-1}
       className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4"
+      onKeyDown={(event) => {
+        if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+          event.preventDefault();
+          event.stopPropagation();
+        }
+      }}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget && !busy) onCancel();
       }}
@@ -94,8 +104,12 @@ export function ConfirmDialog({
             ref={confirmRef}
             type="button"
             onClick={onConfirm}
-            disabled={busy}
-            className="rounded-md bg-danger px-3 py-1.5 text-sm font-medium text-white hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-danger disabled:opacity-60"
+            disabled={busy || confirmationDisabled}
+            className={`rounded-md px-3 py-1.5 text-sm font-medium hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 disabled:opacity-60 ${
+              tone === 'danger'
+                ? 'bg-danger text-white focus-visible:ring-danger'
+                : 'bg-accent text-[var(--accent-contrast)] focus-visible:ring-accent'
+            }`}
           >
             {busy ? busyLabel : confirmLabel}
           </button>

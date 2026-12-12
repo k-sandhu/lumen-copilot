@@ -18,10 +18,18 @@ export function chatSessionPath(sessionId: string): string {
   return `/c/${encodeURIComponent(sessionId)}`;
 }
 
+export function chatAnswerPath(sessionId: string, messageId: string): string {
+  return `${chatSessionPath(sessionId)}?answer=${encodeURIComponent(messageId)}`;
+}
+
 /** The URL ↔ open-session binding a route element hands to `ChatView`. */
 export interface SessionRoute {
   /** The session id in the URL, or null at `/chat`. */
   sessionId: string | null;
+  /** Exact persisted answer requested by a conversation-origin link. */
+  answerId?: string;
+  /** One focus action per history entry, including same-session navigation. */
+  visitKey?: string;
   /** Go to a conversation's URL (`null` → `/chat`). */
   navigate: (sessionId: string | null, options?: { replace?: boolean }) => void;
 }
