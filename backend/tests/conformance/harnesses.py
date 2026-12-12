@@ -5560,6 +5560,396 @@ _ASANA = _AsanaHarness(
 )
 
 
+# --- servicenow --------------------------------------------------------------
+
+
+class _FakeServiceNow:
+    """Minimal scriptable ServiceNow Table API double for SDK conformance."""
+
+    def __init__(self) -> None:
+        self.fail_all = False
+        self.users: dict[str, dict[str, Any]] = {
+            "u-alice": {
+                "sys_id": "u-alice",
+                "email": "alice@acme.test",
+                "user_name": "alice",
+                "name": "Alice",
+                "active": "true",
+            },
+            "u-bob": {
+                "sys_id": "u-bob",
+                "email": "bob@acme.test",
+                "user_name": "bob",
+                "name": "Bob",
+                "active": "true",
+            },
+            "u-admin": {
+                "sys_id": "u-admin",
+                "email": "admin@acme.test",
+                "user_name": "admin",
+                "name": "Admin",
+                "active": "true",
+            },
+        }
+        self.kb_bases: dict[str, dict[str, Any]] = {
+            "kb-base-eng": {
+                "sys_id": "kb-base-eng",
+                "title": "Engineering KB",
+                "active": "true",
+                "can_read_user_criteria": "uc-alice",
+                "cannot_read_user_criteria": "",
+                "sys_updated_on": "2026-07-18 09:00:00",
+            },
+        }
+        self.user_criteria: dict[str, dict[str, Any]] = {
+            "uc-alice": {
+                "sys_id": "uc-alice",
+                "name": "Alice Readers",
+                "active": "true",
+                "user": "u-alice",
+                "group": "",
+                "role": "",
+                "company": "",
+                "department": "",
+                "location": "",
+                "match_all": "false",
+                "advanced": "false",
+                "script": "",
+                "sys_updated_on": "2026-07-18 09:00:00",
+            },
+        }
+        self.kb_articles: dict[str, dict[str, Any]] = {
+            "kb-1": {
+                "sys_id": "kb-1",
+                "number": "KB0010001",
+                "short_description": "VPN Runbook",
+                "text": "<h2>Steps</h2><p>Connect to corporate VPN.</p>",
+                "kb_knowledge_base": {"value": "kb-base-eng", "display_value": "Engineering KB"},
+                "kb_category": {"value": "cat-net", "display_value": "Networking"},
+                "workflow_state": "published",
+                "active": "true",
+                "author": {"value": "u-alice", "display_value": "Alice"},
+                "can_read_user_criteria": "",
+                "cannot_read_user_criteria": "",
+                "sys_updated_on": "2026-07-18 10:05:00",
+            },
+        }
+        self.incidents: dict[str, dict[str, Any]] = {
+            "inc-1": {
+                "sys_id": "inc-1",
+                "number": "INC0010001",
+                "short_description": "Database latency spike",
+                "description": "Elevated p99 query latency on primary replica.",
+                "comments": "Investigating slow index scan.",
+                "state": {"value": "2", "display_value": "In Progress"},
+                "priority": {"value": "2", "display_value": "2 - High"},
+                "caller_id": {"value": "u-alice", "display_value": "Alice"},
+                "assigned_to": {"value": "u-bob", "display_value": "Bob"},
+                "assignment_group": {"value": "grp-db", "display_value": "Database Ops"},
+                "watch_list": "",
+                "opened_by": {"value": "u-alice", "display_value": "Alice"},
+                "active": "true",
+                "sys_updated_on": "2026-07-18 10:06:00",
+            },
+        }
+        self.changes: dict[str, dict[str, Any]] = {
+            "chg-1": {
+                "sys_id": "chg-1",
+                "number": "CHG0010001",
+                "short_description": "Upgrade Postgres minor version",
+                "description": "Planned maintenance upgrade.",
+                "justification": "Security patches.",
+                "implementation_plan": "Fail over to standby, upgrade, fail back.",
+                "backout_plan": "Restore snapshot.",
+                "test_plan": "Run smoke queries.",
+                "comments": "CAB approved.",
+                "state": {"value": "-2", "display_value": "Scheduled"},
+                "type": {"value": "normal", "display_value": "Normal"},
+                "risk": {"value": "3", "display_value": "Moderate"},
+                "priority": {"value": "3", "display_value": "3 - Moderate"},
+                "requested_by": {"value": "u-alice", "display_value": "Alice"},
+                "assigned_to": "",
+                "assignment_group": {"value": "grp-db", "display_value": "Database Ops"},
+                "watch_list": "",
+                "opened_by": {"value": "u-alice", "display_value": "Alice"},
+                "active": "true",
+                "sys_updated_on": "2026-07-18 10:07:00",
+            },
+        }
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        if self.fail_all:
+            return httpx.Response(500, json={"error": {"message": "servicenow unavailable"}})
+        path = request.url.path
+        query = request.url.params.get("sysparm_query", "")
+
+        if "2020-01-01 00:00:00" in query:
+            return httpx.Response(410, json={"error": {"message": "cursor expired"}})
+        if "2021-01-01 00:00:00" in query:
+            return httpx.Response(500, json={"error": {"message": "transient upstream fault"}})
+
+        if path.endswith("/api/now/table/sys_user"):
+            if "gs.getUserName()" in query:
+                return self._rows([self.users["u-admin"]])
+            if "sys_idIN" in query:
+                ids = query.split("sys_idIN", 1)[1].split("^", 1)[0].split(",")
+                return self._rows([self.users[uid] for uid in ids if uid in self.users])
+            return self._rows(list(self.users.values()))
+
+        if path.endswith("/api/now/table/sys_audit_delete"):
+            if "2026-07-18 10:00:00" in query:
+                return self._rows(
+                    [
+                        {
+                            "sys_id": "del-1",
+                            "tablename": "incident",
+                            "documentkey": "inc-removed",
+                            "sys_created_on": "2026-07-18 10:08:00",
+                        }
+                    ]
+                )
+            return self._rows([])
+
+        if path.endswith("/api/now/table/kb_knowledge_base"):
+            if "2026-07-18 11:00:00" in query:
+                updated_base = {
+                    **self.kb_bases["kb-base-eng"],
+                    "sys_updated_on": "2026-07-18 11:05:00",
+                }
+                return self._rows([updated_base])
+            if "sys_updated_on>=" in query:
+                return self._rows([])
+            return self._rows(list(self.kb_bases.values()))
+
+        if path.endswith("/api/now/table/user_criteria"):
+            if "sys_idIN" in query:
+                ids = query.split("sys_idIN", 1)[1].split("^", 1)[0].split(",")
+                matched = [self.user_criteria[cid] for cid in ids if cid in self.user_criteria]
+                return self._rows(matched)
+            return self._rows([])
+
+        if path.endswith("/api/now/table/kb_knowledge"):
+            if "kb_knowledge_base=kb-base-eng" in query:
+                return self._rows(list(self.kb_articles.values()))
+            if "2026-07-18 12:00:00" in query:
+                return self._rows([{"sys_id": "kb-mystery"}])
+            if "2026-07-18 10:00:00" in query:
+                return self._rows(list(self.kb_articles.values()))
+            if "sys_updated_on>=" in query:
+                return self._rows([])
+            return self._rows(list(self.kb_articles.values()))
+
+        if path.endswith("/api/now/table/incident"):
+            if "2026-07-18 10:00:00" in query:
+                return self._rows(list(self.incidents.values()))
+            if "sys_updated_on>=" in query:
+                return self._rows([])
+            return self._rows(list(self.incidents.values()))
+
+        if path.endswith("/api/now/table/change_request"):
+            if "2026-07-18 10:00:00" in query:
+                return self._rows(list(self.changes.values()))
+            if "sys_updated_on>=" in query:
+                return self._rows([])
+            return self._rows(list(self.changes.values()))
+
+        return httpx.Response(404, json={"error": "unrouted"})  # pragma: no cover
+
+    @staticmethod
+    def _rows(rows: list[dict[str, Any]]) -> httpx.Response:
+        return httpx.Response(
+            200,
+            content=json.dumps({"result": rows}),
+            headers={
+                "content-type": "application/json",
+                "X-Total-Count": str(len(rows)),
+            },
+        )
+
+
+_SERVICENOW_ALICE = uuid.uuid4()
+_SERVICENOW_CTX = AclMappingContext(
+    email_to_user_id={"alice@acme.test": _SERVICENOW_ALICE},
+    evaluated_at=datetime(2026, 7, 18, tzinfo=UTC),
+)
+
+
+class _ServiceNowHarness(ConnectorHarness):
+    """Managed ServiceNow connector harness over the real guarded client."""
+
+    @asynccontextmanager
+    async def run(self, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[ConnectorRun]:
+        async with self._client(monkeypatch, _FakeServiceNow()) as http:
+            yield ConnectorRun(http=http, acl_context=_SERVICENOW_CTX)
+
+    @asynccontextmanager
+    async def faulting_run(self, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[ConnectorRun]:
+        fake = _FakeServiceNow()
+        fake.fail_all = True
+        async with self._client(monkeypatch, fake) as http:
+            yield ConnectorRun(http=http, acl_context=_SERVICENOW_CTX)
+
+    @asynccontextmanager
+    async def _client(
+        self, monkeypatch: pytest.MonkeyPatch, fake: _FakeServiceNow
+    ) -> AsyncIterator[httpx.AsyncClient]:
+        from app.connectors.oauth import build_authenticated_client
+        from app.connectors.registry import get_connector
+
+        monkeypatch.setattr(net_egress, "resolve_safe_ip", lambda host: "199.91.138.10")
+        monkeypatch.setattr(net_egress, "pin_url_to_ip", lambda url, ip: url)
+        spec = get_connector("servicenow").oauth_spec()  # type: ignore[attr-defined]
+        client = build_authenticated_client(
+            spec,
+            access_token="servicenow-conformance-token",
+            timeout=5.0,
+            inner_transport=httpx.MockTransport(fake.handler),
+        )
+        try:
+            yield client
+        finally:
+            await client.aclose()
+
+
+_SERVICENOW = _ServiceNowHarness(
+    name="servicenow",
+    valid_config={
+        "instance_host": "instance.service-now.com",
+        "tables": ["kb_knowledge", "incident", "change_request"],
+    },
+    invalid_configs=(
+        {"instance_host": ""},
+        {"instance_host": "https://acme.service-now.com"},
+        {"instance_host": "evil.example.com"},
+        {"instance_host": "acme.service-now.com:8443"},
+        {"tables": []},
+        {"tables": ["sys_user"]},
+        {"kb_base_ids": ["bad;query"]},
+        {"include_comments": "yes"},
+        {"unknown_key": True},
+    ),
+    sync_fault_code="servicenow_api_error",
+    changes_fault_code="servicenow_api_error",
+    start_cursor='{"v":1,"since":"2026-07-18T10:00:00Z"}',
+    expired_cursor='{"v":1,"since":"2020-01-01T00:00:00Z"}',
+    fault_cursor='{"v":1,"since":"2021-01-01T00:00:00Z"}',
+    cascade_cursor='{"v":1,"since":"2026-07-18T11:00:00Z"}',
+    cascade_scope_id="kb_base:kb-base-eng",
+    incomplete_cursor='{"v":1,"since":"2026-07-18T12:00:00Z"}',
+    acl_context=_SERVICENOW_CTX,
+    acl_cases=(
+        AclCase(
+            label="attested KB user-criteria reader maps to that user only",
+            raw={
+                "record_type": "kb_knowledge",
+                "active": True,
+                "direct_only": False,
+                "grants": [
+                    {
+                        "type": "user",
+                        "role": "reader",
+                        "email": "alice@acme.test",
+                        "active": True,
+                        "origin": "direct",
+                    },
+                    {
+                        "type": "user",
+                        "role": "reader",
+                        "email": "bob@acme.test",
+                        "active": True,
+                        "origin": "direct",
+                    },
+                ],
+                "cannot_read": [],
+            },
+            source_allow=frozenset({f"user:{_SERVICENOW_ALICE}", "user:<bob-unattested>"}),
+            expected=frozenset({f"user:{_SERVICENOW_ALICE}"}),
+        ),
+        AclCase(
+            label="unrestricted published KB article maps to tenant",
+            raw={
+                "record_type": "kb_knowledge",
+                "active": True,
+                "direct_only": False,
+                "grants": [
+                    {"type": "public", "role": "reader", "active": True, "origin": "inherited"}
+                ],
+                "cannot_read": [],
+            },
+            source_allow=frozenset({"tenant"}),
+            expected=frozenset({"tenant"}),
+        ),
+        AclCase(
+            label="unexpanded assignment_group on incident grants nobody",
+            raw={
+                "record_type": "incident",
+                "active": True,
+                "direct_only": False,
+                "grants": [
+                    {
+                        "type": "group",
+                        "role": "assigned_to",
+                        "group_id": "grp-db",
+                        "active": True,
+                        "origin": "direct",
+                    }
+                ],
+                "cannot_read": [],
+            },
+            source_allow=frozenset({f"user:{_SERVICENOW_ALICE}"}),
+            expected=frozenset(),
+        ),
+        AclCase(
+            label="incident rejects public grant (fail closed)",
+            raw={
+                "record_type": "incident",
+                "active": True,
+                "direct_only": False,
+                "grants": [
+                    {"type": "public", "role": "caller", "active": True, "origin": "direct"}
+                ],
+                "cannot_read": [],
+            },
+            source_allow=frozenset(),
+            expected=frozenset(),
+        ),
+        AclCase(
+            label="cannot_read user exclusion on public KB fails closed",
+            raw={
+                "record_type": "kb_knowledge",
+                "active": True,
+                "direct_only": False,
+                "grants": [
+                    {"type": "public", "role": "reader", "active": True, "origin": "inherited"}
+                ],
+                "cannot_read": [{"type": "user", "email": "alice@acme.test", "active": True}],
+            },
+            source_allow=frozenset(),
+            expected=frozenset(),
+        ),
+        AclCase(
+            label="scripted/advanced user criteria fails closed to nobody",
+            raw={
+                "record_type": "kb_knowledge",
+                "active": True,
+                "direct_only": False,
+                "grants": [
+                    {
+                        "type": "criteria_advanced",
+                        "role": "reader",
+                        "active": True,
+                        "origin": "direct",
+                    }
+                ],
+                "cannot_read": [],
+            },
+            source_allow=frozenset({f"user:{_SERVICENOW_ALICE}"}),
+            expected=frozenset(),
+        ),
+    ),
+)
+
+
 _HARNESSES: dict[str, ConnectorHarness] = {
     _WEB.name: _WEB,
     _GDRIVE.name: _GDRIVE,
@@ -5580,6 +5970,7 @@ _HARNESSES: dict[str, ConnectorHarness] = {
     _DROPBOX.name: _DROPBOX,
     _BOX.name: _BOX,
     _ASANA.name: _ASANA,
+    _SERVICENOW.name: _SERVICENOW,
 }
 
 
