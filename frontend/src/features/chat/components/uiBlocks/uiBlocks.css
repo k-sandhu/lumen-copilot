@@ -1,0 +1,532 @@
+/* ============================================================================
+   Evidence-bound UI Blocks — Craft-First Operate-mode styles (Issue #1069).
+
+   Design invariants:
+   - Single elevation: flat 1px hairline border (`var(--border)`), zero shadows,
+     zero decorative glows, zero gradient text, zero eyebrow/kicker labels.
+   - All numeric/temporal cells, pagination counters, and row ranges use
+     `font-variant-numeric: tabular-nums`.
+   - Responsive horizontal scroll container with sticky column headers.
+   - Token-driven: re-skins automatically across all 8 Lumen themes × light/dark
+     modes and scales cleanly with `--fs`, `--space`, and `--radius`.
+   ============================================================================ */
+
+.lc-ui-blocks {
+  display: flex;
+  flex-direction: column;
+  gap: calc(12px * var(--space));
+  margin-top: calc(12px * var(--space));
+  min-width: 0;
+}
+
+/* ---- Analytical Table container ----------------------------------------- */
+
+.lc-atable {
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  color: var(--text);
+  overflow: hidden;
+  min-width: 0;
+}
+
+.lc-atable__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: calc(8px * var(--space)) calc(12px * var(--space));
+  padding: calc(10px * var(--space)) calc(14px * var(--space));
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.lc-atable__title-group {
+  display: flex;
+  flex-direction: column;
+  gap: calc(2px * var(--space));
+  min-width: 0;
+  flex: 1 1 14rem;
+}
+
+.lc-atable__title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: calc(8px * var(--space));
+  min-width: 0;
+}
+
+.lc-atable__title {
+  margin: 0;
+  font-size: 0.875rem;
+  font-weight: 620;
+  line-height: 1.35;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.lc-atable__subtitle {
+  margin: 0;
+  font-size: 0.78125rem;
+  line-height: 1.4;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.lc-atable__provenance {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(4px * var(--space));
+  padding: 0.125rem 0.5rem;
+  border-radius: var(--r-full);
+  border: 1px solid var(--border);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+
+.lc-atable__provenance--verbatim {
+  background: var(--ok-weak);
+  border-color: color-mix(in srgb, var(--ok) 28%, transparent);
+  color: var(--ok);
+}
+
+.lc-atable__provenance--derived {
+  background: var(--info-weak);
+  border-color: color-mix(in srgb, var(--info) 28%, transparent);
+  color: var(--info);
+}
+
+.lc-atable__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: calc(8px * var(--space));
+  flex: none;
+}
+
+.lc-atable__export-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(6px * var(--space));
+  min-height: 1.875rem;
+  padding: 0.25rem 0.625rem;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 0.75rem;
+  font-weight: 560;
+  line-height: 1.2;
+  cursor: pointer;
+  white-space: nowrap;
+  touch-action: manipulation;
+  transition:
+    background-color var(--dur-1) var(--ease),
+    border-color var(--dur-1) var(--ease);
+}
+
+.lc-atable__export-btn:hover:not(:disabled) {
+  background: var(--surface-3);
+  border-color: var(--border-strong);
+}
+
+.lc-atable__export-btn:focus-visible {
+  outline: var(--ring-w) solid var(--ring);
+  outline-offset: 1px;
+}
+
+.lc-atable__export-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.lc-atable__btn-icon {
+  width: 0.875rem;
+  height: 0.875rem;
+  flex: none;
+}
+
+/* ---- Completeness / truncation bar ------------------------------------- */
+
+.lc-atable__notice {
+  display: flex;
+  align-items: center;
+  gap: calc(6px * var(--space));
+  padding: calc(6px * var(--space)) calc(14px * var(--space));
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-2);
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- Scrollable table surface with sticky header ----------------------- */
+
+.lc-atable__scroll {
+  overflow-x: auto;
+  overflow-y: auto;
+  max-block-size: 24rem;
+  background: var(--surface);
+  -webkit-overflow-scrolling: touch;
+}
+
+.lc-atable__scroll:focus-visible {
+  outline: var(--ring-w) solid var(--ring);
+  outline-offset: -2px;
+}
+
+.lc-atable__table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 0.8125rem;
+  line-height: 1.45;
+  color: var(--text);
+}
+
+.lc-atable__th {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--border-strong);
+  padding: 0;
+  text-align: start;
+  vertical-align: middle;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.lc-atable__th--num {
+  text-align: end;
+}
+
+.lc-atable__th-static {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(4px * var(--space));
+  padding: calc(8px * var(--space)) calc(12px * var(--space));
+}
+
+.lc-atable__sort-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: calc(5px * var(--space));
+  width: 100%;
+  padding: calc(8px * var(--space)) calc(12px * var(--space));
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background-color var(--dur-1) var(--ease);
+}
+
+.lc-atable__th--num .lc-atable__sort-btn {
+  justify-content: flex-end;
+}
+
+.lc-atable__sort-btn:hover {
+  background: var(--surface-3);
+}
+
+.lc-atable__sort-btn:focus-visible {
+  outline: var(--ring-w) solid var(--ring);
+  outline-offset: -2px;
+}
+
+.lc-atable__col-unit {
+  font-size: 0.71875rem;
+  font-weight: 450;
+  color: var(--text-muted);
+}
+
+.lc-atable__sort-icon {
+  width: 0.8125rem;
+  height: 0.8125rem;
+  flex: none;
+  color: var(--text-subtle);
+}
+
+.lc-atable__sort-icon--active {
+  color: var(--accent-strong);
+}
+
+.lc-atable__td {
+  padding: calc(8px * var(--space)) calc(12px * var(--space));
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+  color: var(--text);
+  max-inline-size: 24rem;
+  overflow-wrap: anywhere;
+}
+
+.lc-atable__td--tabular {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.lc-atable__td--num {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.lc-atable__td--null {
+  color: var(--text-subtle);
+}
+
+.lc-atable__tbody tr:nth-child(even) > .lc-atable__td {
+  background: color-mix(in srgb, var(--surface-2) 55%, var(--surface));
+}
+
+.lc-atable__tbody tr:hover > .lc-atable__td {
+  background: color-mix(in srgb, var(--accent) 5%, var(--surface));
+}
+
+.lc-atable__tbody tr:last-child > .lc-atable__td {
+  border-bottom: none;
+}
+
+.lc-atable__empty-cell {
+  padding: calc(18px * var(--space)) calc(14px * var(--space));
+  text-align: center;
+  color: var(--text-muted);
+  font-size: 0.8125rem;
+}
+
+/* ---- Pagination & citation footer -------------------------------------- */
+
+.lc-atable__footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(8px * var(--space)) calc(14px * var(--space));
+  padding: calc(8px * var(--space)) calc(14px * var(--space));
+  border-top: 1px solid var(--border);
+  background: var(--surface-2);
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+.lc-atable__range {
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+}
+
+.lc-atable__pager {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: calc(8px * var(--space));
+}
+
+.lc-atable__pagesize {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(6px * var(--space));
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+.lc-atable__select {
+  min-height: 1.75rem;
+  padding: 0.125rem 0.45rem;
+  border: 1px solid var(--border);
+  border-radius: var(--r-xs);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.lc-atable__select:focus-visible {
+  outline: var(--ring-w) solid var(--ring);
+  outline-offset: 1px;
+}
+
+.lc-atable__page-indicator {
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+  font-weight: 540;
+  white-space: nowrap;
+}
+
+.lc-atable__page-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 1.75rem;
+  padding: 0.1875rem 0.55rem;
+  border: 1px solid var(--border);
+  border-radius: var(--r-xs);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.75rem;
+  font-weight: 540;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition:
+    background-color var(--dur-1) var(--ease),
+    border-color var(--dur-1) var(--ease);
+}
+
+.lc-atable__page-btn:hover:not(:disabled) {
+  background: var(--surface-3);
+  border-color: var(--border-strong);
+}
+
+.lc-atable__page-btn:focus-visible {
+  outline: var(--ring-w) solid var(--ring);
+  outline-offset: 1px;
+}
+
+.lc-atable__page-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* ---- Citation pills bar ------------------------------------------------- */
+
+.lc-atable__citations {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: calc(6px * var(--space));
+  padding: calc(7px * var(--space)) calc(14px * var(--space));
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+.lc-atable__citations-label {
+  font-weight: 560;
+  color: var(--text-muted);
+}
+
+.lc-atable__cite-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 1.375rem;
+  padding: 0.0625rem 0.45rem;
+  border: 1px solid var(--accent-line);
+  border-radius: var(--r-full);
+  background: var(--accent-weak);
+  color: var(--accent-strong);
+  font-family: var(--ds-font-mono);
+  font-size: 0.6875rem;
+  font-weight: 620;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition:
+    background-color var(--dur-1) var(--ease),
+    color var(--dur-1) var(--ease),
+    border-color var(--dur-1) var(--ease);
+}
+
+.lc-atable__cite-pill:hover,
+.lc-atable__cite-pill[aria-pressed='true'] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-contrast);
+}
+
+.lc-atable__cite-pill:focus-visible {
+  outline: var(--ring-w) solid var(--ring);
+  outline-offset: 1px;
+}
+
+.lc-atable__cite-detail {
+  padding: calc(6px * var(--space)) calc(14px * var(--space));
+  border-top: 1px solid var(--border);
+  background: var(--surface-2);
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(8px * var(--space));
+  font-variant-numeric: tabular-nums;
+}
+
+.lc-atable__cite-detail-text {
+  color: var(--text);
+}
+
+.lc-atable__cite-detail-close {
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  font-weight: 560;
+  cursor: pointer;
+  padding: 0.125rem 0.35rem;
+  border-radius: var(--r-xs);
+}
+
+.lc-atable__cite-detail-close:hover {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+.lc-atable__cite-detail-close:focus-visible {
+  outline: var(--ring-w) solid var(--ring);
+  outline-offset: 1px;
+}
+
+/* ---- Minimal leak-free Redacted shell (INV-2 / INV-3) ------------------- */
+
+.lc-redacted-block {
+  display: flex;
+  align-items: center;
+  gap: calc(10px * var(--space));
+  padding: calc(11px * var(--space)) calc(14px * var(--space));
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+  color: var(--text-muted);
+  font-size: 0.8125rem;
+  line-height: 1.45;
+}
+
+.lc-redacted-block__icon {
+  width: 0.9375rem;
+  height: 0.9375rem;
+  flex: none;
+  color: var(--text-subtle);
+}
+
+.lc-redacted-block__text {
+  margin: 0;
+  min-width: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lc-atable__export-btn,
+  .lc-atable__sort-btn,
+  .lc-atable__page-btn,
+  .lc-atable__cite-pill {
+    transition: none;
+  }
+}
+
+@media (max-width: 600px) {
+  .lc-atable__header,
+  .lc-atable__footer,
+  .lc-atable__citations {
+    padding-inline: calc(10px * var(--space));
+  }
+}

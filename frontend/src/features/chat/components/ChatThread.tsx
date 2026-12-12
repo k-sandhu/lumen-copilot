@@ -22,7 +22,7 @@
  * terminal banner with a Retry affordance (AC-5).
  */
 import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
-import { ApiError } from '@/api';
+import { ApiError, dedupeUiBlocks, isUiBlock } from '@/api';
 import type {
   AnswerLimit,
   AskUserQuestion,
@@ -30,6 +30,7 @@ import type {
   ChatModelInfo,
   ChatStep,
   Message,
+  UiBlock,
   WsProblem,
 } from '@/api';
 import { ScrollArea } from '@/components/ScrollArea';
@@ -63,6 +64,8 @@ export interface LiveAnswer {
   tools: ToolActivity[];
   /** Sandbox code runs on the in-flight turn (#232), with live stdout/stderr. */
   codeRuns: CodeRunActivity[];
+  /** Evidence-bound presentation blocks committed on the in-flight turn (ADR-0041, #1069). */
+  uiBlocks?: UiBlock[];
   /** Live run-phase steps (spec 0006 #429) — transient, stream-only. */
   steps: ChatStep[];
   /**
@@ -128,6 +131,8 @@ function labelForModel(
 
 /** Shared empty tool list — persisted turns feed no live tools into the trace. */
 const NO_TOOLS: ToolActivity[] = [];
+/** Shared empty UI block list so memoised bubbles keep stable props (#495). */
+const NO_UI_BLOCKS: UiBlock[] = [];
 
 const EMPTY_THREAD_STARTERS: { label: string; prompt: string; icon: IconName }[] = [
   {
@@ -159,6 +164,7 @@ interface DerivedRow {
   traceSteps: TraceStep[];
   tools: ToolActivity[];
   codeRunIds: string[];
+  uiBlocks: UiBlock[];
   chosenAnswer: string | undefined;
   answeredAt: string | undefined;
   showNoCitationsNotice: boolean;
@@ -222,6 +228,10 @@ const PersistedMessages = memo(function PersistedMessages({
       const nextMessage = messages[index + 1];
       const chosenAnswer =
         message.question && nextMessage?.role === 'user' ? nextMessage.content : undefined;
+      const rawUiBlocks = isAssistant ? (message.ui_blocks ?? []) : [];
+      const validatedUiBlocks =
+        rawUiBlocks.length > 0 ? dedupeUiBlocks(rawUiBlocks.filter(isUiBlock)) : NO_UI_BLOCKS;
+      const uiBlocks = validatedUiBlocks.length > 0 ? validatedUiBlocks : NO_UI_BLOCKS;
       return {
         id: message.id,
         answerLabel,
@@ -246,6 +256,7 @@ const PersistedMessages = memo(function PersistedMessages({
                 : [],
             )
           : [],
+        uiBlocks,
         chosenAnswer,
         // The footer's "answered <ago>" (#120) is the message/answer time — when
         // this answer was produced, never presented as source provenance.
@@ -292,6 +303,7 @@ const PersistedMessages = memo(function PersistedMessages({
               traceSteps={row.traceSteps}
               tools={row.tools}
               codeRunIds={row.codeRunIds}
+              uiBlocks={row.uiBlocks}
               question={message.question}
               questionActive={questionActive}
               chosenAnswer={row.chosenAnswer}
@@ -376,6 +388,7 @@ const LiveTurn = memo(function LiveTurn({
         traceSteps={trace.steps}
         tools={live.tools}
         codeRuns={live.codeRuns}
+        uiBlocks={live.uiBlocks ?? NO_UI_BLOCKS}
         steps={live.steps}
         question={liveQuestion}
         // The just-asked question is answerable the moment the stream settles; the
@@ -491,6 +504,7 @@ export function ChatThread({
     live?.tools.length,
     live?.citations.length,
     live?.codeRuns.length,
+    live?.uiBlocks?.length,
     codeOutputLen,
     live?.phase,
     // Spec 0006 surfaces: follow step updates, a question's options, and chips.
