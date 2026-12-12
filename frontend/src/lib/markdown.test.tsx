@@ -16,6 +16,17 @@ function renderMd(src: string) {
   return render(<MarkdownView>{src}</MarkdownView>, { wrapper: MemoryRouter });
 }
 
+it.each([false, true])('keeps Markdown image URLs inert (streaming %s)', (streaming) => {
+  const source =
+    '![Quarterly chart](https://images.example.test/pixel?q=private)\n\n![Alt](//other.example.test/x)';
+  const { container } = render(<MarkdownView streaming={streaming}>{source}</MarkdownView>, {
+    wrapper: MemoryRouter,
+  });
+  expect(container.querySelector('img')).toBeNull();
+  expect(container).toHaveTextContent('Quarterly chart');
+  expect(container.innerHTML).not.toContain('images.example.test');
+});
+
 describe('MarkdownView code blocks', () => {
   it('renders a working Copy button on a fenced code block', async () => {
     // user-event installs its own clipboard stub on setup.

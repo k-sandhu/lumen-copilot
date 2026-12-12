@@ -5,7 +5,7 @@
  * download issues the content request; delete is gated behind ConfirmDialog and
  * fires DELETE (AC-3). The api/ boundary is mocked so no real HTTP runs.
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithQuery } from '@/test/renderWithQuery';
@@ -42,16 +42,16 @@ const art = (over: Partial<Artifact> = {}): Artifact => ({
   ...over,
 });
 
-function content(): ArtifactContent {
-  return { url: 'blob:art', type: 'text/csv', revoke: vi.fn() };
-}
-
-beforeEach(() => {
+beforeEach(async () => {
   listArtifacts.mockReset();
   deleteArtifact.mockReset();
   fetchArtifactContent.mockReset();
-  fetchArtifactContent.mockResolvedValue(content());
+  fetchArtifactContent.mockResolvedValue(
+    await new Response('Fixture CSV content', { headers: { 'Content-Type': 'text/csv' } }).blob(),
+  );
 });
+
+afterEach(() => vi.restoreAllMocks());
 
 describe('ArtifactPanel', () => {
   it('renders a loading skeleton then the artifact list', async () => {
@@ -77,14 +77,58 @@ describe('ArtifactPanel', () => {
   it('selects the first artifact and previews it via a content request (AC-1/AC-2)', async () => {
     listArtifacts.mockResolvedValue({ items: [art()], next_cursor: null });
     renderWithQuery(<ArtifactPanel />);
+    const request = vi
+      .spyOn(globalThis, 'fetch')
+      .mockRejectedValue(new Error('Unexpected network read'));
     // Metadata renders in the detail pane.
     expect(await screen.findByText('From Tool')).toBeInTheDocument();
-    // The text preview fetched the bytes (AC-2).
-    await waitFor(() => expect(fetchArtifactContent).toHaveBeenCalled());
+    expect(await screen.findByText('Fixture CSV content')).toBeVisible();
+    expect(fetchArtifactContent).toHaveBeenCalledTimes(1);
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it('creates and revokes a URL only for raster preview bytes', async () => {
+    const create = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:raster-preview');
+    const revoke = vi.spyOn(URL, 'revokeObjectURL');
+    const raster = await new Response('fixture image', {
+      headers: { 'Content-Type': 'image/png' },
+    }).blob();
+    listArtifacts.mockResolvedValue({
+      items: [art({ filename: 'report.png', mime_type: 'image/png' })],
+      next_cursor: null,
+    });
+    fetchArtifactContent.mockResolvedValue(raster);
+    const view = renderWithQuery(<ArtifactPanel />);
+    expect(await screen.findByRole('img', { name: 'Preview of report.png' })).toHaveAttribute(
+      'src',
+      'blob:raster-preview',
+    );
+    expect(create).toHaveBeenCalledWith(raster);
+    view.unmount();
+    expect(revoke).toHaveBeenCalledWith('blob:raster-preview');
+  });
+
+  it('truncates a large Markdown Blob before rendering it', async () => {
+    const markdown = '# Preview title\n\n' + 'a'.repeat(256 * 1024) + '\n\nUnseen tail';
+    const blob = await new Response(markdown, {
+      headers: { 'Content-Type': 'text/markdown' },
+    }).blob();
+    listArtifacts.mockResolvedValue({
+      items: [art({ filename: 'report.md', mime_type: 'text/markdown' })],
+      next_cursor: null,
+    });
+    fetchArtifactContent.mockResolvedValue(blob);
+    renderWithQuery(<ArtifactPanel />);
+    expect(await screen.findByRole('heading', { name: 'Preview title' })).toBeVisible();
+    expect(screen.getByText(/preview truncated/i)).toBeVisible();
+    expect(screen.queryByText('Unseen tail')).toBeNull();
   });
 
   it('download issues the content request (AC-1)', async () => {
-    listArtifacts.mockResolvedValue({ items: [art({ mime_type: 'application/octet-stream' })], next_cursor: null });
+    listArtifacts.mockResolvedValue({
+      items: [art({ mime_type: 'application/octet-stream' })],
+      next_cursor: null,
+    });
     // An octet-stream is download-only (no preview fetch), so the only content
     // request comes from the Download button — a clean assertion.
     renderWithQuery(<ArtifactPanel />);
@@ -119,7 +163,10 @@ describe('ArtifactPanel', () => {
   });
 
   it('surfaces a failed download inline (AC-3 negative)', async () => {
-    listArtifacts.mockResolvedValue({ items: [art({ mime_type: 'application/octet-stream' })], next_cursor: null });
+    listArtifacts.mockResolvedValue({
+      items: [art({ mime_type: 'application/octet-stream' })],
+      next_cursor: null,
+    });
     fetchArtifactContent.mockRejectedValue(new ApiError('nope', 500));
     renderWithQuery(<ArtifactPanel />);
     const download = await screen.findByRole('button', { name: /^download$/i });

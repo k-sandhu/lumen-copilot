@@ -24,6 +24,7 @@ import type { Artifact, ArtifactProducedBy } from '@/api';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { ScrollArea } from '@/components/ScrollArea';
 import { Icon } from '@/ui';
+import { usePrincipalAbortScope } from '@/lib/usePrincipalAbortScope';
 import { useArtifacts, useDeleteArtifact, type ArtifactFilters } from '../model/queries';
 import {
   fileKind,
@@ -56,6 +57,7 @@ export function ArtifactPanel({ sessionId, initialArtifactId, headingId }: Artif
   const [pendingDelete, setPendingDelete] = useState<Artifact | null>(null);
   const [downloadError, setDownloadError] = useState<string | null>(null);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  const downloadScope = usePrincipalAbortScope(sessionId);
 
   const filters: ArtifactFilters = {
     ...(sessionId ? { sessionId } : {}),
@@ -79,33 +81,44 @@ export function ArtifactPanel({ sessionId, initialArtifactId, headingId }: Artif
 
   const selected = items.find((a) => a.id === selectedId) ?? null;
 
-  const download = useCallback(async (artifact: Artifact) => {
-    setDownloadError(null);
-    setDownloadingId(artifact.id);
-    try {
-      // Bytes on demand through the api/ boundary (bearer attached; 302→presigned
-      // followed). Trigger a same-doc anchor download, then revoke on the next tick.
-      const content = await fetchArtifactContent(artifact.id);
-      const anchor = document.createElement('a');
-      anchor.href = content.url;
-      anchor.download = artifact.filename;
-      anchor.rel = 'noopener';
-      document.body.appendChild(anchor);
-      anchor.click();
-      anchor.remove();
-      setTimeout(content.revoke, 0);
-    } catch (error: unknown) {
-      setDownloadError(
-        error instanceof ApiError
-          ? error.status === 404
-            ? 'This artifact is no longer available.'
-            : error.displayMessage
-          : 'Download failed. Please try again.',
-      );
-    } finally {
-      setDownloadingId(null);
-    }
-  }, []);
+  const download = useCallback(
+    async (artifact: Artifact) => {
+      const signal = downloadScope.current?.signal;
+      if (!signal || signal.aborted) return;
+      setDownloadError(null);
+      setDownloadingId(artifact.id);
+      try {
+        // Bytes on demand through the api/ boundary (bearer attached; 302→presigned
+        // followed). Trigger a same-doc anchor download, then revoke on the next tick.
+        const blob = await fetchArtifactContent(artifact.id, signal);
+        if (signal.aborted) return;
+        const url = URL.createObjectURL(blob);
+        const anchor = document.createElement('a');
+        anchor.href = url;
+        anchor.download = artifact.filename;
+        anchor.rel = 'noopener';
+        document.body.appendChild(anchor);
+        try {
+          anchor.click();
+        } finally {
+          anchor.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 0);
+        }
+      } catch (error: unknown) {
+        if (signal.aborted) return;
+        setDownloadError(
+          error instanceof ApiError
+            ? error.status === 404
+              ? 'This artifact is no longer available.'
+              : error.displayMessage
+            : 'Download failed. Please try again.',
+        );
+      } finally {
+        if (!signal.aborted) setDownloadingId(null);
+      }
+    },
+    [downloadScope],
+  );
 
   const confirmDelete = useCallback(() => {
     if (!pendingDelete) return;

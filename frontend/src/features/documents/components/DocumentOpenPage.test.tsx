@@ -107,7 +107,7 @@ describe('opening a document from Home', () => {
 
   it.each([
     ['text/plain', '/text', 404],
-    ['application/pdf', '/access-url', 409],
+    ['application/pdf', '/text', 409],
   ])(
     'withholds the title until preview permission is known (%s, %s, %s)',
     async (mime_type, endpoint, status) => {

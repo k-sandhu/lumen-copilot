@@ -1,11 +1,11 @@
 /**
  * DocumentViewer (AC-2 click-through, INV-4): the cited document is loaded by an
  * AUTHENTICATED JSON capability request — the API boundary attaches the bearer,
- * then the viewer points at the short-lived storage URL. FastAPI never carries
+ * then the viewer requests the extracted document text. FastAPI never carries
  * the document bytes.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import { setAccessToken, clearAccessToken } from '@/api';
 import { DocumentViewer } from './DocumentViewer';
 import type { UiDocumentCitation } from '../model/citation';
@@ -57,34 +57,28 @@ afterEach(() => {
 });
 
 describe('DocumentViewer (authenticated content load — INV-4)', () => {
-  it('loads the cited document through an authenticated request (bearer attached)', async () => {
-    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(accessResponse());
+  it('loads the cited PDF text through authenticated requests without requesting its bytes', async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(async (input) =>
+        String(input).endsWith('/text')
+          ? Response.json({ text: 'Extracted PDF pages', chunk_count: 1, truncated: false })
+          : accessResponse(),
+      );
+    const view = render(<DocumentViewer citation={CITATION} onClose={() => {}} />);
 
-    render(<DocumentViewer citation={CITATION} onClose={() => {}} />);
-
-    // The cited passage is shown immediately while the bytes load.
     expect(screen.getByText('Revenue grew 12% in Q4.')).toBeInTheDocument();
     expect(screen.getByText(/loading document/i)).toBeInTheDocument();
-
-    await waitFor(() => {
-      const iframe = screen.getByTitle('Preview of Q4 strategy.pdf');
-      expect(iframe).toBeInTheDocument();
-    });
-
-    // The capability request carried the bearer; storage receives no bearer.
-    expect(fetchSpy).toHaveBeenCalledTimes(1);
-    const call = fetchSpy.mock.calls[0];
-    if (!call) throw new Error('fetch was not called');
-    const [url, init] = call;
-    expect(String(url)).toContain(ACCESS_PATH);
-    const headers = new Headers(init?.headers);
-    expect(headers.get('Authorization')).toBe('Bearer jwt-abc');
-
-    // The iframe renders the signed storage URL, never the API endpoint.
-    const iframe = screen.getByTitle('Preview of Q4 strategy.pdf') as HTMLIFrameElement;
-    expect(iframe.getAttribute('src')).toBe('https://storage.example/doc-9?signed');
-    expect(iframe.getAttribute('src')).not.toContain(ACCESS_PATH);
-    expect(screen.getByRole('button', { name: /download original/i })).toBeInTheDocument();
+    expect(await screen.findByText('Extracted PDF pages')).toBeVisible();
+    expect(view.container.querySelector('iframe, object, embed')).toBeNull();
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect(String(fetchSpy.mock.calls[0]?.[0])).toContain(ACCESS_PATH);
+    expect(String(fetchSpy.mock.calls[1]?.[0])).toMatch(/\/documents\/doc-9\/text$/);
+    for (const [, init] of fetchSpy.mock.calls) {
+      expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer jwt-abc');
+      expect(init?.cache).toBe('no-store');
+    }
+    expect(screen.getByRole('button', { name: 'Download original' })).toBeVisible();
   });
 
   it('renders "no longer available" with no retry on 404 (not-permitted / cross-tenant, INV-2)', async () => {
@@ -98,13 +92,6 @@ describe('DocumentViewer (authenticated content load — INV-4)', () => {
     expect(screen.queryByTitle('Preview of Q4 strategy.pdf')).not.toBeInTheDocument();
     // INV-2: the UI never suggests access might appear — no retry on a 404.
     expect(screen.queryByRole('button', { name: /retry/i })).not.toBeInTheDocument();
-  });
-
-  it('does not fetch document bytes after receiving the access capability', async () => {
-    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(accessResponse());
-    render(<DocumentViewer citation={CITATION} onClose={() => {}} />);
-    await screen.findByTitle('Preview of Q4 strategy.pdf');
-    expect(fetchSpy).toHaveBeenCalledTimes(1);
   });
 
   describe('source metadata grid (#120)', () => {
