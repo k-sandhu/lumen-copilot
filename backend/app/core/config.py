@@ -448,6 +448,14 @@ class Settings(PasswordHashingSettings):
     gmail_fetch_max_bytes: int = Field(
         default=20 * 1024 * 1024, ge=1, alias="GMAIL_FETCH_MAX_BYTES"
     )
+    # --- Microsoft Teams connector (Issue #1149, ADR-0019) ---
+    # Optional deployment-level Microsoft Entra ID OAuth 2.0 app registration.
+    msteams_oauth_client_id: str = Field(default="", alias="MSTEAMS_OAUTH_CLIENT_ID")
+    msteams_oauth_client_secret: str = Field(default="", alias="MSTEAMS_OAUTH_CLIENT_SECRET")
+    # Per-file download size cap for the Microsoft Teams connector (bytes).
+    msteams_fetch_max_bytes: int = Field(
+        default=20 * 1024 * 1024, ge=1, alias="MSTEAMS_FETCH_MAX_BYTES"
+    )
     # --- Notion connector (ADR-0019 §4, issue #1129) ---
     # Optional platform OAuth registration for Notion public integrations.
     # Blank defaults let local/deployed stacks without Notion configured boot cleanly.
