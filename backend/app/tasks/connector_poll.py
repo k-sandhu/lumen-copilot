@@ -32,9 +32,10 @@ import structlog
 
 from app.core.config import Settings, get_settings
 from app.db.repositories import SourceReconcileRepository
-from app.db.session import session_scope
+from app.db.session import session_scope, tenant_session_scope
 from app.db.tenant_context import bind_bypass
 from app.domain.entities import DocumentKind
+from app.services.sources_service import reap_stale_sync
 from app.tasks.celery_app import celery_app
 from app.tasks.ingest import enqueue_ingestion
 from app.tasks.runner import run_task
@@ -42,20 +43,92 @@ from app.tasks.sync_source import enqueue_source_sync
 
 log = structlog.get_logger(__name__)
 
+# Bounded batch per stale-sync reap sweep (mirrors ``run_reaper._REAP_BATCH_LIMIT``);
+# the beat re-runs to drain any backlog.
+_STALE_SYNC_REAP_BATCH = 100
 
-async def _poll_all(settings: Settings) -> int:
-    """Enqueue a sync for every pollable connected managed source.
 
-    Pollable = credentialed (``auth_secret_ref``) and resting
-    (``ready``/``error``) — an in-flight source is skipped by construction.
-    Returns the number of syncs enqueued. Idempotent: a missed poll simply
-    means the next interval catches up (a stalled sync also progressively
-    hides ACL-mirrored content via the freshness window — fail closed).
+async def reap_stale_syncs_async(
+    settings: Settings,
+    *,
+    now: datetime | None = None,
+) -> int:
+    """Recover sources left in ``syncing`` past their sync lease (#898).
+
+    Cross-tenant discovery under a **bypass**-scoped session finds all sources
+    (managed and web) still ``syncing`` whose worker lease has lapsed — or that
+    have sat unclaimed past ``CONNECTOR_SYNC_LEASE_SECONDS``. Each candidate is
+    then transitioned to ``error`` (with a sanitized ``last_error``, cleared
+    lease, and INV-6 ``source.synced`` audit event) in its own tenant-bound
+    transaction via :func:`app.services.sources_service.reap_stale_sync`.
+
+    Active/fresh ``syncing`` sources are left untouched. One candidate failure
+    never stops the sweep — its transaction rolls back and it remains eligible
+    for the next beat.
     """
-    del settings  # reserved for future per-poll knobs; discovery needs none
+    moment = now or datetime.now(UTC)
+    cutoff = moment - timedelta(seconds=settings.connector_sync_lease_seconds)
     async with session_scope() as session:
         await bind_bypass(session)
-        pairs = await SourceReconcileRepository(session).list_connected_pollable()
+        candidates = await SourceReconcileRepository(session).list_stale_syncing(
+            now=moment, stale_before=cutoff, limit=_STALE_SYNC_REAP_BATCH
+        )
+
+    reaped = 0
+    for tenant_id, source_id in candidates:
+        try:
+            async with tenant_session_scope(tenant_id) as session:
+                did_reap = await reap_stale_sync(
+                    session,
+                    tenant_id=tenant_id,
+                    source_id=source_id,
+                    now=moment,
+                    stale_before=cutoff,
+                )
+            if did_reap:
+                reaped += 1
+        except Exception as exc:  # noqa: BLE001 — one candidate must not stop the sweep
+            log.warning(
+                "connector_poll.stale_sync_reap_failed",
+                source_id=str(source_id),
+                tenant_id=str(tenant_id),
+                error_type=type(exc).__name__,
+            )
+    if reaped:
+        log.warning(
+            "connector_poll.stale_syncs_reaped",
+            scanned=len(candidates),
+            reaped=reaped,
+        )
+    return reaped
+
+
+async def _poll_all(
+    settings: Settings,
+    *,
+    now: datetime | None = None,
+    reap_stale: bool = True,
+) -> int:
+    """Enqueue a sync for every pollable connected managed source.
+
+    First recovers any source left in ``syncing`` past its lease (#898) so
+    crashed workers never strand sources permanently; then discovers every
+    credentialed (``auth_secret_ref``) source that is resting
+    (``ready``/``error``) or stale ``syncing`` (skipping active in-flight
+    syncs). Returns the number of syncs enqueued. Idempotent: a missed poll
+    simply means the next interval catches up (a stalled sync also
+    progressively hides ACL-mirrored content via the freshness window — fail
+    closed).
+    """
+    moment = now or datetime.now(UTC)
+    if reap_stale:
+        await reap_stale_syncs_async(settings, now=moment)
+    cutoff = moment - timedelta(seconds=settings.connector_sync_lease_seconds)
+    async with session_scope() as session:
+        await bind_bypass(session)
+        pairs = await SourceReconcileRepository(session).list_connected_pollable(
+            now=moment, stale_before=cutoff
+        )
 
     for tenant_id, source_id in pairs:
         # The single enqueue seam: per-tenant rate limit + bounded broker I/O.
@@ -110,14 +183,19 @@ async def _sweep_stranded(settings: Settings) -> int:
 def poll_connector_syncs() -> dict[str, object]:
     """Celery entrypoint the connector-sync beat fires (the sync wrapper).
 
-    Drives :func:`_poll_all` and the stranded-ingestion recovery sweep
+    Drives stale-sync recovery (:func:`reap_stale_syncs_async`),
+    :func:`_poll_all`, and the stranded-ingestion recovery sweep
     (:func:`_sweep_stranded`) on a fresh event loop via ``run_task`` (engine
     disposed per run, #140). Returns a JSON-able summary.
     """
     settings = get_settings()
 
-    async def _run() -> tuple[int, int]:
-        return await _poll_all(settings), await _sweep_stranded(settings)
+    async def _run() -> tuple[int, int, int]:
+        moment = datetime.now(UTC)
+        reaped = await reap_stale_syncs_async(settings, now=moment)
+        enqueued = await _poll_all(settings, now=moment, reap_stale=False)
+        recovered = await _sweep_stranded(settings)
+        return reaped, enqueued, recovered
 
-    enqueued, recovered = run_task(_run())
-    return {"enqueued": enqueued, "recovered": recovered}
+    reaped, enqueued, recovered = run_task(_run())
+    return {"reaped": reaped, "enqueued": enqueued, "recovered": recovered}

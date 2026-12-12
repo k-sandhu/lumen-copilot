@@ -44,6 +44,7 @@ import contextvars
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from functools import partial
 from uuid import UUID
 
@@ -54,6 +55,7 @@ from app.connectors.registry import UnknownConnectorError, get_connector
 from app.core.errors import ConflictError, ForbiddenError, ValidationError
 from app.core.logging import get_logger
 from app.db.repositories import (
+    AuditEventRepository,
     CollectionRepository,
     DocumentRepository,
     SecretRepository,
@@ -74,6 +76,17 @@ _DEFAULT_LIMIT = 20
 
 # A short, stable cursor prefix so a decoded payload is recognisably one of ours.
 _CURSOR_PREFIX = "src:"
+
+#: Audit metadata ``reason`` recorded when a stale ``syncing`` source is recovered
+#: or re-claimed after its worker lease lapses (#898).
+STALE_SYNC_REASON = "sync_lease_expired"
+
+#: Sanitized, content-safe ``last_error`` written when the periodic reaper
+#: transitions a crashed worker's stale ``syncing`` source back to ``error`` (#898).
+STALE_SYNC_ERROR = "Previous sync did not finish before its lease expired."
+
+#: Default sync-lease window in seconds (mirrors ``Settings.connector_sync_lease_seconds``).
+_DEFAULT_SYNC_LEASE_SECONDS = 900
 
 
 @dataclass(frozen=True, slots=True)
@@ -174,6 +187,7 @@ class SourcesService:
         request_id: str,
         source_ip: str,
         embedding_space_fingerprint: str,
+        sync_lease_seconds: int = _DEFAULT_SYNC_LEASE_SECONDS,
     ) -> None:
         self._session = session
         self._sources = SourceRepository(session, tenant_id)
@@ -189,6 +203,7 @@ class SourcesService:
         self._request_id = request_id
         self._source_ip = source_ip
         self._embedding_space_fingerprint = embedding_space_fingerprint
+        self._sync_lease_seconds = sync_lease_seconds
 
     # --- internal helpers ---------------------------------------------------
 
@@ -442,19 +457,46 @@ class SourcesService:
                     "source is awaiting OAuth consent and cannot sync",
                     code="source_pending_auth",
                 )
+        now = datetime.now(UTC)
+        stale_before = now - timedelta(seconds=self._sync_lease_seconds)
+        reclaimed_stale = False
         if source.status == SourceStatus.SYNCING:
-            # Already in flight — no new sync, no new audit (idempotent no-op).
-            return source, False
+            if not source.is_sync_stale(now=now, lease_seconds=self._sync_lease_seconds):
+                # Already in flight with a live lease (or freshly enqueued) —
+                # no new sync, no new audit (idempotent no-op → 200).
+                return source, False
+            # Resync publishes embedding work for every connector type. Check
+            # admission BEFORE reclaiming durable state so a failed startup
+            # contract returns a typed 503 without mutating the source (R2-002).
+            require_embedding_work_admission(self._embedding_space_fingerprint)
+            updated = await self._sources.reclaim_stale_syncing(
+                source_id,
+                now=now,
+                stale_before=stale_before,
+            )
+            if updated is None:
+                # Lost the CAS — a live worker renewed/finished or a concurrent
+                # request already reclaimed it. Treat as an idempotent no-op.
+                current = await self._sources.get(source_id, populate_existing=True)
+                if current is None:
+                    return None
+                return current, False
+            reclaimed_stale = True
+        else:
+            # Resync publishes embedding work for every connector type. Do not
+            # advance the durable source to Syncing when startup has already proved
+            # this coordinate space unavailable; the request gets a typed 503 and
+            # the existing status remains truthful (R2-002).
+            require_embedding_work_admission(self._embedding_space_fingerprint)
 
-        # Resync publishes embedding work for every connector type. Do not
-        # advance the durable source to Syncing when startup has already proved
-        # this coordinate space unavailable; the request gets a typed 503 and
-        # the existing status remains truthful (R2-002).
-        require_embedding_work_admission(self._embedding_space_fingerprint)
+            updated = await self._sources.update_status(source_id, status=SourceStatus.SYNCING)
+            if updated is None:
+                return None
 
-        updated = await self._sources.update_status(source_id, status=SourceStatus.SYNCING)
-        if updated is None:
-            return None
+        metadata: dict[str, object] = {"type": source.type}
+        if reclaimed_stale:
+            metadata["reason"] = STALE_SYNC_REASON
+            metadata["stale_sync_recovered"] = True
 
         await self._audit.emit(
             action=AuditAction.SOURCE_SYNCED,
@@ -464,7 +506,7 @@ class SourcesService:
             outcome=AuditOutcome.ALLOWED,
             request_id=self._request_id,
             source_ip=self._source_ip,
-            metadata={"type": source.type},
+            metadata=metadata,
         )
 
         self._enqueue_sync_after_commit(source_id)
@@ -667,4 +709,57 @@ class SourcesService:
         event.listen(self._session.sync_session, "after_commit", _on_commit, once=True)
 
 
-__all__ = ["SourcePage", "SourcesService"]
+async def reap_stale_sync(
+    session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    source_id: UUID,
+    now: datetime,
+    stale_before: datetime,
+    request_id: str = "connector-sync-reaper",
+    source_ip: str = "system",
+) -> bool:
+    """Transition one stale ``syncing`` source to ``error`` and audit it, exactly once (#898).
+
+    The atomic CAS (:meth:`SourceRepository.recover_stale_syncing`) re-checks
+    ``status == 'syncing'`` and the lapsed-lease / stale-unclaimed predicate
+    inside the ``UPDATE``, so a source whose worker renewed/finished
+    concurrently — or one a racing reaper already recovered — loses and this is
+    a no-op (``False``, no audit). On a win, ``source.synced`` with
+    ``outcome=error`` and ``reason=sync_lease_expired`` is audited (INV-6) in
+    the same tenant-scoped transaction. The caller owns the transaction
+    boundary (one tenant-scoped txn per source, INV-1).
+    """
+    sources = SourceRepository(session, tenant_id)
+    recovered = await sources.recover_stale_syncing(
+        source_id,
+        now=now,
+        stale_before=stale_before,
+        last_error=STALE_SYNC_ERROR,
+    )
+    if recovered is None:
+        return False
+    await AuditSink(AuditEventRepository(session, tenant_id)).emit(
+        action=AuditAction.SOURCE_SYNCED,
+        actor=AuditActor.system(),
+        resource_type="source",
+        resource_id=str(source_id),
+        outcome=AuditOutcome.ERROR,
+        request_id=request_id,
+        source_ip=source_ip,
+        metadata={
+            "type": recovered.type,
+            "reason": STALE_SYNC_REASON,
+            "status": SourceStatus.ERROR.value,
+        },
+    )
+    return True
+
+
+__all__ = [
+    "STALE_SYNC_ERROR",
+    "STALE_SYNC_REASON",
+    "SourcePage",
+    "SourcesService",
+    "reap_stale_sync",
+]

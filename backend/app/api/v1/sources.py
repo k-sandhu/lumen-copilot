@@ -563,6 +563,7 @@ def _build_service(
         request_id=extract_request_id(request) or "unknown",
         source_ip=request.client.host if request.client else "unknown",
         embedding_space_fingerprint=settings.embedding_space_fingerprint,
+        sync_lease_seconds=settings.connector_sync_lease_seconds,
     )
 
 
@@ -654,8 +655,9 @@ async def sync_source(
 ) -> SourceResponse | GdriveSourceResponse | SlackSourceResponse:
     """Re-sync one of the caller's sources (re-fetch + re-index); else 404.
 
-    Returns **202** with status ``syncing`` when a fresh sync was enqueued, or
-    **200** (no-op) when the source was already ``syncing`` (the contract's two
+    Returns **202** with status ``syncing`` when a fresh sync was enqueued (or a
+    stale ``syncing`` source with a lapsed lease was re-claimed, #898), or
+    **200** (no-op) when an active sync is already in flight (the contract's two
     success codes). A non-owner or cross-tenant **web** source is **404**
     (INV-1/INV-2). Managed sources are admin-gated at action time (**403**,
     ADR-0019 §1) and cannot sync while awaiting consent (**409**

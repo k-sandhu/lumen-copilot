@@ -396,6 +396,8 @@ def _to_source(row: models.Source) -> Source:
         acl_synced_at=row.acl_synced_at,
         unmapped_acl_count=row.unmapped_acl_count,
         acl_resync_required=bool(row.acl_resync_required),
+        sync_lease_id=row.sync_lease_id,
+        sync_lease_expires_at=row.sync_lease_expires_at,
     )
 
 
@@ -2349,11 +2351,13 @@ class SourceRepository(_TenantScopedRepository):
         await self._session.flush()
         return _to_source(row)
 
-    async def get(self, source_id: UUID) -> Source | None:
+    async def get(self, source_id: UUID, *, populate_existing: bool = False) -> Source | None:
         stmt = select(models.Source).where(
             models.Source.tenant_id == self._tenant_id,
             models.Source.id == source_id,
         )
+        if populate_existing:
+            stmt = stmt.execution_options(populate_existing=True)
         row = (await self._session.execute(stmt)).scalar_one_or_none()
         return _to_source(row) if row is not None else None
 
@@ -2660,6 +2664,80 @@ class SourceRepository(_TenantScopedRepository):
         )
         await self._session.execute(stmt)
         await self._session.flush()
+
+    async def recover_stale_syncing(
+        self,
+        source_id: UUID,
+        *,
+        now: datetime,
+        stale_before: datetime,
+        last_error: str,
+    ) -> Source | None:
+        """Atomically transition a stale ``syncing`` source to ``error`` (#898).
+
+        The reaper's exactly-once CAS (tenant-scoped, INV-1): re-checks
+        ``status == 'syncing'`` and the stale-lease / stale-unclaimed predicate
+        inside the ``UPDATE``. A source whose worker renewed its lease or
+        finished concurrently — or one a racing reaper already recovered —
+        loses the CAS and returns ``None`` untouched. Clearing ``sync_lease_id``
+        also fences out a crashed worker if it later resumes (#476).
+        """
+        stmt = (
+            update(models.Source)
+            .where(
+                models.Source.tenant_id == self._tenant_id,
+                models.Source.id == source_id,
+                _stale_syncing_predicate(now=now, stale_before=stale_before),
+            )
+            .values(
+                status=SourceStatus.ERROR.value,
+                last_error=last_error,
+                sync_lease_id=None,
+                sync_lease_expires_at=None,
+                updated_at=now,
+            )
+            .returning(models.Source)
+            .execution_options(populate_existing=True)
+        )
+        row = (await self._session.execute(stmt)).scalar_one_or_none()
+        await self._session.flush()
+        return _to_source(row) if row is not None else None
+
+    async def reclaim_stale_syncing(
+        self,
+        source_id: UUID,
+        *,
+        now: datetime,
+        stale_before: datetime,
+    ) -> Source | None:
+        """Atomically re-claim a stale ``syncing`` source for manual re-sync (#898).
+
+        Tenant-scoped CAS (INV-1) mirroring :meth:`recover_stale_syncing`: clears
+        the dead worker's ``sync_lease_id`` (breaking its #476 fence), stamps a
+        fresh ``updated_at`` so an immediate duplicate request stays a 200
+        no-op, and keeps ``status == 'syncing'`` for the newly enqueued worker.
+        Returns ``None`` if a live run renewed/finished or another request
+        already reclaimed it.
+        """
+        stmt = (
+            update(models.Source)
+            .where(
+                models.Source.tenant_id == self._tenant_id,
+                models.Source.id == source_id,
+                _stale_syncing_predicate(now=now, stale_before=stale_before),
+            )
+            .values(
+                status=SourceStatus.SYNCING.value,
+                sync_lease_id=None,
+                sync_lease_expires_at=None,
+                updated_at=now,
+            )
+            .returning(models.Source)
+            .execution_options(populate_existing=True)
+        )
+        row = (await self._session.execute(stmt)).scalar_one_or_none()
+        await self._session.flush()
+        return _to_source(row) if row is not None else None
 
     async def delete(self, source_id: UUID) -> bool:
         """Delete the source **row** (tenant-scoped); ADR-0009 §5.
@@ -9309,6 +9387,34 @@ class SandboxSessionRepository(_TenantScopedRepository):
         return (await self._session.execute(stmt)).scalar_one_or_none()
 
 
+def _stale_syncing_predicate(
+    *, now: datetime, stale_before: datetime | None = None
+) -> ColumnElement[bool]:
+    """SQL predicate matching a ``syncing`` source with a lapsed lease (#898).
+
+    Matches a ``syncing`` row whose worker-held lease has expired (or lacks an
+    expiry), and — when ``stale_before`` is provided — an unclaimed ``syncing``
+    row left untouched past the lease window (e.g. a dropped broker publish).
+    """
+    expired_lease = and_(
+        models.Source.sync_lease_id.is_not(None),
+        or_(
+            models.Source.sync_lease_expires_at.is_(None),
+            models.Source.sync_lease_expires_at <= now,
+        ),
+    )
+    if stale_before is None:
+        return and_(models.Source.status == SourceStatus.SYNCING.value, expired_lease)
+    stale_unclaimed = and_(
+        models.Source.sync_lease_id.is_(None),
+        models.Source.updated_at <= stale_before,
+    )
+    return and_(
+        models.Source.status == SourceStatus.SYNCING.value,
+        or_(expired_lease, stale_unclaimed),
+    )
+
+
 class SourceReconcileRepository:
     """Cross-tenant discovery/reservation for the sync-poll beat ONLY.
 
@@ -9325,19 +9431,47 @@ class SourceReconcileRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
-    async def list_connected_pollable(self) -> list[tuple[UUID, UUID]]:
+    async def list_stale_syncing(
+        self, *, now: datetime, stale_before: datetime, limit: int
+    ) -> list[tuple[UUID, UUID]]:
+        """``(tenant_id, source_id)`` for sources stuck in stale ``syncing`` (#898).
+
+        Covers ALL source types (managed and web) so a crashed worker never
+        leaves any source spinning in ``syncing`` forever. Returns opaque IDs
+        only; recovery runs per-candidate under ``tenant_session_scope`` (INV-1).
+        """
+        stmt = (
+            select(models.Source.tenant_id, models.Source.id)
+            .where(_stale_syncing_predicate(now=now, stale_before=stale_before))
+            .order_by(models.Source.updated_at.asc(), models.Source.id.asc())
+            .limit(limit)
+        )
+        rows = (await self._session.execute(stmt)).all()
+        return [(row[0], row[1]) for row in rows]
+
+    async def list_connected_pollable(
+        self,
+        *,
+        now: datetime | None = None,
+        stale_before: datetime | None = None,
+    ) -> list[tuple[UUID, UUID]]:
         """``(tenant_id, source_id)`` for every pollable connected managed source.
 
         Pollable = carries a vault credential (``auth_secret_ref`` set — the
-        managed marker) and sits in a resting status (``ready``/``error``) — a
-        mid-``syncing``/``pending`` source already has a sync in flight, and a
+        managed marker) and sits in a resting status (``ready``/``error``) OR a
+        stale ``syncing`` state whose sync lease has lapsed (#898). An active
+        in-flight ``syncing``/``pending`` source is skipped, and a
         ``pending_auth`` source has no credential yet. Ordered for determinism.
         """
+        moment = now or datetime.now(UTC)
         stmt = (
             select(models.Source.tenant_id, models.Source.id)
             .where(
                 models.Source.auth_secret_ref.is_not(None),
-                models.Source.status.in_((SourceStatus.READY.value, SourceStatus.ERROR.value)),
+                or_(
+                    models.Source.status.in_((SourceStatus.READY.value, SourceStatus.ERROR.value)),
+                    _stale_syncing_predicate(now=moment, stale_before=stale_before),
+                ),
             )
             .order_by(models.Source.created_at.asc(), models.Source.id.asc())
         )
