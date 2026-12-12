@@ -26,7 +26,7 @@ records the ``tool_invocations`` row for each.
 from __future__ import annotations
 
 import re
-from typing import Any
+from typing import Any, TypedDict
 from uuid import UUID
 
 from app.domain.retrieval import DocumentResolution, RetrievedPassage
@@ -180,6 +180,11 @@ def _document_not_found_content(ctx: ToolContext) -> str:
     return content
 
 
+class _SearchOptions(TypedDict, total=False):
+    source_ids: list[UUID]
+    rerank: bool
+
+
 async def _search_text(args: dict[str, Any], ctx: ToolContext) -> ToolHandlerResult:
     query = str(args.get("query") or "").strip()
     if not query:
@@ -192,14 +197,18 @@ async def _search_text(args: dict[str, Any], ctx: ToolContext) -> ToolHandlerRes
     # more evidence than the remaining budget. ``ctx.max_k`` defaults to _MAX_K,
     # so a roomy run is unchanged.
     k = _clamp_k(args.get("k"), ctx.default_k, maximum=min(_MAX_K, ctx.max_k))
+    options: _SearchOptions = {}
+    if ctx.source_ids is not None:
+        options["source_ids"] = ctx.source_ids
+    if "rerank" in args:
+        options["rerank"] = args["rerank"]
     passages = await ctx.retrieval.search_text(
         principal=ctx.principal,
         query=query,
         k=k,
         collection_ids=ctx.collection_ids,
         document_ids=ctx.document_ids,
-        **({"rerank": args["rerank"]} if "rerank" in args else {}),
-        **({"source_ids": ctx.source_ids} if ctx.source_ids is not None else {}),
+        **options,
     )
     if not passages:
         return ToolHandlerResult(
