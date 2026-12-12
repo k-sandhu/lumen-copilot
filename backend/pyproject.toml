@@ -37,6 +37,9 @@ dependencies = [
     # only by app/core/crypto.py — the single module that owns the cipher (ADR-0004
     # chokepoint); nothing else touches it.
     "cryptography==44.0.0",
+    # Hardened XML parsing & Exclusive C14N for SAML 2.0 XMLDSig verification
+    # (ADR-0043 §4, #1113). Imported strictly inside app/auth/saml.py.
+    "lxml==6.1.1",
     "packaging==24.2",  # PEP-508 parsing/canonicalisation for governed sandbox packages (#457)
     "jsonschema==4.26.0",  # recursive tool argument validation, without remote schema retrieval
     "referencing==0.37.0",  # explicit offline reference registry for tool validation
@@ -135,6 +138,7 @@ module = [
     "docx.*",
     "pptx.*",
     "openpyxl.*",
+    "lxml.*",
 ]
 ignore_missing_imports = true
 

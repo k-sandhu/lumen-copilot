@@ -29,6 +29,10 @@ from app.auth import (
     Principal,
     RedisJwksCache,
     RedisOidcStateStore,
+    RedisSamlReplayStore,
+    RedisSamlStateStore,
+    SamlReplayStore,
+    SamlStateStore,
     ScimPrincipal,
     verify_access_token,
     verify_scim_bearer_token,
@@ -277,6 +281,32 @@ def get_oidc_state_store_dep() -> OidcStateStore:
 
 
 OidcStateStoreDep = Annotated[OidcStateStore, Depends(get_oidc_state_store_dep)]
+
+
+@lru_cache(maxsize=1)
+def get_saml_state_store() -> SamlStateStore:
+    """Process-wide single-use SAML InResponseTo flow store (ADR-0043 §4, #1113)."""
+    return RedisSamlStateStore(get_settings().redis_url)
+
+
+def get_saml_state_store_dep() -> SamlStateStore:
+    return get_saml_state_store()
+
+
+SamlStateStoreDep = Annotated[SamlStateStore, Depends(get_saml_state_store_dep)]
+
+
+@lru_cache(maxsize=1)
+def get_saml_replay_store() -> SamlReplayStore:
+    """Process-wide SAML Assertion/@ID replay store (ADR-0043 §4, #1113)."""
+    return RedisSamlReplayStore(get_settings().redis_url)
+
+
+def get_saml_replay_store_dep() -> SamlReplayStore:
+    return get_saml_replay_store()
+
+
+SamlReplayStoreDep = Annotated[SamlReplayStore, Depends(get_saml_replay_store_dep)]
 
 
 @lru_cache(maxsize=1)

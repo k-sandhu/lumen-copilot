@@ -30,11 +30,14 @@ from app.api.deps import (
     extract_request_id,
     require_roles,
 )
+from app.auth.oidc import OidcDiscoveryDocument
+from app.core.config import Settings
 from app.core.errors import NotFoundError
 from app.domain.entities import (
     AuthMode,
     DomainVerificationMethod,
     IdentityProvider,
+    IdentityProviderProtocol,
     IdentityProviderVendor,
     Role,
     TenantAuthPolicy,
@@ -42,6 +45,7 @@ from app.domain.entities import (
 )
 from app.services.identity_provider_service import (
     IdentityProviderService,
+    SamlProviderTestResult,
     build_identity_provider_service,
 )
 
@@ -55,30 +59,46 @@ router = APIRouter(
 # --- Wire models (mirror contracts/openapi.yaml) ---------------------------
 
 
-class OidcProviderCreateRequest(BaseModel):
+class IdentityProviderCreateRequest(BaseModel):
     model_config = {"extra": "forbid"}
 
     name: str = Field(min_length=1, max_length=120)
+    protocol: IdentityProviderProtocol = IdentityProviderProtocol.OIDC
     provider_vendor: IdentityProviderVendor
-    issuer_url: str = Field(min_length=1)
-    client_id: str = Field(min_length=1, max_length=255)
+    # OIDC fields
+    issuer_url: str | None = Field(default=None, min_length=1)
+    client_id: str | None = Field(default=None, min_length=1, max_length=255)
     client_secret: str | None = Field(default=None, min_length=1)
     enabled: bool = False
     scopes: list[str] = Field(default_factory=lambda: ["openid", "email", "profile"])
     allowed_hosted_domains: list[str] | None = None
     entra_tenant_id: str | None = Field(default=None, max_length=64)
     pinned_key_thumbprints: list[str] | None = None
+    # SAML 2.0 fields
+    saml_entity_id: str | None = Field(default=None, min_length=1)
+    saml_sso_url: str | None = Field(default=None, min_length=1)
+    saml_idp_certs: list[str] | None = None
+    saml_metadata_xml: str | None = None
+    saml_sp_private_key: str | None = Field(default=None, min_length=1)
+    saml_nameid_format: str | None = Field(default=None, max_length=255)
+    saml_attribute_mapping: dict[str, str] | None = None
+    # Shared policy
     jit_enabled: bool = True
     allow_email_linking: bool = True
     role_claim_mapping: dict[str, str] | None = None
     clock_skew_seconds: int = Field(default=60, ge=0, le=120)
 
 
-class OidcProviderUpdateRequest(BaseModel):
+# Backwards-compatible alias
+OidcProviderCreateRequest = IdentityProviderCreateRequest
+
+
+class IdentityProviderUpdateRequest(BaseModel):
     model_config = {"extra": "forbid"}
 
     name: str | None = Field(default=None, min_length=1, max_length=120)
     provider_vendor: IdentityProviderVendor | None = None
+    # OIDC fields
     issuer_url: str | None = Field(default=None, min_length=1)
     client_id: str | None = Field(default=None, min_length=1, max_length=255)
     client_secret: str | None = Field(default=None, min_length=1)
@@ -88,11 +108,25 @@ class OidcProviderUpdateRequest(BaseModel):
     allowed_hosted_domains: list[str] | None = None
     entra_tenant_id: str | None = Field(default=None, max_length=64)
     pinned_key_thumbprints: list[str] | None = None
+    # SAML 2.0 fields
+    saml_entity_id: str | None = Field(default=None, min_length=1)
+    saml_sso_url: str | None = Field(default=None, min_length=1)
+    saml_idp_certs: list[str] | None = None
+    saml_metadata_xml: str | None = None
+    saml_sp_private_key: str | None = Field(default=None, min_length=1)
+    clear_saml_sp_key: bool = False
+    saml_nameid_format: str | None = Field(default=None, max_length=255)
+    saml_attribute_mapping: dict[str, str] | None = None
+    clear_saml_attribute_mapping: bool = False
+    # Shared policy
     jit_enabled: bool | None = None
     allow_email_linking: bool | None = None
     role_claim_mapping: dict[str, str] | None = None
     clear_role_claim_mapping: bool = False
     clock_skew_seconds: int | None = Field(default=None, ge=0, le=120)
+
+
+OidcProviderUpdateRequest = IdentityProviderUpdateRequest
 
 
 class IdentityProviderResponse(BaseModel):
@@ -111,6 +145,14 @@ class IdentityProviderResponse(BaseModel):
     entra_tenant_id: str | None
     pinned_key_thumbprints: list[str] | None
     discovery_fetched_at: datetime | None
+    saml_entity_id: str | None = None
+    saml_sso_url: str | None = None
+    saml_idp_certs: list[str] | None = None
+    saml_nameid_format: str | None = None
+    saml_attribute_mapping: dict[str, str] | None = None
+    has_saml_sp_key: bool = False
+    saml_acs_url: str | None = None
+    saml_metadata_url: str | None = None
     jit_enabled: bool
     allow_email_linking: bool
     role_claim_mapping: dict[str, str] | None
@@ -130,10 +172,14 @@ class IdentityProviderTestResponse(BaseModel):
 
     provider_id: UUID
     status: Literal["ok"] = "ok"
-    issuer: str
-    authorization_endpoint: str
-    token_endpoint: str
-    jwks_uri: str
+    protocol: str = "oidc"
+    issuer: str | None = None
+    authorization_endpoint: str | None = None
+    token_endpoint: str | None = None
+    jwks_uri: str | None = None
+    saml_entity_id: str | None = None
+    saml_sso_url: str | None = None
+    active_certificate_count: int | None = None
 
 
 class TenantDomainCreateRequest(BaseModel):
@@ -171,6 +217,7 @@ class TenantAuthPolicyUpdateRequest(BaseModel):
 
     auth_mode: AuthMode
     default_idp_id: UUID | None = None
+    scim_enabled: bool | None = None
     break_glass_max_admins: int = Field(default=2, ge=1, le=5)
 
 
@@ -201,7 +248,11 @@ class BreakGlassStatusResponse(BaseModel):
 # --- Helpers ----------------------------------------------------------------
 
 
-def _provider_response(provider: IdentityProvider) -> IdentityProviderResponse:
+def _provider_response(
+    provider: IdentityProvider, *, settings: Settings
+) -> IdentityProviderResponse:
+    base = settings.effective_oidc_redirect_base_url
+    is_saml = provider.protocol is IdentityProviderProtocol.SAML
     return IdentityProviderResponse(
         id=provider.id,
         name=provider.name,
@@ -224,6 +275,20 @@ def _provider_response(provider: IdentityProvider) -> IdentityProviderResponse:
             else None
         ),
         discovery_fetched_at=provider.discovery_fetched_at,
+        saml_entity_id=provider.saml_entity_id,
+        saml_sso_url=provider.saml_sso_url,
+        saml_idp_certs=(
+            list(provider.saml_idp_certs) if provider.saml_idp_certs is not None else None
+        ),
+        saml_nameid_format=provider.saml_nameid_format,
+        saml_attribute_mapping=(
+            dict(provider.saml_attribute_mapping)
+            if provider.saml_attribute_mapping is not None
+            else None
+        ),
+        has_saml_sp_key=provider.saml_sp_key_secret_ref is not None,
+        saml_acs_url=f"{base}/api/v1/auth/saml/acs" if is_saml else None,
+        saml_metadata_url=f"{base}/api/v1/auth/saml/{provider.id}/metadata" if is_saml else None,
         jit_enabled=provider.jit_enabled,
         allow_email_linking=provider.allow_email_linking,
         role_claim_mapping=(
@@ -308,7 +373,9 @@ async def list_identity_providers(
         oidc_http=oidc_http,
     )
     items = await service.list_providers()
-    return IdentityProviderListResponse(items=[_provider_response(p) for p in items])
+    return IdentityProviderListResponse(
+        items=[_provider_response(p, settings=settings) for p in items]
+    )
 
 
 @router.post(
@@ -317,7 +384,7 @@ async def list_identity_providers(
     status_code=status.HTTP_201_CREATED,
 )
 async def create_identity_provider(
-    body: OidcProviderCreateRequest,
+    body: IdentityProviderCreateRequest,
     request: Request,
     session: DbSession,
     settings: SettingsDep,
@@ -335,24 +402,42 @@ async def create_identity_provider(
         request=request,
         oidc_http=oidc_http,
     )
-    created = await service.create_oidc_provider(
-        name=body.name,
-        provider_vendor=body.provider_vendor,
-        issuer_url=body.issuer_url,
-        client_id=body.client_id,
-        client_secret=body.client_secret,
-        enabled=body.enabled,
-        scopes=body.scopes,
-        allowed_hosted_domains=body.allowed_hosted_domains,
-        entra_tenant_id=body.entra_tenant_id,
-        pinned_key_thumbprints=body.pinned_key_thumbprints,
-        jit_enabled=body.jit_enabled,
-        allow_email_linking=body.allow_email_linking,
-        role_claim_mapping=body.role_claim_mapping,
-        clock_skew_seconds=body.clock_skew_seconds,
-    )
+    if body.protocol is IdentityProviderProtocol.SAML:
+        created = await service.create_saml_provider(
+            name=body.name,
+            provider_vendor=body.provider_vendor,
+            saml_entity_id=body.saml_entity_id,
+            saml_sso_url=body.saml_sso_url,
+            saml_idp_certs=body.saml_idp_certs,
+            saml_metadata_xml=body.saml_metadata_xml,
+            saml_sp_private_key=body.saml_sp_private_key,
+            saml_nameid_format=body.saml_nameid_format,
+            saml_attribute_mapping=body.saml_attribute_mapping,
+            enabled=body.enabled,
+            jit_enabled=body.jit_enabled,
+            allow_email_linking=body.allow_email_linking,
+            role_claim_mapping=body.role_claim_mapping,
+            clock_skew_seconds=body.clock_skew_seconds,
+        )
+    else:
+        created = await service.create_oidc_provider(
+            name=body.name,
+            provider_vendor=body.provider_vendor,
+            issuer_url=body.issuer_url or "",
+            client_id=body.client_id or "",
+            client_secret=body.client_secret,
+            enabled=body.enabled,
+            scopes=body.scopes,
+            allowed_hosted_domains=body.allowed_hosted_domains,
+            entra_tenant_id=body.entra_tenant_id,
+            pinned_key_thumbprints=body.pinned_key_thumbprints,
+            jit_enabled=body.jit_enabled,
+            allow_email_linking=body.allow_email_linking,
+            role_claim_mapping=body.role_claim_mapping,
+            clock_skew_seconds=body.clock_skew_seconds,
+        )
     await session.commit()
-    return _provider_response(created)
+    return _provider_response(created, settings=settings)
 
 
 @router.get("/identity/providers/{provider_id}", response_model=IdentityProviderResponse)
@@ -378,13 +463,13 @@ async def get_identity_provider(
     provider = await service.get_provider(provider_id)
     if provider is None:
         raise NotFoundError("Identity provider not found.")
-    return _provider_response(provider)
+    return _provider_response(provider, settings=settings)
 
 
 @router.put("/identity/providers/{provider_id}", response_model=IdentityProviderResponse)
 async def update_identity_provider(
     provider_id: UUID,
-    body: OidcProviderUpdateRequest,
+    body: IdentityProviderUpdateRequest,
     request: Request,
     session: DbSession,
     settings: SettingsDep,
@@ -402,7 +487,7 @@ async def update_identity_provider(
         request=request,
         oidc_http=oidc_http,
     )
-    updated = await service.update_oidc_provider(
+    updated = await service.update_provider(
         provider_id,
         name=body.name,
         provider_vendor=body.provider_vendor,
@@ -415,6 +500,15 @@ async def update_identity_provider(
         allowed_hosted_domains=body.allowed_hosted_domains,
         entra_tenant_id=body.entra_tenant_id,
         pinned_key_thumbprints=body.pinned_key_thumbprints,
+        saml_entity_id=body.saml_entity_id,
+        saml_sso_url=body.saml_sso_url,
+        saml_idp_certs=body.saml_idp_certs,
+        saml_metadata_xml=body.saml_metadata_xml,
+        saml_sp_private_key=body.saml_sp_private_key,
+        clear_saml_sp_key=body.clear_saml_sp_key,
+        saml_nameid_format=body.saml_nameid_format,
+        saml_attribute_mapping=body.saml_attribute_mapping,
+        clear_saml_attribute_mapping=body.clear_saml_attribute_mapping,
         jit_enabled=body.jit_enabled,
         allow_email_linking=body.allow_email_linking,
         role_claim_mapping=body.role_claim_mapping,
@@ -424,7 +518,7 @@ async def update_identity_provider(
     if updated is None:
         raise NotFoundError("Identity provider not found.")
     await session.commit()
-    return _provider_response(updated)
+    return _provider_response(updated, settings=settings)
 
 
 @router.delete("/identity/providers/{provider_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -479,14 +573,24 @@ async def test_identity_provider(
     result = await service.test_provider(provider_id)
     if result is None:
         raise NotFoundError("Identity provider not found.")
-    provider, doc = result
+    provider, probe = result
     await session.commit()
+    if isinstance(probe, SamlProviderTestResult):
+        return IdentityProviderTestResponse(
+            provider_id=provider.id,
+            protocol="saml",
+            saml_entity_id=probe.saml_entity_id,
+            saml_sso_url=probe.saml_sso_url,
+            active_certificate_count=probe.active_certificate_count,
+        )
+    assert isinstance(probe, OidcDiscoveryDocument)
     return IdentityProviderTestResponse(
         provider_id=provider.id,
-        issuer=doc.issuer,
-        authorization_endpoint=doc.authorization_endpoint,
-        token_endpoint=doc.token_endpoint,
-        jwks_uri=doc.jwks_uri,
+        protocol="oidc",
+        issuer=probe.issuer,
+        authorization_endpoint=probe.authorization_endpoint,
+        token_endpoint=probe.token_endpoint,
+        jwks_uri=probe.jwks_uri,
     )
 
 
@@ -659,6 +763,7 @@ async def update_tenant_auth_policy(
     updated = await service.update_auth_policy(
         auth_mode=body.auth_mode,
         default_idp_id=body.default_idp_id,
+        scim_enabled=body.scim_enabled,
         break_glass_max_admins=body.break_glass_max_admins,
     )
     await session.commit()

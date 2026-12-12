@@ -1948,6 +1948,12 @@ class IdentityProvider:
     updated_by: UUID | None
     created_at: datetime
     updated_at: datetime
+    saml_entity_id: str | None = None
+    saml_sso_url: str | None = None
+    saml_idp_certs: tuple[str, ...] | None = None
+    saml_sp_key_secret_ref: UUID | None = None
+    saml_nameid_format: str | None = None
+    saml_attribute_mapping: dict[str, str] | None = None
 
 
 @dataclass(frozen=True, slots=True)

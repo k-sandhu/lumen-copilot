@@ -2763,6 +2763,12 @@ class IdentityProvider(TenantScopedMixin, TimestampMixin, Base):
             name="ck_idp_oidc_required",
         ),
         CheckConstraint(
+            "protocol <> 'saml' OR "
+            "(saml_entity_id IS NOT NULL AND saml_sso_url IS NOT NULL "
+            "AND saml_idp_certs IS NOT NULL)",
+            name="ck_idp_saml_required",
+        ),
+        CheckConstraint(
             "clock_skew_seconds >= 0 AND clock_skew_seconds <= 120",
             name="ck_idp_clock_skew",
         ),
@@ -2795,6 +2801,17 @@ class IdentityProvider(TenantScopedMixin, TimestampMixin, Base):
     discovery_fetched_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    # SAML 2.0 fields (ADR-0043 §4/§7, #1113)
+    saml_entity_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    saml_sso_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    saml_idp_certs: Mapped[list[str] | None] = mapped_column(_JSON, nullable=True)
+    saml_sp_key_secret_ref: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("secrets.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    saml_nameid_format: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    saml_attribute_mapping: Mapped[dict[str, str] | None] = mapped_column(_JSON, nullable=True)
     # Shared federation policy
     jit_enabled: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default=text("true")

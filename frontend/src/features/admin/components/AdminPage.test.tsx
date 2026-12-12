@@ -183,6 +183,7 @@ describe('AdminPage', () => {
     expect(tablist).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: /members & roles/i })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: /^groups$/i })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /identity & sso/i })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: /model governance/i })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: /approvals & risk/i })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: /tool governance/i })).toBeInTheDocument();
@@ -221,7 +222,7 @@ describe('AdminPage', () => {
     renderAdmin();
     await screen.findByText('admin@acme.test');
     const tabs = screen.getAllByRole('tab');
-    expect(tabs).toHaveLength(10);
+    expect(tabs).toHaveLength(11);
     expect(screen.queryAllByRole('switch')).toHaveLength(0);
     expect(screen.queryAllByRole('checkbox')).toHaveLength(0);
   });

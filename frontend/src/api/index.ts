@@ -105,6 +105,24 @@ export {
   disableOrphanedAssistants,
 } from './admin';
 export type { BulkOrphanResult } from './admin';
+export {
+  listIdentityProviders,
+  createIdentityProvider,
+  updateIdentityProvider,
+  deleteIdentityProvider,
+  testIdentityProvider,
+  listTenantDomains,
+  addTenantDomain,
+  verifyTenantDomain,
+  deleteTenantDomain,
+  getTenantAuthPolicy,
+  updateTenantAuthPolicy,
+  setMemberBreakGlass,
+  listScimTokens,
+  createScimToken,
+  getScimToken,
+  revokeScimToken,
+} from './identity';
 // Note: sources.ts also exports a `PageQuery` identical to documents.ts's; the
 // public one is already re-exported above, so we expose only the functions here.
 export { listSources, createSource, connectSource, syncSource, deleteSource } from './sources';

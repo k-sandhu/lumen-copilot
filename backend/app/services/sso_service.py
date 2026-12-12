@@ -36,9 +36,17 @@ from app.auth import (
     OidcFlowState,
     OidcStateStore,
     Principal,
+    SamlAuthError,
+    SamlFlowState,
+    SamlReplayStore,
+    SamlStateStore,
     VerifiedOidcIdentity,
+    VerifiedSamlIdentity,
+    build_authn_request,
     build_authorization_url,
+    build_sp_metadata_xml,
     exchange_authorization_code,
+    extract_in_response_to,
     fetch_discovery_document,
     generate_nonce,
     generate_pkce,
@@ -46,6 +54,7 @@ from app.auth import (
     hash_refresh_token,
     mint_access_token,
     verify_id_token,
+    verify_saml_response,
 )
 from app.core.config import Settings
 from app.core.errors import NotFoundError
@@ -79,13 +88,14 @@ from app.services.secrets_service import build_secrets_service
 log = get_logger(__name__)
 
 _OIDC_CALLBACK_PATH = "/api/v1/auth/oidc/callback"
+_SAML_ACS_PATH = "/api/v1/auth/saml/acs"
 
 
 @dataclass(frozen=True, slots=True)
 class SsoDiscoveryResult:
     """Domain-based SSO routing result (never discloses account existence)."""
 
-    mode: str  # "oidc" | "local"
+    mode: str  # "oidc" | "saml" | "local"
     provider_id: UUID | None = None
     provider_name: str | None = None
 
@@ -96,6 +106,17 @@ class OidcStartResult:
 
     authorization_url: str
     provider_id: UUID
+
+
+@dataclass(frozen=True, slots=True)
+class SamlStartResult:
+    """Redirect URL + request id produced by ``/auth/saml/start``."""
+
+    redirect_url: str
+    request_id: str
+    provider_id: UUID
+    acs_url: str
+    sp_entity_id: str
 
 
 def _extract_email_domain(email: str) -> str | None:
@@ -109,7 +130,7 @@ def _extract_email_domain(email: str) -> str | None:
 
 
 def _resolve_jit_roles(
-    provider: IdentityProvider, identity: VerifiedOidcIdentity
+    provider: IdentityProvider, identity: VerifiedOidcIdentity | VerifiedSamlIdentity
 ) -> tuple[Role, ...]:
     """Resolve roles for a newly JIT-provisioned user (least privilege: member default).
 
@@ -132,7 +153,7 @@ def _resolve_jit_roles(
 
 
 class SsoService:
-    """OIDC SSO discovery, start, and callback orchestration."""
+    """OIDC & SAML 2.0 SSO discovery, initiation, and callback orchestration."""
 
     def __init__(
         self,
@@ -142,18 +163,32 @@ class SsoService:
         state_store: OidcStateStore,
         jwks_cache: JwksCache,
         http_client: httpx.AsyncClient | None = None,
+        saml_state_store: SamlStateStore | None = None,
+        saml_replay_store: SamlReplayStore | None = None,
     ) -> None:
         self._session = session
         self._settings = settings
         self._state_store = state_store
         self._jwks_cache = jwks_cache
         self._http_client = http_client
+        self._saml_state_store = saml_state_store
+        self._saml_replay_store = saml_replay_store
 
     def _audit(self, tenant_id: UUID) -> AuditSink:
         return AuditSink(AuditEventRepository(self._session, tenant_id))
 
     def _callback_uri(self) -> str:
         return f"{self._settings.effective_oidc_redirect_base_url}{_OIDC_CALLBACK_PATH}"
+
+    def saml_acs_url(self, provider_id: UUID | None = None) -> str:
+        base = self._settings.effective_oidc_redirect_base_url
+        if provider_id is not None:
+            return f"{base}/api/v1/auth/saml/{provider_id}/acs"
+        return f"{base}{_SAML_ACS_PATH}"
+
+    def saml_sp_entity_id(self, provider_id: UUID) -> str:
+        base = self._settings.effective_oidc_redirect_base_url
+        return f"{base}/api/v1/auth/saml/{provider_id}/metadata"
 
     async def _resolve_discovery(self, provider: IdentityProvider) -> OidcDiscoveryDocument:
         if not provider.issuer_url:
@@ -198,8 +233,8 @@ class SsoService:
             metadata={"provider_id": str(provider_id), "reason": reason},
         )
 
-    async def _issue_sso_tokens(self, user: User) -> IssuedTokens:
-        principal = Principal.from_user(user, auth_method="oidc")
+    async def _issue_sso_tokens(self, user: User, *, auth_method: str = "oidc") -> IssuedTokens:
+        principal = Principal.from_user(user, auth_method=auth_method)
         access = mint_access_token(principal, self._settings)
         raw_refresh = generate_refresh_token()
         expires_at = datetime.now(UTC) + timedelta(seconds=self._settings.refresh_token_ttl_seconds)
@@ -213,7 +248,7 @@ class SsoService:
     # --- Use-cases ----------------------------------------------------------
 
     async def discover(self, *, email: str) -> SsoDiscoveryResult:
-        """Resolve an email's verified domain to an enabled OIDC IdP, or local mode."""
+        """Resolve an email's verified domain to an enabled OIDC/SAML IdP, or local mode."""
         domain = _extract_email_domain(email)
         if domain is None:
             return SsoDiscoveryResult(mode="local")
@@ -224,12 +259,12 @@ class SsoService:
         if verified_domain is None:
             return SsoDiscoveryResult(mode="local")
 
-        provider = await lookup.find_enabled_oidc_provider_for_tenant(verified_domain.tenant_id)
+        provider = await lookup.find_enabled_sso_provider_for_tenant(verified_domain.tenant_id)
         if provider is None:
             return SsoDiscoveryResult(mode="local")
 
         return SsoDiscoveryResult(
-            mode="oidc",
+            mode=provider.protocol.value,
             provider_id=provider.id,
             provider_name=provider.name,
         )
@@ -442,7 +477,7 @@ class SsoService:
             source_ip=source_ip,
         )
 
-        tokens = await self._issue_sso_tokens(user)
+        tokens = await self._issue_sso_tokens(user, auth_method="oidc")
         await self._audit(flow.tenant_id).emit(
             action=AuditAction.AUTH_LOGIN,
             actor=AuditActor.user(user.id),
@@ -455,11 +490,209 @@ class SsoService:
         )
         return tokens
 
+    # --- SAML 2.0 SP-initiated SSO (ADR-0043 §4, #1113) ---------------------
+
+    async def start_saml(
+        self,
+        *,
+        provider_id: UUID,
+        relay_state: str | None = None,
+        provider_scoped_acs: bool = False,
+    ) -> SamlStartResult:
+        """Initiate an SP-initiated SAML 2.0 HTTP-Redirect AuthnRequest flow."""
+        if self._saml_state_store is None:
+            raise RuntimeError("SAML state store is not configured.")
+        await bind_bypass(self._session)
+        provider = await UserLookupRepository(self._session).find_identity_provider_by_id(
+            provider_id
+        )
+        if (
+            provider is None
+            or not provider.enabled
+            or provider.protocol is not IdentityProviderProtocol.SAML
+            or not provider.saml_entity_id
+            or not provider.saml_sso_url
+            or not provider.saml_idp_certs
+        ):
+            raise NotFoundError("Identity provider not found.")
+
+        await bind_tenant(self._session, provider.tenant_id)
+        acs_url = self.saml_acs_url(provider.id if provider_scoped_acs else None)
+        sp_entity_id = self.saml_sp_entity_id(provider.id)
+        authn = build_authn_request(
+            sp_entity_id=sp_entity_id,
+            acs_url=acs_url,
+            idp_sso_url=provider.saml_sso_url,
+            nameid_format=provider.saml_nameid_format,
+            relay_state=relay_state,
+        )
+        await self._saml_state_store.store(
+            SamlFlowState(
+                tenant_id=provider.tenant_id,
+                provider_id=provider.id,
+                request_id=authn.request_id,
+                acs_url=acs_url,
+                sp_entity_id=sp_entity_id,
+                initiated_at=time.time(),
+            ),
+            ttl_seconds=self._settings.oidc_state_ttl_seconds,
+        )
+        return SamlStartResult(
+            redirect_url=authn.redirect_url,
+            request_id=authn.request_id,
+            provider_id=provider.id,
+            acs_url=acs_url,
+            sp_entity_id=sp_entity_id,
+        )
+
+    async def get_saml_metadata(self, *, provider_id: UUID) -> str:
+        """Render SP Metadata XML for a configured SAML 2.0 identity provider."""
+        await bind_bypass(self._session)
+        provider = await UserLookupRepository(self._session).find_identity_provider_by_id(
+            provider_id
+        )
+        if provider is None or provider.protocol is not IdentityProviderProtocol.SAML:
+            raise NotFoundError("Identity provider not found.")
+        return build_sp_metadata_xml(
+            sp_entity_id=self.saml_sp_entity_id(provider.id),
+            acs_url=self.saml_acs_url(provider.id),
+            nameid_format=provider.saml_nameid_format,
+        )
+
+    async def handle_saml_acs(
+        self,
+        *,
+        saml_response: str | None,
+        provider_id: UUID | None = None,
+        request_id: str,
+        source_ip: str,
+    ) -> IssuedTokens:
+        """Complete a SAML 2.0 HTTP-POST ACS callback, verify assertion, issue Lumen session."""
+        if self._saml_state_store is None or self._saml_replay_store is None:
+            raise RuntimeError("SAML state/replay store is not configured.")
+        if not saml_response or not saml_response.strip():
+            log.warning("saml.acs.missing_response", request_id=request_id)
+            raise InvalidTokenError("SSO authentication failed.")
+
+        # 1. XXE-safe pre-parse to extract InResponseTo (rejects unsolicited IdP-initiated SAML).
+        try:
+            in_response_to = extract_in_response_to(saml_response)
+        except SamlAuthError as exc:
+            log.warning("saml.acs.preparse_rejected", reason=exc.reason, request_id=request_id)
+            raise InvalidTokenError("SSO authentication failed.") from None
+
+        # 2. Atomically consume single-use InResponseTo state BEFORE touching tenant data.
+        flow = await self._saml_state_store.consume(in_response_to)
+        if flow is None:
+            log.warning("saml.acs.invalid_or_replayed_state", request_id=request_id)
+            raise InvalidTokenError("SSO authentication failed.")
+
+        # 3. Trusted tenant resolved from server-side state -> bind RLS immediately (INV-1).
+        await bind_tenant(self._session, flow.tenant_id)
+
+        if provider_id is not None and provider_id != flow.provider_id:
+            await self._record_callback_failure(
+                tenant_id=flow.tenant_id,
+                provider_id=flow.provider_id,
+                reason="provider_mismatch",
+                request_id=request_id,
+                source_ip=source_ip,
+            )
+            raise InvalidTokenError("SSO authentication failed.")
+
+        provider = await IdentityProviderRepository(self._session, flow.tenant_id).get(
+            flow.provider_id
+        )
+        if (
+            provider is None
+            or not provider.enabled
+            or provider.protocol is not IdentityProviderProtocol.SAML
+            or not provider.saml_entity_id
+            or not provider.saml_sso_url
+            or not provider.saml_idp_certs
+        ):
+            await self._record_callback_failure(
+                tenant_id=flow.tenant_id,
+                provider_id=flow.provider_id,
+                reason="provider_unavailable",
+                request_id=request_id,
+                source_ip=source_ip,
+            )
+            raise InvalidTokenError("SSO authentication failed.")
+
+        # 4. Full XMLDSig + protocol/claim verification (solely inside app/auth/saml.py).
+        try:
+            identity = verify_saml_response(
+                saml_response_b64=saml_response,
+                expected_idp_entity_id=provider.saml_entity_id,
+                expected_sp_entity_id=flow.sp_entity_id,
+                expected_acs_url=flow.acs_url,
+                expected_in_response_to=flow.request_id,
+                idp_certs_pem=provider.saml_idp_certs,
+                clock_skew_seconds=provider.clock_skew_seconds,
+                attribute_mapping=provider.saml_attribute_mapping,
+            )
+        except SamlAuthError as exc:
+            await self._record_callback_failure(
+                tenant_id=flow.tenant_id,
+                provider_id=provider.id,
+                reason=exc.reason,
+                request_id=request_id,
+                source_ip=source_ip,
+            )
+            raise
+
+        # 5. Atomic Assertion/@ID replay prevention (ADR-0043 §4).
+        remaining = int(
+            identity.not_on_or_after.timestamp()
+            - datetime.now(UTC).timestamp()
+            + provider.clock_skew_seconds
+        )
+        fresh = await self._saml_replay_store.mark_if_unused(
+            provider_id=provider.id,
+            assertion_id=identity.assertion_id,
+            ttl_seconds=max(remaining, 900),
+        )
+        if not fresh:
+            await self._record_callback_failure(
+                tenant_id=flow.tenant_id,
+                provider_id=provider.id,
+                reason="saml_assertion_replay",
+                request_id=request_id,
+                source_ip=source_ip,
+            )
+            raise SamlAuthError("saml_assertion_replay")
+
+        verified_domains = await TenantDomainRepository(
+            self._session, flow.tenant_id
+        ).list_verified_domains()
+
+        user = await self._resolve_or_provision_user(
+            provider=provider,
+            identity=identity,
+            verified_domains=verified_domains,
+            request_id=request_id,
+            source_ip=source_ip,
+        )
+
+        tokens = await self._issue_sso_tokens(user, auth_method="saml")
+        await self._audit(flow.tenant_id).emit(
+            action=AuditAction.AUTH_LOGIN,
+            actor=AuditActor.user(user.id),
+            resource_type="session",
+            resource_id=str(user.id),
+            outcome=AuditOutcome.ALLOWED,
+            request_id=request_id,
+            source_ip=source_ip,
+            metadata={"auth_method": "saml", "provider_id": str(provider.id)},
+        )
+        return tokens
+
     async def _resolve_or_provision_user(
         self,
         *,
         provider: IdentityProvider,
-        identity: VerifiedOidcIdentity,
+        identity: VerifiedOidcIdentity | VerifiedSamlIdentity,
         verified_domains: frozenset[str],
         request_id: str,
         source_ip: str,
@@ -575,11 +808,16 @@ class SsoService:
             raise InvalidTokenError("SSO authentication failed.")
 
         roles = _resolve_jit_roles(provider, identity)
+        auth_source = (
+            AuthSource.SAML
+            if provider.protocol is IdentityProviderProtocol.SAML
+            else AuthSource.OIDC
+        )
         created_user = await users_repo.create(
             email=identity.email,
             password_hash=None,
             roles=roles,
-            auth_source=AuthSource.OIDC,
+            auth_source=auth_source,
             is_active=True,
             is_break_glass=False,
             email_attested_at=now,
@@ -608,4 +846,4 @@ class SsoService:
         return created_user
 
 
-__all__ = ["OidcStartResult", "SsoDiscoveryResult", "SsoService"]
+__all__ = ["OidcStartResult", "SamlStartResult", "SsoDiscoveryResult", "SsoService"]

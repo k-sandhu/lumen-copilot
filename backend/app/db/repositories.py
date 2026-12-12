@@ -286,6 +286,18 @@ def _to_identity_provider(row: models.IdentityProvider) -> IdentityProvider:
         updated_by=row.updated_by,
         created_at=row.created_at,
         updated_at=row.updated_at,
+        saml_entity_id=row.saml_entity_id,
+        saml_sso_url=row.saml_sso_url,
+        saml_idp_certs=(
+            tuple(str(c) for c in row.saml_idp_certs) if row.saml_idp_certs is not None else None
+        ),
+        saml_sp_key_secret_ref=row.saml_sp_key_secret_ref,
+        saml_nameid_format=row.saml_nameid_format,
+        saml_attribute_mapping=(
+            {str(k): str(v) for k, v in row.saml_attribute_mapping.items()}
+            if row.saml_attribute_mapping is not None
+            else None
+        ),
     )
 
 
@@ -1269,6 +1281,41 @@ class UserLookupRepository:
         )
         row = (await self._session.execute(stmt)).scalar_one_or_none()
         return _to_tenant_domain(row) if row is not None else None
+
+    async def find_enabled_sso_provider_for_tenant(
+        self, tenant_id: UUID
+    ) -> IdentityProvider | None:
+        """Return the tenant's default (or first) enabled OIDC/SAML provider for discovery."""
+        policy_row = (
+            await self._session.execute(
+                select(models.TenantAuthPolicy).where(
+                    models.TenantAuthPolicy.tenant_id == tenant_id
+                )
+            )
+        ).scalar_one_or_none()
+        if policy_row is not None and policy_row.default_idp_id is not None:
+            default_row = (
+                await self._session.execute(
+                    select(models.IdentityProvider).where(
+                        models.IdentityProvider.tenant_id == tenant_id,
+                        models.IdentityProvider.id == policy_row.default_idp_id,
+                        models.IdentityProvider.enabled.is_(True),
+                    )
+                )
+            ).scalar_one_or_none()
+            if default_row is not None:
+                return _to_identity_provider(default_row)
+        stmt = (
+            select(models.IdentityProvider)
+            .where(
+                models.IdentityProvider.tenant_id == tenant_id,
+                models.IdentityProvider.enabled.is_(True),
+            )
+            .order_by(models.IdentityProvider.created_at.asc(), models.IdentityProvider.id.asc())
+            .limit(1)
+        )
+        row = (await self._session.execute(stmt)).scalar_one_or_none()
+        return _to_identity_provider(row) if row is not None else None
 
     async def find_enabled_oidc_provider_for_tenant(
         self, tenant_id: UUID
@@ -10243,18 +10290,24 @@ class IdentityProviderRepository(_TenantScopedRepository):
         protocol: IdentityProviderProtocol,
         provider_vendor: IdentityProviderVendor,
         enabled: bool,
-        issuer_url: str | None,
-        client_id: str | None,
-        client_secret_ref: UUID | None,
-        scopes: Sequence[str],
-        allowed_hosted_domains: Sequence[str] | None,
-        entra_tenant_id: str | None,
-        pinned_key_thumbprints: Sequence[str] | None,
-        jit_enabled: bool,
-        allow_email_linking: bool,
-        role_claim_mapping: dict[str, str] | None,
-        clock_skew_seconds: int,
-        created_by: UUID | None,
+        issuer_url: str | None = None,
+        client_id: str | None = None,
+        client_secret_ref: UUID | None = None,
+        scopes: Sequence[str] = ("openid", "email", "profile"),
+        allowed_hosted_domains: Sequence[str] | None = None,
+        entra_tenant_id: str | None = None,
+        pinned_key_thumbprints: Sequence[str] | None = None,
+        saml_entity_id: str | None = None,
+        saml_sso_url: str | None = None,
+        saml_idp_certs: Sequence[str] | None = None,
+        saml_sp_key_secret_ref: UUID | None = None,
+        saml_nameid_format: str | None = None,
+        saml_attribute_mapping: dict[str, str] | None = None,
+        jit_enabled: bool = True,
+        allow_email_linking: bool = True,
+        role_claim_mapping: dict[str, str] | None = None,
+        clock_skew_seconds: int = 60,
+        created_by: UUID | None = None,
     ) -> IdentityProvider:
         row = models.IdentityProvider(
             id=provider_id or uuid4(),
@@ -10273,6 +10326,14 @@ class IdentityProviderRepository(_TenantScopedRepository):
             entra_tenant_id=entra_tenant_id,
             pinned_key_thumbprints=(
                 list(pinned_key_thumbprints) if pinned_key_thumbprints is not None else None
+            ),
+            saml_entity_id=saml_entity_id,
+            saml_sso_url=saml_sso_url,
+            saml_idp_certs=list(saml_idp_certs) if saml_idp_certs is not None else None,
+            saml_sp_key_secret_ref=saml_sp_key_secret_ref,
+            saml_nameid_format=saml_nameid_format,
+            saml_attribute_mapping=(
+                dict(saml_attribute_mapping) if saml_attribute_mapping is not None else None
             ),
             jit_enabled=jit_enabled,
             allow_email_linking=allow_email_linking,
@@ -10335,6 +10396,12 @@ class IdentityProviderRepository(_TenantScopedRepository):
         allowed_hosted_domains: Sequence[str] | None | _Unset = _UNSET,
         entra_tenant_id: str | None | _Unset = _UNSET,
         pinned_key_thumbprints: Sequence[str] | None | _Unset = _UNSET,
+        saml_entity_id: str | None | _Unset = _UNSET,
+        saml_sso_url: str | None | _Unset = _UNSET,
+        saml_idp_certs: Sequence[str] | None | _Unset = _UNSET,
+        saml_sp_key_secret_ref: UUID | None | _Unset = _UNSET,
+        saml_nameid_format: str | None | _Unset = _UNSET,
+        saml_attribute_mapping: dict[str, str] | None | _Unset = _UNSET,
         jit_enabled: bool | _Unset = _UNSET,
         allow_email_linking: bool | _Unset = _UNSET,
         role_claim_mapping: dict[str, str] | None | _Unset = _UNSET,
@@ -10371,6 +10438,20 @@ class IdentityProviderRepository(_TenantScopedRepository):
         if not isinstance(pinned_key_thumbprints, _Unset):
             row.pinned_key_thumbprints = (
                 list(pinned_key_thumbprints) if pinned_key_thumbprints is not None else None
+            )
+        if not isinstance(saml_entity_id, _Unset):
+            row.saml_entity_id = saml_entity_id
+        if not isinstance(saml_sso_url, _Unset):
+            row.saml_sso_url = saml_sso_url
+        if not isinstance(saml_idp_certs, _Unset):
+            row.saml_idp_certs = list(saml_idp_certs) if saml_idp_certs is not None else None
+        if not isinstance(saml_sp_key_secret_ref, _Unset):
+            row.saml_sp_key_secret_ref = saml_sp_key_secret_ref
+        if not isinstance(saml_nameid_format, _Unset):
+            row.saml_nameid_format = saml_nameid_format
+        if not isinstance(saml_attribute_mapping, _Unset):
+            row.saml_attribute_mapping = (
+                dict(saml_attribute_mapping) if saml_attribute_mapping is not None else None
             )
         if not isinstance(jit_enabled, _Unset):
             row.jit_enabled = jit_enabled
