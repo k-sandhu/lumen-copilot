@@ -1523,10 +1523,10 @@ VALUES (:id, :tenant_id, :owner_id, 'migration')
                     """
 INSERT INTO documents (
     id, tenant_id, owner_id, collection_id, filename, mime_type,
-    size_bytes, storage_key, status, acl_enforced
+    size_bytes, storage_key, status, acl_enforced, kind
 ) VALUES (
     :id, :tenant_id, :owner_id, :collection_id, 'legacy.txt', 'text/plain',
-    1, 'migration/legacy.txt', 'ready', false
+    1, 'migration/legacy.txt', 'ready', false, 'document'
 )
 """
                 ),
@@ -1600,10 +1600,10 @@ SELECT embedding_legacy_1024::text, embedding IS NULL,
                     """
 INSERT INTO documents (
     id, tenant_id, owner_id, collection_id, filename, mime_type,
-    size_bytes, storage_key, status, acl_enforced
+    size_bytes, storage_key, status, acl_enforced, kind
 ) VALUES (
     :id, :tenant_id, :owner_id, :collection_id, 'raw.txt', 'text/plain',
-    1, 'migration/raw.txt', 'pending', false
+    1, 'migration/raw.txt', 'pending', false, 'document'
 )
 """
                 ),
@@ -1844,10 +1844,10 @@ async def test_live_embedding_migration_odd_state_matrix_is_explicit_and_lossles
                     """
 INSERT INTO documents (
     id, tenant_id, owner_id, collection_id, filename, mime_type,
-    size_bytes, storage_key, status, acl_enforced
+    size_bytes, storage_key, status, acl_enforced, kind
 ) VALUES (
     :id, :tenant_id, :owner_id, :collection_id, 'odd.txt', 'text/plain',
-    1, :storage_key, 'ready', false
+    1, :storage_key, 'ready', false, 'document'
 )
 """
                 ),

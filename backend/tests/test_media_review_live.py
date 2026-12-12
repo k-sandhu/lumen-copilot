@@ -233,8 +233,8 @@ def test_populated_media_downgrade_preserves_large_byte_counts(live_database: st
                 ids.append(document_id)
                 await connection.execute(
                     "INSERT INTO documents (id, tenant_id, owner_id, collection_id, filename, "
-                    "mime_type, size_bytes, storage_key, status, acl_enforced) "
-                    "VALUES ($1,$2,$3,$4,'large.mp3','audio/mpeg',$5,$6,'pending',false)",
+                    "mime_type, size_bytes, storage_key, status, acl_enforced, kind) "
+                    "VALUES ($1,$2,$3,$4,'large.mp3','audio/mpeg',$5,$6,'pending',false,'audio')",
                     document_id,
                     tenant,
                     owner,

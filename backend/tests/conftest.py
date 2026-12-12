@@ -17,6 +17,7 @@ from uuid import uuid4
 
 import pytest
 
+from tests._live_helpers import SYNTHETIC_TEST_DATABASE_URL
 from tests._loop_helpers import LoopTracker
 
 _loop_tracker = LoopTracker()
@@ -50,7 +51,7 @@ if sys.platform == "win32":
 # but point nowhere — readiness checks (which DO reach out) are not exercised by
 # the unit/API tests here, so nothing actually connects.
 _TEST_ENV = {
-    "DATABASE_URL": "postgresql+asyncpg://test:test@localhost:5432/test",
+    "DATABASE_URL": SYNTHETIC_TEST_DATABASE_URL,
     "REDIS_URL": "redis://localhost:6379/0",
     "CELERY_BROKER_URL": "redis://localhost:6379/1",
     "CELERY_RESULT_BACKEND": "redis://localhost:6379/2",
