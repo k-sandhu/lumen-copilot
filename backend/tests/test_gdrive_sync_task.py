@@ -180,6 +180,9 @@ class _FakeIndexStore:
     ) -> None:
         type(self).events.append(("attest", frozenset(document_ids)))
 
+    async def refresh_index(self) -> None:
+        return None
+
     async def aclose(self) -> None:
         return None
 

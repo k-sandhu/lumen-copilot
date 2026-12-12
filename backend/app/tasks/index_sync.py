@@ -112,6 +112,11 @@ def _to_indexed(
     ]
 
 
+def create_index_store(settings: Settings) -> OpenSearchStore:
+    """Build one search store for a task run (shares HTTP pool + schema latch, #871)."""
+    return OpenSearchStore.from_settings(settings)
+
+
 async def sync_document_index_async(
     tenant_id: UUID,
     document_id: UUID,
@@ -127,15 +132,18 @@ async def sync_document_index_async(
 
     Reads the document + its chunks under the tenant session (INV-1), then
     replaces (or removes) the document's chunk docs in the engine. The delete
-    always runs first so chunk ids from a prior ingest — ``replace_for_document``
-    mints new ids every run — never linger as orphans.
+    always runs first on generic repair so chunk ids from a prior ingest —
+    ``replace_for_document`` mints new ids every run — never linger as orphans.
 
-    ``store`` is injectable for tests/backfill; when omitted the store is built
-    from settings and closed here. ``refresh=True`` makes the result immediately
-    searchable, including generation cleanup. Ingestion uses refreshed cleanup
-    and ``require_search_visibility=True``: all bounded bulks are accepted, then
-    one validated index-wide refresh completes publication before Ready. Generic
-    repair and backfill callers retain their caller-selected refresh cadence.
+    ``store`` is injectable for tests/backfill/connector syncs; when omitted
+    the store is built from settings and closed here. ``refresh=True`` or
+    ``require_search_visibility=True`` makes the publication immediately
+    searchable via a **single** validated index-wide ``_refresh`` after all
+    un-refreshed bulks and superseded-generation deletions (#871): the new
+    generation appears and older generations disappear atomically in the same
+    refresh, and Ready still waits for the acknowledged visibility barrier.
+    Generic repair and backfill callers retain their caller-selected refresh
+    cadence.
 
     ``chunks`` (#850) lets the fenced ingestion path publish the generation its
     attempt-CAS write just returned instead of re-selecting every row — vectors
@@ -171,6 +179,7 @@ async def sync_document_index_async(
                 else []
             )
 
+    needs_refresh = refresh or require_search_visibility
     owns_store = store is None
     active = store or OpenSearchStore.from_settings(settings)
     try:
@@ -180,7 +189,7 @@ async def sync_document_index_async(
                 # No replacement can race a truly absent source row; deleting
                 # every derived generation is safe and repairs orphaned docs.
                 await active.delete_document(
-                    tenant_id=tenant_id, document_id=document_id, refresh=refresh
+                    tenant_id=tenant_id, document_id=document_id, refresh=needs_refresh
                 )
                 return IndexSyncResult(document_id, 0, deleted=True)
 
@@ -206,14 +215,16 @@ async def sync_document_index_async(
                         tenant_id=tenant_id,
                         document_id=document_id,
                         ingestion_attempt=snapshot_attempt,
-                        refresh=refresh,
+                        refresh=False,
                     )
                 await active.delete_older_document_generations(
                     tenant_id=tenant_id,
                     document_id=document_id,
                     ingestion_attempt=snapshot_attempt,
-                    refresh=refresh,
+                    refresh=False,
                 )
+                if needs_refresh:
+                    await active.refresh_index()
                 return IndexSyncResult(document_id, 0, deleted=True)
 
             # Repair orphaned ids from this exact generation without touching
@@ -222,22 +233,27 @@ async def sync_document_index_async(
                 tenant_id=tenant_id,
                 document_id=document_id,
                 ingestion_attempt=snapshot_attempt,
-                refresh=refresh,
+                refresh=False,
             )
+            target_attempt = snapshot_attempt
         elif not chunks:
             await active.delete_document_generation(
                 tenant_id=tenant_id,
                 document_id=document_id,
                 ingestion_attempt=expected_attempt,
-                refresh=refresh,
+                refresh=False,
             )
             await active.delete_older_document_generations(
                 tenant_id=tenant_id,
                 document_id=document_id,
                 ingestion_attempt=expected_attempt,
-                refresh=refresh,
+                refresh=False,
             )
+            if needs_refresh:
+                await active.refresh_index()
             return IndexSyncResult(document_id, 0, deleted=True)
+        else:
+            target_attempt = expected_attempt
         assert document is not None
         indexed = _to_indexed(
             document,
@@ -245,20 +261,29 @@ async def sync_document_index_async(
             embedding_fingerprint=settings.embedding_space_fingerprint,
         )
         try:
-            await active.upsert_chunks(
-                indexed,
-                refresh="wait_for" if require_search_visibility else refresh,
+            # Un-refreshed bulks -> un-refreshed older-generation retirement ->
+            # one explicit _refresh (#871): atomic visibility swap in a single
+            # index-wide refresh instead of two.
+            await active.upsert_chunks(indexed, refresh=False)
+            await active.delete_older_document_generations(
+                tenant_id=tenant_id,
+                document_id=document_id,
+                ingestion_attempt=target_attempt,
+                refresh=False,
             )
+            if needs_refresh:
+                await active.refresh_index()
         except DependencyError:
             # A bulk request may have committed a prefix before reporting a
-            # partial failure. Delete only this attempt; never touch a newer
-            # worker's generation (R1-001/R1-002).
+            # partial failure, or retirement/refresh may have failed after
+            # bulk. Delete only this attempt; never touch a newer worker's
+            # generation (R1-001/R1-002).
             try:
                 await active.delete_document_generation(
                     tenant_id=tenant_id,
                     document_id=document_id,
                     ingestion_attempt=document.ingestion_attempts,
-                    refresh=refresh,
+                    refresh=needs_refresh,
                 )
             except DependencyError:
                 log.warning(
@@ -268,20 +293,7 @@ async def sync_document_index_async(
                     attempt=document.ingestion_attempts,
                 )
             raise
-        if expected_attempt is not None:
-            await active.delete_older_document_generations(
-                tenant_id=tenant_id,
-                document_id=document_id,
-                ingestion_attempt=expected_attempt,
-                refresh=refresh,
-            )
-        else:
-            await active.delete_older_document_generations(
-                tenant_id=tenant_id,
-                document_id=document_id,
-                ingestion_attempt=snapshot_attempt,
-                refresh=refresh,
-            )
+        if expected_attempt is None:
             # Publication used a DB snapshot taken before ensure/delete/upsert.
             # If a live worker claimed in that window, compensate by removing
             # only this stale snapshot. Hydration is fail-closed throughout;
@@ -297,7 +309,7 @@ async def sync_document_index_async(
                     tenant_id=tenant_id,
                     document_id=document_id,
                     ingestion_attempt=snapshot_attempt,
-                    refresh=refresh,
+                    refresh=needs_refresh,
                 )
                 return IndexSyncResult(
                     document_id,

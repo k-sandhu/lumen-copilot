@@ -520,7 +520,8 @@ class OpenSearchStore:
             raise
 
     def _forget_schema(self) -> None:
-        """A failed request may mean the index changed: later stores re-verify."""
+        """A failed request may mean the index changed: this and later stores re-verify."""
+        self._ensured = False
         if self._schema_key is not None:
             _verified_schemas.pop(self._schema_key, None)
 
@@ -687,6 +688,16 @@ class OpenSearchStore:
 
     # --- writes (ingestion path; never the request path) ----------------------
 
+    async def refresh_index(self) -> None:
+        """Force one acknowledged index-wide refresh across every shard (#871, R2-001).
+
+        Used as the single visibility barrier after un-refreshed bulk writes and
+        superseded-generation deletions so the new generation appears and older
+        generations disappear atomically in the same refresh. Fails closed on
+        any incomplete shard acknowledgement.
+        """
+        await self._request("POST", f"/{self._index}/_refresh")
+
     async def upsert_chunks(
         self,
         chunks: Sequence[IndexedChunk],
@@ -696,11 +707,13 @@ class OpenSearchStore:
         """Bulk-index chunk docs (id = chunk_id, routed by tenant — ADR-0010 §5).
 
         ``refresh=True`` forces each bulk request visible (tests/operators).
-        ``refresh="wait_for"`` is the ingestion publication contract: all
-        bounded bulks are accepted first, then one explicit index refresh is
-        acknowledged before the caller may publish PostgreSQL ``Ready``. A
-        partial bulk or refresh failure fails the call (the ingestion task
-        retries as a unit; the index must never silently hold a subset).
+        ``refresh="wait_for"`` runs all bounded bulks first, then issues one
+        explicit :meth:`refresh_index` call. The ingestion sync path issues
+        un-refreshed bulks + older-generation deletion and then calls
+        :meth:`refresh_index` once so both changes become visible in the same
+        refresh (#871). A partial bulk or refresh failure fails the call (the
+        ingestion task retries as a unit; the index must never silently hold a
+        subset).
 
         The write is issued in bounded sub-batches of ``_BULK_BATCH_SIZE``
         chunks (#258): each chunk carries a ~20KB embedding, so one request per
@@ -730,10 +743,8 @@ class OpenSearchStore:
             )
         if chunks and refresh == "wait_for":
             # One explicit refresh covers every batch and every routing shard,
-            # unlike putting wait_for only on the final bulk. The response is
-            # the visibility acknowledgement ingestion needs before its Ready
-            # CAS (R2-001).
-            await self._request("POST", f"/{self._index}/_refresh")
+            # unlike putting wait_for only on the final bulk.
+            await self.refresh_index()
 
     async def _bulk_batch(self, chunks: Sequence[IndexedChunk], *, refresh: bool) -> None:
         """Issue one bounded ``_bulk`` request for ``chunks`` (fail closed)."""

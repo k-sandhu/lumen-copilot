@@ -242,6 +242,9 @@ class _FakeIndexStore:
     ) -> None:
         return None
 
+    async def refresh_index(self) -> None:
+        return None
+
     async def aclose(self) -> None:
         return None
 
