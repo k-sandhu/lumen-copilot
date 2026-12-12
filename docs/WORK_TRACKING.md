@@ -2,7 +2,7 @@
 
 What a fresh agent session reads **after** [AGENTS.md](../AGENTS.md). It tells you where work lives, how to claim it, and how work is structured.
 
-*Last reviewed: 2026-07-02.*
+*Last reviewed: 2026-12-12.*
 
 ---
 
@@ -27,20 +27,24 @@ Milestones are **thematic waves**, not the numbered iterations spec 0002 §7.3 o
 
 M2.5 and M3/M4 are **disjoint lanes** — a stabilization team and an agents team run concurrently without shared files. The one shared seam was [#192](https://github.com/k-sandhu/lumen-copilot/issues/192)↔[#207](https://github.com/k-sandhu/lumen-copilot/issues/207) (retrieval ↔ tool registry); [#207](https://github.com/k-sandhu/lumen-copilot/issues/207) has since merged, so [#192](https://github.com/k-sandhu/lumen-copilot/issues/192) now lands against the settled registry and the lanes are effectively fully disjoint.
 
-## Branch model
+## Branch, push & release model
 - `main` advances **only** by merging a PR with `Closes #<N>` — no direct commits to `main`.
 - One short-lived branch per issue: `feat/<#>-slug`, `fix/<#>-slug`, `docs/<#>-slug`, `chore/<#>-slug`.
+- **Keep WIP PRs as Draft** until local verification passes — draft PRs skip GitHub Actions completely so half-finished pushes never burn CI minutes.
+- **Test before pushing:** Run `python scripts/test_offload.py changed` before pushing or marking a PR ready. It automatically prioritizes any configured private LAN offload machine (`.env.offload.local`, git-ignored; see [local-test-offload.md](runbooks/local-test-offload.md)) and falls back locally.
+- **Light, path-filtered PR CI ([ADR-0026](architecture/0026-continuous-integration.md)):** Non-draft PRs run only the lanes matching changed files (`backend` lint/format/mypy, `frontend` lint/typecheck/build, `sandbox-runner` ruff+pytest, `infra` root tests + compose config, `qa-tracking`). Docs-only PRs skip heavy lanes, and `push` to `main` does not re-run CI. Run the full offline suite on demand via `python scripts/test_offload.py all` or `gh workflow run ci.yml -f full_suite=true`.
+- **Deliberate, QA-gated releases:** Never tag or cut a release on routine merges/pushes. Releases are cut intentionally after full offline + live QA verification — see [releasing.md](runbooks/releasing.md).
 - Board item → **Done** when the PR merges.
 
 ## The numbered workflow
 1. Pick an issue from **Ready**; assign yourself; move it to **In Progress** (*claim before editing*).
 2. Read `AGENTS.md` + the issue + any linked spec/ADR.
 3. If behavior is unspecified → write a spec / open an ADR and **confirm** (precedence §4) before implementing.
-4. *(once a test runner exists)* write the failing test first.
+4. Write the failing test first (including negative security/invariant cases per [spec 0004](specs/0004-security-and-domain-invariants.md)).
 5. Smallest implementation to green.
-6. *(once gates exist)* run `/verify`; for endpoint/data/auth/UI changes run `/verify-live` (round-trip + teardown).
+6. Verify locally / via private LAN offload **before pushing**: run `python scripts/test_offload.py changed` (or the targeted backend/frontend/sandbox-runner/infra commands). For endpoint/data/auth/UI changes, run a scoped live check with round-trip read-back and teardown.
 7. Update affected docs **in the same change**.
-8. Conventional-commit → push → open PR with `Closes #<N>`.
+8. Conventional-commit → push → open PR with `Closes #<N>` (keep as Draft if still iterating; mark Ready once verified so path-filtered PR CI runs cleanly once).
 9. On merge, board item → **Done**.
 
 ## Status definitions

@@ -12,7 +12,7 @@
 
 ## Read first
 1. [`AGENTS.md`](../../AGENTS.md) and the **acceptance criteria** of the feature(s) merged since the last pass.
-2. [`docs/specs/0001-open-decisions.md`](../specs/0001-open-decisions.md) — functional testing depends on a running stack (**OD-2**) and a local-run/verify path (**OD-5**). Until those close, see "Current limit".
+2. [`docs/qa/README.md`](../qa/README.md) (catalog, cases, and immutable run ledger) and [`docs/runbooks/releasing.md`](../runbooks/releasing.md) (QA-gated release criteria).
 
 ## Protocol
 1. **Identify** what merged since the last pass (recently `Done` features / fix PRs).
@@ -21,8 +21,10 @@
 4. **File one `type:bug` per defect** with: exact repro steps, expected vs. actual, the `area:*` it lives in, `severity:*`, and an `affects:` link to the feature/issue. One defect = one issue (don't batch).
 5. **Do not fix it.** Hand the bug to the Planner (triage) → Implementer (fix). A bug fix carries a regression test ([AGENTS.md §9](../../AGENTS.md)) once a test runner exists.
 
-## Current limit (until OD-2 + OD-5 close)
-There is no running stack yet. Until OD-2 (stack) and OD-5 (local-run / `/verify`) close, QA's scope is: verifying docs/specs match what shipped, link/contract integrity, the structural smoke checks ([AGENTS.md §10](../../AGENTS.md)), and filing **process** bugs (e.g., a merged PR whose docs weren't updated, a broken Definition of Ready). Functional/behavioral testing turns on when the stack does.
+## Verification & release readiness
+- Run full offline suites via private LAN offload (`python scripts/test_offload.py all`, see [local-test-offload.md](../runbooks/local-test-offload.md)) or on-demand GitHub Actions (`gh workflow run ci.yml -f full_suite=true`).
+- Exercise live end-to-end flows against the local Docker Compose stack (`docker compose -f docker-compose.yml -f docker-compose.fast.yml up -d --build`) and record runs in `qa/runs/` per [`docs/qa/README.md`](../qa/README.md).
+- Releases are **QA-gated** ([releasing.md](../runbooks/releasing.md)): a green full offline suite plus a recorded live QA pass with no open P0/P1 bugs is the signal that `main` is ready to tag.
 
 ## Definition of Done (a QA pass)
 - Every merged AC since the last pass was exercised (or explicitly `[s]` skipped with a reason).
