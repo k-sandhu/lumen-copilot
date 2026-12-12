@@ -170,7 +170,10 @@ def _group_and_order(
             raise QueryRejected("invalid_grouping")
         if any(order.column not in grouping for order in query.orders):
             raise QueryRejected("invalid_grouping")
-    grouped_fields = [_column(allowed, alias).physical for alias in query.groups]
+    grouped_columns = [_column(allowed, alias) for alias in query.groups]
+    if any(not column.orderable for column in grouped_columns):
+        raise QueryRejected("column_scope")
+    grouped_fields = [column.physical for column in grouped_columns]
     groups = [f'"source".{identifier(field)}' for field in grouped_fields]
     orders = []
     ordered_fields: set[str] = set()

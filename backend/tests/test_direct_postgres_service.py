@@ -169,6 +169,13 @@ async def test_page_rechecks_live_membership_and_generation_with_safe_audit() ->
         await service.query(**query, cursor=first.next_cursor)
     assert policy_change.value.code == "direct_query_invalid_cursor"
 
+    current_target = original_target.model_copy(
+        update={"source_principals": {READER: "different-source-reader", VIEWER: "source-viewer"}}
+    )
+    with pytest.raises(AppError) as changed_source_principal:
+        await service.query(**query, cursor=first.next_cursor)
+    assert changed_source_principal.value.code == "direct_query_invalid_cursor"
+
     current_target = original_target.model_copy(update={"generation": 2})
     with pytest.raises(AppError) as invalid:
         await service.query(**query, cursor=first.next_cursor)
@@ -177,6 +184,7 @@ async def test_page_rechecks_live_membership_and_generation_with_safe_audit() ->
     assert [item["outcome"].value for item in ledger.events] == [
         "allowed",
         "allowed",
+        "denied",
         "denied",
         "denied",
         "denied",

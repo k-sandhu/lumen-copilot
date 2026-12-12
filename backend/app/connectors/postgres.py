@@ -12,7 +12,7 @@ from urllib.parse import unquote, urlsplit
 
 import asyncpg  # type: ignore[import-untyped]
 
-from app.connectors.postgres_sql import WIDE_FLAG, CompiledQuery, ResultColumn
+from app.connectors.postgres_sql import WIDE_FLAG, CompiledQuery, ResultColumn, identifier
 from app.core.direct_postgres_settings import DirectPostgresTarget
 from app.domain.direct_query import ColumnType, View
 
@@ -48,12 +48,30 @@ WHERE role.rolname = current_user
 _VIEW_ATTESTATION = """
 SELECT c.relkind = 'v'
     AND pg_catalog.has_schema_privilege(n.oid, 'USAGE')
-    AND (
-        SELECT count(*) FROM pg_attribute a
-        WHERE a.attrelid = c.oid AND a.attname = ANY($3::name[])
+    AND EXISTS (
+        SELECT FROM pg_attribute a
+        WHERE a.attrelid = c.oid AND a.attname = $5::name
             AND a.attnum > 0 AND NOT a.attisdropped
-            AND a.atttypid IN ('text'::regtype, 'varchar'::regtype)
-    ) = 2
+    )
+    AND NOT EXISTS (
+        SELECT FROM pg_catalog.generate_subscripts($3::name[], 1) AS field(i)
+        WHERE NOT EXISTS (
+            SELECT FROM pg_attribute a
+            WHERE a.attrelid = c.oid AND a.attname = ($3::name[])[field.i]
+                AND a.attnum > 0 AND NOT a.attisdropped
+                AND CASE ($4::text[])[field.i]
+                    WHEN 'text' THEN a.atttypid IN ('text'::regtype, 'varchar'::regtype)
+                    WHEN 'integer' THEN a.atttypid IN (
+                        'int2'::regtype, 'int4'::regtype, 'int8'::regtype
+                    )
+                    WHEN 'decimal' THEN a.atttypid = 'numeric'::regtype
+                    WHEN 'boolean' THEN a.atttypid = 'bool'::regtype
+                    WHEN 'date' THEN a.atttypid = 'date'::regtype
+                    WHEN 'timestamp' THEN a.atttypid = 'timestamptz'::regtype
+                    ELSE FALSE
+                END
+        )
+    )
 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
 WHERE n.nspname = $1 AND c.relname = $2
 """
@@ -177,11 +195,19 @@ class PostgresConnector:
             async with connection.transaction(readonly=True):
                 if not await connection.fetchval(_ROLE_ATTESTATION):
                     raise DirectReadFailure("direct_query_role_denied")
+                relation = f"{identifier(view.schema)}.{identifier(view.relation)}"
+                await connection.execute(f"LOCK TABLE {relation} IN ACCESS SHARE MODE")
                 if not await connection.fetchval(
                     _VIEW_ATTESTATION,
                     view.schema,
                     view.relation,
-                    [view.tenant_column, view.principal_column],
+                    [
+                        view.tenant_column,
+                        view.principal_column,
+                        *(c.physical for c in view.columns),
+                    ],
+                    [ColumnType.TEXT, ColumnType.TEXT, *(c.kind for c in view.columns)],
+                    view.page_key,
                 ):
                     raise DirectReadFailure("direct_query_view_unavailable")
                 rows: list[tuple[Cell, ...]] = []

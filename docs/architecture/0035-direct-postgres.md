@@ -28,15 +28,17 @@ filters even when the view implements row-level security.
 
 Use a small parsed SQL subset and render its typed nodes against a declared
 allowlist. The application never runs supplied statement text. PostgreSQL
-read-only transactions are a second enforcement layer. The application
+read-only transactions are a second enforcement layer. Verify configured column
+types against the catalog while holding an access-share view lock through
+execution. The application
 compiler excludes unapproved expressions, schema or function selection,
 writes, exports and multiple statements.
 
 The role and transport decisions follow the PostgreSQL 16 reference for
 [read-only transactions](https://www.postgresql.org/docs/16/sql-set-transaction.html),
 [certificate verification](https://www.postgresql.org/docs/16/libpq-ssl.html),
-[security-invoker views](https://www.postgresql.org/docs/16/sql-createview.html)
-and the
+[view definitions](https://www.postgresql.org/docs/16/sql-createview.html),
+[access-share view locks](https://www.postgresql.org/docs/16/sql-lock.html), and the
 [asyncpg connection API](https://magicstack.github.io/asyncpg/current/api/index.html).
 
 ## Operational boundary
