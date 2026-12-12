@@ -71,6 +71,7 @@ _ALLOWED_CONFIG_KEYS = frozenset(
         "include_issues",
         "include_prs",
         "direct_only",
+        "collection_id",
     }
 )
 
@@ -746,6 +747,7 @@ class GitHubConnector:
                 "api.github.com",
                 "raw.githubusercontent.com",
             ),
+            extra_token_headers={"Accept": "application/json"},
         )
 
     @classmethod

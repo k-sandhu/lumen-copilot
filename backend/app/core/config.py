@@ -335,6 +335,12 @@ class Settings(PasswordHashingSettings):
         default=65_536, ge=1_024, alias="TELEMETRY_MAX_ATTRIBUTE_CHARS"
     )
 
+    # Local-dev/test-only escape hatch for Docker-hosted SaaS emulators (RFC-1918
+    # / IPv6 ULA private addresses). Link-local / cloud metadata (169.254.169.254),
+    # loopback, CGNAT, unspecified, reserved, and multicast remain strictly blocked.
+    # Refused at boot outside ENVIRONMENT=local|test (fail fast).
+    allow_private_egress: bool = Field(default=False, alias="ALLOW_PRIVATE_EGRESS")
+
     # --- Identity & auth (CC-3 / spec 0004 §2.3) ---
     # Symmetric signing secret for the access JWT. A dev default is provided so
     # the skeleton boots; production MUST override it (a deploy with the default
@@ -2053,6 +2059,15 @@ class Settings(PasswordHashingSettings):
     # The base64 dev vault key baked into the ``secrets_encryption_key`` default —
     # obviously insecure and refused outside ``local`` (mirrors the JWT rule).
     _DEV_SECRETS_KEY = "bHVtZW4tbG9jYWwtZGV2LXNlY3JldHMta2V5LTAwMDA="
+
+    @model_validator(mode="after")
+    def _reject_allow_private_egress_in_prod(self) -> Settings:
+        """Refuse private-network egress override outside local/test (risk:security)."""
+        if self.allow_private_egress and self.environment not in {"local", "test"}:
+            raise ValueError(
+                "ALLOW_PRIVATE_EGRESS is allowed only in ENVIRONMENT=local or ENVIRONMENT=test"
+            )
+        return self
 
     @model_validator(mode="after")
     def _reject_dev_jwt_secret_in_prod(self) -> Settings:

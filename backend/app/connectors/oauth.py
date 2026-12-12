@@ -28,7 +28,7 @@ import hashlib
 import json
 import secrets as pysecrets
 from dataclasses import dataclass, field
-from typing import Protocol
+from typing import Literal, Protocol
 from urllib.parse import urlencode
 from uuid import UUID
 
@@ -115,6 +115,9 @@ class OAuthSpec:
     client_secret: str
     allowed_hosts: tuple[str, ...] = ()
     extra_authorize_params: dict[str, str] = field(default_factory=dict)
+    token_request_format: Literal["form", "json"] = "form"
+    token_auth_method: Literal["body", "basic"] = "body"
+    extra_token_headers: dict[str, str] = field(default_factory=dict)
 
 
 class EgressNotAllowedError(Exception):
@@ -158,10 +161,12 @@ class _AuthenticatedPinnedTransport(httpx.AsyncBaseTransport):
         *,
         allowed_hosts: frozenset[str],
         access_token: str,
+        allow_private: bool = False,
     ) -> None:
         self._inner = inner
         self._allowed = allowed_hosts
         self._access_token = access_token
+        self._allow_private = allow_private
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         from app.net.egress import EgressBlockedError, pin_url_to_ip, resolve_safe_ip_async
@@ -177,7 +182,10 @@ class _AuthenticatedPinnedTransport(httpx.AsyncBaseTransport):
             raise EgressNotAllowedError(f"host {host!r} is not in the connector's pinned allowlist")
         try:
             # Off the event loop (#548); the returned IP is what we pin to below.
-            safe_ip = await resolve_safe_ip_async(host)
+            if self._allow_private:
+                safe_ip = await resolve_safe_ip_async(host, allow_private=True)
+            else:
+                safe_ip = await resolve_safe_ip_async(host)
         except EgressBlockedError as exc:
             raise EgressNotAllowedError(str(exc)) from exc
 
@@ -204,6 +212,7 @@ def build_authenticated_client(
     access_token: str,
     timeout: float,
     inner_transport: httpx.AsyncBaseTransport | None = None,
+    allow_private: bool = False,
 ) -> httpx.AsyncClient:
     """The framework-owned authenticated, guarded client (ADR-0019 §4).
 
@@ -221,7 +230,10 @@ def build_authenticated_client(
     inner = inner_transport if inner_transport is not None else httpx.AsyncHTTPTransport()
     return httpx.AsyncClient(
         transport=_AuthenticatedPinnedTransport(
-            inner, allowed_hosts=allowed, access_token=access_token
+            inner,
+            allowed_hosts=allowed,
+            access_token=access_token,
+            allow_private=allow_private,
         ),
         timeout=timeout,
     )
@@ -435,6 +447,38 @@ def _parse_token_response(resp: httpx.Response) -> TokenResponse:
     )
 
 
+async def _post_token_request(
+    http: httpx.AsyncClient,
+    spec: OAuthSpec,
+    payload: dict[str, str],
+) -> httpx.Response:
+    """Send a token-endpoint POST matching the provider's wire format and auth."""
+    body = dict(payload)
+    auth: httpx.Auth | httpx._client.UseClientDefault = httpx.USE_CLIENT_DEFAULT
+    if spec.token_auth_method == "basic":
+        auth = httpx.BasicAuth(spec.client_id, spec.client_secret)
+    else:
+        body["client_id"] = spec.client_id
+        body["client_secret"] = spec.client_secret
+
+    headers = dict(spec.extra_token_headers) if spec.extra_token_headers else None
+    if spec.token_request_format == "json":
+        return await http.post(
+            spec.token_url,
+            json=body,
+            auth=auth,
+            headers=headers,
+            timeout=_TOKEN_TIMEOUT_SECONDS,
+        )
+    return await http.post(
+        spec.token_url,
+        data=body,
+        auth=auth,
+        headers=headers,
+        timeout=_TOKEN_TIMEOUT_SECONDS,
+    )
+
+
 async def exchange_code(
     http: httpx.AsyncClient,
     spec: OAuthSpec,
@@ -446,17 +490,15 @@ async def exchange_code(
     """Exchange an authorization code (server-side, PKCE verifier attached)."""
     _require_https(spec.token_url)
     try:
-        resp = await http.post(
-            spec.token_url,
-            data={
+        resp = await _post_token_request(
+            http,
+            spec,
+            {
                 "grant_type": "authorization_code",
                 "code": code,
                 "redirect_uri": redirect_uri,
-                "client_id": spec.client_id,
-                "client_secret": spec.client_secret,
                 "code_verifier": code_verifier,
             },
-            timeout=_TOKEN_TIMEOUT_SECONDS,
         )
     except httpx.HTTPError as exc:
         raise OAuthExchangeError(
@@ -474,15 +516,13 @@ async def refresh_access_token(
     """Run the refresh grant; raises :class:`OAuthGrantDeadError` on ``invalid_grant``."""
     _require_https(spec.token_url)
     try:
-        resp = await http.post(
-            spec.token_url,
-            data={
+        resp = await _post_token_request(
+            http,
+            spec,
+            {
                 "grant_type": "refresh_token",
                 "refresh_token": refresh_token,
-                "client_id": spec.client_id,
-                "client_secret": spec.client_secret,
             },
-            timeout=_TOKEN_TIMEOUT_SECONDS,
         )
     except httpx.HTTPError as exc:
         raise OAuthExchangeError(

@@ -527,6 +527,7 @@ class ConfluenceConnector:
                 "audience": "api.atlassian.com",
                 "prompt": "consent",
             },
+            token_request_format="json",
         )
 
     @classmethod

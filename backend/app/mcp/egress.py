@@ -64,8 +64,9 @@ class _SsrfGuardTransport(httpx.AsyncBaseTransport):
     request to the validated IP (Host header + SNI preserved).
     """
 
-    def __init__(self, inner: httpx.AsyncBaseTransport) -> None:
+    def __init__(self, inner: httpx.AsyncBaseTransport, *, allow_private: bool = False) -> None:
         self._inner = inner
+        self._allow_private = allow_private
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         url = str(request.url)
@@ -86,7 +87,10 @@ class _SsrfGuardTransport(httpx.AsyncBaseTransport):
         # inline getaddrinfo would park the whole event loop per hop (#548). The
         # IP it returns is still the one the connection is pinned to below.
         try:
-            safe_ip = await resolve_safe_ip_async(host)
+            if self._allow_private:
+                safe_ip = await resolve_safe_ip_async(host, allow_private=True)
+            else:
+                safe_ip = await resolve_safe_ip_async(host)
         except EgressBlockedError as exc:
             raise McpEgressBlockedError(str(exc)) from exc
 
@@ -116,6 +120,7 @@ def build_guarded_client(
     default_timeout_seconds: float,
     user_agent: str,
     inner_transport: httpx.AsyncBaseTransport | None = None,
+    allow_private: bool = False,
 ) -> httpx.AsyncClient:
     """Build the SSRF-guarded :class:`httpx.AsyncClient` the SDK transports use.
 
@@ -139,7 +144,10 @@ def build_guarded_client(
     if headers:
         merged_headers.update(headers)
     return httpx.AsyncClient(
-        transport=_SsrfGuardTransport(inner_transport or httpx.AsyncHTTPTransport()),
+        transport=_SsrfGuardTransport(
+            inner_transport or httpx.AsyncHTTPTransport(),
+            allow_private=allow_private,
+        ),
         follow_redirects=True,
         timeout=timeout if timeout is not None else httpx.Timeout(default_timeout_seconds),
         headers=merged_headers,

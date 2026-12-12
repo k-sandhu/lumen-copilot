@@ -21,11 +21,11 @@
 import { FreshnessPill, Icon, PermissionPill, StatusDot } from '@/ui';
 import { cn } from '@/lib/cn';
 import type { ApiError } from '@/api';
-import type { Source } from '../model/types';
+import type { ManagedSource, Source } from '../model/types';
 import {
   aclFreshness,
   freshness,
-  isGdriveSource,
+  isManagedSource,
   modeLabel,
   sourceDetail,
   sourceGlyph,
@@ -79,7 +79,7 @@ export function SourceCard({
   // Who can retrieve it, as visible pill text (#556, ADR-0022 §6).
   const scope = sourceScope(source);
 
-  const managed = isGdriveSource(source);
+  const managed = isManagedSource(source);
   // Managed-source mutations are admin-gated at action time (ADR-0019 §1, INV-5):
   // a non-admin gets NO affordances on a gdrive card.
   const canMutate = !managed || isAdmin;
@@ -251,7 +251,7 @@ export function SourceCard({
 }
 
 /** The mirrored-ACL freshness pill (managed sources only). */
-function AclFreshness({ source }: { source: Extract<Source, { type: 'gdrive' }> }) {
+function AclFreshness({ source }: { source: ManagedSource }) {
   const acl = aclFreshness(source);
   return (
     <FreshnessPill label={acl.label} stale={acl.stale} title={source.acl_synced_at ?? undefined} />

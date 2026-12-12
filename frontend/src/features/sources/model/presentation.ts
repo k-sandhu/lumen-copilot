@@ -15,6 +15,7 @@ import type {
   ConnectErrorReason,
   GdriveSource,
   GdriveSourceConfig,
+  ManagedSource,
   Source,
   SourceStatus,
   StatusTone,
@@ -23,6 +24,11 @@ import type {
 /** Narrow a `Source` to its managed `gdrive` branch (the discriminant is `type`). */
 export function isGdriveSource(source: Source): source is GdriveSource {
   return source.type === 'gdrive';
+}
+
+/** Narrow a `Source` to any managed OAuth connector branch (`gdrive` | `confluence` | `jira` | `notion`). */
+export function isManagedSource(source: Source): source is ManagedSource {
+  return source.type !== 'web';
 }
 
 /** Map a sync status to a StatusDot tone (ADR-0009 §4 + ADR-0019 §1 lifecycle). */
@@ -83,31 +89,80 @@ export function statusBadge(status: SourceStatus): { modifier: string; label: st
  * fixed glyph.
  */
 export function sourceGlyph(source: Source): string {
-  if (isGdriveSource(source)) return 'GD';
-  const host = safeHost(source.config.url);
-  if (!host) return 'WB';
-  const bare = host.replace(/^www\./, '');
-  const letters = bare.replace(/[^a-z0-9]/gi, '');
-  return (letters.slice(0, 2) || 'WB').toUpperCase();
+  switch (source.type) {
+    case 'gdrive':
+      return 'GD';
+    case 'confluence':
+      return 'CF';
+    case 'jira':
+      return 'JR';
+    case 'notion':
+      return 'NT';
+    case 'github':
+      return 'GH';
+    case 'web': {
+      const host = safeHost(source.config.url);
+      if (!host) return 'WB';
+      const bare = host.replace(/^www\./, '');
+      const letters = bare.replace(/[^a-z0-9]/gi, '');
+      return (letters.slice(0, 2) || 'WB').toUpperCase();
+    }
+  }
 }
 
 /**
  * The display name for a source card — the URL host for `web` (falling back to
- * the raw URL), the connector name for `gdrive`.
+ * the raw URL), the connector name for managed connectors.
  */
 export function sourceName(source: Source): string {
-  if (isGdriveSource(source)) return 'Google Drive';
-  return safeHost(source.config.url) ?? source.config.url;
+  switch (source.type) {
+    case 'gdrive':
+      return 'Google Drive';
+    case 'confluence':
+      return 'Confluence';
+    case 'jira':
+      return 'Jira';
+    case 'notion':
+      return 'Notion';
+    case 'github':
+      return 'GitHub';
+    case 'web':
+      return safeHost(source.config.url) ?? source.config.url;
+  }
 }
 
 /**
  * The secondary line under the card title: the URL for `web`, the synced scope
- * for `gdrive` (My Drive / a folder / a Shared Drive — the closed
- * mode-discriminated config, ADR-0019 §5).
+ * for managed connectors.
  */
 export function sourceDetail(source: Source): string {
-  if (!isGdriveSource(source)) return source.config.url;
-  return gdriveScopeLabel(source.config);
+  switch (source.type) {
+    case 'gdrive':
+      return gdriveScopeLabel(source.config);
+    case 'confluence':
+      return `Spaces: ${source.config.space_keys.join(', ')}`;
+    case 'jira':
+      return source.config.project_keys?.length
+        ? `Projects: ${source.config.project_keys.join(', ')}`
+        : `Cloud ${source.config.cloud_id}`;
+    case 'notion':
+      switch (source.config.mode) {
+        case 'workspace':
+          return 'Workspace';
+        case 'page':
+          return `Page ${source.config.root_page_id}`;
+        case 'database':
+          return `Database ${source.config.database_id}`;
+      }
+      break;
+    case 'github':
+      if (source.config.repos?.length) {
+        return `Repos: ${source.config.repos.join(', ')}`;
+      }
+      return source.config.org ? `Org: ${source.config.org}` : 'GitHub';
+    case 'web':
+      return source.config.url;
+  }
 }
 
 /** Human label for a gdrive config's synced scope. */
@@ -147,36 +202,81 @@ export interface SourceScope {
  *   else to show, and guessing a wider scope would mislead.
  */
 export function sourceScope(source: Source): SourceScope {
-  if (isGdriveSource(source)) {
-    return {
-      level: 'restricted',
-      label: 'Drive permissions',
-      title: "Access mirrors Google Drive's own file permissions — never widened",
-    };
+  switch (source.type) {
+    case 'gdrive':
+      return {
+        level: 'restricted',
+        label: 'Drive permissions',
+        title: "Access mirrors Google Drive's own file permissions — never widened",
+      };
+    case 'confluence':
+      return {
+        level: 'restricted',
+        label: 'Confluence permissions',
+        title: 'Access mirrors Confluence space and page read restrictions — never widened',
+      };
+    case 'jira':
+      return {
+        level: 'restricted',
+        label: 'Jira permissions',
+        title: 'Access mirrors Jira project browse and issue security rules — never widened',
+      };
+    case 'notion':
+      return {
+        level: 'restricted',
+        label: 'Notion permissions',
+        title: 'Access mirrors Notion page permissions — never widened',
+      };
+    case 'github':
+      return {
+        level: 'restricted',
+        label: 'GitHub permissions',
+        title: 'Access mirrors GitHub repository and team permissions — never widened',
+      };
+    case 'web':
+      return { level: 'granted', label: 'Private', title: 'Only you can retrieve this source' };
   }
-  return { level: 'granted', label: 'Private', title: 'Only you can retrieve this source' };
 }
 
 /** Human label for the connector mode line. */
 export function modeLabel(source: Source): string {
-  if (isGdriveSource(source)) {
-    switch (source.config.mode) {
-      case 'my_drive':
-        return 'Google Drive · My Drive · Read-only';
-      case 'folder':
-        return 'Google Drive · Folder · Read-only';
-      case 'shared_drive':
-        return 'Google Drive · Shared Drive · Read-only';
-    }
-  }
-  switch (source.config.mode) {
-    case 'feed':
-      return 'Feed · Read-only';
-    case 'sitemap':
-      return 'Sitemap · Read-only';
-    case 'page':
-    default:
-      return 'Web page · Read-only';
+  switch (source.type) {
+    case 'gdrive':
+      switch (source.config.mode) {
+        case 'my_drive':
+          return 'Google Drive · My Drive · Read-only';
+        case 'folder':
+          return 'Google Drive · Folder · Read-only';
+        case 'shared_drive':
+          return 'Google Drive · Shared Drive · Read-only';
+      }
+      break;
+    case 'confluence':
+      return 'Confluence · Spaces · Read-only';
+    case 'jira':
+      return 'Jira · Projects · Read-only';
+    case 'notion':
+      switch (source.config.mode) {
+        case 'workspace':
+          return 'Notion · Workspace · Read-only';
+        case 'page':
+          return 'Notion · Page · Read-only';
+        case 'database':
+          return 'Notion · Database · Read-only';
+      }
+      break;
+    case 'github':
+      return 'GitHub · Repositories · Read-only';
+    case 'web':
+      switch (source.config.mode) {
+        case 'feed':
+          return 'Feed · Read-only';
+        case 'sitemap':
+          return 'Sitemap · Read-only';
+        case 'page':
+        default:
+          return 'Web page · Read-only';
+      }
   }
 }
 
@@ -235,7 +335,7 @@ export function freshness(
  * `null` acl_synced_at (before the first sync) renders as "not yet mirrored".
  */
 export function aclFreshness(
-  source: GdriveSource,
+  source: ManagedSource,
   now: number = Date.now(),
 ): { label: string; stale: boolean } {
   const rel = relativeTime(source.acl_synced_at, now);

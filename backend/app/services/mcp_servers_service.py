@@ -251,6 +251,7 @@ class McpServersService:
         endpoint_allowlist: frozenset[str] = frozenset(),
         connect_timeout_seconds: float = 15.0,
         call_timeout_seconds: float = 30.0,
+        allow_private_egress: bool = False,
     ) -> None:
         self._session = session
         self._servers = McpServerRepository(session, tenant_id)
@@ -273,6 +274,7 @@ class McpServersService:
         self._endpoint_allowlist = endpoint_allowlist
         self._connect_timeout_seconds = connect_timeout_seconds
         self._call_timeout_seconds = call_timeout_seconds
+        self._allow_private_egress = allow_private_egress
 
     # --- internal helpers ---------------------------------------------------
 
@@ -350,7 +352,10 @@ class McpServersService:
                 code="endpoint_blocked",
             )
         try:
-            await resolve_safe_ip_async(host)
+            if getattr(self, "_allow_private_egress", False):
+                await resolve_safe_ip_async(host, allow_private=True)
+            else:
+                await resolve_safe_ip_async(host)
         except EgressBlockedError as exc:
             raise ValidationError(str(exc), code="endpoint_blocked") from exc
 
@@ -404,6 +409,7 @@ class McpServersService:
                 allowed_transports=self._allowed_transports,
                 endpoint_allowlist=self._endpoint_allowlist,
                 rate_limit=self._tenant_rate_limit,
+                allow_private=self._allow_private_egress,
             )
         )
 
@@ -776,6 +782,7 @@ class McpClientParams:
     allowed_transports: frozenset[McpTransport]
     endpoint_allowlist: frozenset[str]
     rate_limit: RateLimitCheck
+    allow_private: bool = False
 
 
 class McpClientFactory(Protocol):
@@ -794,6 +801,7 @@ def default_mcp_client_factory(params: McpClientParams) -> McpClient:
         allowed_transports=params.allowed_transports,
         endpoint_allowlist=params.endpoint_allowlist,
         rate_limit=params.rate_limit,
+        allow_private=params.allow_private,
     )
 
 
@@ -817,6 +825,7 @@ def build_transport_client_factory(
             endpoint_allowlist=params.endpoint_allowlist,
             rate_limit=params.rate_limit,
             inner_transport=inner_transport,
+            allow_private=params.allow_private,
         )
 
     return _factory
@@ -882,6 +891,7 @@ def build_mcp_servers_service(
         endpoint_allowlist=settings.mcp_endpoint_allowlist,
         connect_timeout_seconds=settings.mcp_connect_timeout_seconds,
         call_timeout_seconds=settings.mcp_call_timeout_seconds,
+        allow_private_egress=settings.allow_private_egress,
     )
 
 

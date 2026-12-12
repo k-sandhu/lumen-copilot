@@ -34,7 +34,7 @@ import {
   connectReturnErrorMessage,
   connectSourceErrorMessage,
   deleteSourceErrorMessage,
-  isGdriveSource,
+  isManagedSource,
   relativeTime,
   sourceDetail,
   sourceName,
@@ -430,7 +430,7 @@ function summarize(items: Source[]): {
     if (
       s.status === 'error' ||
       s.status === 'pending_auth' ||
-      (isGdriveSource(s) && s.reauthorize_required)
+      (isManagedSource(s) && s.reauthorize_required)
     ) {
       attention += 1;
     }

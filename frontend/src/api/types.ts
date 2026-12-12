@@ -1248,7 +1248,7 @@ export interface AutonomyPolicyUpdate {
  * OAuth connector (ADR-0019 §5): read-only Google Drive with mirrored per-file
  * ACLs. Future connectors add their own values here, each behind its own ADR.
  */
-export type SourceType = 'web' | 'gdrive';
+export type SourceType = 'web' | 'gdrive' | 'confluence' | 'jira' | 'notion' | 'github';
 
 /**
  * How a `web` source's URL is interpreted (ADR-0009 §2). `page` = one URL → one
@@ -1317,14 +1317,63 @@ export interface GdriveSharedDriveConfig {
  */
 export type GdriveSourceConfig = GdriveMyDriveConfig | GdriveFolderConfig | GdriveSharedDriveConfig;
 
+export interface ConfluenceSourceConfig {
+  cloud_id: string;
+  space_keys: string[];
+  site_url?: string;
+  include_attachments?: boolean;
+  include_comments?: boolean;
+}
+
+export interface JiraSourceConfig {
+  cloud_id: string;
+  site_url?: string;
+  project_keys?: string[];
+}
+
+export interface NotionWorkspaceConfig {
+  mode: 'workspace';
+  root_page_id?: never;
+  database_id?: never;
+}
+
+export interface NotionPageConfig {
+  mode: 'page';
+  root_page_id: string;
+  database_id?: never;
+}
+
+export interface NotionDatabaseConfig {
+  mode: 'database';
+  database_id: string;
+  root_page_id?: never;
+}
+
+export type NotionSourceConfig =
+  | NotionWorkspaceConfig
+  | NotionPageConfig
+  | NotionDatabaseConfig;
+
+export interface GitHubSourceConfig {
+  org?: string;
+  repos?: string[];
+  branch?: string;
+  include_code?: boolean;
+  include_issues?: boolean;
+  include_prs?: boolean;
+  direct_only?: boolean;
+}
+
 /**
- * A connector configuration — the additive union of every per-type config,
- * discriminated by `mode` (the web modes and the gdrive modes are disjoint
- * value sets). The discriminated `Source` branches bind the specific shapes
- * (`WebSource.config` → `WebSourceConfig`, `GdriveSource.config` →
- * `GdriveSourceConfig`), so cross-type mixes stay invalid there.
+ * A connector configuration — the additive union of every per-type config.
  */
-export type SourceConfig = WebSourceConfig | GdriveSourceConfig;
+export type SourceConfig =
+  | WebSourceConfig
+  | GdriveSourceConfig
+  | ConfluenceSourceConfig
+  | JiraSourceConfig
+  | NotionSourceConfig
+  | GitHubSourceConfig;
 
 /**
  * A `web` source — owner-scoped (only the owner retrieves its content, spec
@@ -1395,11 +1444,86 @@ export interface GdriveSource {
   updated_at: string;
 }
 
+export interface ConfluenceSource {
+  id: string;
+  type: 'confluence';
+  config: ConfluenceSourceConfig;
+  status: SourceStatus;
+  indexed_count: number;
+  last_synced_at?: string | null;
+  last_error?: string;
+  connected_account: ConnectedAccount | null;
+  acl_synced_at: string | null;
+  unmapped_acl_count: number | null;
+  reauthorize_required: boolean;
+  owner_id: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface JiraSource {
+  id: string;
+  type: 'jira';
+  config: JiraSourceConfig;
+  status: SourceStatus;
+  indexed_count: number;
+  last_synced_at?: string | null;
+  last_error?: string;
+  connected_account: ConnectedAccount | null;
+  acl_synced_at: string | null;
+  unmapped_acl_count: number | null;
+  reauthorize_required: boolean;
+  owner_id: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface NotionSource {
+  id: string;
+  type: 'notion';
+  config: NotionSourceConfig;
+  status: SourceStatus;
+  indexed_count: number;
+  last_synced_at?: string | null;
+  last_error?: string;
+  connected_account: ConnectedAccount | null;
+  acl_synced_at: string | null;
+  unmapped_acl_count: number | null;
+  reauthorize_required: boolean;
+  owner_id: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface GitHubSource {
+  id: string;
+  type: 'github';
+  config: GitHubSourceConfig;
+  status: SourceStatus;
+  indexed_count: number;
+  last_synced_at?: string | null;
+  last_error?: string;
+  connected_account: ConnectedAccount | null;
+  acl_synced_at: string | null;
+  unmapped_acl_count: number | null;
+  reauthorize_required: boolean;
+  owner_id: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export type ManagedSource =
+  | GdriveSource
+  | ConfluenceSource
+  | JiraSource
+  | NotionSource
+  | GitHubSource;
+
 /**
  * One connected source, tenant-scoped (ADR-0009 §4/§5, spec 0004 INV-1/INV-2)
- * — DISCRIMINATED by `type` (`web` | `gdrive`).
+ * — DISCRIMINATED by `type` (`web` | `gdrive` | `confluence` | `jira` | `notion`).
  */
-export type Source = WebSource | GdriveSource;
+export type Source = WebSource | ManagedSource;
 
 /** 200 from GET /sources — a cursor page of sources. */
 export interface SourceList {
@@ -1429,8 +1553,34 @@ export interface GdriveSourceCreate {
   config: GdriveSourceConfig;
 }
 
+export interface ConfluenceSourceCreate {
+  type: 'confluence';
+  config: ConfluenceSourceConfig;
+}
+
+export interface JiraSourceCreate {
+  type: 'jira';
+  config: JiraSourceConfig;
+}
+
+export interface NotionSourceCreate {
+  type: 'notion';
+  config: NotionSourceConfig;
+}
+
+export interface GitHubSourceCreate {
+  type: 'github';
+  config: GitHubSourceConfig;
+}
+
 /** Add a source, discriminated by `type`. */
-export type SourceCreate = WebSourceCreate | GdriveSourceCreate;
+export type SourceCreate =
+  | WebSourceCreate
+  | GdriveSourceCreate
+  | ConfluenceSourceCreate
+  | JiraSourceCreate
+  | NotionSourceCreate
+  | GitHubSourceCreate;
 
 /**
  * 200 from POST /sources/{id}/connect — the provider consent URL for a managed

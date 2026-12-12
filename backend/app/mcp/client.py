@@ -227,6 +227,7 @@ class McpClient:
         endpoint_allowlist: frozenset[str] = frozenset(),
         rate_limit: RateLimitCheck | None = None,
         inner_transport: httpx.AsyncBaseTransport | None = None,
+        allow_private: bool = False,
     ) -> None:
         self._auth_resolver = auth_resolver
         self._connect_timeout_seconds = connect_timeout_seconds
@@ -241,6 +242,7 @@ class McpClient:
         # (e.g. ASGITransport onto a fixture MCP server) while the SSRF guard still
         # wraps it. Production leaves this ``None`` (a real network transport).
         self._inner_transport = inner_transport
+        self._allow_private = allow_private
 
     async def connect(self, server: McpServerConfig) -> McpSession:
         """Open + handshake a guarded transport to ``server``; return a session.
@@ -427,6 +429,7 @@ class McpClient:
             default_timeout_seconds=self._connect_timeout_seconds,
             user_agent=self._user_agent,
             inner_transport=self._inner_transport,
+            allow_private=self._allow_private,
         )
         try:
             if server.transport is McpTransport.STREAMABLE_HTTP:

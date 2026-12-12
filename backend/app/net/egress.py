@@ -51,14 +51,37 @@ class EgressBlockedError(Exception):
 # never a publicly-routable tenant target — a common SSRF pivot.
 _CGNAT_V4 = ipaddress.ip_network("100.64.0.0/10")
 
+# RFC-1918 + IPv6 ULA ranges — the ONLY private ranges permitted when
+# ``allow_private=True`` (explicitly opt-in in local/test for Docker emulators).
+# Loopback, link-local / cloud metadata (169.254.169.254), CGNAT, unspecified,
+# reserved, and multicast are NEVER permitted even when ``allow_private=True``.
+_RFC1918_OR_ULA = (
+    ipaddress.ip_network("10.0.0.0/8"),
+    ipaddress.ip_network("172.16.0.0/12"),
+    ipaddress.ip_network("192.168.0.0/16"),
+    ipaddress.ip_network("fc00::/7"),
+)
 
-def is_blocked_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+
+def _is_rfc1918_or_ula(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    return any(ip in net for net in _RFC1918_OR_ULA)
+
+
+def is_blocked_ip(
+    ip: ipaddress.IPv4Address | ipaddress.IPv6Address,
+    *,
+    allow_private: bool = False,
+) -> bool:
     """True when ``ip`` is in a range a server-side connection must never reach.
 
     Blocks loopback, private (RFC-1918 + IPv6 ULA), link-local (incl. the
     cloud-metadata ``169.254.169.254``), CGNAT (100.64.0.0/10), unspecified,
     reserved, and multicast. IPv4-mapped IPv6 addresses are unwrapped first so
     ``::ffff:127.0.0.1`` cannot smuggle a loopback target past the check.
+
+    When ``allow_private=True`` (local/test Docker emulators only), RFC-1918
+    and IPv6 ULA addresses are permitted; loopback, link-local/metadata, CGNAT,
+    unspecified, reserved, and multicast remain strictly blocked.
     """
     # Unwrap an IPv4-mapped IPv6 address (``::ffff:a.b.c.d``) to its IPv4 form so
     # the IPv4 range checks below apply — otherwise a mapped loopback slips by.
@@ -67,7 +90,6 @@ def is_blocked_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
 
     if (
         ip.is_loopback
-        or ip.is_private  # RFC-1918 (v4) / ULA fc00::/7 (v6)
         or ip.is_link_local  # 169.254.0.0/16 incl. metadata; fe80::/10
         or ip.is_unspecified  # 0.0.0.0 / ::
         or ip.is_reserved
@@ -76,10 +98,12 @@ def is_blocked_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
         return True
     if isinstance(ip, ipaddress.IPv4Address) and ip in _CGNAT_V4:
         return True
+    if ip.is_private:
+        return not (allow_private and _is_rfc1918_or_ula(ip))
     return False
 
 
-def check_ip_literal(host: str) -> None:
+def check_ip_literal(host: str, *, allow_private: bool = False) -> None:
     """If ``host`` is an IP literal in a blocked range, raise; a hostname is a no-op.
 
     The synchronous, DNS-free half of the guard: an IP-literal host is range-
@@ -93,13 +117,13 @@ def check_ip_literal(host: str) -> None:
         literal = ipaddress.ip_address(host)
     except ValueError:
         return  # a hostname — resolved later
-    if is_blocked_ip(literal):
+    if is_blocked_ip(literal, allow_private=allow_private):
         raise EgressBlockedError(
             f"address {host} is in a blocked range (loopback/private/link-local/metadata)"
         )
 
 
-def resolve_safe_ip(host: str) -> str:
+def resolve_safe_ip(host: str, *, allow_private: bool = False) -> str:
     """Resolve ``host`` and return one validated, non-blocked IP literal, or raise.
 
     Resolves **all** A/AAAA records and rejects the host if *any* of them is a
@@ -118,7 +142,7 @@ def resolve_safe_ip(host: str) -> str:
     except ValueError:
         pass
     else:
-        if is_blocked_ip(literal):
+        if is_blocked_ip(literal, allow_private=allow_private):
             raise EgressBlockedError(
                 f"address {host} is in a blocked range (loopback/private/link-local/metadata)"
             )
@@ -136,7 +160,7 @@ def resolve_safe_ip(host: str) -> str:
             ip = ipaddress.ip_address(addr)
         except ValueError:  # pragma: no cover — getaddrinfo returns valid literals
             raise EgressBlockedError(f"unparseable address for host {host!r}") from None
-        if is_blocked_ip(ip):
+        if is_blocked_ip(ip, allow_private=allow_private):
             raise EgressBlockedError(
                 f"host {host!r} resolves to a blocked address ({addr}); "
                 "loopback/private/link-local/metadata targets are refused"
@@ -148,7 +172,7 @@ def resolve_safe_ip(host: str) -> str:
     return resolved[0]
 
 
-async def resolve_safe_ip_async(host: str) -> str:
+async def resolve_safe_ip_async(host: str, *, allow_private: bool = False) -> str:
     """:func:`resolve_safe_ip` for callers on an event loop — DNS runs on a thread.
 
     ``resolve_safe_ip`` resolves through the blocking ``socket.getaddrinfo``.
@@ -175,7 +199,11 @@ async def resolve_safe_ip_async(host: str) -> str:
     try:
         ipaddress.ip_address(host)
     except ValueError:
+        if allow_private:
+            return await asyncio.to_thread(resolve_safe_ip, host, allow_private=True)
         return await asyncio.to_thread(resolve_safe_ip, host)
+    if allow_private:
+        return resolve_safe_ip(host, allow_private=True)
     return resolve_safe_ip(host)
 
 

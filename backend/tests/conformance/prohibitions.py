@@ -244,6 +244,7 @@ FORBIDDEN_SETTINGS: dict[str, str] = {
     "sandbox_runner_token": "Lumen's sandbox-runner credential — never connector-owned",
     "telemetry_traces_api_key": "Lumen's trace-store credential (ADR-0027)",
     "jwt_secret": "Lumen's token-signing key",
+    "allow_private_egress": "Lumen's SSRF network-egress boundary — never connector-owned",
     "test_fast_password_hashing": "Lumen's password-hashing policy — never connector-owned",
     "secrets_encryption_key": (
         "the vault's master key — reading it is the secrets-service prohibition "

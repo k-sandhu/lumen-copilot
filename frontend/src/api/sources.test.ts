@@ -104,10 +104,13 @@ describe('sources api boundary', () => {
       }),
     );
     const res = await listSources();
-    expect(res.items[0]?.type).toBe('web');
-    expect(res.items[0]?.config.mode).toBe('page');
-    expect(res.items[0]?.status).toBe('ready');
-    expect(res.items[0]?.indexed_count).toBe(12);
+    const first = res.items[0];
+    expect(first?.type).toBe('web');
+    if (first?.type === 'web') {
+      expect(first.config.mode).toBe('page');
+    }
+    expect(first?.status).toBe('ready');
+    expect(first?.indexed_count).toBe(12);
   });
 
   it('POST /sources adds a web source ({type, url}) → pending', async () => {

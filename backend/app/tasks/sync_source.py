@@ -789,7 +789,10 @@ async def _build_run(
     # raises inside the guard before the Authorization header could leave.
     return ConnectorRun(
         http=build_authenticated_client(
-            spec, access_token=token.access_token, timeout=_RUN_TIMEOUT_SECONDS
+            spec,
+            access_token=token.access_token,
+            timeout=_RUN_TIMEOUT_SECONDS,
+            allow_private=settings.allow_private_egress,
         ),
         acl_context=acl_context,
     )

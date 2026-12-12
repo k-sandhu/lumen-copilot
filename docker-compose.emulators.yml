@@ -1,0 +1,99 @@
+# Optional local-dev overlay connecting Lumen Copilot to the external `emulators`
+# Docker stack (https://github.com/k-sandhu/emulators).
+#
+# Never use this overlay outside local development: ALLOW_PRIVATE_EGRESS is
+# refused at boot outside ENVIRONMENT=local|test.
+#
+# Usage:
+#   1. Start the emulators stack (creates `emulators-vendors` network & `emulators-certs` volume):
+#        docker compose -f ../emulators/docker-compose.yml up -d --build
+#   2. Start Lumen Copilot with this overlay:
+#        docker compose -f docker-compose.yml -f docker-compose.emulators.yml up -d
+
+services:
+  halcyon-analytics-db:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "/init-tls.sh"]
+    environment:
+      POSTGRES_USER: halcyon_admin
+      POSTGRES_PASSWORD: ${HALCYON_ANALYTICS_ADMIN_PASSWORD:-halcyon_admin_local_dev}
+      POSTGRES_DB: halcyon_analytics
+    volumes:
+      - ./docker/emulators/halcyon-analytics/init-tls.sh:/init-tls.sh:ro
+      - ./docker/emulators/halcyon-analytics/01-halcyon-schema.sql:/docker-entrypoint-initdb.d/01-halcyon-schema.sql:ro
+      - halcyon-pg-certs:/pg-certs
+      - halcyon-analytics-data:/var/lib/postgresql/data
+    networks:
+      default:
+        aliases:
+          - halcyon-analytics.internal
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U halcyon_admin -d halcyon_analytics"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    env_file:
+      - path: .env.emulators
+        required: false
+    environment:
+      ALLOW_PRIVATE_EGRESS: ${ALLOW_PRIVATE_EGRESS:-true}
+      SSL_CERT_FILE: /emulator-certs/ca-bundle.pem
+      REQUESTS_CA_BUNDLE: /emulator-certs/ca-bundle.pem
+      GDRIVE_OAUTH_CLIENT_ID: ${GDRIVE_OAUTH_CLIENT_ID:-1234567890-emulator.apps.googleusercontent.com}
+      GDRIVE_OAUTH_CLIENT_SECRET: ${GDRIVE_OAUTH_CLIENT_SECRET:-emulator-secret}
+      CONFLUENCE_OAUTH_CLIENT_ID: ${CONFLUENCE_OAUTH_CLIENT_ID:-emulator-client}
+      CONFLUENCE_OAUTH_CLIENT_SECRET: ${CONFLUENCE_OAUTH_CLIENT_SECRET:-emulator-secret}
+      JIRA_OAUTH_CLIENT_ID: ${JIRA_OAUTH_CLIENT_ID:-emulator-client}
+      JIRA_OAUTH_CLIENT_SECRET: ${JIRA_OAUTH_CLIENT_SECRET:-emulator-secret}
+      NOTION_OAUTH_CLIENT_ID: ${NOTION_OAUTH_CLIENT_ID:-notion-client}
+      NOTION_OAUTH_CLIENT_SECRET: ${NOTION_OAUTH_CLIENT_SECRET:-notion-secret}
+      GITHUB_OAUTH_CLIENT_ID: ${GITHUB_OAUTH_CLIENT_ID:-github-emulator-client}
+      GITHUB_OAUTH_CLIENT_SECRET: ${GITHUB_OAUTH_CLIENT_SECRET:-github-emulator-secret}
+    volumes:
+      - emulators-certs:/emulator-certs:ro
+      - halcyon-pg-certs:/pg-certs:ro
+    networks:
+      - default
+      - sandbox-net
+      - emulators-vendors
+
+  worker:
+    env_file:
+      - path: .env.emulators
+        required: false
+    environment:
+      ALLOW_PRIVATE_EGRESS: ${ALLOW_PRIVATE_EGRESS:-true}
+      SSL_CERT_FILE: /emulator-certs/ca-bundle.pem
+      REQUESTS_CA_BUNDLE: /emulator-certs/ca-bundle.pem
+      GDRIVE_OAUTH_CLIENT_ID: ${GDRIVE_OAUTH_CLIENT_ID:-1234567890-emulator.apps.googleusercontent.com}
+      GDRIVE_OAUTH_CLIENT_SECRET: ${GDRIVE_OAUTH_CLIENT_SECRET:-emulator-secret}
+      CONFLUENCE_OAUTH_CLIENT_ID: ${CONFLUENCE_OAUTH_CLIENT_ID:-emulator-client}
+      CONFLUENCE_OAUTH_CLIENT_SECRET: ${CONFLUENCE_OAUTH_CLIENT_SECRET:-emulator-secret}
+      JIRA_OAUTH_CLIENT_ID: ${JIRA_OAUTH_CLIENT_ID:-emulator-client}
+      JIRA_OAUTH_CLIENT_SECRET: ${JIRA_OAUTH_CLIENT_SECRET:-emulator-secret}
+      NOTION_OAUTH_CLIENT_ID: ${NOTION_OAUTH_CLIENT_ID:-notion-client}
+      NOTION_OAUTH_CLIENT_SECRET: ${NOTION_OAUTH_CLIENT_SECRET:-notion-secret}
+      GITHUB_OAUTH_CLIENT_ID: ${GITHUB_OAUTH_CLIENT_ID:-github-emulator-client}
+      GITHUB_OAUTH_CLIENT_SECRET: ${GITHUB_OAUTH_CLIENT_SECRET:-github-emulator-secret}
+    volumes:
+      - emulators-certs:/emulator-certs:ro
+      - halcyon-pg-certs:/pg-certs:ro
+    networks:
+      - default
+      - sandbox-net
+      - emulators-vendors
+
+networks:
+  emulators-vendors:
+    external: true
+    name: ${EMULATORS_NETWORK:-emulators-vendors}
+
+volumes:
+  emulators-certs:
+    external: true
+    name: ${EMULATORS_CERTS_VOLUME:-emulators-certs}
+  halcyon-pg-certs:
+  halcyon-analytics-data:

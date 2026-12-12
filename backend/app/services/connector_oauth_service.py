@@ -539,6 +539,7 @@ class ConnectorOAuthService:
                 access_token=token.access_token,
                 timeout=_PROBE_TIMEOUT_SECONDS,
                 inner_transport=self._probe_transport,
+                allow_private=self._settings.allow_private_egress,
             ) as guarded:
                 email = await probe(guarded)
         except Exception as exc:  # noqa: BLE001 — identity probe is best-effort

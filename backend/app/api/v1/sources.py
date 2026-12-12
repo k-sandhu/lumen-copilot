@@ -114,6 +114,105 @@ GdriveSourceConfigResponse = Annotated[
 ]
 
 
+class ConfluenceSourceConfigResponse(BaseModel):
+    """``#/components/schemas/ConfluenceSourceConfig``."""
+
+    model_config = {"extra": "forbid"}
+
+    cloud_id: str = Field(min_length=1)
+    space_keys: list[str] = Field(min_length=1)
+    site_url: str | None = None
+    include_attachments: bool = True
+    include_comments: bool = True
+
+    @model_serializer
+    def _contract_shape(self) -> dict[str, object]:
+        out: dict[str, object] = {
+            "cloud_id": self.cloud_id,
+            "space_keys": self.space_keys,
+            "include_attachments": self.include_attachments,
+            "include_comments": self.include_comments,
+        }
+        if self.site_url is not None:
+            out["site_url"] = self.site_url
+        return out
+
+
+class JiraSourceConfigResponse(BaseModel):
+    """``#/components/schemas/JiraSourceConfig``."""
+
+    model_config = {"extra": "forbid"}
+
+    cloud_id: str = Field(min_length=1)
+    site_url: str | None = None
+    project_keys: list[str] | None = None
+
+    @model_serializer
+    def _contract_shape(self) -> dict[str, object]:
+        out: dict[str, object] = {"cloud_id": self.cloud_id}
+        if self.site_url is not None:
+            out["site_url"] = self.site_url
+        if self.project_keys is not None:
+            out["project_keys"] = self.project_keys
+        return out
+
+
+class NotionWorkspaceConfigResponse(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    mode: Literal["workspace"]
+
+
+class NotionPageConfigResponse(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    mode: Literal["page"]
+    root_page_id: str = Field(min_length=1)
+
+
+class NotionDatabaseConfigResponse(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    mode: Literal["database"]
+    database_id: str = Field(min_length=1)
+
+
+NotionSourceConfigResponse = Annotated[
+    NotionWorkspaceConfigResponse | NotionPageConfigResponse | NotionDatabaseConfigResponse,
+    Field(discriminator="mode"),
+]
+
+
+class GitHubSourceConfigResponse(BaseModel):
+    """``#/components/schemas/GitHubSourceConfig``."""
+
+    model_config = {"extra": "forbid"}
+
+    org: str | None = None
+    repos: list[str] | None = None
+    branch: str | None = None
+    include_code: bool = True
+    include_issues: bool = True
+    include_prs: bool = True
+    direct_only: bool = False
+
+    @model_serializer
+    def _contract_shape(self) -> dict[str, object]:
+        out: dict[str, object] = {
+            "include_code": self.include_code,
+            "include_issues": self.include_issues,
+            "include_prs": self.include_prs,
+            "direct_only": self.direct_only,
+        }
+        if self.org is not None:
+            out["org"] = self.org
+        if self.repos is not None:
+            out["repos"] = self.repos
+        if self.branch is not None:
+            out["branch"] = self.branch
+        return out
+
+
 class SourceResponse(BaseModel):
     """``#/components/schemas/WebSource`` — the (pre-0.7.0) web wire projection.
 
@@ -200,8 +299,181 @@ class GdriveSourceResponse(BaseModel):
         return out
 
 
+class ConfluenceSourceResponse(BaseModel):
+    """``#/components/schemas/ConfluenceSource``."""
+
+    model_config = {"extra": "forbid"}
+
+    id: UUID
+    type: Literal["confluence"] = "confluence"
+    config: ConfluenceSourceConfigResponse
+    status: SourceStatus
+    indexed_count: int
+    last_synced_at: datetime | None = None
+    last_error: str | None = None
+    connected_account: dict[str, str] | None = None
+    acl_synced_at: datetime | None = None
+    unmapped_acl_count: int | None = None
+    reauthorize_required: bool = False
+    owner_id: UUID
+    created_at: datetime
+    updated_at: datetime
+
+    @model_serializer
+    def _contract_shape(self) -> dict[str, object]:
+        out: dict[str, object] = {
+            "id": self.id,
+            "type": self.type,
+            "config": self.config,
+            "status": self.status,
+            "indexed_count": self.indexed_count,
+            "last_synced_at": self.last_synced_at,
+            "connected_account": self.connected_account,
+            "acl_synced_at": self.acl_synced_at,
+            "unmapped_acl_count": self.unmapped_acl_count,
+            "reauthorize_required": self.reauthorize_required,
+            "owner_id": self.owner_id,
+            "created_at": self.created_at,
+            "updated_at": self.updated_at,
+        }
+        if self.last_error is not None:
+            out["last_error"] = self.last_error
+        return out
+
+
+class JiraSourceResponse(BaseModel):
+    """``#/components/schemas/JiraSource``."""
+
+    model_config = {"extra": "forbid"}
+
+    id: UUID
+    type: Literal["jira"] = "jira"
+    config: JiraSourceConfigResponse
+    status: SourceStatus
+    indexed_count: int
+    last_synced_at: datetime | None = None
+    last_error: str | None = None
+    connected_account: dict[str, str] | None = None
+    acl_synced_at: datetime | None = None
+    unmapped_acl_count: int | None = None
+    reauthorize_required: bool = False
+    owner_id: UUID
+    created_at: datetime
+    updated_at: datetime
+
+    @model_serializer
+    def _contract_shape(self) -> dict[str, object]:
+        out: dict[str, object] = {
+            "id": self.id,
+            "type": self.type,
+            "config": self.config,
+            "status": self.status,
+            "indexed_count": self.indexed_count,
+            "last_synced_at": self.last_synced_at,
+            "connected_account": self.connected_account,
+            "acl_synced_at": self.acl_synced_at,
+            "unmapped_acl_count": self.unmapped_acl_count,
+            "reauthorize_required": self.reauthorize_required,
+            "owner_id": self.owner_id,
+            "created_at": self.created_at,
+            "updated_at": self.updated_at,
+        }
+        if self.last_error is not None:
+            out["last_error"] = self.last_error
+        return out
+
+
+class NotionSourceResponse(BaseModel):
+    """``#/components/schemas/NotionSource``."""
+
+    model_config = {"extra": "forbid"}
+
+    id: UUID
+    type: Literal["notion"] = "notion"
+    config: NotionSourceConfigResponse
+    status: SourceStatus
+    indexed_count: int
+    last_synced_at: datetime | None = None
+    last_error: str | None = None
+    connected_account: dict[str, str] | None = None
+    acl_synced_at: datetime | None = None
+    unmapped_acl_count: int | None = None
+    reauthorize_required: bool = False
+    owner_id: UUID
+    created_at: datetime
+    updated_at: datetime
+
+    @model_serializer
+    def _contract_shape(self) -> dict[str, object]:
+        out: dict[str, object] = {
+            "id": self.id,
+            "type": self.type,
+            "config": self.config,
+            "status": self.status,
+            "indexed_count": self.indexed_count,
+            "last_synced_at": self.last_synced_at,
+            "connected_account": self.connected_account,
+            "acl_synced_at": self.acl_synced_at,
+            "unmapped_acl_count": self.unmapped_acl_count,
+            "reauthorize_required": self.reauthorize_required,
+            "owner_id": self.owner_id,
+            "created_at": self.created_at,
+            "updated_at": self.updated_at,
+        }
+        if self.last_error is not None:
+            out["last_error"] = self.last_error
+        return out
+
+
+class GitHubSourceResponse(BaseModel):
+    """``#/components/schemas/GitHubSource``."""
+
+    model_config = {"extra": "forbid"}
+
+    id: UUID
+    type: Literal["github"] = "github"
+    config: GitHubSourceConfigResponse
+    status: SourceStatus
+    indexed_count: int
+    last_synced_at: datetime | None = None
+    last_error: str | None = None
+    connected_account: dict[str, str] | None = None
+    acl_synced_at: datetime | None = None
+    unmapped_acl_count: int | None = None
+    reauthorize_required: bool = False
+    owner_id: UUID
+    created_at: datetime
+    updated_at: datetime
+
+    @model_serializer
+    def _contract_shape(self) -> dict[str, object]:
+        out: dict[str, object] = {
+            "id": self.id,
+            "type": self.type,
+            "config": self.config,
+            "status": self.status,
+            "indexed_count": self.indexed_count,
+            "last_synced_at": self.last_synced_at,
+            "connected_account": self.connected_account,
+            "acl_synced_at": self.acl_synced_at,
+            "unmapped_acl_count": self.unmapped_acl_count,
+            "reauthorize_required": self.reauthorize_required,
+            "owner_id": self.owner_id,
+            "created_at": self.created_at,
+            "updated_at": self.updated_at,
+        }
+        if self.last_error is not None:
+            out["last_error"] = self.last_error
+        return out
+
+
 SourceWireResponse = Annotated[
-    SourceResponse | GdriveSourceResponse,
+    SourceResponse
+    | GdriveSourceResponse
+    | ConfluenceSourceResponse
+    | JiraSourceResponse
+    | NotionSourceResponse
+    | GitHubSourceResponse,
     Field(discriminator="type"),
 ]
 
@@ -272,8 +544,105 @@ class GdriveSourceCreateRequest(BaseModel):
     config: GdriveConfigRequest
 
 
+class ConfluenceConfigRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    cloud_id: str = Field(min_length=1)
+    space_keys: list[str] = Field(min_length=1)
+    site_url: str | None = None
+    include_attachments: bool = True
+    include_comments: bool = True
+
+
+class ConfluenceSourceCreateRequest(BaseModel):
+    """``#/components/schemas/ConfluenceSourceCreate``."""
+
+    model_config = {"extra": "forbid"}
+
+    type: Literal["confluence"]
+    config: ConfluenceConfigRequest
+
+
+class JiraConfigRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    cloud_id: str = Field(min_length=1)
+    site_url: str | None = None
+    project_keys: list[str] | None = Field(default=None, min_length=1)
+
+
+class JiraSourceCreateRequest(BaseModel):
+    """``#/components/schemas/JiraSourceCreate``."""
+
+    model_config = {"extra": "forbid"}
+
+    type: Literal["jira"]
+    config: JiraConfigRequest
+
+
+class NotionWorkspaceConfigRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    mode: Literal["workspace"]
+
+
+class NotionPageConfigRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    mode: Literal["page"]
+    root_page_id: str = Field(min_length=1)
+
+
+class NotionDatabaseConfigRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    mode: Literal["database"]
+    database_id: str = Field(min_length=1)
+
+
+NotionConfigRequest = Annotated[
+    NotionWorkspaceConfigRequest | NotionPageConfigRequest | NotionDatabaseConfigRequest,
+    Field(discriminator="mode"),
+]
+
+
+class NotionSourceCreateRequest(BaseModel):
+    """``#/components/schemas/NotionSourceCreate``."""
+
+    model_config = {"extra": "forbid"}
+
+    type: Literal["notion"]
+    config: NotionConfigRequest
+
+
+class GitHubConfigRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    org: str | None = Field(default=None, min_length=1)
+    repos: list[str] | None = Field(default=None, min_length=1)
+    branch: str | None = Field(default=None, min_length=1)
+    include_code: bool = True
+    include_issues: bool = True
+    include_prs: bool = True
+    direct_only: bool = False
+
+
+class GitHubSourceCreateRequest(BaseModel):
+    """``#/components/schemas/GitHubSourceCreate``."""
+
+    model_config = {"extra": "forbid"}
+
+    type: Literal["github"]
+    config: GitHubConfigRequest
+
+
 SourceCreateRequest = Annotated[
-    WebSourceCreateRequest | GdriveSourceCreateRequest,
+    WebSourceCreateRequest
+    | GdriveSourceCreateRequest
+    | ConfluenceSourceCreateRequest
+    | JiraSourceCreateRequest
+    | NotionSourceCreateRequest
+    | GitHubSourceCreateRequest,
     Field(discriminator="type"),
 ]
 
@@ -344,7 +713,122 @@ def _reauthorize_required(source: Source) -> bool:
     return source.auth_secret_ref is None and source.status != SourceStatus.PENDING_AUTH
 
 
-def _to_response(source: Source) -> SourceResponse | GdriveSourceResponse:
+def _confluence_config_response(config: dict[str, object]) -> ConfluenceSourceConfigResponse:
+    """Project a stored confluence config onto its closed wire shape (drops internal keys)."""
+    cloud_id = config.get("cloud_id")
+    raw_spaces = config.get("space_keys")
+    site_url = config.get("site_url")
+    include_attachments = config.get("include_attachments", True)
+    include_comments = config.get("include_comments", True)
+    if (
+        not isinstance(cloud_id, str)
+        or not cloud_id
+        or not isinstance(raw_spaces, list)
+        or not raw_spaces
+        or not all(isinstance(s, str) and s for s in raw_spaces)
+        or (site_url is not None and (not isinstance(site_url, str) or not site_url))
+        or not isinstance(include_attachments, bool)
+        or not isinstance(include_comments, bool)
+    ):
+        raise ValueError("stored confluence config fits no contract variant")
+    return ConfluenceSourceConfigResponse(
+        cloud_id=cloud_id,
+        space_keys=[str(s) for s in raw_spaces],
+        site_url=site_url,
+        include_attachments=include_attachments,
+        include_comments=include_comments,
+    )
+
+
+def _jira_config_response(config: dict[str, object]) -> JiraSourceConfigResponse:
+    """Project a stored jira config onto its closed wire shape (drops internal keys)."""
+    cloud_id = config.get("cloud_id")
+    site_url = config.get("site_url")
+    raw_keys = config.get("project_keys")
+    if (
+        not isinstance(cloud_id, str)
+        or not cloud_id
+        or (site_url is not None and (not isinstance(site_url, str) or not site_url))
+        or (
+            raw_keys is not None
+            and (
+                not isinstance(raw_keys, list)
+                or not raw_keys
+                or not all(isinstance(k, str) and k for k in raw_keys)
+            )
+        )
+    ):
+        raise ValueError("stored jira config fits no contract variant")
+    return JiraSourceConfigResponse(
+        cloud_id=cloud_id,
+        site_url=site_url,
+        project_keys=[str(k) for k in raw_keys] if raw_keys is not None else None,
+    )
+
+
+def _notion_config_response(
+    config: dict[str, object],
+) -> NotionWorkspaceConfigResponse | NotionPageConfigResponse | NotionDatabaseConfigResponse:
+    """Project a stored notion config onto its closed wire variant — fail closed."""
+    mode = config.get("mode")
+    root_page_id = config.get("root_page_id")
+    database_id = config.get("database_id")
+    if mode == "workspace" and root_page_id is None and database_id is None:
+        return NotionWorkspaceConfigResponse(mode="workspace")
+    if mode == "page" and isinstance(root_page_id, str) and root_page_id and database_id is None:
+        return NotionPageConfigResponse(mode="page", root_page_id=root_page_id)
+    if mode == "database" and isinstance(database_id, str) and database_id and root_page_id is None:
+        return NotionDatabaseConfigResponse(mode="database", database_id=database_id)
+    raise ValueError(f"stored notion config fits no contract variant (mode={mode!r})")
+
+
+def _github_config_response(config: dict[str, object]) -> GitHubSourceConfigResponse:
+    """Project a stored github config onto its closed wire shape (drops internal keys)."""
+    org = config.get("org")
+    raw_repos = config.get("repos")
+    branch = config.get("branch")
+    include_code = config.get("include_code", True)
+    include_issues = config.get("include_issues", True)
+    include_prs = config.get("include_prs", True)
+    direct_only = config.get("direct_only", False)
+    if (
+        (org is not None and (not isinstance(org, str) or not org))
+        or (
+            raw_repos is not None
+            and (
+                not isinstance(raw_repos, list)
+                or not raw_repos
+                or not all(isinstance(r, str) and r for r in raw_repos)
+            )
+        )
+        or (branch is not None and (not isinstance(branch, str) or not branch))
+        or not isinstance(include_code, bool)
+        or not isinstance(include_issues, bool)
+        or not isinstance(include_prs, bool)
+        or not isinstance(direct_only, bool)
+    ):
+        raise ValueError("stored github config fits no contract variant")
+    return GitHubSourceConfigResponse(
+        org=org,
+        repos=[str(r) for r in raw_repos] if raw_repos is not None else None,
+        branch=branch,
+        include_code=include_code,
+        include_issues=include_issues,
+        include_prs=include_prs,
+        direct_only=direct_only,
+    )
+
+
+def _to_response(
+    source: Source,
+) -> (
+    SourceResponse
+    | GdriveSourceResponse
+    | ConfluenceSourceResponse
+    | JiraSourceResponse
+    | NotionSourceResponse
+    | GitHubSourceResponse
+):
     """Project a source onto its contract branch (discriminated by ``type``)."""
     if source.type == "web":
         return SourceResponse(
@@ -359,18 +843,88 @@ def _to_response(source: Source) -> SourceResponse | GdriveSourceResponse:
             created_at=source.created_at,
             updated_at=source.updated_at,
         )
+    connected_account = _connected_account_response(source)
+    reauthorize_required = _reauthorize_required(source)
+    if source.type == "confluence":
+        return ConfluenceSourceResponse(
+            id=source.id,
+            type="confluence",
+            config=_confluence_config_response(source.config),
+            status=source.status,
+            indexed_count=source.indexed_count,
+            last_synced_at=source.last_synced_at,
+            last_error=source.last_error,
+            connected_account=connected_account,
+            acl_synced_at=source.acl_synced_at,
+            unmapped_acl_count=source.unmapped_acl_count,
+            reauthorize_required=reauthorize_required,
+            owner_id=source.owner_id,
+            created_at=source.created_at,
+            updated_at=source.updated_at,
+        )
+    if source.type == "jira":
+        return JiraSourceResponse(
+            id=source.id,
+            type="jira",
+            config=_jira_config_response(source.config),
+            status=source.status,
+            indexed_count=source.indexed_count,
+            last_synced_at=source.last_synced_at,
+            last_error=source.last_error,
+            connected_account=connected_account,
+            acl_synced_at=source.acl_synced_at,
+            unmapped_acl_count=source.unmapped_acl_count,
+            reauthorize_required=reauthorize_required,
+            owner_id=source.owner_id,
+            created_at=source.created_at,
+            updated_at=source.updated_at,
+        )
+    if source.type == "notion":
+        return NotionSourceResponse(
+            id=source.id,
+            type="notion",
+            config=_notion_config_response(source.config),
+            status=source.status,
+            indexed_count=source.indexed_count,
+            last_synced_at=source.last_synced_at,
+            last_error=source.last_error,
+            connected_account=connected_account,
+            acl_synced_at=source.acl_synced_at,
+            unmapped_acl_count=source.unmapped_acl_count,
+            reauthorize_required=reauthorize_required,
+            owner_id=source.owner_id,
+            created_at=source.created_at,
+            updated_at=source.updated_at,
+        )
+    if source.type == "github":
+        return GitHubSourceResponse(
+            id=source.id,
+            type="github",
+            config=_github_config_response(source.config),
+            status=source.status,
+            indexed_count=source.indexed_count,
+            last_synced_at=source.last_synced_at,
+            last_error=source.last_error,
+            connected_account=connected_account,
+            acl_synced_at=source.acl_synced_at,
+            unmapped_acl_count=source.unmapped_acl_count,
+            reauthorize_required=reauthorize_required,
+            owner_id=source.owner_id,
+            created_at=source.created_at,
+            updated_at=source.updated_at,
+        )
     return GdriveSourceResponse(
         id=source.id,
-        type=source.type,
+        type="gdrive",
         config=_gdrive_config_response(source.config),
         status=source.status,
         indexed_count=source.indexed_count,
         last_synced_at=source.last_synced_at,
         last_error=source.last_error,
-        connected_account=_connected_account_response(source),
+        connected_account=connected_account,
         acl_synced_at=source.acl_synced_at,
         unmapped_acl_count=source.unmapped_acl_count,
-        reauthorize_required=_reauthorize_required(source),
+        reauthorize_required=reauthorize_required,
         owner_id=source.owner_id,
         created_at=source.created_at,
         updated_at=source.updated_at,
@@ -461,7 +1015,14 @@ async def create_source(
     make_audit_sink: AuditSinkFactory,
     object_store: ObjectStoreDep,
     settings: SettingsDep,
-) -> SourceResponse | GdriveSourceResponse:
+) -> (
+    SourceResponse
+    | GdriveSourceResponse
+    | ConfluenceSourceResponse
+    | JiraSourceResponse
+    | NotionSourceResponse
+    | GitHubSourceResponse
+):
     """Add a source — a web URL (any member) or a managed connector (admin only).
 
     Web: validates + SSRF-checks the URL (ADR-0009 §3) — a blocked or invalid
@@ -503,7 +1064,14 @@ async def sync_source(
     make_audit_sink: AuditSinkFactory,
     object_store: ObjectStoreDep,
     settings: SettingsDep,
-) -> SourceResponse | GdriveSourceResponse:
+) -> (
+    SourceResponse
+    | GdriveSourceResponse
+    | ConfluenceSourceResponse
+    | JiraSourceResponse
+    | NotionSourceResponse
+    | GitHubSourceResponse
+):
     """Re-sync one of the caller's sources (re-fetch + re-index); else 404.
 
     Returns **202** with status ``syncing`` when a fresh sync was enqueued, or

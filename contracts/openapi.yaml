@@ -6617,7 +6617,7 @@ components:
         mirrored per-file ACLs. Future connectors (Slack, Confluence…) are
         additive via the auto-discovered registry and add their own values here,
         each behind its own ADR.
-      enum: [web, gdrive]
+      enum: [web, gdrive, confluence, jira, notion, github]
 
     WebSourceMode:
       type: string
@@ -6737,22 +6737,169 @@ components:
           minLength: 1
           description: The Shared Drive id to sync.
 
+    ConfluenceSourceConfig:
+      type: object
+      additionalProperties: false
+      description: >
+        `confluence` connector configuration (ADR-0019, #1127). Identifies the
+        Atlassian Cloud tenant and one or more Confluence space keys to mirror.
+      required: [cloud_id, space_keys]
+      properties:
+        cloud_id:
+          type: string
+          minLength: 1
+          description: Atlassian Cloud site identifier.
+        space_keys:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            minLength: 1
+          description: Non-empty list of Confluence space keys to mirror.
+        site_url:
+          type: string
+          format: uri
+          description: Optional Confluence site https origin for deep links.
+        include_attachments:
+          type: boolean
+          default: true
+          description: Whether supported page attachments are downloaded and indexed.
+        include_comments:
+          type: boolean
+          default: true
+          description: Whether page comments are indexed alongside page bodies.
+
+    JiraSourceConfig:
+      type: object
+      additionalProperties: false
+      description: >
+        `jira` connector configuration (ADR-0019, #1128). Identifies the
+        Atlassian Cloud tenant and optional project key filter to mirror.
+      required: [cloud_id]
+      properties:
+        cloud_id:
+          type: string
+          minLength: 1
+          description: Atlassian Cloud site identifier.
+        site_url:
+          type: string
+          format: uri
+          description: Optional Jira site https origin for issue deep links.
+        project_keys:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            minLength: 1
+          description: Optional non-empty list of Jira project keys to scope the sync.
+
+    NotionSourceConfig:
+      description: >
+        `notion` connector configuration (ADR-0019, #1129), discriminated by
+        `mode` — closed variants (`workspace`, `page`, `database`).
+      oneOf:
+        - { $ref: "#/components/schemas/NotionWorkspaceConfig" }
+        - { $ref: "#/components/schemas/NotionPageConfig" }
+        - { $ref: "#/components/schemas/NotionDatabaseConfig" }
+      discriminator:
+        propertyName: mode
+        mapping:
+          workspace: "#/components/schemas/NotionWorkspaceConfig"
+          page: "#/components/schemas/NotionPageConfig"
+          database: "#/components/schemas/NotionDatabaseConfig"
+
+    NotionWorkspaceConfig:
+      type: object
+      additionalProperties: false
+      description: Sync all accessible Notion pages and databases in the connected workspace.
+      required: [mode]
+      properties:
+        mode: { type: string, enum: [workspace] }
+
+    NotionPageConfig:
+      type: object
+      additionalProperties: false
+      description: Sync a Notion root page and its descendant pages/databases.
+      required: [mode, root_page_id]
+      properties:
+        mode: { type: string, enum: [page] }
+        root_page_id:
+          type: string
+          minLength: 1
+          description: Root Notion page UUID.
+
+    NotionDatabaseConfig:
+      type: object
+      additionalProperties: false
+      description: Sync items in a single Notion database.
+      required: [mode, database_id]
+      properties:
+        mode: { type: string, enum: [database] }
+        database_id:
+          type: string
+          minLength: 1
+          description: Target Notion database UUID.
+
+    GitHubSourceConfig:
+      type: object
+      additionalProperties: false
+      description: >
+        `github` connector configuration (ADR-0019, #1126). Specifies an org
+        and/or explicit `owner/repo` list plus content toggles.
+      properties:
+        org:
+          type: string
+          minLength: 1
+          description: Optional GitHub organization login to enumerate repositories from.
+        repos:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            minLength: 1
+          description: Optional explicit list of `owner/repo` slugs to mirror.
+        branch:
+          type: string
+          minLength: 1
+          description: Optional branch override (defaults to each repo's default branch).
+        include_code:
+          type: boolean
+          default: true
+        include_issues:
+          type: boolean
+          default: true
+        include_prs:
+          type: boolean
+          default: true
+        direct_only:
+          type: boolean
+          default: false
+
     Source:
       description: >
         One connected source, tenant-scoped (ADR-0009 §4/§5, spec 0004
         INV-1/INV-2) — **discriminated by `type`**. The `web` branch is the
-        pre-0.7.0 wire, byte-compatible (no new fields). The `gdrive` branch is
-        ACL-mirrored (ADR-0019 §2) — its content is retrievable only via the
-        fresh mirrored source ACL; ownership and Lumen grants do not widen it —
-        and carries the managed-source health surface as **required** fields.
+        pre-0.7.0 wire, byte-compatible (no new fields). Managed OAuth branches
+        (`gdrive`, `confluence`, `jira`, `notion`) are ACL-mirrored (ADR-0019 §2)
+        — their content is retrievable only via the fresh mirrored source ACL;
+        ownership and Lumen grants do not widen it — and carry the managed-source
+        health surface as **required** fields.
       oneOf:
         - { $ref: "#/components/schemas/WebSource" }
         - { $ref: "#/components/schemas/GdriveSource" }
+        - { $ref: "#/components/schemas/ConfluenceSource" }
+        - { $ref: "#/components/schemas/JiraSource" }
+        - { $ref: "#/components/schemas/NotionSource" }
+        - { $ref: "#/components/schemas/GitHubSource" }
       discriminator:
         propertyName: type
         mapping:
           web: "#/components/schemas/WebSource"
           gdrive: "#/components/schemas/GdriveSource"
+          confluence: "#/components/schemas/ConfluenceSource"
+          jira: "#/components/schemas/JiraSource"
+          notion: "#/components/schemas/NotionSource"
+          github: "#/components/schemas/GitHubSource"
 
     WebSource:
       type: object
@@ -6837,6 +6984,110 @@ components:
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
 
+    ConfluenceSource:
+      type: object
+      additionalProperties: false
+      description: A managed `confluence` source (ADR-0019, #1127).
+      required: [id, type, config, status, indexed_count, owner_id,
+                 connected_account, acl_synced_at, unmapped_acl_count,
+                 reauthorize_required, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        type: { type: string, enum: [confluence] }
+        config: { $ref: "#/components/schemas/ConfluenceSourceConfig" }
+        status: { $ref: "#/components/schemas/SourceStatus" }
+        indexed_count: { type: integer, minimum: 0 }
+        last_synced_at: { type: [string, "null"], format: date-time }
+        last_error: { type: string }
+        connected_account:
+          oneOf:
+            - { $ref: "#/components/schemas/ConnectedAccount" }
+            - type: "null"
+        acl_synced_at: { type: [string, "null"], format: date-time }
+        unmapped_acl_count: { type: [integer, "null"], minimum: 0 }
+        reauthorize_required: { type: boolean }
+        owner_id: { type: string, format: uuid }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    JiraSource:
+      type: object
+      additionalProperties: false
+      description: A managed `jira` source (ADR-0019, #1128).
+      required: [id, type, config, status, indexed_count, owner_id,
+                 connected_account, acl_synced_at, unmapped_acl_count,
+                 reauthorize_required, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        type: { type: string, enum: [jira] }
+        config: { $ref: "#/components/schemas/JiraSourceConfig" }
+        status: { $ref: "#/components/schemas/SourceStatus" }
+        indexed_count: { type: integer, minimum: 0 }
+        last_synced_at: { type: [string, "null"], format: date-time }
+        last_error: { type: string }
+        connected_account:
+          oneOf:
+            - { $ref: "#/components/schemas/ConnectedAccount" }
+            - type: "null"
+        acl_synced_at: { type: [string, "null"], format: date-time }
+        unmapped_acl_count: { type: [integer, "null"], minimum: 0 }
+        reauthorize_required: { type: boolean }
+        owner_id: { type: string, format: uuid }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    NotionSource:
+      type: object
+      additionalProperties: false
+      description: A managed `notion` source (ADR-0019, #1129).
+      required: [id, type, config, status, indexed_count, owner_id,
+                 connected_account, acl_synced_at, unmapped_acl_count,
+                 reauthorize_required, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        type: { type: string, enum: [notion] }
+        config: { $ref: "#/components/schemas/NotionSourceConfig" }
+        status: { $ref: "#/components/schemas/SourceStatus" }
+        indexed_count: { type: integer, minimum: 0 }
+        last_synced_at: { type: [string, "null"], format: date-time }
+        last_error: { type: string }
+        connected_account:
+          oneOf:
+            - { $ref: "#/components/schemas/ConnectedAccount" }
+            - type: "null"
+        acl_synced_at: { type: [string, "null"], format: date-time }
+        unmapped_acl_count: { type: [integer, "null"], minimum: 0 }
+        reauthorize_required: { type: boolean }
+        owner_id: { type: string, format: uuid }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    GitHubSource:
+      type: object
+      additionalProperties: false
+      description: A managed `github` source (ADR-0019, #1126).
+      required: [id, type, config, status, indexed_count, owner_id,
+                 connected_account, acl_synced_at, unmapped_acl_count,
+                 reauthorize_required, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        type: { type: string, enum: [github] }
+        config: { $ref: "#/components/schemas/GitHubSourceConfig" }
+        status: { $ref: "#/components/schemas/SourceStatus" }
+        indexed_count: { type: integer, minimum: 0 }
+        last_synced_at: { type: [string, "null"], format: date-time }
+        last_error: { type: string }
+        connected_account:
+          oneOf:
+            - { $ref: "#/components/schemas/ConnectedAccount" }
+            - type: "null"
+        acl_synced_at: { type: [string, "null"], format: date-time }
+        unmapped_acl_count: { type: [integer, "null"], minimum: 0 }
+        reauthorize_required: { type: boolean }
+        owner_id: { type: string, format: uuid }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
     ConnectedAccount:
       type: object
       additionalProperties: false
@@ -6871,11 +7122,19 @@ components:
       oneOf:
         - { $ref: "#/components/schemas/WebSourceCreate" }
         - { $ref: "#/components/schemas/GdriveSourceCreate" }
+        - { $ref: "#/components/schemas/ConfluenceSourceCreate" }
+        - { $ref: "#/components/schemas/JiraSourceCreate" }
+        - { $ref: "#/components/schemas/NotionSourceCreate" }
+        - { $ref: "#/components/schemas/GitHubSourceCreate" }
       discriminator:
         propertyName: type
         mapping:
           web: "#/components/schemas/WebSourceCreate"
           gdrive: "#/components/schemas/GdriveSourceCreate"
+          confluence: "#/components/schemas/ConfluenceSourceCreate"
+          jira: "#/components/schemas/JiraSourceCreate"
+          notion: "#/components/schemas/NotionSourceCreate"
+          github: "#/components/schemas/GitHubSourceCreate"
 
     WebSourceCreate:
       type: object
@@ -6895,6 +7154,38 @@ components:
       properties:
         type: { type: string, enum: [gdrive] }
         config: { $ref: "#/components/schemas/GdriveSourceConfig" }
+
+    ConfluenceSourceCreate:
+      type: object
+      additionalProperties: false
+      required: [type, config]
+      properties:
+        type: { type: string, enum: [confluence] }
+        config: { $ref: "#/components/schemas/ConfluenceSourceConfig" }
+
+    JiraSourceCreate:
+      type: object
+      additionalProperties: false
+      required: [type, config]
+      properties:
+        type: { type: string, enum: [jira] }
+        config: { $ref: "#/components/schemas/JiraSourceConfig" }
+
+    NotionSourceCreate:
+      type: object
+      additionalProperties: false
+      required: [type, config]
+      properties:
+        type: { type: string, enum: [notion] }
+        config: { $ref: "#/components/schemas/NotionSourceConfig" }
+
+    GitHubSourceCreate:
+      type: object
+      additionalProperties: false
+      required: [type, config]
+      properties:
+        type: { type: string, enum: [github] }
+        config: { $ref: "#/components/schemas/GitHubSourceConfig" }
 
     SourceConnectResponse:
       type: object

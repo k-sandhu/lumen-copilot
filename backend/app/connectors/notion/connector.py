@@ -573,6 +573,9 @@ class NotionConnector:
             client_secret=get_settings().notion_oauth_client_secret,
             allowed_hosts=("api.notion.com",),
             extra_authorize_params={"owner": "user"},
+            token_request_format="json",
+            token_auth_method="basic",
+            extra_token_headers={"Notion-Version": api.NOTION_API_VERSION},
         )
 
     @classmethod
