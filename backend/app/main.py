@@ -91,6 +91,8 @@ class CorrelationMiddleware:
         async def send_with_correlation(message: Message) -> None:
             if message["type"] == "http.response.start":
                 MutableHeaders(scope=message)[_REQUEST_ID_HEADER] = request_id
+                if scope["path"].startswith("/api/v1/database/"):
+                    MutableHeaders(scope=message)["Cache-Control"] = "private, no-store"
             await send(message)
 
         try:
@@ -198,6 +200,15 @@ def _register_exception_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(RequestValidationError)
     async def _handle_validation(request: Request, exc: RequestValidationError) -> JSONResponse:
+        if request.url.path.startswith("/api/v1/database/"):
+            # Validation paths may themselves contain private parameter names.
+            return JSONResponse(
+                status_code=422,
+                content=Problem(
+                    title="Invalid database request", status=422, code="validation_error"
+                ).model_dump(exclude_none=True),
+                media_type=PROBLEM_CONTENT_TYPE,
+            )
         problem = Problem(
             title="Unprocessable Entity",
             status=422,
@@ -219,6 +230,16 @@ def _register_exception_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(Exception)
     async def _handle_unexpected(request: Request, exc: Exception) -> JSONResponse:
+        if request.url.path.startswith("/api/v1/database/"):
+            log.error("database_workspace_unavailable", error=type(exc).__name__)
+            return JSONResponse(
+                status_code=500,
+                content=Problem(
+                    title="Database request failed", status=500, code="internal_error"
+                ).model_dump(exclude_none=True),
+                headers={"Cache-Control": "private, no-store"},
+                media_type=PROBLEM_CONTENT_TYPE,
+            )
         # Never leak the original error/stack to the client.
         log.exception("unhandled_exception", path=request.url.path)
         status_code, body = problem_from_exception(exc, instance=request.url.path)

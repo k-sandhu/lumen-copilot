@@ -83,6 +83,44 @@ class Connector:
         return RowPage(rows=(("12.3400", "fixture-only row"),), has_more=offset == 0)
 
 
+@pytest.mark.parametrize("change", ["groups", "identity", "generation"])
+async def test_recheck_after_remote_read_before_publication(change):
+    approved = target()
+    connector, ledger = Connector(), Ledger([])
+
+    def lookup(_alias):
+        if not connector.calls or change == "groups":
+            return approved
+        if change == "generation":
+            return approved.model_copy(update={"generation": 2})
+        return approved.model_copy(update={"source_principals": {READER: "other-subject"}})
+
+    async def groups(_principal):
+        if connector.calls and change == "groups":
+            return frozenset()
+        return frozenset({GROUP})
+
+    service = DirectPostgresService(
+        target_lookup=lookup,
+        connector=connector,
+        groups_for_user=groups,
+        audit=ledger,
+        cursor_key="fixture-only",
+        request_id="revoked-during-read",
+        source_ip="127.0.0.1",
+    )
+    with pytest.raises(AppError) as error:
+        await service.query(
+            principal=Principal(READER, TENANT, (Role.MEMBER,)),
+            connection="warehouse",
+            statement="SELECT amount, label FROM sales",
+            parameters={},
+        )
+    assert error.value.status == 404 and len(connector.calls) == 1
+    assert len(ledger.events) == 1 and ledger.events[0]["outcome"].value == "denied"
+    assert "fixture-only row" not in str(ledger.events)
+
+
 @pytest.mark.parametrize("actor,tenant", [(VIEWER, TENANT), (READER, OTHER_TENANT)])
 async def test_wrong_column_or_tenant_fails_before_opening_a_connection(actor, tenant) -> None:
     connector, ledger = Connector(), Ledger([])
