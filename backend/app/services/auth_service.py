@@ -43,13 +43,16 @@ from app.db.audit_transactions import DurableAuditTransactions
 from app.db.repositories import (
     AuditEventRepository,
     RefreshTokenRepository,
+    TenantAuthPolicyRepository,
     UserLookupRepository,
     UserRepository,
 )
 from app.db.tenant_context import bind_bypass, bind_tenant
 from app.domain.audit import AuditAction, AuditActor
-from app.domain.entities import AuditEvent, AuditOutcome, Role, User
+from app.domain.entities import AuditEvent, AuditOutcome, AuthMode, Role, User
 from app.services.audit import AuditSink
+
+_BREAK_GLASS_MAX_REFRESH_TTL_SECONDS = 3600
 
 
 def _as_utc(value: datetime) -> datetime:
@@ -105,11 +108,22 @@ class AuthService:
         """
         return AuditSink(AuditEventRepository(self._session, tenant_id))
 
-    async def _issue_tokens(self, user: User) -> IssuedTokens:
-        principal = Principal.from_user(user)
+    async def _issue_tokens(
+        self,
+        user: User,
+        *,
+        auth_method: str = "local",
+        refresh_ttl_seconds: int | None = None,
+    ) -> IssuedTokens:
+        principal = Principal.from_user(user, auth_method=auth_method)
         access = mint_access_token(principal, self._settings)
         raw_refresh = generate_refresh_token()
-        expires_at = datetime.now(UTC) + timedelta(seconds=self._settings.refresh_token_ttl_seconds)
+        ttl = (
+            refresh_ttl_seconds
+            if refresh_ttl_seconds is not None
+            else self._settings.refresh_token_ttl_seconds
+        )
+        expires_at = datetime.now(UTC) + timedelta(seconds=ttl)
         await RefreshTokenRepository(self._session, user.tenant_id).create(
             user_id=user.id,
             token_hash=hash_refresh_token(raw_refresh),
@@ -155,14 +169,54 @@ class AuthService:
             )
             raise InvalidCredentialsError()
 
+        if not user.is_active:
+            await dummy_verify_async()
+            await bind_tenant(self._session, user.tenant_id)
+            await self._record_login_failed(
+                email=user.email,
+                request_id=request_id,
+                source_ip=source_ip,
+                tenant_id=user.tenant_id,
+                actor_id=user.id,
+                reason="user_deprovisioned",
+            )
+            raise InvalidCredentialsError()
+
+        if user.password_hash is None:
+            await dummy_verify_async()
+            await bind_tenant(self._session, user.tenant_id)
+            await self._record_login_failed(
+                email=user.email,
+                request_id=request_id,
+                source_ip=source_ip,
+                tenant_id=user.tenant_id,
+                actor_id=user.id,
+                reason="no_local_password",
+            )
+            raise InvalidCredentialsError()
+
+        await bind_tenant(self._session, user.tenant_id)
+        policy = await TenantAuthPolicyRepository(self._session, user.tenant_id).get()
+        sso_enforced = policy is not None and policy.auth_mode is AuthMode.SSO_ENFORCED
+        is_break_glass_admin = user.is_break_glass and Role.ADMIN in user.roles
+
+        if sso_enforced and not is_break_glass_admin:
+            await dummy_verify_async()
+            await self._record_login_failed(
+                email=user.email,
+                request_id=request_id,
+                source_ip=source_ip,
+                tenant_id=user.tenant_id,
+                actor_id=user.id,
+                reason="sso_enforced",
+            )
+            raise InvalidCredentialsError()
+
         # Argon2id is CPU-hard by design — verified on a thread so a login does
         # not stall every other request in this worker (#512).
         if not await verify_password_async(user.password_hash, password):
-            # Still under the bypass GUC: re-scope the request session away from
-            # bypass (defense in depth), then persist ``auth.login_failed`` in an
-            # independent tenant-bound audit transaction so the 401 rollback
-            # never drops the evidence (#354, INV-6).
-            await bind_tenant(self._session, user.tenant_id)
+            # Persist ``auth.login_failed`` in an independent tenant-bound audit
+            # transaction so the 401 rollback never drops the evidence (#354, INV-6).
             await self._record_login_failed(
                 email=user.email,
                 request_id=request_id,
@@ -172,10 +226,27 @@ class AuthService:
             )
             raise InvalidCredentialsError()
 
-        # Identity resolved → re-scope the GUC from the bypass sentinel to the
-        # exact tenant, so the token + audit writes below are under that tenant's
-        # RLS scope, not the broad bypass (#17, defense in depth).
-        await bind_tenant(self._session, user.tenant_id)
+        if sso_enforced and is_break_glass_admin:
+            tokens = await self._issue_tokens(
+                user,
+                auth_method="break_glass",
+                refresh_ttl_seconds=min(
+                    self._settings.refresh_token_ttl_seconds,
+                    _BREAK_GLASS_MAX_REFRESH_TTL_SECONDS,
+                ),
+            )
+            await self._audit(user.tenant_id).emit(
+                action=AuditAction.AUTH_BREAK_GLASS_LOGIN,
+                actor=AuditActor.user(user.id),
+                resource_type="session",
+                resource_id=str(user.id),
+                outcome=AuditOutcome.ALLOWED,
+                request_id=request_id,
+                source_ip=source_ip,
+                metadata={"auth_method": "break_glass"},
+            )
+            return tokens
+
         tokens = await self._issue_tokens(user)
         await self._audit(user.tenant_id).emit(
             action=AuditAction.AUTH_LOGIN,
@@ -221,7 +292,7 @@ class AuthService:
         # tenant's RLS scope (#17, defense in depth).
         await bind_tenant(self._session, token.tenant_id)
         user = await UserRepository(self._session, token.tenant_id).get(token.user_id)
-        if user is None:
+        if user is None or not user.is_active:
             raise InvalidTokenError()
 
         # Rotate: revoke the presented token, then issue a new pair.
@@ -274,7 +345,7 @@ class AuthService:
 
         An unknown account has no tenant to scope the event to; we skip the
         write in that case (there is no tenant boundary to attribute it to) —
-        the generic 401 still fires. A wrong password for a *known* account is
+        the generic 401 still fires. A failed login for a *known* account is
         attributed to that user's tenant and committed in an independent,
         tenant-bound audit transaction so the 401 exception / request-session
         rollback never drops the evidence (INV-6) and never commits unrelated

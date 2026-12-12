@@ -22,7 +22,15 @@ from fastapi import Depends, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth import InvalidTokenError, Principal, verify_access_token
+from app.auth import (
+    InvalidTokenError,
+    JwksCache,
+    OidcStateStore,
+    Principal,
+    RedisJwksCache,
+    RedisOidcStateStore,
+    verify_access_token,
+)
 from app.connectors.oauth import OAuthStateStore, RedisOAuthStateStore
 from app.core.config import Settings, get_settings
 from app.db.audit_transactions import DurableAuditTransactions
@@ -254,6 +262,40 @@ async def get_oauth_token_http() -> AsyncIterator[httpx.AsyncClient]:
 
 
 OAuthTokenHttpDep = Annotated[httpx.AsyncClient, Depends(get_oauth_token_http)]
+
+
+@lru_cache(maxsize=1)
+def get_oidc_state_store() -> OidcStateStore:
+    """Process-wide single-use OIDC flow state store (ADR-0043 §2, #1111)."""
+    return RedisOidcStateStore(get_settings().redis_url)
+
+
+def get_oidc_state_store_dep() -> OidcStateStore:
+    return get_oidc_state_store()
+
+
+OidcStateStoreDep = Annotated[OidcStateStore, Depends(get_oidc_state_store_dep)]
+
+
+@lru_cache(maxsize=1)
+def get_jwks_cache() -> JwksCache:
+    """Process-wide JWKS cache with forced-refresh cooldown (ADR-0043 §2, #1111)."""
+    return RedisJwksCache(get_settings().redis_url)
+
+
+def get_jwks_cache_dep() -> JwksCache:
+    return get_jwks_cache()
+
+
+JwksCacheDep = Annotated[JwksCache, Depends(get_jwks_cache_dep)]
+
+
+def get_oidc_http_client_dep() -> httpx.AsyncClient | None:
+    """Optional injected HTTP client for OIDC I/O (production builds an SSRF-guarded client)."""
+    return None
+
+
+OidcHttpClientDep = Annotated[httpx.AsyncClient | None, Depends(get_oidc_http_client_dep)]
 
 
 @lru_cache(maxsize=1)

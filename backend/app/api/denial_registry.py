@@ -470,6 +470,55 @@ DIRECT_RESOURCE_DENIAL_GUARDS = (
         "user.identity.attest",
         "require_roles",
     ),
+    DenialGuardRoute(
+        "GET",
+        "/api/v1/admin/identity/providers/{provider_id}",
+        "IdentityProviderService",
+        "identity_provider.read",
+        "require_roles",
+    ),
+    DenialGuardRoute(
+        "PUT",
+        "/api/v1/admin/identity/providers/{provider_id}",
+        "IdentityProviderService",
+        "identity_provider.update",
+        "require_roles",
+    ),
+    DenialGuardRoute(
+        "DELETE",
+        "/api/v1/admin/identity/providers/{provider_id}",
+        "IdentityProviderService",
+        "identity_provider.delete",
+        "require_roles",
+    ),
+    DenialGuardRoute(
+        "POST",
+        "/api/v1/admin/identity/providers/{provider_id}/test",
+        "IdentityProviderService",
+        "identity_provider.test",
+        "require_roles",
+    ),
+    DenialGuardRoute(
+        "POST",
+        "/api/v1/admin/identity/domains/{domain_id}/verify",
+        "IdentityProviderService",
+        "tenant_domain.verify",
+        "require_roles",
+    ),
+    DenialGuardRoute(
+        "DELETE",
+        "/api/v1/admin/identity/domains/{domain_id}",
+        "IdentityProviderService",
+        "tenant_domain.delete",
+        "require_roles",
+    ),
+    DenialGuardRoute(
+        "PUT",
+        "/api/v1/admin/members/{member_id}/break-glass",
+        "IdentityProviderService",
+        "user.break_glass.update",
+        "require_roles",
+    ),
 )
 
 

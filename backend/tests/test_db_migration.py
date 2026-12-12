@@ -106,6 +106,11 @@ _ALL_TABLES = _MVP_TABLES | {
     # 0048, #436 — durable conversation evidence identities + web citations.
     "source_handles",
     "web_citations",
+    # 0066, #1111 (ADR-0043) — per-tenant OIDC SSO identity & auth posture.
+    "tenant_auth_policies",
+    "tenant_domains",
+    "identity_providers",
+    "user_identities",
 }
 
 
@@ -205,7 +210,7 @@ def test_migration_chain_is_linear_single_head() -> None:
     one-element list is the offline form of the ``alembic heads`` == 1 acceptance.
     """
     script = ScriptDirectory.from_config(_alembic_config())
-    assert list(script.get_heads()) == ["0065_chat_forks"]
+    assert list(script.get_heads()) == ["0066_oidc_sso_identity"]
     forks = script.get_revision("0065_chat_forks")
     assert forks is not None and forks.down_revision == "0064_sandbox_staged_lineage"
     staged_lineage = script.get_revision("0064_sandbox_staged_lineage")

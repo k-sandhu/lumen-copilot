@@ -169,16 +169,70 @@ class SecretKind(str, enum.Enum):
     ``SEARCH_API`` a hosted web-search provider key (SPIKE-4),
     ``CONNECTOR_OAUTH`` a managed connector's OAuth refresh token (ADR-0019 §1 —
     referenced by ``sources.auth_secret_ref``, read only in-process by the sync
-    path), ``OTHER`` a forward-compatible catch-all for future connector/action
-    credentials. The DB CHECK (``ck_secrets_kind``) mirrors this set — widening
-    it is a migration, not just an enum edit.
+    path), ``IDP_OIDC`` / ``IDP_SAML`` per-tenant enterprise IdP credentials
+    (ADR-0043 §2/§4), ``OTHER`` a forward-compatible catch-all for future
+    connector/action credentials. The DB CHECK (``ck_secrets_kind``) mirrors
+    this set — widening it is a migration, not just an enum edit.
     """
 
     MCP_AUTH = "mcp_auth"
     SEARCH_API = "search_api"
     CONNECTOR_OAUTH = "connector_oauth"
     POSTGRES_READ = "postgres_read"
+    IDP_OIDC = "idp_oidc"
+    IDP_SAML = "idp_saml"
     OTHER = "other"
+
+
+class AuthMode(str, enum.Enum):
+    """Per-tenant authentication posture (ADR-0043 §5)."""
+
+    LOCAL_ONLY = "local_only"
+    SSO_OPTIONAL = "sso_optional"
+    SSO_ENFORCED = "sso_enforced"
+
+
+class AuthSource(str, enum.Enum):
+    """How a user identity is backed (ADR-0043 §5/§7)."""
+
+    LOCAL = "local"
+    OIDC = "oidc"
+    SAML = "saml"
+    SCIM = "scim"
+
+
+class IdentityProviderProtocol(str, enum.Enum):
+    """Supported enterprise SSO protocols (ADR-0043 §7)."""
+
+    OIDC = "oidc"
+    SAML = "saml"
+
+
+class IdentityProviderVendor(str, enum.Enum):
+    """Supported enterprise IdP vendor profiles (ADR-0043 §2/§7)."""
+
+    KEYCLOAK = "keycloak"
+    OKTA = "okta"
+    ENTRA = "entra"
+    GOOGLE_WORKSPACE = "google_workspace"
+    GENERIC_OIDC = "generic_oidc"
+    GENERIC_SAML = "generic_saml"
+
+
+class DomainVerificationMethod(str, enum.Enum):
+    """How a corporate domain ownership claim was verified (ADR-0043 §2/§7)."""
+
+    DNS_TXT = "dns_txt"
+    OPERATOR_BOOTSTRAP = "operator_bootstrap"
+
+
+class EmailAttestationSource(str, enum.Enum):
+    """Provenance of a user's verified email attestation (ADR-0043 §5/§7)."""
+
+    ADMIN_MANUAL = "admin_manual"
+    CONNECTOR_OAUTH = "connector_oauth"
+    IDP_SSO = "idp_sso"
+    SCIM = "scim"
 
 
 class McpServerStatus(str, enum.Enum):
@@ -631,12 +685,12 @@ class Tenant:
 
 @dataclass(frozen=True, slots=True)
 class User:
-    """An app-managed principal bound to exactly one tenant (spec 0004 §2.3)."""
+    """A principal bound to exactly one tenant (spec 0004 §2.3, ADR-0043)."""
 
     id: UUID
     tenant_id: UUID
     email: str
-    password_hash: str
+    password_hash: str | None
     roles: tuple[Role, ...]
     created_at: datetime
     updated_at: datetime
@@ -644,12 +698,18 @@ class User:
     # initials fallback. The user manages their own; the shell reads a presigned GET
     # URL delivered on ``GET /auth/me`` (mirrors the tenant ``logo_key``, but per-user).
     avatar_key: str | None = None
-    # Identity attestation for connector-ACL mapping (ADR-0019 §2): set by a
-    # tenant admin's audited attest action (or the provider-verified
-    # auto-attestation at OAuth callback). ``None`` = unattested — the ACL
-    # mapper never emits a principal for this user.
+    # Identity attestation for connector-ACL mapping (ADR-0019 §2 / ADR-0043 §5):
+    # set by a tenant admin's audited attest action, connector OAuth, verified
+    # IdP SSO, or SCIM. ``None`` = unattested.
     email_attested_at: datetime | None = None
     email_attested_by: UUID | None = None
+    email_attestation_source: EmailAttestationSource | None = None
+    # Enterprise federation & lifecycle fields (ADR-0043 §1/§5/§7).
+    auth_source: AuthSource = AuthSource.LOCAL
+    is_active: bool = True
+    deprovisioned_at: datetime | None = None
+    token_version: int = 1
+    is_break_glass: bool = False
 
 
 class GroupKind(str, enum.Enum):
@@ -1744,4 +1804,86 @@ class SessionSummary:
     #: {document_id: name} the summary text mentions — read-time redaction key.
     mentioned_documents: tuple[tuple[UUID, str], ...]
     version: int
+    updated_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class TenantAuthPolicy:
+    """Per-tenant authentication & federation posture (ADR-0043 §5/§7)."""
+
+    tenant_id: UUID
+    auth_mode: AuthMode
+    default_idp_id: UUID | None
+    scim_enabled: bool
+    scim_reconcile_max_age_hours: int | None
+    break_glass_max_admins: int
+    updated_by: UUID | None
+    created_at: datetime
+    updated_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class TenantDomain:
+    """A corporate email domain claimed (and optionally verified) by a tenant (ADR-0043 §2/§7)."""
+
+    id: UUID
+    tenant_id: UUID
+    domain: str
+    verification_token: str
+    verification_method: DomainVerificationMethod
+    verified_at: datetime | None
+    verified_by: UUID | None
+    created_at: datetime
+    updated_at: datetime
+
+    @property
+    def is_verified(self) -> bool:
+        return self.verified_at is not None
+
+
+@dataclass(frozen=True, slots=True)
+class IdentityProvider:
+    """Per-tenant OIDC/SAML identity provider configuration (ADR-0043 §2/§7).
+
+    Never carries plaintext secrets: OIDC client secrets live exclusively in the
+    CC-C encrypted secrets vault, referenced by ``client_secret_ref``.
+    """
+
+    id: UUID
+    tenant_id: UUID
+    name: str
+    protocol: IdentityProviderProtocol
+    provider_vendor: IdentityProviderVendor
+    enabled: bool
+    issuer_url: str | None
+    client_id: str | None
+    client_secret_ref: UUID | None
+    scopes: tuple[str, ...]
+    allowed_hosted_domains: tuple[str, ...] | None
+    entra_tenant_id: str | None
+    pinned_key_thumbprints: tuple[str, ...] | None
+    discovery_snapshot: dict[str, object] | None
+    discovery_fetched_at: datetime | None
+    jit_enabled: bool
+    allow_email_linking: bool
+    role_claim_mapping: dict[str, str] | None
+    clock_skew_seconds: int
+    created_by: UUID | None
+    updated_by: UUID | None
+    created_at: datetime
+    updated_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class UserIdentity:
+    """Immutable binding between an external IdP subject and a Lumen user (ADR-0043 §5/§7)."""
+
+    id: UUID
+    tenant_id: UUID
+    user_id: UUID
+    provider_id: UUID
+    external_subject: str
+    external_email: str | None
+    last_login_at: datetime | None
+    created_at: datetime
     updated_at: datetime

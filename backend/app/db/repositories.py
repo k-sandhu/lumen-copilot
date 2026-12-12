@@ -70,6 +70,8 @@ from app.domain.entities import (
     AssistantVersion,
     AuditEvent,
     AuditOutcome,
+    AuthMode,
+    AuthSource,
     AutonomyLevel,
     CertificationState,
     Chunk,
@@ -83,6 +85,8 @@ from app.domain.entities import (
     DocumentStatus,
     DocumentUpload,
     DocumentUploadState,
+    DomainVerificationMethod,
+    EmailAttestationSource,
     Grant,
     GrantPrincipalType,
     GrantResourceType,
@@ -90,6 +94,9 @@ from app.domain.entities import (
     Group,
     GroupKind,
     HomeLayout,
+    IdentityProvider,
+    IdentityProviderProtocol,
+    IdentityProviderVendor,
     KnowledgeMode,
     KnowledgeScope,
     LlmProvider,
@@ -126,7 +133,9 @@ from app.domain.entities import (
     Source,
     SourceStatus,
     Tenant,
+    TenantAuthPolicy,
     TenantAutonomyPolicy,
+    TenantDomain,
     TenantSandboxPolicy,
     TenantToolPolicy,
     ToolInvocation,
@@ -134,6 +143,7 @@ from app.domain.entities import (
     TranscriptSegment,
     TranscriptSpeaker,
     User,
+    UserIdentity,
     UserPreferences,
 )
 from app.domain.entities import ChatSession as ChatSessionEntity
@@ -189,6 +199,100 @@ def _to_user(row: models.User) -> User:
         avatar_key=row.avatar_key,
         email_attested_at=row.email_attested_at,
         email_attested_by=row.email_attested_by,
+        email_attestation_source=(
+            EmailAttestationSource(row.email_attestation_source)
+            if row.email_attestation_source is not None
+            else None
+        ),
+        auth_source=AuthSource(row.auth_source),
+        is_active=bool(row.is_active),
+        deprovisioned_at=row.deprovisioned_at,
+        token_version=int(row.token_version),
+        is_break_glass=bool(row.is_break_glass),
+    )
+
+
+def _to_tenant_auth_policy(row: models.TenantAuthPolicy) -> TenantAuthPolicy:
+    return TenantAuthPolicy(
+        tenant_id=row.tenant_id,
+        auth_mode=AuthMode(row.auth_mode),
+        default_idp_id=row.default_idp_id,
+        scim_enabled=bool(row.scim_enabled),
+        scim_reconcile_max_age_hours=row.scim_reconcile_max_age_hours,
+        break_glass_max_admins=int(row.break_glass_max_admins),
+        updated_by=row.updated_by,
+        created_at=row.created_at,
+        updated_at=row.updated_at,
+    )
+
+
+def _to_tenant_domain(row: models.TenantDomain) -> TenantDomain:
+    return TenantDomain(
+        id=row.id,
+        tenant_id=row.tenant_id,
+        domain=row.domain,
+        verification_token=row.verification_token,
+        verification_method=DomainVerificationMethod(row.verification_method),
+        verified_at=row.verified_at,
+        verified_by=row.verified_by,
+        created_at=row.created_at,
+        updated_at=row.updated_at,
+    )
+
+
+def _to_identity_provider(row: models.IdentityProvider) -> IdentityProvider:
+    return IdentityProvider(
+        id=row.id,
+        tenant_id=row.tenant_id,
+        name=row.name,
+        protocol=IdentityProviderProtocol(row.protocol),
+        provider_vendor=IdentityProviderVendor(row.provider_vendor),
+        enabled=bool(row.enabled),
+        issuer_url=row.issuer_url,
+        client_id=row.client_id,
+        client_secret_ref=row.client_secret_ref,
+        scopes=tuple(str(s) for s in (row.scopes or ["openid", "email", "profile"])),
+        allowed_hosted_domains=(
+            tuple(str(d) for d in row.allowed_hosted_domains)
+            if row.allowed_hosted_domains is not None
+            else None
+        ),
+        entra_tenant_id=row.entra_tenant_id,
+        pinned_key_thumbprints=(
+            tuple(str(t) for t in row.pinned_key_thumbprints)
+            if row.pinned_key_thumbprints is not None
+            else None
+        ),
+        discovery_snapshot=(
+            dict(row.discovery_snapshot) if row.discovery_snapshot is not None else None
+        ),
+        discovery_fetched_at=row.discovery_fetched_at,
+        jit_enabled=bool(row.jit_enabled),
+        allow_email_linking=bool(row.allow_email_linking),
+        role_claim_mapping=(
+            {str(k): str(v) for k, v in row.role_claim_mapping.items()}
+            if row.role_claim_mapping is not None
+            else None
+        ),
+        clock_skew_seconds=int(row.clock_skew_seconds),
+        created_by=row.created_by,
+        updated_by=row.updated_by,
+        created_at=row.created_at,
+        updated_at=row.updated_at,
+    )
+
+
+def _to_user_identity(row: models.UserIdentity) -> UserIdentity:
+    return UserIdentity(
+        id=row.id,
+        tenant_id=row.tenant_id,
+        user_id=row.user_id,
+        provider_id=row.provider_id,
+        external_subject=row.external_subject,
+        external_email=row.external_email,
+        last_login_at=row.last_login_at,
+        created_at=row.created_at,
+        updated_at=row.updated_at,
     )
 
 
@@ -1084,16 +1188,89 @@ class UserLookupRepository:
         row = (await self._session.execute(stmt)).scalar_one_or_none()
         return _to_refresh_token(row) if row is not None else None
 
+    async def find_identity_provider_by_id(self, provider_id: UUID) -> IdentityProvider | None:
+        """Resolve an IdP by id before tenant identity is established (SSO start)."""
+        stmt = select(models.IdentityProvider).where(models.IdentityProvider.id == provider_id)
+        row = (await self._session.execute(stmt)).scalar_one_or_none()
+        return _to_identity_provider(row) if row is not None else None
+
+    async def find_verified_domain(self, domain: str) -> TenantDomain | None:
+        """Resolve a globally unique verified domain for pre-identity SSO discovery."""
+        normalized = domain.strip().casefold()
+        stmt = select(models.TenantDomain).where(
+            func.lower(models.TenantDomain.domain) == normalized,
+            models.TenantDomain.verified_at.is_not(None),
+        )
+        row = (await self._session.execute(stmt)).scalar_one_or_none()
+        return _to_tenant_domain(row) if row is not None else None
+
+    async def find_enabled_oidc_provider_for_tenant(
+        self, tenant_id: UUID
+    ) -> IdentityProvider | None:
+        """Return the tenant's default (or first) enabled OIDC provider for SSO discovery."""
+        policy_row = (
+            await self._session.execute(
+                select(models.TenantAuthPolicy).where(
+                    models.TenantAuthPolicy.tenant_id == tenant_id
+                )
+            )
+        ).scalar_one_or_none()
+        if policy_row is not None and policy_row.default_idp_id is not None:
+            default_row = (
+                await self._session.execute(
+                    select(models.IdentityProvider).where(
+                        models.IdentityProvider.tenant_id == tenant_id,
+                        models.IdentityProvider.id == policy_row.default_idp_id,
+                        models.IdentityProvider.enabled.is_(True),
+                        models.IdentityProvider.protocol == IdentityProviderProtocol.OIDC.value,
+                    )
+                )
+            ).scalar_one_or_none()
+            if default_row is not None:
+                return _to_identity_provider(default_row)
+        stmt = (
+            select(models.IdentityProvider)
+            .where(
+                models.IdentityProvider.tenant_id == tenant_id,
+                models.IdentityProvider.enabled.is_(True),
+                models.IdentityProvider.protocol == IdentityProviderProtocol.OIDC.value,
+            )
+            .order_by(models.IdentityProvider.created_at.asc(), models.IdentityProvider.id.asc())
+            .limit(1)
+        )
+        row = (await self._session.execute(stmt)).scalar_one_or_none()
+        return _to_identity_provider(row) if row is not None else None
+
 
 class UserRepository(_TenantScopedRepository):
     """Users within one tenant (spec 0004 §2.3)."""
 
-    async def create(self, *, email: str, password_hash: str, roles: Sequence[Role]) -> User:
+    async def create(
+        self,
+        *,
+        email: str,
+        password_hash: str | None,
+        roles: Sequence[Role],
+        auth_source: AuthSource = AuthSource.LOCAL,
+        is_active: bool = True,
+        is_break_glass: bool = False,
+        email_attested_at: datetime | None = None,
+        email_attested_by: UUID | None = None,
+        email_attestation_source: EmailAttestationSource | None = None,
+    ) -> User:
         row = models.User(
             tenant_id=self._tenant_id,
             email=email,
             password_hash=password_hash,
             roles=[r.value for r in roles],
+            auth_source=auth_source.value,
+            is_active=is_active,
+            is_break_glass=is_break_glass,
+            email_attested_at=email_attested_at,
+            email_attested_by=email_attested_by,
+            email_attestation_source=(
+                email_attestation_source.value if email_attestation_source is not None else None
+            ),
         )
         self._session.add(row)
         await self._session.flush()
@@ -1178,6 +1355,75 @@ class UserRepository(_TenantScopedRepository):
         await self._session.flush()
         await self._session.refresh(row)
         return _to_user(row)
+
+    async def get_by_email_casefold(self, email: str) -> User | None:
+        """Case-insensitive tenant-scoped user lookup by email (SSO linking)."""
+        normalized = email.strip().casefold()
+        stmt = select(models.User).where(
+            models.User.tenant_id == self._tenant_id,
+            func.lower(models.User.email) == normalized,
+        )
+        row = (await self._session.execute(stmt)).scalar_one_or_none()
+        return _to_user(row) if row is not None else None
+
+    async def mark_idp_attested(
+        self, user_id: UUID, *, source: EmailAttestationSource = EmailAttestationSource.IDP_SSO
+    ) -> User | None:
+        """Record IdP/SCIM verified email attestation (ADR-0043 §5)."""
+        stmt = select(models.User).where(
+            models.User.tenant_id == self._tenant_id,
+            models.User.id == user_id,
+        )
+        row = (await self._session.execute(stmt)).scalar_one_or_none()
+        if row is None:
+            return None
+        row.email_attested_at = datetime.now(UTC)
+        row.email_attestation_source = source.value
+        await self._session.flush()
+        await self._session.refresh(row)
+        return _to_user(row)
+
+    async def set_break_glass(self, user_id: UUID, *, is_break_glass: bool) -> User | None:
+        """Toggle ``is_break_glass`` on a tenant user (ADR-0043 §5)."""
+        stmt = select(models.User).where(
+            models.User.tenant_id == self._tenant_id,
+            models.User.id == user_id,
+        )
+        row = (await self._session.execute(stmt)).scalar_one_or_none()
+        if row is None:
+            return None
+        row.is_break_glass = is_break_glass
+        await self._session.flush()
+        await self._session.refresh(row)
+        return _to_user(row)
+
+    async def set_active(self, user_id: UUID, *, is_active: bool) -> User | None:
+        """Activate or deactivate a tenant user, bumping ``token_version`` on deactivation."""
+        stmt = select(models.User).where(
+            models.User.tenant_id == self._tenant_id,
+            models.User.id == user_id,
+        )
+        row = (await self._session.execute(stmt)).scalar_one_or_none()
+        if row is None:
+            return None
+        row.is_active = is_active
+        row.deprovisioned_at = None if is_active else datetime.now(UTC)
+        if not is_active:
+            row.token_version = int(row.token_version) + 1
+        await self._session.flush()
+        await self._session.refresh(row)
+        return _to_user(row)
+
+    async def list_active_break_glass_admins(self) -> list[User]:
+        """Return active Role.ADMIN users in this tenant with break-glass + local password."""
+        stmt = select(models.User).where(
+            models.User.tenant_id == self._tenant_id,
+            models.User.is_active.is_(True),
+            models.User.is_break_glass.is_(True),
+            models.User.password_hash.is_not(None),
+        )
+        rows = (await self._session.execute(stmt)).scalars().all()
+        return [_to_user(row) for row in rows if Role.ADMIN.value in row.roles]
 
 
 class UserPreferenceRepository(_TenantScopedRepository):
@@ -9310,3 +9556,388 @@ class SessionSummaryRepository(_TenantScopedRepository):
             row is not None and row.covers_through_message_id == covers_through_message_id
         )
         return accepted, row
+
+
+class IdentityProviderRepository(_TenantScopedRepository):
+    """Per-tenant OIDC / SAML identity provider configs (ADR-0043 §2/§7, #1111)."""
+
+    async def create(
+        self,
+        *,
+        provider_id: UUID | None = None,
+        name: str,
+        protocol: IdentityProviderProtocol,
+        provider_vendor: IdentityProviderVendor,
+        enabled: bool,
+        issuer_url: str | None,
+        client_id: str | None,
+        client_secret_ref: UUID | None,
+        scopes: Sequence[str],
+        allowed_hosted_domains: Sequence[str] | None,
+        entra_tenant_id: str | None,
+        pinned_key_thumbprints: Sequence[str] | None,
+        jit_enabled: bool,
+        allow_email_linking: bool,
+        role_claim_mapping: dict[str, str] | None,
+        clock_skew_seconds: int,
+        created_by: UUID | None,
+    ) -> IdentityProvider:
+        row = models.IdentityProvider(
+            id=provider_id or uuid4(),
+            tenant_id=self._tenant_id,
+            name=name,
+            protocol=protocol.value,
+            provider_vendor=provider_vendor.value,
+            enabled=enabled,
+            issuer_url=issuer_url,
+            client_id=client_id,
+            client_secret_ref=client_secret_ref,
+            scopes=list(scopes),
+            allowed_hosted_domains=(
+                list(allowed_hosted_domains) if allowed_hosted_domains is not None else None
+            ),
+            entra_tenant_id=entra_tenant_id,
+            pinned_key_thumbprints=(
+                list(pinned_key_thumbprints) if pinned_key_thumbprints is not None else None
+            ),
+            jit_enabled=jit_enabled,
+            allow_email_linking=allow_email_linking,
+            role_claim_mapping=dict(role_claim_mapping) if role_claim_mapping is not None else None,
+            clock_skew_seconds=clock_skew_seconds,
+            created_by=created_by,
+            updated_by=created_by,
+        )
+        self._session.add(row)
+        await self._session.flush()
+        return _to_identity_provider(row)
+
+    async def get(self, provider_id: UUID) -> IdentityProvider | None:
+        stmt = select(models.IdentityProvider).where(
+            models.IdentityProvider.tenant_id == self._tenant_id,
+            models.IdentityProvider.id == provider_id,
+        )
+        row = (await self._session.execute(stmt)).scalar_one_or_none()
+        return _to_identity_provider(row) if row is not None else None
+
+    async def get_by_name(self, name: str) -> IdentityProvider | None:
+        stmt = select(models.IdentityProvider).where(
+            models.IdentityProvider.tenant_id == self._tenant_id,
+            models.IdentityProvider.name == name,
+        )
+        row = (await self._session.execute(stmt)).scalar_one_or_none()
+        return _to_identity_provider(row) if row is not None else None
+
+    async def list_all(self) -> list[IdentityProvider]:
+        stmt = (
+            select(models.IdentityProvider)
+            .where(models.IdentityProvider.tenant_id == self._tenant_id)
+            .order_by(models.IdentityProvider.created_at.asc(), models.IdentityProvider.id.asc())
+        )
+        rows = (await self._session.execute(stmt)).scalars().all()
+        return [_to_identity_provider(row) for row in rows]
+
+    async def count_enabled(self) -> int:
+        stmt = (
+            select(func.count())
+            .select_from(models.IdentityProvider)
+            .where(
+                models.IdentityProvider.tenant_id == self._tenant_id,
+                models.IdentityProvider.enabled.is_(True),
+            )
+        )
+        return int((await self._session.execute(stmt)).scalar_one())
+
+    async def update(
+        self,
+        provider_id: UUID,
+        *,
+        name: str | _Unset = _UNSET,
+        provider_vendor: IdentityProviderVendor | _Unset = _UNSET,
+        enabled: bool | _Unset = _UNSET,
+        issuer_url: str | None | _Unset = _UNSET,
+        client_id: str | None | _Unset = _UNSET,
+        client_secret_ref: UUID | None | _Unset = _UNSET,
+        scopes: Sequence[str] | _Unset = _UNSET,
+        allowed_hosted_domains: Sequence[str] | None | _Unset = _UNSET,
+        entra_tenant_id: str | None | _Unset = _UNSET,
+        pinned_key_thumbprints: Sequence[str] | None | _Unset = _UNSET,
+        jit_enabled: bool | _Unset = _UNSET,
+        allow_email_linking: bool | _Unset = _UNSET,
+        role_claim_mapping: dict[str, str] | None | _Unset = _UNSET,
+        clock_skew_seconds: int | _Unset = _UNSET,
+        updated_by: UUID | None = None,
+    ) -> IdentityProvider | None:
+        stmt = select(models.IdentityProvider).where(
+            models.IdentityProvider.tenant_id == self._tenant_id,
+            models.IdentityProvider.id == provider_id,
+        )
+        row = (await self._session.execute(stmt)).scalar_one_or_none()
+        if row is None:
+            return None
+        if not isinstance(name, _Unset):
+            row.name = name
+        if not isinstance(provider_vendor, _Unset):
+            row.provider_vendor = provider_vendor.value
+        if not isinstance(enabled, _Unset):
+            row.enabled = enabled
+        if not isinstance(issuer_url, _Unset):
+            row.issuer_url = issuer_url
+        if not isinstance(client_id, _Unset):
+            row.client_id = client_id
+        if not isinstance(client_secret_ref, _Unset):
+            row.client_secret_ref = client_secret_ref
+        if not isinstance(scopes, _Unset):
+            row.scopes = list(scopes)
+        if not isinstance(allowed_hosted_domains, _Unset):
+            row.allowed_hosted_domains = (
+                list(allowed_hosted_domains) if allowed_hosted_domains is not None else None
+            )
+        if not isinstance(entra_tenant_id, _Unset):
+            row.entra_tenant_id = entra_tenant_id
+        if not isinstance(pinned_key_thumbprints, _Unset):
+            row.pinned_key_thumbprints = (
+                list(pinned_key_thumbprints) if pinned_key_thumbprints is not None else None
+            )
+        if not isinstance(jit_enabled, _Unset):
+            row.jit_enabled = jit_enabled
+        if not isinstance(allow_email_linking, _Unset):
+            row.allow_email_linking = allow_email_linking
+        if not isinstance(role_claim_mapping, _Unset):
+            row.role_claim_mapping = (
+                dict(role_claim_mapping) if role_claim_mapping is not None else None
+            )
+        if not isinstance(clock_skew_seconds, _Unset):
+            row.clock_skew_seconds = clock_skew_seconds
+        row.updated_by = updated_by
+        await self._session.flush()
+        await self._session.refresh(row)
+        return _to_identity_provider(row)
+
+    async def set_discovery_snapshot(
+        self,
+        provider_id: UUID,
+        *,
+        snapshot: dict[str, object],
+        fetched_at: datetime,
+    ) -> IdentityProvider | None:
+        stmt = select(models.IdentityProvider).where(
+            models.IdentityProvider.tenant_id == self._tenant_id,
+            models.IdentityProvider.id == provider_id,
+        )
+        row = (await self._session.execute(stmt)).scalar_one_or_none()
+        if row is None:
+            return None
+        row.discovery_snapshot = dict(snapshot)
+        row.discovery_fetched_at = fetched_at
+        await self._session.flush()
+        await self._session.refresh(row)
+        return _to_identity_provider(row)
+
+    async def delete(self, provider_id: UUID) -> bool:
+        stmt = (
+            delete(models.IdentityProvider)
+            .where(
+                models.IdentityProvider.tenant_id == self._tenant_id,
+                models.IdentityProvider.id == provider_id,
+            )
+            .returning(models.IdentityProvider.id)
+        )
+        deleted_id = (await self._session.execute(stmt)).scalar_one_or_none()
+        return deleted_id is not None
+
+
+class UserIdentityRepository(_TenantScopedRepository):
+    """External IdP subject <-> Lumen user bindings (ADR-0043 §5/§7, #1111)."""
+
+    async def create(
+        self,
+        *,
+        user_id: UUID,
+        provider_id: UUID,
+        external_subject: str,
+        external_email: str | None,
+        last_login_at: datetime | None = None,
+    ) -> UserIdentity:
+        row = models.UserIdentity(
+            tenant_id=self._tenant_id,
+            user_id=user_id,
+            provider_id=provider_id,
+            external_subject=external_subject,
+            external_email=external_email,
+            last_login_at=last_login_at,
+        )
+        self._session.add(row)
+        await self._session.flush()
+        return _to_user_identity(row)
+
+    async def get_by_subject(self, provider_id: UUID, external_subject: str) -> UserIdentity | None:
+        stmt = select(models.UserIdentity).where(
+            models.UserIdentity.tenant_id == self._tenant_id,
+            models.UserIdentity.provider_id == provider_id,
+            models.UserIdentity.external_subject == external_subject,
+        )
+        row = (await self._session.execute(stmt)).scalar_one_or_none()
+        return _to_user_identity(row) if row is not None else None
+
+    async def get_for_user_and_provider(
+        self, user_id: UUID, provider_id: UUID
+    ) -> UserIdentity | None:
+        stmt = select(models.UserIdentity).where(
+            models.UserIdentity.tenant_id == self._tenant_id,
+            models.UserIdentity.user_id == user_id,
+            models.UserIdentity.provider_id == provider_id,
+        )
+        row = (await self._session.execute(stmt)).scalar_one_or_none()
+        return _to_user_identity(row) if row is not None else None
+
+    async def touch_last_login(
+        self, identity_id: UUID, *, external_email: str | None = None
+    ) -> UserIdentity | None:
+        stmt = select(models.UserIdentity).where(
+            models.UserIdentity.tenant_id == self._tenant_id,
+            models.UserIdentity.id == identity_id,
+        )
+        row = (await self._session.execute(stmt)).scalar_one_or_none()
+        if row is None:
+            return None
+        row.last_login_at = datetime.now(UTC)
+        if external_email is not None:
+            row.external_email = external_email
+        await self._session.flush()
+        await self._session.refresh(row)
+        return _to_user_identity(row)
+
+
+class TenantDomainRepository(_TenantScopedRepository):
+    """Per-tenant corporate email domain ownership records (ADR-0043 §2/§7, #1111)."""
+
+    async def create(
+        self,
+        *,
+        domain: str,
+        verification_token: str,
+        verification_method: DomainVerificationMethod = DomainVerificationMethod.DNS_TXT,
+    ) -> TenantDomain:
+        row = models.TenantDomain(
+            tenant_id=self._tenant_id,
+            domain=domain.strip().casefold(),
+            verification_token=verification_token,
+            verification_method=verification_method.value,
+        )
+        self._session.add(row)
+        await self._session.flush()
+        return _to_tenant_domain(row)
+
+    async def get(self, domain_id: UUID) -> TenantDomain | None:
+        stmt = select(models.TenantDomain).where(
+            models.TenantDomain.tenant_id == self._tenant_id,
+            models.TenantDomain.id == domain_id,
+        )
+        row = (await self._session.execute(stmt)).scalar_one_or_none()
+        return _to_tenant_domain(row) if row is not None else None
+
+    async def get_by_domain(self, domain: str) -> TenantDomain | None:
+        normalized = domain.strip().casefold()
+        stmt = select(models.TenantDomain).where(
+            models.TenantDomain.tenant_id == self._tenant_id,
+            func.lower(models.TenantDomain.domain) == normalized,
+        )
+        row = (await self._session.execute(stmt)).scalar_one_or_none()
+        return _to_tenant_domain(row) if row is not None else None
+
+    async def list_all(self) -> list[TenantDomain]:
+        stmt = (
+            select(models.TenantDomain)
+            .where(models.TenantDomain.tenant_id == self._tenant_id)
+            .order_by(models.TenantDomain.created_at.asc(), models.TenantDomain.id.asc())
+        )
+        rows = (await self._session.execute(stmt)).scalars().all()
+        return [_to_tenant_domain(row) for row in rows]
+
+    async def list_verified_domains(self) -> frozenset[str]:
+        stmt = select(models.TenantDomain.domain).where(
+            models.TenantDomain.tenant_id == self._tenant_id,
+            models.TenantDomain.verified_at.is_not(None),
+        )
+        rows = (await self._session.execute(stmt)).scalars().all()
+        return frozenset(str(d).casefold() for d in rows)
+
+    async def mark_verified(
+        self,
+        domain_id: UUID,
+        *,
+        verified_by: UUID | None,
+        verification_method: DomainVerificationMethod,
+    ) -> TenantDomain | None:
+        stmt = select(models.TenantDomain).where(
+            models.TenantDomain.tenant_id == self._tenant_id,
+            models.TenantDomain.id == domain_id,
+        )
+        row = (await self._session.execute(stmt)).scalar_one_or_none()
+        if row is None:
+            return None
+        row.verified_at = datetime.now(UTC)
+        row.verified_by = verified_by
+        row.verification_method = verification_method.value
+        await self._session.flush()
+        await self._session.refresh(row)
+        return _to_tenant_domain(row)
+
+    async def delete(self, domain_id: UUID) -> bool:
+        stmt = (
+            delete(models.TenantDomain)
+            .where(
+                models.TenantDomain.tenant_id == self._tenant_id,
+                models.TenantDomain.id == domain_id,
+            )
+            .returning(models.TenantDomain.id)
+        )
+        deleted_id = (await self._session.execute(stmt)).scalar_one_or_none()
+        return deleted_id is not None
+
+
+class TenantAuthPolicyRepository(_TenantScopedRepository):
+    """Per-tenant auth mode & break-glass policy (ADR-0043 §5/§7, #1111)."""
+
+    async def get(self) -> TenantAuthPolicy | None:
+        stmt = select(models.TenantAuthPolicy).where(
+            models.TenantAuthPolicy.tenant_id == self._tenant_id
+        )
+        row = (await self._session.execute(stmt)).scalar_one_or_none()
+        return _to_tenant_auth_policy(row) if row is not None else None
+
+    async def upsert(
+        self,
+        *,
+        auth_mode: AuthMode,
+        default_idp_id: UUID | None,
+        scim_enabled: bool,
+        scim_reconcile_max_age_hours: int | None,
+        break_glass_max_admins: int,
+        updated_by: UUID | None,
+    ) -> TenantAuthPolicy:
+        stmt = select(models.TenantAuthPolicy).where(
+            models.TenantAuthPolicy.tenant_id == self._tenant_id
+        )
+        row = (await self._session.execute(stmt)).scalar_one_or_none()
+        if row is None:
+            row = models.TenantAuthPolicy(
+                tenant_id=self._tenant_id,
+                auth_mode=auth_mode.value,
+                default_idp_id=default_idp_id,
+                scim_enabled=scim_enabled,
+                scim_reconcile_max_age_hours=scim_reconcile_max_age_hours,
+                break_glass_max_admins=break_glass_max_admins,
+                updated_by=updated_by,
+            )
+            self._session.add(row)
+        else:
+            row.auth_mode = auth_mode.value
+            row.default_idp_id = default_idp_id
+            row.scim_enabled = scim_enabled
+            row.scim_reconcile_max_age_hours = scim_reconcile_max_age_hours
+            row.break_glass_max_admins = break_glass_max_admins
+            row.updated_by = updated_by
+        await self._session.flush()
+        await self._session.refresh(row)
+        return _to_tenant_auth_policy(row)

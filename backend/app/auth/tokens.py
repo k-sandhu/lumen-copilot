@@ -48,6 +48,8 @@ def mint_access_token(principal: Principal, settings: Settings) -> MintedAccessT
         "sub": str(principal.user_id),
         "tenant_id": str(principal.tenant_id),
         "roles": [r.value for r in principal.roles],
+        "tv": principal.token_version,
+        "am": principal.auth_method,
         "iss": settings.jwt_issuer,
         "iat": int(now.timestamp()),
         "exp": int((now + timedelta(seconds=ttl)).timestamp()),
@@ -83,10 +85,22 @@ def verify_access_token(token: str, settings: Settings) -> Principal:
         if not isinstance(raw_roles, list):
             raise ValueError("roles claim is not a list")
         roles = tuple(Role(str(r)) for r in raw_roles)
-    except (KeyError, ValueError) as exc:
+        raw_tv = claims.get("tv", 1)
+        token_version = int(raw_tv)
+        if token_version < 1:
+            raise ValueError("tv claim must be positive")
+        raw_am = claims.get("am", "local")
+        auth_method = str(raw_am)
+    except (KeyError, ValueError, TypeError) as exc:
         raise InvalidTokenError() from exc
 
-    return Principal(user_id=user_id, tenant_id=tenant_id, roles=roles)
+    return Principal(
+        user_id=user_id,
+        tenant_id=tenant_id,
+        roles=roles,
+        token_version=token_version,
+        auth_method=auth_method,
+    )
 
 
 # --- Refresh tokens (opaque; stored hashed) ---------------------------------

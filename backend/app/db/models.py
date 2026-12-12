@@ -169,27 +169,54 @@ class Tenant(TimestampMixin, Base):
 
 
 class User(TenantScopedMixin, TimestampMixin, Base):
-    """An app-managed principal (email + Argon2id hash), one per tenant."""
+    """A principal bound to one tenant (local password or federated SSO)."""
 
     __tablename__ = "users"
     __table_args__ = (
         # Email is unique within a tenant, not globally (multi-tenant).
         UniqueConstraint("tenant_id", "email", name="uq_users_tenant_email"),
+        CheckConstraint(
+            "auth_source IN ('local', 'oidc', 'saml', 'scim')",
+            name="ck_users_auth_source",
+        ),
+        CheckConstraint(
+            "password_hash IS NOT NULL OR auth_source <> 'local'",
+            name="ck_users_password_or_federated",
+        ),
+        CheckConstraint(
+            "email_attestation_source IS NULL OR "
+            "email_attestation_source IN ('admin_manual', 'connector_oauth', 'idp_sso', 'scim')",
+            name="ck_users_email_attestation_source",
+        ),
     )
 
     id: Mapped[uuid.UUID] = _pk()
     email: Mapped[str] = mapped_column(String(320), nullable=False)
-    password_hash: Mapped[str] = mapped_column(Text, nullable=False)
+    password_hash: Mapped[str | None] = mapped_column(Text, nullable=True)
     # RBAC roles (spec 0004 §2.3); a string array — empty = no privileges.
     roles: Mapped[list[str]] = mapped_column(StringArray, nullable=False, default=list)
-    # Identity attestation for connector-ACL mapping (ADR-0019 §2): a tenant
-    # admin attested that this email is the person it names. NULL = unattested —
-    # the ACL mapper never emits a principal for this user. Any future
-    # email-mutation path MUST clear both columns in the same write.
+    # Identity attestation for connector-ACL mapping (ADR-0019 §2 / ADR-0043 §5).
     email_attested_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
     email_attested_by: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
+    email_attestation_source: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    # Enterprise federation & lifecycle fields (ADR-0043 §1/§5/§7).
+    auth_source: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="local", server_default="local"
+    )
+    is_active: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("true")
+    )
+    deprovisioned_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    token_version: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, default=1, server_default="1"
+    )
+    is_break_glass: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
     # Per-user profile avatar (object-store key); NULL ⇒ the initials fallback in the
     # shell. Keyed ``{tenant_id}/{user_id}/{sha}/{filename}`` — the tenant prefix is
     # the isolation seam, the user_id segment scopes it to the owning user. The user
@@ -1408,7 +1435,8 @@ class Secret(TenantScopedMixin, TimestampMixin, Base):
         UniqueConstraint("tenant_id", "owner_id", "name", name="uq_secrets_owner_name"),
         Index("ix_secrets_tenant_owner", "tenant_id", "owner_id"),
         CheckConstraint(
-            "kind in ('mcp_auth', 'search_api', 'connector_oauth', 'postgres_read', 'other')",
+            "kind in ('mcp_auth', 'search_api', 'connector_oauth', 'postgres_read', "
+            "'idp_oidc', 'idp_saml', 'other')",
             name="ck_secrets_kind",
         ),
         CheckConstraint("key_version >= 1", name="ck_secrets_key_version_positive"),
@@ -2505,3 +2533,188 @@ class SessionSummary(TenantScopedMixin, TimestampMixin, Base):
     # read path can redact names of no-longer-permitted documents (#446 f.1).
     mentioned_documents: Mapped[dict[str, str] | None] = mapped_column(_JSON, nullable=True)
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+
+class TenantAuthPolicy(TimestampMixin, Base):
+    """Per-tenant authentication & provisioning posture (ADR-0043 §5/§7, #1111)."""
+
+    __tablename__ = "tenant_auth_policies"
+    __table_args__ = (
+        CheckConstraint(
+            "auth_mode IN ('local_only', 'sso_optional', 'sso_enforced')",
+            name="ck_tenant_auth_policies_mode",
+        ),
+        CheckConstraint(
+            "scim_reconcile_max_age_hours IS NULL OR scim_reconcile_max_age_hours >= 1",
+            name="ck_tenant_auth_policies_scim_max_age",
+        ),
+        CheckConstraint(
+            "break_glass_max_admins >= 1 AND break_glass_max_admins <= 5",
+            name="ck_tenant_auth_policies_break_glass_max",
+        ),
+    )
+
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("tenants.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    auth_mode: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="local_only", server_default="local_only"
+    )
+    default_idp_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("identity_providers.id", ondelete="SET NULL", use_alter=True),
+        nullable=True,
+    )
+    scim_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
+    scim_reconcile_max_age_hours: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    break_glass_max_admins: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=2, server_default="2"
+    )
+    updated_by: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+
+
+class TenantDomain(TenantScopedMixin, TimestampMixin, Base):
+    """Verified corporate email domains owned by a tenant (ADR-0043 §2/§7, #1111)."""
+
+    __tablename__ = "tenant_domains"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "domain", name="uq_tenant_domains_tenant_domain"),
+        CheckConstraint(
+            "verification_method IN ('dns_txt', 'operator_bootstrap')",
+            name="ck_tenant_domains_method",
+        ),
+        Index(
+            "uq_tenant_domains_verified_global",
+            "domain",
+            unique=True,
+            postgresql_where=text("verified_at IS NOT NULL"),
+            sqlite_where=text("verified_at IS NOT NULL"),
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = _pk()
+    domain: Mapped[str] = mapped_column(String(255), nullable=False)
+    verification_token: Mapped[str] = mapped_column(String(128), nullable=False)
+    verification_method: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="dns_txt", server_default="dns_txt"
+    )
+    verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    verified_by: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+
+
+class IdentityProvider(TenantScopedMixin, TimestampMixin, Base):
+    """Per-tenant OIDC / SAML identity provider config (ADR-0043 §2/§7, #1111).
+
+    Client secrets live exclusively in the CC-C secrets vault referenced via
+    ``client_secret_ref``.
+    """
+
+    __tablename__ = "identity_providers"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "name", name="uq_identity_providers_tenant_name"),
+        CheckConstraint("protocol IN ('oidc', 'saml')", name="ck_idp_protocol"),
+        CheckConstraint(
+            "provider_vendor IN ("
+            "'keycloak', 'okta', 'entra', 'google_workspace', 'generic_oidc', 'generic_saml')",
+            name="ck_idp_vendor",
+        ),
+        CheckConstraint(
+            "protocol <> 'oidc' OR (issuer_url IS NOT NULL AND client_id IS NOT NULL)",
+            name="ck_idp_oidc_required",
+        ),
+        CheckConstraint(
+            "clock_skew_seconds >= 0 AND clock_skew_seconds <= 120",
+            name="ck_idp_clock_skew",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = _pk()
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    protocol: Mapped[str] = mapped_column(String(10), nullable=False)
+    provider_vendor: Mapped[str] = mapped_column(String(32), nullable=False)
+    enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
+    # OIDC fields
+    issuer_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    client_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    client_secret_ref: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("secrets.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    scopes: Mapped[list[str]] = mapped_column(
+        _JSON,
+        nullable=False,
+        default=lambda: ["openid", "email", "profile"],
+    )
+    allowed_hosted_domains: Mapped[list[str] | None] = mapped_column(_JSON, nullable=True)
+    entra_tenant_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    pinned_key_thumbprints: Mapped[list[str] | None] = mapped_column(_JSON, nullable=True)
+    discovery_snapshot: Mapped[dict[str, object] | None] = mapped_column(_JSON, nullable=True)
+    discovery_fetched_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    # Shared federation policy
+    jit_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("true")
+    )
+    allow_email_linking: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("true")
+    )
+    role_claim_mapping: Mapped[dict[str, str] | None] = mapped_column(_JSON, nullable=True)
+    clock_skew_seconds: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=60, server_default="60"
+    )
+    created_by: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    updated_by: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+
+
+class UserIdentity(TenantScopedMixin, TimestampMixin, Base):
+    """Immutable external IdP subject <-> Lumen user binding (ADR-0043 §5/§7, #1111)."""
+
+    __tablename__ = "user_identities"
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id",
+            "provider_id",
+            "external_subject",
+            name="uq_user_identities_subject",
+        ),
+        Index("ix_user_identities_tenant_user", "tenant_id", "user_id"),
+    )
+
+    id: Mapped[uuid.UUID] = _pk()
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    provider_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("identity_providers.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    external_subject: Mapped[str] = mapped_column(String(512), nullable=False)
+    external_email: Mapped[str | None] = mapped_column(String(320), nullable=True)
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

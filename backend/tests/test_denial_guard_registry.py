@@ -37,6 +37,7 @@ from app.services.connector_oauth_service import ConnectorOAuthService
 from app.services.document_service import DocumentService
 from app.services.document_upload_service import DocumentAccessService, DocumentUploadService
 from app.services.groups_service import GroupsService
+from app.services.identity_provider_service import IdentityProviderService
 from app.services.llm_providers_service import LlmProviderService
 from app.services.mcp_servers_service import McpServersService
 from app.services.run_delivery_service import RunDeliveryService
@@ -73,6 +74,7 @@ _OWNER_SEAMS = {
     "WorkTaskService": WorkTaskService,
     "RunDeliveryService": RunDeliveryService,
     "GroupsService": GroupsService,
+    "IdentityProviderService": IdentityProviderService,
     "LlmProviderService": LlmProviderService,
     "AdminService": AdminService.attest_member_identity,
     "AdminCatalog": AdminCatalog,
