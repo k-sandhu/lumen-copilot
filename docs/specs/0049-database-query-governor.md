@@ -72,6 +72,17 @@ retries. Any future model path must use the same admission boundary,
 spend the original answer budget and allow at most two sanitized repair
 attempts. Never return database diagnostics or estimates to the planner.
 
+Set the actor and tenant ceilings with `DIRECT_QUERY_ACTOR` and
+`DIRECT_QUERY_TENANT`. Each takes a JSON object with `concurrency`,
+`queue`, `timeout_seconds`, `rows` and `max_bytes` keys. The default
+actor limits are two concurrent operations, four waiters and 500 daily
+admissions. The default tenant limits are eight concurrent operations,
+16 waiters and 10,000 daily admissions. Set the daily limits separately
+with `DIRECT_QUERY_ACTOR_DAILY` and `DIRECT_QUERY_TENANT_DAILY`.
+Each target in `DIRECT_POSTGRES_TARGETS` also has its own
+`max_concurrency`, `max_queue`, `timeout_seconds`, `max_rows`,
+`max_bytes` and `max_daily`.
+
 ## Operator stop
 
 Only a tenant administrator may list query controls or pause and resume an
