@@ -166,12 +166,40 @@ def _reply_key(correlation_id: str) -> str:
     return f"{_REPLY_PREFIX}{correlation_id}"
 
 
+def _replay_safe(envelope: dict[str, Any]) -> dict[str, Any]:
+    """Redis replay has no live principal. Withhold every dependent label and cell."""
+    if envelope.get("type") != "event" or envelope.get("name") != "ui_block":
+        return envelope
+    from app.domain.ui_blocks import (
+        KpiGridUiBlock,
+        RedactedUiBlock,
+        redact_ui_block,
+        validate_ui_block,
+    )
+
+    data = dict(envelope["data"])
+    message = UUID(str(data.pop("messageId")))
+    block = validate_ui_block(data)
+    if isinstance(block, RedactedUiBlock):
+        return envelope
+    refs = list(block.citation_refs)
+    if isinstance(block, KpiGridUiBlock):
+        for card in block.cards:
+            refs.extend(card.citation_refs or ())
+    if any(ref.kind == "dataset_cell" for ref in refs):
+        return {
+            **envelope,
+            "data": redact_ui_block(block, reason="source_unavailable").to_ws_event_data(message),
+        }
+    return envelope
+
+
 def _loads(raw: Any) -> dict[str, Any]:
     """Decode a Redis payload (``bytes`` or ``str``) into an envelope dict."""
     if isinstance(raw, bytes):
         raw = raw.decode("utf-8")
     envelope: dict[str, Any] = json.loads(raw)
-    return envelope
+    return _replay_safe(envelope)
 
 
 def is_terminal(envelope: dict[str, Any]) -> bool:
@@ -469,7 +497,7 @@ class RedisBackplane:
         connection is now reused across the answer instead of rebuilt per envelope.
         """
         client = self._client()
-        payload = json.dumps(envelope)
+        payload = json.dumps(_replay_safe(envelope))
         replay_key = _replay_key(stream_id)
         async with client.pipeline(transaction=False) as pipe:
             pipe.rpush(replay_key, payload)
@@ -959,6 +987,7 @@ class InMemoryBackplane:
         self._post_terminal_grace_seconds = post_terminal_grace_seconds
 
     async def publish(self, stream_id: str, envelope: dict[str, Any]) -> None:
+        envelope = _replay_safe(envelope)
         buf = self._replay[stream_id]
         buf.append(envelope)
         if len(buf) > _MAX_REPLAY:

@@ -61,6 +61,7 @@ class _Selection:
     target: GovernedTarget
     setting: DirectViewSetting
     visible: AvailableView
+    allowed: frozenset[str]
 
 
 @dataclass(slots=True)
@@ -148,7 +149,9 @@ class DatabaseWorkspace:
                     if c.alias in allowed and c.discoverable
                 )
                 if columns:
-                    selections.append(_Selection(target, view, AvailableView(view.alias, columns)))
+                    selections.append(
+                        _Selection(target, view, AvailableView(view.alias, columns), allowed)
+                    )
         return selections
 
     async def catalog(self) -> tuple[AvailableSource, ...]:
@@ -198,6 +201,7 @@ class DatabaseWorkspace:
                 (boundary.source_id, boundary.revision, boundary.fingerprint) if boundary else None,
                 control.revision if control else 0,
                 selection.setting.model_dump(mode="json", exclude={"grants"}),
+                sorted(selection.allowed),
                 sorted(c.alias for c in selection.visible.columns),
             ]
         )
