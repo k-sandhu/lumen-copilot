@@ -9,6 +9,7 @@
 //! - System tray, `CmdOrCtrl+Shift+Space` global shortcut, and strict main-window IPC commands.
 
 pub mod config;
+pub mod fs_tools;
 pub mod keychain;
 pub mod proxy;
 pub mod workspace;
@@ -31,6 +32,11 @@ use crate::config::{
     MdmPolicy, MdmPolicyLoader, MountedWorkspace, ServerProfile, ShellPreferences,
     SystemMdmPolicyLoader, WorkspaceAdvertisement,
 };
+use crate::fs_tools::{
+    ApprovalStore, FsListInput, FsListResult, FsPatchInput, FsPolicyContext, FsReadInput,
+    FsReadResult, FsSearchInput, FsSearchResult, FsToolOutcome, FsUndoInput, FsUndoResult,
+    FsWriteInput, FsWriteResult, UndoStore,
+};
 use crate::keychain::{CredentialStore, OsKeychainStore};
 use crate::proxy::{
     AuthSessionSummary, HealthProbeResult, HttpWsProxy, ProxyHttpRequest, ProxyHttpResponse,
@@ -50,6 +56,8 @@ pub struct AppState {
     pub mdm: MdmPolicy,
     pub proxy: Arc<HttpWsProxy>,
     pub ws_tasks: RwLock<HashMap<String, JoinHandle<()>>>,
+    pub undo_store: Arc<UndoStore>,
+    pub approval_store: Arc<ApprovalStore>,
 }
 
 impl AppState {
@@ -67,6 +75,8 @@ impl AppState {
             mdm,
             proxy,
             ws_tasks: RwLock::new(HashMap::new()),
+            undo_store: Arc::new(UndoStore::new()),
+            approval_store: Arc::new(ApprovalStore::new()),
         })
     }
 
@@ -77,6 +87,13 @@ impl AppState {
             .active_profile()
             .cloned()
             .ok_or_else(|| "no active server profile configured".to_string())
+    }
+
+    async fn fs_policy_context(&self, workspace_id: &str) -> Result<FsPolicyContext, String> {
+        let profile = self.active_profile_cloned().await?;
+        let app_data_dir = self.config_path.parent().map(PathBuf::from);
+        FsPolicyContext::from_profile(&profile, &self.mdm, workspace_id, app_data_dir, None, None)
+            .map_err(|e| e.to_string())
     }
 }
 
@@ -488,6 +505,90 @@ async fn list_workspaces(
         .collect())
 }
 
+#[tauri::command]
+async fn local_fs_list(
+    state: State<'_, AppState>,
+    input: FsListInput,
+) -> Result<FsToolOutcome<FsListResult>, String> {
+    let ctx = state.fs_policy_context(&input.workspace_id).await?;
+    let approvals = Arc::clone(&state.approval_store);
+    tokio::task::spawn_blocking(move || fs_tools::local_fs_list(&ctx, &input, &approvals))
+        .await
+        .map_err(|e| format!("local_fs_list task failed: {e}"))?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn local_fs_search(
+    state: State<'_, AppState>,
+    input: FsSearchInput,
+) -> Result<FsToolOutcome<FsSearchResult>, String> {
+    let ctx = state.fs_policy_context(&input.workspace_id).await?;
+    let approvals = Arc::clone(&state.approval_store);
+    tokio::task::spawn_blocking(move || fs_tools::local_fs_search(&ctx, &input, &approvals))
+        .await
+        .map_err(|e| format!("local_fs_search task failed: {e}"))?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn local_fs_read(
+    state: State<'_, AppState>,
+    input: FsReadInput,
+) -> Result<FsToolOutcome<FsReadResult>, String> {
+    let ctx = state.fs_policy_context(&input.workspace_id).await?;
+    let approvals = Arc::clone(&state.approval_store);
+    tokio::task::spawn_blocking(move || fs_tools::local_fs_read(&ctx, &input, &approvals))
+        .await
+        .map_err(|e| format!("local_fs_read task failed: {e}"))?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn local_fs_write(
+    state: State<'_, AppState>,
+    input: FsWriteInput,
+) -> Result<FsToolOutcome<FsWriteResult>, String> {
+    let ctx = state.fs_policy_context(&input.workspace_id).await?;
+    let undo = Arc::clone(&state.undo_store);
+    let approvals = Arc::clone(&state.approval_store);
+    tokio::task::spawn_blocking(move || fs_tools::local_fs_write(&ctx, &input, &undo, &approvals))
+        .await
+        .map_err(|e| format!("local_fs_write task failed: {e}"))?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn local_fs_patch(
+    state: State<'_, AppState>,
+    input: FsPatchInput,
+) -> Result<FsToolOutcome<FsWriteResult>, String> {
+    let ctx = state.fs_policy_context(&input.workspace_id).await?;
+    let undo = Arc::clone(&state.undo_store);
+    let approvals = Arc::clone(&state.approval_store);
+    tokio::task::spawn_blocking(move || fs_tools::local_fs_patch(&ctx, &input, &undo, &approvals))
+        .await
+        .map_err(|e| format!("local_fs_patch task failed: {e}"))?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn local_fs_undo(
+    state: State<'_, AppState>,
+    input: FsUndoInput,
+) -> Result<FsUndoResult, String> {
+    let profile = state.active_profile_cloned().await?;
+    let mdm = state.mdm.clone();
+    let app_data_dir = state.config_path.parent().map(PathBuf::from);
+    let undo = Arc::clone(&state.undo_store);
+    tokio::task::spawn_blocking(move || {
+        fs_tools::local_fs_undo(&profile, &mdm, app_data_dir, &input, &undo)
+    })
+    .await
+    .map_err(|e| format!("local_fs_undo task failed: {e}"))?
+    .map_err(|e| e.to_string())
+}
+
 fn toggle_main_window(app: &AppHandle, emit_quick_ask: bool) {
     if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
         let is_visible = window.is_visible().unwrap_or(false);
@@ -616,6 +717,12 @@ pub fn run() {
             mount_workspace,
             unmount_workspace,
             list_workspaces,
+            local_fs_list,
+            local_fs_search,
+            local_fs_read,
+            local_fs_write,
+            local_fs_patch,
+            local_fs_undo,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Lumen Copilot desktop shell");

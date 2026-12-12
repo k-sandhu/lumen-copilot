@@ -26,6 +26,7 @@ desktop/
         ├── main.rs                  # Desktop binary entrypoint
         ├── lib.rs                   # Tauri v2 app setup, system tray, CmdOrCtrl+Shift+Space shortcut, IPC commands
         ├── config.rs                # ServerProfile persistence, posture defaults & monotonic clamping, MDM override seam
+        ├── fs_tools.rs              # Governed local.fs.* tools, diff previews, approval gating, atomic writes & 1-click Undo (#1120)
         ├── keychain.rs              # OS Keychain / Windows Credential Manager refresh-token vault + memory test double
         ├── proxy.rs                 # Authenticated HTTPS REST + WSS proxy (Bearer header injection, single-flight refresh)
         └── workspace.rs             # Canonical workspace path containment & sensitive-path denylist (#1120 / #1121 foundation)
@@ -103,3 +104,9 @@ Provides the security foundation consumed by `#1120` (local FS tools) and `#1121
 - Blocks `..` traversal, URL-encoded traversal (`%2e%2e`), NUL bytes, absolute paths, and Windows UNC/device paths (`\\?\`, `\\.\`, `\\server\share`) before any filesystem I/O (`N-2`).
 - Resolves every path component from the canonicalized mounted root and denies symlinks/junctions escaping the root (`N-1`).
 - Enforces the mandatory sensitive-path denylist (`.ssh`, `.gnupg`, `.aws`, `.kube`, `.azure`, `.config/gcloud`, `.docker/config.json`, `.npmrc`, `.pypirc`, `.netrc`, `.git-credentials`, `.git/config`, `.git/hooks`, `.env` / `.env.*`, OS keychains, browser credential profiles, and Lumen's own config directory) across **all** sandbox modes (`N-3`).
+
+### 5. Governed local filesystem tools (`src/fs_tools.rs`, `#1120`)
+- Exposes bounded workspace-contained IPC commands: `local_fs_list`, `local_fs_search`, `local_fs_read`, `local_fs_write`, `local_fs_patch`, and `local_fs_undo`.
+- Every path passes through `workspace::resolve_within_workspace`; binary files and oversized reads (>128 KiB per call) are bounded/rejected; reads and searches emit `L#` local evidence metadata (`workspace_root_id`, `relative_path`, `sha256`, `start_line`, `end_line`).
+- Enforces `MdmPolicy::resolve_effective_posture(...).effective_approval_mode`: `auto_approve` (default per ADR-0045 sponsor directive) executes writes inside mounted writable workspaces immediately, while `confirm_writes` / `confirm_all` return a typed `ApprovalRequired { approval_id, canonical_path, unified_diff, args_hash }` challenge gated by single-use Rust-attested `ApprovalStore` tokens bound to canonical `args_hash` (`N-4`, `N-5`).
+- Supports optional `expected_sha256` optimistic concurrency checks, atomic sibling-temp + `fsync` + rename writes, and a bounded in-app `UndoStore` for 1-click Undo (restoring previous bytes or removing newly created files).
