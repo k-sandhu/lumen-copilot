@@ -252,6 +252,81 @@ describe('Tasks workspace', () => {
     ).toBe(true);
   });
 
+  it('withholds parent detail, rows and roster immediately after a raced task denial', async () => {
+    let finishTask: (value: Response) => void = () => undefined;
+    let finishParent: (value: Response) => void = () => undefined;
+    let parentReads = 0;
+    const recheck = vi.fn();
+    fixture((path) => {
+      if (path === taskApi)
+        return new Promise((resolve) => {
+          finishTask = resolve;
+        });
+      if (path === `${listApi}/tasks`)
+        return json({ items: [{ ...original, title: 'Private sibling task' }], next_cursor: null });
+      if (path === listApi && ++parentReads > 1) {
+        recheck();
+        return new Promise((resolve) => {
+          finishParent = resolve;
+        });
+      }
+    });
+    const user = mount(taskPath);
+    await user.click(await screen.findByRole('button', { name: 'Members' }));
+    expect(screen.getByText('member@example.test')).toBeVisible();
+    expect(await screen.findByText('Private sibling task')).toBeVisible();
+
+    act(() => finishTask(json({ status: 404, title: 'Not found' }, 404)));
+    await waitFor(() => expect(recheck).toHaveBeenCalledTimes(1));
+    expect(screen.queryByText('Launch checklist')).toBeNull();
+    expect(screen.queryByText('Private sibling task')).toBeNull();
+    expect(screen.queryByText('member@example.test')).toBeNull();
+
+    act(() => finishParent(json({ status: 404, title: 'Not found' }, 404)));
+    expect(await screen.findByText('This list is unavailable.')).toBeVisible();
+    expect(screen.queryByText('Launch checklist')).toBeNull();
+  });
+
+  it('restores an authorized parent after independently confirming a wrong task link', async () => {
+    let parentReads = 0;
+    fixture((path) => {
+      if (path === taskApi) return json({ status: 404, title: 'Unknown task' }, 404);
+      if (path === listApi) {
+        parentReads++;
+        return json(parentReads === 1 ? details : { ...details, name: 'Latest authorized name' });
+      }
+    });
+    mount(taskPath);
+    expect(await screen.findByText('This task is unavailable.')).toBeVisible();
+    expect(screen.getByRole('heading', { name: 'Latest authorized name' })).toBeVisible();
+    expect(screen.queryByText('Unknown task')).toBeNull();
+    expect(parentReads).toBe(2);
+  });
+
+  it('keeps every denied list out of the mounted cached directory', async () => {
+    const secondId = '6a130eb5-4139-445e-b5bf-8cfa445cae58';
+    fixture((path) => {
+      if (path === '/task-lists') {
+        return json({
+          items: [list, { ...list, id: secondId, name: 'Second team' }],
+          next_cursor: null,
+        });
+      }
+      if (path === listApi || path === `/task-lists/${secondId}`) {
+        return json({ status: 404, title: 'Not found' }, 404);
+      }
+    });
+    const user = mount(indexPath);
+    await user.click(await screen.findByRole('link', { name: /Launch checklist/ }));
+    expect(await screen.findByText('This list is unavailable.')).toBeVisible();
+    expect(screen.queryByRole('link', { name: /Launch checklist/ })).toBeNull();
+
+    await user.click(screen.getByRole('link', { name: /Second team/ }));
+    expect(await screen.findByText('This list is unavailable.')).toBeVisible();
+    expect(screen.queryByRole('link', { name: /Second team/ })).toBeNull();
+    expect(screen.queryByRole('link', { name: /Launch checklist/ })).toBeNull();
+  });
+
   it('clears a draft across principals and withholds the prior identity while rechecking', async () => {
     let resolve: (response: Response) => void = () => undefined;
     fixture((path, init) => {

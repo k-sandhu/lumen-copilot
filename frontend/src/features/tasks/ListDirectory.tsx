@@ -6,7 +6,7 @@ import { Icon } from '@/ui';
 import { listHref, listIndexKey, usePage, useTaskAction, useTaskRead } from './taskState';
 import { TaskPager, TaskReadStatus } from './TaskReadStatus';
 
-export function ListDirectory({ excludedList }: { excludedList?: string }) {
+export function ListDirectory({ excludedLists }: { excludedLists: ReadonlySet<string> }) {
   const page = usePage();
   const lists = useTaskRead([...listIndexKey, page.cursor], (signal) =>
     listTaskLists(page.cursor, signal),
@@ -14,7 +14,7 @@ export function ListDirectory({ excludedList }: { excludedList?: string }) {
   const [creating, setCreating] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const visible = !lists.isFetching && !lists.isError;
-  const visibleLists = lists.data?.items.filter((list) => list.id !== excludedList) ?? [];
+  const visibleLists = lists.data?.items.filter((list) => !excludedLists.has(list.id)) ?? [];
 
   return (
     <nav className="tasks-directory tasks-card" aria-label="Task lists">

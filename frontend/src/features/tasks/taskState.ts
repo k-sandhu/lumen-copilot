@@ -13,10 +13,15 @@ export const listHref = (listId: string) => `/tasks/${encodeURIComponent(listId)
 export const taskHref = (listId: string, taskId: string) =>
   `${listHref(listId)}/${encodeURIComponent(taskId)}`;
 
-export function useTaskRead<T>(queryKey: QueryKey, read: (signal: AbortSignal) => Promise<T>) {
+export function useTaskRead<T>(
+  queryKey: QueryKey,
+  read: (signal: AbortSignal) => Promise<T>,
+  enabled = true,
+) {
   return useQuery({
     queryKey,
     queryFn: ({ signal }) => read(signal),
+    enabled,
     gcTime: 0,
     staleTime: 0,
     retry: false,

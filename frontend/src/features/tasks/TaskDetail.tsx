@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQueryClient, type UseQueryResult } from '@tanstack/react-query';
 import {
   getTaskList,
   getWorkTask,
@@ -9,15 +9,7 @@ import {
   type WorkTaskUpdate,
 } from '@/api';
 import { Icon } from '@/ui';
-import {
-  isConflict,
-  isDenied,
-  listKey,
-  taskIndexKey,
-  taskKey,
-  useTaskAction,
-  useTaskRead,
-} from './taskState';
+import { isConflict, isDenied, listKey, taskIndexKey, taskKey, useTaskAction } from './taskState';
 import { TaskReadStatus } from './TaskReadStatus';
 
 type Fields = Omit<WorkTaskUpdate, 'version'>;
@@ -40,19 +32,16 @@ function canEdit(list: TaskListDetail, task: WorkTask, viewer?: string) {
 }
 
 export function TaskDetail({
-  taskId,
+  task,
   list,
   viewer,
   recheckList,
 }: {
-  taskId: string;
+  task: UseQueryResult<WorkTask>;
   list: TaskListDetail;
   viewer?: string;
   recheckList: () => void;
 }) {
-  const task = useTaskRead(taskKey(list.id, taskId), (signal) =>
-    getWorkTask(list.id, taskId, signal),
-  );
   const visible = !task.isFetching && !task.isError;
   if (isDenied(task.error)) {
     return (

@@ -1,13 +1,6 @@
-import {
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type Dispatch,
-  type SetStateAction,
-} from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { getTaskList } from '@/api';
+import { getTaskList, getWorkTask } from '@/api';
 import { useCurrentUser } from '@/features/auth';
 import { usePrincipalScopeKey } from '@/lib/usePrincipalScopeKey';
 import { Icon } from '@/ui';
@@ -15,7 +8,7 @@ import { ListDirectory } from './ListDirectory';
 import { TaskDetail } from './TaskDetail';
 import { TaskListPane } from './TaskListPane';
 import { TaskReadStatus } from './TaskReadStatus';
-import { isDenied, listHref, listKey, useTaskRead } from './taskState';
+import { isDenied, listHref, listKey, taskKey, useTaskRead } from './taskState';
 import './tasks.css';
 
 export function TaskWorkspace() {
@@ -26,7 +19,16 @@ export function TaskWorkspace() {
 
 function AccountTasks({ listId, taskId }: { listId?: string; taskId?: string }) {
   const heading = useRef<HTMLHeadingElement>(null);
-  const [excludedList, setExcludedList] = useState<string>();
+  const [excludedLists, setExcludedLists] = useState(() => new Set<string>());
+  const excludeList = useCallback((id: string, excluded: boolean) => {
+    setExcludedLists((current) => {
+      if (current.has(id) === excluded) return current;
+      const next = new Set(current);
+      if (excluded) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }, []);
   const location = useRef({ listId, taskId });
   useEffect(() => {
     if (location.current.listId === listId && location.current.taskId === taskId) return;
@@ -52,14 +54,9 @@ function AccountTasks({ listId, taskId }: { listId?: string; taskId?: string }) 
         </Link>
       </header>
       <div className="tasks-grid">
-        <ListDirectory excludedList={excludedList} />
+        <ListDirectory excludedLists={excludedLists} />
         {listId ? (
-          <SelectedList
-            key={listId}
-            listId={listId}
-            taskId={taskId}
-            setExcludedList={setExcludedList}
-          />
+          <SelectedList key={listId} listId={listId} taskId={taskId} excludeList={excludeList} />
         ) : (
           <section className="tasks-card tasks-welcome" aria-label="Get started">
             <Icon name="list" />
@@ -75,24 +72,47 @@ function AccountTasks({ listId, taskId }: { listId?: string; taskId?: string }) 
 function SelectedList({
   listId,
   taskId,
-  setExcludedList,
+  excludeList,
 }: {
   listId: string;
   taskId?: string;
-  setExcludedList: Dispatch<SetStateAction<string | undefined>>;
+  excludeList: (id: string, excluded: boolean) => void;
 }) {
   const list = useTaskRead(listKey(listId), (signal) => getTaskList(listId, signal));
   const viewer = useCurrentUser();
   const [pageDenied, setPageDenied] = useState(false);
   const denied = pageDenied || isDenied(list.error);
-  const visible = !list.isFetching && !list.isError;
+  const task = useTaskRead(
+    taskKey(listId, taskId ?? ''),
+    (signal) => getWorkTask(listId, taskId ?? '', signal),
+    Boolean(taskId && list.data && !denied),
+  );
+  const taskDenial = isDenied(task.error) ? task.error : null;
+  const [checkedTaskDenial, setCheckedTaskDenial] = useState<Error | null>(null);
+  const recheckParent = Boolean(taskDenial && taskDenial !== checkedTaskDenial && !denied);
+  const refetchList = list.refetch;
+  const visible = !recheckParent && !list.isFetching && !list.isError;
+
   useLayoutEffect(() => {
-    if (denied) setExcludedList(listId);
-    else if (visible && list.data)
-      setExcludedList((previous) => (previous === listId ? undefined : previous));
-  }, [denied, list.data, listId, setExcludedList, visible]);
+    if (denied || recheckParent) excludeList(listId, true);
+    else if (visible && list.data) excludeList(listId, false);
+  }, [denied, excludeList, list.data, listId, recheckParent, visible]);
+
+  // A task denial may follow revocation after the first list read. Confirm the
+  // parent again before showing its name, task rows or roster.
+  useLayoutEffect(() => {
+    if (!recheckParent) return;
+    let current = true;
+    void refetchList().then(() => {
+      if (current) setCheckedTaskDenial(taskDenial);
+    });
+    return () => {
+      current = false;
+    };
+  }, [refetchList, recheckParent, taskDenial]);
+
   const recheck = () => {
-    void list.refetch();
+    void refetchList();
   };
 
   if (denied)
@@ -104,12 +124,12 @@ function SelectedList({
   return (
     <div className="tasks-selection">
       <TaskReadStatus
-        waiting={list.isFetching}
+        waiting={recheckParent || list.isFetching}
         failed={list.isError}
         resource="this list"
         retry={recheck}
       />
-      {list.data && (
+      {list.data && !recheckParent && (
         <div className="tasks-selected-grid" hidden={!visible} data-detail={!!taskId}>
           <TaskListPane
             list={list.data}
@@ -121,7 +141,7 @@ function SelectedList({
           {taskId && (
             <TaskDetail
               key={taskId}
-              taskId={taskId}
+              task={task}
               list={list.data}
               viewer={viewer.data?.id}
               recheckList={recheck}
