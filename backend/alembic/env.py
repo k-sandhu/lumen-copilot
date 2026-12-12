@@ -27,7 +27,12 @@ if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
 # Inject the DB URL from settings (the only env reader) at runtime.
-config.set_main_option("sqlalchemy.url", get_settings().database_url)
+# Prefer the privileged owner URL (MIGRATION_DATABASE_URL) over the
+# least-privilege runtime URL (DATABASE_URL) when configured (#131). Preserve
+# an explicit ``sqlalchemy.url`` already set on the Config object by tests.
+if not config.get_main_option("sqlalchemy.url"):
+    migration_url = get_settings().effective_migration_database_url
+    config.set_main_option("sqlalchemy.url", migration_url.replace("%", "%%"))
 
 # Autogenerate target. Importing app.db.models above registers every table on
 # this metadata, so autogenerate / `--sql` diff against the real schema.

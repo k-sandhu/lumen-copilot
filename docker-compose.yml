@@ -26,6 +26,9 @@ services:
       - "${POSTGRES_PORT:-47182}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
+      # Idempotently create the least-privilege NOSUPERUSER NOBYPASSRLS runtime
+      # role (`lumen_app`) on fresh DB initialization (#131, spec 0004 §2.1).
+      - ./docker/postgres/init-app-role.sql:/docker-entrypoint-initdb.d/01-init-app-role.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
       interval: 5s
@@ -334,6 +337,10 @@ services:
       # The same shared secret the runner requires (#508). The worker is the process
       # that actually executes code runs, so without this every run fails 401.
       SANDBOX_RUNNER_TOKEN: ${SANDBOX_RUNNER_TOKEN:-}
+      # Workers wait for backend (healthy) to run migrations + role bootstrap,
+      # and never receive the privileged owner DB URL (#131).
+      RUN_MIGRATIONS: "false"
+      MIGRATION_DATABASE_URL: ""
     networks:
       - default
       - sandbox-net
@@ -349,8 +356,9 @@ services:
       # The worker indexes into the retrieval store (ADR-0010) during ingestion.
       opensearch:
         condition: service_healthy
-      # Wait for the web service (which runs `alembic upgrade head` on boot) so the
-      # worker's identical entrypoint migration is a no-op — never a concurrent upgrade.
+      # Wait for the web service (which runs `alembic upgrade head` + role
+      # bootstrap on boot using MIGRATION_DATABASE_URL) before workers start
+      # on the least-privilege DATABASE_URL (#131).
       backend:
         condition: service_healthy
 
@@ -374,6 +382,9 @@ services:
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
       TRANSCRIPTION_MODEL: ${TRANSCRIPTION_MODEL:-x-ai/grok-stt-1.0}
       TRANSCRIPTION_BASE_URL: ${TRANSCRIPTION_BASE_URL:-https://openrouter.ai/api/v1}
+      # Media workers never run DDL or hold owner DB credentials (#131).
+      RUN_MIGRATIONS: "false"
+      MIGRATION_DATABASE_URL: ""
     env_file:
       - .env
     volumes:
@@ -409,6 +420,9 @@ services:
       # Mirror the worker/backend: the host OPENROUTER_API_KEY always wins, .env is
       # the fallback (Beat itself makes no model call, but shares the image/env).
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      # Beat never runs DDL or holds owner DB credentials (#131).
+      RUN_MIGRATIONS: "false"
+      MIGRATION_DATABASE_URL: ""
     env_file:
       - .env
     volumes:
