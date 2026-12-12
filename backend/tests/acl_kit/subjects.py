@@ -16,7 +16,19 @@ from __future__ import annotations
 from app.connectors.base import get_map_acl
 from app.connectors.registry import get_connector, registered_types
 
-from . import confluence, gdrive, github, gmail, jira, linear, msteams, notion, slack, synthetic
+from . import (
+    confluence,
+    gdrive,
+    github,
+    gmail,
+    jira,
+    linear,
+    msteams,
+    notion,
+    s3_bucket,
+    slack,
+    synthetic,
+)
 from .subject import AclSubject
 
 SUBJECTS: tuple[AclSubject, ...] = (
@@ -28,6 +40,7 @@ SUBJECTS: tuple[AclSubject, ...] = (
     linear.SUBJECT,
     msteams.SUBJECT,
     notion.SUBJECT,
+    s3_bucket.SUBJECT,
     slack.SUBJECT,
     synthetic.SUBJECT,
 )

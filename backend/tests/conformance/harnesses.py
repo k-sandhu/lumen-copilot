@@ -31,7 +31,7 @@ from __future__ import annotations
 import base64
 import json
 import uuid
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -2865,6 +2865,361 @@ _MSTEAMS = _MsTeamsHarness(
 )
 
 
+# --- s3_bucket ---------------------------------------------------------------
+
+
+class _FakeS3Bucket:
+    """Minimal scriptable S3-compatible REST double for SDK conformance."""
+
+    def __init__(self) -> None:
+        self.fail_all = False
+        self.objects: dict[str, dict[str, Any]] = {
+            "docs/readme.md": {
+                "body": b"# Architecture\n\nS3 connector conformance document.",
+                "etag": "etag-readme-1",
+                "last_modified": "2026-07-18T10:00:00Z",
+                "content_type": "text/markdown",
+                "metadata": {"lumen-acl-users": "alice@acme.test"},
+            },
+            "finance/.lumen-acl.json": {
+                "body": json.dumps(
+                    {
+                        "grants": [
+                            {
+                                "type": "user",
+                                "action": "s3:GetObject",
+                                "email": "alice@acme.test",
+                            }
+                        ]
+                    }
+                ).encode("utf-8"),
+                "etag": "etag-fin-pol-2",
+                "last_modified": "2026-07-18T11:00:00Z",
+                "content_type": "application/json",
+                "metadata": {},
+            },
+            "finance/q3.txt": {
+                "body": b"Q3 financial summary.",
+                "etag": "etag-q3-1",
+                "last_modified": "2026-07-18T10:05:00Z",
+                "content_type": "text/plain",
+                "metadata": {},
+            },
+        }
+        self.corrupt_policy_on_token = False
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        if self.fail_all:
+            return httpx.Response(500, text="s3 backend unavailable")
+        params = request.url.params
+        if params.get("list-type") == "2":
+            token = params.get("continuation-token", "")
+            if token == "token-expired":
+                return httpx.Response(410, text="expired continuation token")
+            if token == "token-fault":
+                return httpx.Response(500, text="transient listing failure")
+            if token == "token-incomplete":
+                return self._list_xml(
+                    {
+                        **self.objects,
+                        "broken/.lumen-acl.json": {
+                            "body": b"{not-valid-json",
+                            "etag": "etag-broken-1",
+                            "last_modified": "2026-07-18T12:00:00Z",
+                            "content_type": "application/json",
+                            "metadata": {},
+                        },
+                    },
+                    prefix=params.get("prefix", ""),
+                )
+            return self._list_xml(self.objects, prefix=params.get("prefix", ""))
+
+        # Object GET: strip leading /<bucket>/
+        raw_path = request.url.path.lstrip("/")
+        if "/" in raw_path:
+            _bucket, key = raw_path.split("/", 1)
+        else:
+            key = raw_path
+        if key == "broken/.lumen-acl.json":
+            return httpx.Response(
+                200,
+                content=b"{not-valid-json",
+                headers={"Content-Type": "application/json", "ETag": '"etag-broken-1"'},
+            )
+        entry = self.objects.get(key)
+        if entry is None:
+            return httpx.Response(404, text="NoSuchKey")
+        headers = {
+            "Content-Type": entry["content_type"],
+            "ETag": f'"{entry["etag"]}"',
+            "Last-Modified": entry["last_modified"],
+        }
+        for mk, mv in entry.get("metadata", {}).items():
+            headers[f"x-amz-meta-{mk}"] = mv
+        return httpx.Response(200, content=entry["body"], headers=headers)
+
+    @staticmethod
+    def _list_xml(entries: Mapping[str, dict[str, Any]], *, prefix: str) -> httpx.Response:
+        items: list[str] = []
+        for key, entry in sorted(entries.items()):
+            if prefix and not key.startswith(prefix):
+                continue
+            body: bytes = entry["body"]
+            items.append(
+                "<Contents>"
+                f"<Key>{key}</Key>"
+                f"<LastModified>{entry['last_modified']}</LastModified>"
+                f'<ETag>"{entry["etag"]}"</ETag>'
+                f"<Size>{len(body)}</Size>"
+                "</Contents>"
+            )
+        xml = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">'
+            "<Name>acme-docs</Name>"
+            f"<Prefix>{prefix}</Prefix>"
+            "<IsTruncated>false</IsTruncated>"
+            f"{''.join(items)}"
+            "</ListBucketResult>"
+        )
+        return httpx.Response(200, text=xml, headers={"Content-Type": "application/xml"})
+
+
+_S3_ALICE = uuid.uuid4()
+_S3_BOB = uuid.uuid4()
+_S3_CTX = AclMappingContext(
+    email_to_user_id={
+        "alice@acme.test": _S3_ALICE,
+        "bob@acme.test": _S3_BOB,
+    },
+    evaluated_at=datetime(2026, 7, 18, tzinfo=UTC),
+)
+
+
+class _S3BucketHarness(ConnectorHarness):
+    """Offline conformance harness for ``s3_bucket`` with egress guard stubbed."""
+
+    @asynccontextmanager
+    async def run(self, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[ConnectorRun]:
+        async with self._client(monkeypatch, _FakeS3Bucket()) as http:
+            yield ConnectorRun(http=http, acl_context=_S3_CTX)
+
+    @asynccontextmanager
+    async def faulting_run(self, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[ConnectorRun]:
+        fake = _FakeS3Bucket()
+        fake.fail_all = True
+        async with self._client(monkeypatch, fake) as http:
+            yield ConnectorRun(http=http, acl_context=_S3_CTX)
+
+    @asynccontextmanager
+    async def _client(
+        self, monkeypatch: pytest.MonkeyPatch, fake: _FakeS3Bucket
+    ) -> AsyncIterator[httpx.AsyncClient]:
+        monkeypatch.setattr(net_egress, "resolve_safe_ip", lambda host: "52.216.10.20")
+        monkeypatch.setattr(net_egress, "pin_url_to_ip", lambda url, ip: url)
+        client = httpx.AsyncClient(
+            transport=httpx.MockTransport(fake.handler),
+            timeout=5.0,
+            follow_redirects=False,
+        )
+        try:
+            yield client
+        finally:
+            await client.aclose()
+
+
+_S3_BUCKET = _S3BucketHarness(
+    name="s3_bucket",
+    valid_config={
+        "provider": "s3",
+        "bucket": "acme-docs",
+        "endpoint_url": "https://s3.us-east-1.amazonaws.com",
+        "prefixes": [""],
+        "acl_policy": {
+            "grants": [
+                {"type": "user", "action": "s3:GetObject", "email": "alice@acme.test"},
+                {"type": "user", "action": "s3:GetObject", "email": "bob@acme.test"},
+            ]
+        },
+    },
+    invalid_configs=(
+        {},
+        {"bucket": "INVALID_UPPER"},
+        {"bucket": "127.0.0.1"},
+        {"provider": "unknown_cloud", "bucket": "acme-docs"},
+        {"provider": "r2", "bucket": "acme-docs"},
+        {"provider": "s3", "bucket": "acme-docs", "endpoint_url": "http://s3.amazonaws.com"},
+        {"provider": "s3", "bucket": "acme-docs", "endpoint_url": "https://127.0.0.1:9000"},
+        {
+            "provider": "s3",
+            "bucket": "acme-docs",
+            "endpoint_url": "https://169.254.169.254/latest/meta-data",
+        },
+        {"provider": "s3", "bucket": "acme-docs", "prefixes": ["../secret"]},
+        {"provider": "s3", "bucket": "acme-docs", "prefixes": []},
+        {"provider": "s3", "bucket": "acme-docs", "max_object_bytes": 0},
+    ),
+    sync_fault_code="s3_api_error",
+    changes_fault_code="s3_api_error",
+    start_cursor=json.dumps(
+        {
+            "v": 1,
+            "provider": "s3",
+            "bucket": "acme-docs",
+            "prefixes": [""],
+            "objects": {
+                "docs/readme.md": {
+                    "etag": "etag-readme-0",
+                    "last_modified": "2026-07-18T09:00:00Z",
+                },
+                "docs/deleted.txt": {
+                    "etag": "etag-gone",
+                    "last_modified": "2026-07-18T08:00:00Z",
+                },
+            },
+            "policies": {
+                "finance/.lumen-acl.json": {
+                    "etag": "etag-fin-pol-2",
+                    "last_modified": "2026-07-18T11:00:00Z",
+                }
+            },
+        }
+    ),
+    expired_cursor=json.dumps(
+        {
+            "v": 1,
+            "provider": "s3",
+            "bucket": "acme-docs",
+            "prefixes": [""],
+            "objects": {},
+            "policies": {},
+            "continuation_token": "token-expired",
+        }
+    ),
+    fault_cursor=json.dumps(
+        {
+            "v": 1,
+            "provider": "s3",
+            "bucket": "acme-docs",
+            "prefixes": [""],
+            "objects": {},
+            "policies": {},
+            "continuation_token": "token-fault",
+        }
+    ),
+    cascade_cursor=json.dumps(
+        {
+            "v": 1,
+            "provider": "s3",
+            "bucket": "acme-docs",
+            "prefixes": [""],
+            "objects": {
+                "docs/readme.md": {
+                    "etag": "etag-readme-1",
+                    "last_modified": "2026-07-18T10:00:00Z",
+                },
+                "finance/q3.txt": {
+                    "etag": "etag-q3-1",
+                    "last_modified": "2026-07-18T10:05:00Z",
+                },
+            },
+            "policies": {
+                "finance/.lumen-acl.json": {
+                    "etag": "etag-fin-pol-1",
+                    "last_modified": "2026-07-18T10:00:00Z",
+                }
+            },
+        }
+    ),
+    cascade_scope_id="prefix:finance/",
+    incomplete_cursor=json.dumps(
+        {
+            "v": 1,
+            "provider": "s3",
+            "bucket": "acme-docs",
+            "prefixes": [""],
+            "objects": {},
+            "policies": {},
+            "continuation_token": "token-incomplete",
+        }
+    ),
+    acl_context=_S3_CTX,
+    acl_cases=(
+        AclCase(
+            label="attested bucket reader maps to that user only",
+            raw={
+                "bucket_grants": [
+                    {"type": "user", "action": "s3:GetObject", "email": "alice@acme.test"},
+                    {"type": "user", "action": "s3:GetObject", "email": "unattested@acme.test"},
+                ],
+                "object_grants": [],
+            },
+            source_allow=frozenset({f"user:{_S3_ALICE}", "user:<unattested>"}),
+            expected=frozenset({f"user:{_S3_ALICE}"}),
+        ),
+        AclCase(
+            label="public read bucket without object restriction maps to tenant",
+            raw={
+                "bucket_grants": [{"type": "public", "action": "s3:GetObject"}],
+                "object_grants": [],
+            },
+            source_allow=frozenset({"tenant"}),
+            expected=frozenset({"tenant"}),
+        ),
+        AclCase(
+            label="object allow-list intersects bucket policy and never leaks bob",
+            raw={
+                "bucket_grants": [
+                    {"type": "user", "action": "s3:GetObject", "email": "alice@acme.test"},
+                    {"type": "user", "action": "s3:GetObject", "email": "bob@acme.test"},
+                ],
+                "object_grants": [
+                    {"type": "user", "action": "s3:GetObject", "email": "alice@acme.test"},
+                ],
+            },
+            source_allow=frozenset({f"user:{_S3_ALICE}"}),
+            expected=frozenset({f"user:{_S3_ALICE}"}),
+        ),
+        AclCase(
+            label="direct-only object ignores inherited bucket grants",
+            raw={
+                "bucket_grants": [
+                    {"type": "user", "action": "s3:GetObject", "email": "bob@acme.test"},
+                ],
+                "object_grants": [
+                    {"type": "user", "action": "s3:GetObject", "email": "alice@acme.test"},
+                ],
+                "inherit_policy": False,
+            },
+            source_allow=frozenset({f"user:{_S3_ALICE}"}),
+            expected=frozenset({f"user:{_S3_ALICE}"}),
+        ),
+        AclCase(
+            label="group-only grant fails closed",
+            raw={
+                "bucket_grants": [
+                    {"type": "group", "action": "s3:GetObject", "group": "finance-team"},
+                ],
+                "object_grants": [],
+            },
+            source_allow=frozenset({f"user:{_S3_ALICE}"}),
+            expected=frozenset(),
+        ),
+        AclCase(
+            label="domain-only grant fails closed in v1",
+            raw={
+                "bucket_grants": [
+                    {"type": "domain", "action": "s3:GetObject", "domain": "acme.test"},
+                ],
+                "object_grants": [],
+            },
+            source_allow=frozenset({"tenant"}),
+            expected=frozenset(),
+        ),
+    ),
+)
+
+
 _HARNESSES: dict[str, ConnectorHarness] = {
     _WEB.name: _WEB,
     _GDRIVE.name: _GDRIVE,
@@ -2876,6 +3231,7 @@ _HARNESSES: dict[str, ConnectorHarness] = {
     _LINEAR.name: _LINEAR,
     _GMAIL.name: _GMAIL,
     _MSTEAMS.name: _MSTEAMS,
+    _S3_BUCKET.name: _S3_BUCKET,
 }
 
 

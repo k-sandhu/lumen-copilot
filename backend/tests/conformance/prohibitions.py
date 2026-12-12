@@ -389,6 +389,8 @@ ALLOWED_DEPLOYMENT_CONFIG: frozenset[str] = frozenset(
         "run_reaper_interval_seconds",
         "run_retry_backoff_seconds",
         "run_stale_after_seconds",
+        "s3_bucket_fetch_max_bytes",
+        "s3_bucket_max_objects_per_run",
         "s3_cors_allowed_origins",
         "s3_cors_managed_externally",
         "s3_incomplete_multipart_cleanup_managed_externally",
