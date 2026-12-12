@@ -354,7 +354,12 @@ def configure_beat(settings: Settings | None = None) -> None:
     Called on app finalization, before RedBeat snapshots its configuration. Idempotent.
     """
     settings = settings or get_settings()
+    # RedBeat renews on tick. Celery's zero means a 300s default sleep, which
+    # outlives our 90s lease on an idle queue. Preserve shorter polling periods.
+    renewal_interval = settings.redbeat_lock_timeout_seconds / 3
+    configured_interval = celery_app.conf.beat_max_loop_interval or 300
     celery_app.conf.update(
+        beat_max_loop_interval=min(configured_interval, renewal_interval),
         redbeat_redis_url=settings.redis_url,
         redbeat_key_prefix=settings.redbeat_key_prefix,
         redbeat_lock_timeout=settings.redbeat_lock_timeout_seconds,

@@ -84,6 +84,20 @@ Before replacing services, let any active chat or background job finish. These
 commands preserve the existing datastore containers and named volumes. Optional
 sandbox and web-search services remain on their current networks.
 
+## Scheduler health
+
+RedBeat renews its Redis leader lease on each tick. When no work is due, the
+application caps the sleep at one third of `REDBEAT_LOCK_TIMEOUT_SECONDS`
+(30 seconds for the default 90-second lease), or a shorter configured interval.
+This reserves time for renewal without changing any task's scheduled cadence.
+Avoid a CLI `--max-interval` override, which takes precedence over app settings.
+
+For [#1025](https://github.com/k-sandhu/lumen-copilot/issues/1025), check Beat's
+startup banner for the lease and maximum interval. Verify the container restart
+counter stays constant for multiple lease periods while idle. If lock loss
+continues, investigate Redis latency and scheduler stalls. Never delete a live
+leader lock. Let the lease expire when a previous leader has stopped.
+
 ## Return to development mode
 
 From the original checkout and with the same project name:
