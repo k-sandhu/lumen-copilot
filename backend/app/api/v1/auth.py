@@ -19,7 +19,7 @@ from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Cookie, Query, Request, Response, status
+from fastapi import APIRouter, Cookie, Form, Query, Request, Response, status
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 
@@ -32,6 +32,8 @@ from app.api.deps import (
     ObjectStoreDep,
     OidcHttpClientDep,
     OidcStateStoreDep,
+    SamlReplayStoreDep,
+    SamlStateStoreDep,
     SettingsDep,
     extract_request_id,
 )
@@ -87,11 +89,11 @@ class SsoDiscoverRequest(BaseModel):
 
 
 class SsoDiscoverResponse(BaseModel):
-    """``#/components/schemas/SsoDiscoverResponse`` — local or OIDC SSO routing."""
+    """``#/components/schemas/SsoDiscoverResponse`` — local, OIDC, or SAML SSO routing."""
 
     model_config = {"extra": "forbid"}
 
-    mode: Literal["local", "oidc"]
+    mode: Literal["local", "oidc", "saml"]
     provider_id: str | None = None
     provider_name: str | None = None
 
@@ -103,6 +105,18 @@ class OidcStartResponse(BaseModel):
 
     authorization_url: str
     provider_id: str
+
+
+class SamlStartResponse(BaseModel):
+    """``#/components/schemas/SamlStartResponse`` — SAML 2.0 HTTP-Redirect AuthnRequest URL."""
+
+    model_config = {"extra": "forbid"}
+
+    redirect_url: str
+    request_id: str
+    provider_id: str
+    acs_url: str
+    sp_entity_id: str
 
 
 class NativeLoginRequest(BaseModel):
@@ -326,7 +340,9 @@ async def sso_discover(
         http_client=oidc_http,
     )
     result = await service.discover(email=body.email)
-    mode: Literal["local", "oidc"] = "oidc" if result.mode == "oidc" else "local"
+    mode: Literal["local", "oidc", "saml"] = (
+        "oidc" if result.mode == "oidc" else ("saml" if result.mode == "saml" else "local")
+    )
     return SsoDiscoverResponse(
         mode=mode,
         provider_id=str(result.provider_id) if result.provider_id is not None else None,
@@ -407,6 +423,158 @@ async def oidc_callback(
     response.headers["Referrer-Policy"] = "no-referrer"
     _set_refresh_cookie(response, tokens, settings)
     return _token_response(tokens)
+
+
+@router.get("/saml/start", response_model=SamlStartResponse)
+async def saml_start(
+    provider_id: Annotated[UUID, Query()],
+    response: Response,
+    session: DbSession,
+    settings: SettingsDep,
+    state_store: OidcStateStoreDep,
+    jwks_cache: JwksCacheDep,
+    oidc_http: OidcHttpClientDep,
+    saml_state_store: SamlStateStoreDep,
+    saml_replay_store: SamlReplayStoreDep,
+    redirect: Annotated[bool, Query()] = False,
+    relay_state: Annotated[str | None, Query(max_length=512)] = None,
+    provider_scoped_acs: Annotated[bool, Query()] = False,
+) -> SamlStartResponse | RedirectResponse:
+    """Initiate an SP-initiated SAML 2.0 HTTP-Redirect AuthnRequest flow."""
+    service = SsoService(
+        session,
+        settings=settings,
+        state_store=state_store,
+        jwks_cache=jwks_cache,
+        http_client=oidc_http,
+        saml_state_store=saml_state_store,
+        saml_replay_store=saml_replay_store,
+    )
+    result = await service.start_saml(
+        provider_id=provider_id,
+        relay_state=relay_state,
+        provider_scoped_acs=provider_scoped_acs,
+    )
+    await session.commit()
+    if redirect:
+        redirect_resp = RedirectResponse(result.redirect_url, status_code=status.HTTP_302_FOUND)
+        redirect_resp.headers["Cache-Control"] = "no-store"
+        redirect_resp.headers["Referrer-Policy"] = "no-referrer"
+        return redirect_resp
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return SamlStartResponse(
+        redirect_url=result.redirect_url,
+        request_id=result.request_id,
+        provider_id=str(result.provider_id),
+        acs_url=result.acs_url,
+        sp_entity_id=result.sp_entity_id,
+    )
+
+
+@router.post("/saml/acs", response_model=TokenResponse)
+async def saml_acs(
+    request: Request,
+    response: Response,
+    session: DbSession,
+    settings: SettingsDep,
+    state_store: OidcStateStoreDep,
+    jwks_cache: JwksCacheDep,
+    oidc_http: OidcHttpClientDep,
+    saml_state_store: SamlStateStoreDep,
+    saml_replay_store: SamlReplayStoreDep,
+    SAMLResponse: Annotated[str | None, Form()] = None,
+    RelayState: Annotated[str | None, Form()] = None,
+) -> TokenResponse:
+    """SAML 2.0 HTTP-POST Assertion Consumer Service (ACS) endpoint."""
+    _ = RelayState
+    service = SsoService(
+        session,
+        settings=settings,
+        state_store=state_store,
+        jwks_cache=jwks_cache,
+        http_client=oidc_http,
+        saml_state_store=saml_state_store,
+        saml_replay_store=saml_replay_store,
+    )
+    try:
+        tokens = await service.handle_saml_acs(
+            saml_response=SAMLResponse,
+            request_id=extract_request_id(request) or "unknown",
+            source_ip=request.client.host if request.client else "unknown",
+        )
+    except InvalidTokenError:
+        await session.commit()
+        raise
+    await session.commit()
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    _set_refresh_cookie(response, tokens, settings)
+    return _token_response(tokens)
+
+
+@router.post("/saml/{provider_id}/acs", response_model=TokenResponse)
+async def saml_provider_acs(
+    provider_id: UUID,
+    request: Request,
+    response: Response,
+    session: DbSession,
+    settings: SettingsDep,
+    state_store: OidcStateStoreDep,
+    jwks_cache: JwksCacheDep,
+    oidc_http: OidcHttpClientDep,
+    saml_state_store: SamlStateStoreDep,
+    saml_replay_store: SamlReplayStoreDep,
+    SAMLResponse: Annotated[str | None, Form()] = None,
+    RelayState: Annotated[str | None, Form()] = None,
+) -> TokenResponse:
+    """Provider-scoped SAML 2.0 HTTP-POST ACS endpoint (ADR-0043 §4)."""
+    _ = RelayState
+    service = SsoService(
+        session,
+        settings=settings,
+        state_store=state_store,
+        jwks_cache=jwks_cache,
+        http_client=oidc_http,
+        saml_state_store=saml_state_store,
+        saml_replay_store=saml_replay_store,
+    )
+    try:
+        tokens = await service.handle_saml_acs(
+            saml_response=SAMLResponse,
+            provider_id=provider_id,
+            request_id=extract_request_id(request) or "unknown",
+            source_ip=request.client.host if request.client else "unknown",
+        )
+    except InvalidTokenError:
+        await session.commit()
+        raise
+    await session.commit()
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    _set_refresh_cookie(response, tokens, settings)
+    return _token_response(tokens)
+
+
+@router.get("/saml/{provider_id}/metadata")
+async def saml_sp_metadata(
+    provider_id: UUID,
+    session: DbSession,
+    settings: SettingsDep,
+    state_store: OidcStateStoreDep,
+    jwks_cache: JwksCacheDep,
+    oidc_http: OidcHttpClientDep,
+) -> Response:
+    """Expose SAML 2.0 SP EntityDescriptor metadata XML for IdP import."""
+    service = SsoService(
+        session,
+        settings=settings,
+        state_store=state_store,
+        jwks_cache=jwks_cache,
+        http_client=oidc_http,
+    )
+    xml = await service.get_saml_metadata(provider_id=provider_id)
+    return Response(content=xml, media_type="application/samlmetadata+xml")
 
 
 @router.post("/refresh", response_model=TokenResponse)

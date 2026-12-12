@@ -51,6 +51,20 @@ import {
   deleteLlmProvider,
   refreshLlmProvider,
   testLlmProviderConnection,
+  listIdentityProviders,
+  createIdentityProvider,
+  updateIdentityProvider,
+  deleteIdentityProvider,
+  testIdentityProvider,
+  listTenantDomains,
+  addTenantDomain,
+  verifyTenantDomain,
+  deleteTenantDomain,
+  getTenantAuthPolicy,
+  updateTenantAuthPolicy,
+  listScimTokens,
+  createScimToken,
+  revokeScimToken,
 } from '@/api';
 import { currentUserQueryKey } from '@/features/auth';
 import { modelsKey } from '@/features/models';
@@ -76,6 +90,20 @@ import type {
   SandboxPolicyUpdate,
   ToolPolicy,
   ToolPolicyUpdate,
+  IdentityProvider,
+  IdentityProviderCreate,
+  IdentityProviderList,
+  IdentityProviderTestResult,
+  IdentityProviderUpdate,
+  ScimTokenCreate,
+  ScimTokenCreated,
+  ScimTokenList,
+  TenantAuthPolicy,
+  TenantAuthPolicyUpdate,
+  TenantDomain,
+  TenantDomainCreate,
+  TenantDomainList,
+  TenantDomainVerifyRequest,
 } from '@/api';
 
 export const membersQueryKey = ['admin', 'members'] as const;
@@ -529,6 +557,178 @@ export function useTestLlmProviderConnection(): UseMutationResult<
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: llmProvidersQueryKey });
       void qc.invalidateQueries({ queryKey: modelsKey });
+    },
+  });
+}
+
+// --- Enterprise Identity, OIDC / SAML 2.0 & SCIM 2.0 (#1113) ----------------
+
+export const identityKeys = {
+  all: ['admin', 'identity'] as const,
+  providers: () => [...identityKeys.all, 'providers'] as const,
+  domains: () => [...identityKeys.all, 'domains'] as const,
+  policy: () => [...identityKeys.all, 'policy'] as const,
+  scimTokens: () => [...identityKeys.all, 'scim-tokens'] as const,
+};
+
+export function useIdentityProviders(): UseQueryResult<IdentityProviderList> {
+  return useQuery<IdentityProviderList>({
+    queryKey: identityKeys.providers(),
+    queryFn: ({ signal }) => listIdentityProviders(signal),
+    staleTime: 30_000,
+  });
+}
+
+export function useCreateIdentityProvider(): UseMutationResult<
+  IdentityProvider,
+  unknown,
+  IdentityProviderCreate
+> {
+  const qc = useQueryClient();
+  return useMutation<IdentityProvider, unknown, IdentityProviderCreate>({
+    mutationFn: (body) => createIdentityProvider(body),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: identityKeys.providers() });
+    },
+  });
+}
+
+export function useUpdateIdentityProvider(): UseMutationResult<
+  IdentityProvider,
+  unknown,
+  { id: string; body: IdentityProviderUpdate }
+> {
+  const qc = useQueryClient();
+  return useMutation<IdentityProvider, unknown, { id: string; body: IdentityProviderUpdate }>({
+    mutationFn: ({ id, body }) => updateIdentityProvider(id, body),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: identityKeys.providers() });
+    },
+  });
+}
+
+export function useDeleteIdentityProvider(): UseMutationResult<void, unknown, string> {
+  const qc = useQueryClient();
+  return useMutation<void, unknown, string>({
+    mutationFn: (id) => deleteIdentityProvider(id),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: identityKeys.providers() });
+      void qc.invalidateQueries({ queryKey: identityKeys.policy() });
+    },
+  });
+}
+
+export function useTestIdentityProvider(): UseMutationResult<
+  IdentityProviderTestResult,
+  unknown,
+  string
+> {
+  const qc = useQueryClient();
+  return useMutation<IdentityProviderTestResult, unknown, string>({
+    mutationFn: (id) => testIdentityProvider(id),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: identityKeys.providers() });
+    },
+  });
+}
+
+export function useTenantDomains(): UseQueryResult<TenantDomainList> {
+  return useQuery<TenantDomainList>({
+    queryKey: identityKeys.domains(),
+    queryFn: ({ signal }) => listTenantDomains(signal),
+    staleTime: 30_000,
+  });
+}
+
+export function useAddTenantDomain(): UseMutationResult<
+  TenantDomain,
+  unknown,
+  TenantDomainCreate
+> {
+  const qc = useQueryClient();
+  return useMutation<TenantDomain, unknown, TenantDomainCreate>({
+    mutationFn: (body) => addTenantDomain(body),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: identityKeys.domains() });
+    },
+  });
+}
+
+export function useVerifyTenantDomain(): UseMutationResult<
+  TenantDomain,
+  unknown,
+  { id: string; body?: TenantDomainVerifyRequest }
+> {
+  const qc = useQueryClient();
+  return useMutation<TenantDomain, unknown, { id: string; body?: TenantDomainVerifyRequest }>({
+    mutationFn: ({ id, body }) => verifyTenantDomain(id, body),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: identityKeys.domains() });
+    },
+  });
+}
+
+export function useDeleteTenantDomain(): UseMutationResult<void, unknown, string> {
+  const qc = useQueryClient();
+  return useMutation<void, unknown, string>({
+    mutationFn: (id) => deleteTenantDomain(id),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: identityKeys.domains() });
+    },
+  });
+}
+
+export function useTenantAuthPolicy(): UseQueryResult<TenantAuthPolicy> {
+  return useQuery<TenantAuthPolicy>({
+    queryKey: identityKeys.policy(),
+    queryFn: ({ signal }) => getTenantAuthPolicy(signal),
+    staleTime: 30_000,
+  });
+}
+
+export function useUpdateTenantAuthPolicy(): UseMutationResult<
+  TenantAuthPolicy,
+  unknown,
+  TenantAuthPolicyUpdate
+> {
+  const qc = useQueryClient();
+  return useMutation<TenantAuthPolicy, unknown, TenantAuthPolicyUpdate>({
+    mutationFn: (body) => updateTenantAuthPolicy(body),
+    onSuccess: (updated) => {
+      qc.setQueryData<TenantAuthPolicy>(identityKeys.policy(), updated);
+      void qc.invalidateQueries({ queryKey: identityKeys.policy() });
+    },
+  });
+}
+
+export function useScimTokens(): UseQueryResult<ScimTokenList> {
+  return useQuery<ScimTokenList>({
+    queryKey: identityKeys.scimTokens(),
+    queryFn: ({ signal }) => listScimTokens(signal),
+    staleTime: 30_000,
+  });
+}
+
+export function useCreateScimToken(): UseMutationResult<
+  ScimTokenCreated,
+  unknown,
+  ScimTokenCreate
+> {
+  const qc = useQueryClient();
+  return useMutation<ScimTokenCreated, unknown, ScimTokenCreate>({
+    mutationFn: (body) => createScimToken(body),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: identityKeys.scimTokens() });
+    },
+  });
+}
+
+export function useRevokeScimToken(): UseMutationResult<void, unknown, string> {
+  const qc = useQueryClient();
+  return useMutation<void, unknown, string>({
+    mutationFn: (id) => revokeScimToken(id),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: identityKeys.scimTokens() });
     },
   });
 }

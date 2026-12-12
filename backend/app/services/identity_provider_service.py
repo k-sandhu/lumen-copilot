@@ -14,7 +14,8 @@ from __future__ import annotations
 
 import re
 import secrets as pysecrets
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
@@ -29,6 +30,11 @@ from app.auth.oidc import (
     fetch_discovery_document,
     validate_oidc_provider_policy,
     validate_oidc_url,
+)
+from app.auth.saml import (
+    load_active_certificates,
+    parse_idp_metadata_xml,
+    validate_pem_certificates,
 )
 from app.core.config import Settings
 from app.core.errors import ConflictError, ForbiddenError, ValidationError
@@ -60,6 +66,7 @@ from app.services.secrets_service import SecretsService, build_secrets_service
 log = get_logger(__name__)
 
 _SECRET_NAME_PREFIX = "idp-oidc-client-secret"
+_SAML_SP_KEY_SECRET_PREFIX = "idp-saml-sp-key"
 _DOMAIN_RE = re.compile(r"^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
 _OIDC_VENDORS = frozenset(
     {
@@ -70,6 +77,44 @@ _OIDC_VENDORS = frozenset(
         IdentityProviderVendor.GENERIC_OIDC,
     }
 )
+_SAML_VENDORS = frozenset(
+    {
+        IdentityProviderVendor.KEYCLOAK,
+        IdentityProviderVendor.OKTA,
+        IdentityProviderVendor.ENTRA,
+        IdentityProviderVendor.GOOGLE_WORKSPACE,
+        IdentityProviderVendor.GENERIC_SAML,
+    }
+)
+
+
+@dataclass(frozen=True, slots=True)
+class SamlProviderTestResult:
+    """Validation result for a SAML 2.0 identity provider configuration probe."""
+
+    saml_entity_id: str
+    saml_sso_url: str
+    active_certificate_count: int
+
+
+def _normalize_saml_attribute_mapping(
+    mapping: Mapping[str, str] | None,
+) -> dict[str, str] | None:
+    if mapping is None:
+        return None
+    allowed_keys = {"email", "external_id", "display_name", "groups", "roles"}
+    cleaned: dict[str, str] = {}
+    for key, attr_name in mapping.items():
+        k = key.strip()
+        v = attr_name.strip()
+        if k not in allowed_keys or not v:
+            raise ValidationError(
+                "saml_attribute_mapping keys must be in {email, external_id, display_name, "
+                "groups, roles} with non-empty attribute names.",
+                code="invalid_saml_attribute_mapping",
+            )
+        cleaned[k] = v
+    return cleaned
 
 
 def _normalize_domain(raw: str) -> str:
@@ -160,11 +205,57 @@ class IdentityProviderService:
         )
         return ref.id
 
+    async def _store_saml_sp_key(self, provider_id: UUID, private_key_pem: str) -> UUID:
+        ref = await self._secrets.store_secret(
+            name=f"{_SAML_SP_KEY_SECRET_PREFIX}:{provider_id}",
+            kind=SecretKind.IDP_SAML,
+            plaintext=private_key_pem,
+            include_hint=False,
+        )
+        return ref.id
+
     async def _delete_client_secret(self, secret_ref: UUID) -> None:
         try:
             await self._secrets.delete_secret(secret_ref)
         except Exception:  # noqa: BLE001 — stale ref must not block provider cleanup
             log.warning("identity_provider.client_secret_delete_failed", ref=str(secret_ref))
+
+    async def _validate_saml_config(
+        self,
+        *,
+        vendor: IdentityProviderVendor,
+        saml_entity_id: str,
+        saml_sso_url: str,
+        saml_idp_certs: Sequence[str],
+        clock_skew_seconds: int,
+    ) -> tuple[str, str, tuple[str, ...]]:
+        if vendor not in _SAML_VENDORS:
+            raise ValidationError(
+                f"Provider vendor {vendor.value!r} is not supported for SAML 2.0.",
+                code="unsupported_saml_vendor",
+            )
+        if clock_skew_seconds < 0 or clock_skew_seconds > 120:
+            raise ValidationError(
+                "clock_skew_seconds must be between 0 and 120.",
+                code="invalid_clock_skew",
+            )
+        cleaned_entity = saml_entity_id.strip()
+        cleaned_sso = saml_sso_url.strip()
+        if not cleaned_entity:
+            raise ValidationError("saml_entity_id is required.", code="saml_entity_id_required")
+        if not cleaned_sso:
+            raise ValidationError("saml_sso_url is required.", code="saml_sso_url_required")
+        try:
+            await validate_oidc_url(
+                cleaned_sso,
+                settings=self._settings,
+                resolve_dns=self._http_client is None,
+                field_name="saml_sso_url",
+            )
+        except OidcEgressError as exc:
+            raise ValidationError(exc.detail, code=exc.code) from None
+        certs = validate_pem_certificates(saml_idp_certs)
+        return cleaned_entity, cleaned_sso, certs
 
     async def _validate_oidc_config(
         self,
@@ -321,6 +412,106 @@ class IdentityProviderService:
         )
         return provider
 
+    async def create_saml_provider(
+        self,
+        *,
+        name: str,
+        provider_vendor: IdentityProviderVendor = IdentityProviderVendor.GENERIC_SAML,
+        saml_entity_id: str | None = None,
+        saml_sso_url: str | None = None,
+        saml_idp_certs: Sequence[str] | None = None,
+        saml_metadata_xml: str | None = None,
+        saml_sp_private_key: str | None = None,
+        saml_nameid_format: str | None = None,
+        saml_attribute_mapping: Mapping[str, str] | None = None,
+        enabled: bool = False,
+        jit_enabled: bool = True,
+        allow_email_linking: bool = True,
+        role_claim_mapping: dict[str, str] | None = None,
+        clock_skew_seconds: int = 60,
+    ) -> IdentityProvider:
+        await self._require_admin(
+            resource_type="identity_provider",
+            attempted_action="identity_provider.create",
+            resource_id="new",
+        )
+        cleaned_name = name.strip()
+        if not cleaned_name:
+            raise ValidationError("Provider name must not be blank.", code="invalid_provider_name")
+
+        eff_entity = saml_entity_id
+        eff_sso = saml_sso_url
+        eff_certs: Sequence[str] | None = saml_idp_certs
+        eff_nameid = saml_nameid_format
+        if saml_metadata_xml is not None and saml_metadata_xml.strip():
+            parsed = parse_idp_metadata_xml(saml_metadata_xml)
+            eff_entity = eff_entity or parsed.entity_id
+            eff_sso = eff_sso or parsed.sso_url
+            eff_certs = eff_certs or parsed.certificates
+            eff_nameid = eff_nameid or parsed.nameid_format
+
+        cleaned_entity, cleaned_sso, validated_certs = await self._validate_saml_config(
+            vendor=provider_vendor,
+            saml_entity_id=eff_entity or "",
+            saml_sso_url=eff_sso or "",
+            saml_idp_certs=eff_certs or (),
+            clock_skew_seconds=clock_skew_seconds,
+        )
+        normalized_attr_map = _normalize_saml_attribute_mapping(saml_attribute_mapping)
+        normalized_role_map = _normalize_role_claim_mapping(role_claim_mapping)
+
+        if await self._providers.get_by_name(cleaned_name) is not None:
+            raise ConflictError(
+                "An identity provider with this name already exists.",
+                code="identity_provider_name_exists",
+            )
+
+        provider_id = uuid4()
+        sp_key_ref: UUID | None = None
+        if saml_sp_private_key is not None:
+            if not saml_sp_private_key.strip():
+                raise ValidationError(
+                    "saml_sp_private_key must not be empty when supplied.",
+                    code="empty_saml_sp_key",
+                )
+            sp_key_ref = await self._store_saml_sp_key(provider_id, saml_sp_private_key)
+
+        provider = await self._providers.create(
+            provider_id=provider_id,
+            name=cleaned_name,
+            protocol=IdentityProviderProtocol.SAML,
+            provider_vendor=provider_vendor,
+            enabled=enabled,
+            saml_entity_id=cleaned_entity,
+            saml_sso_url=cleaned_sso,
+            saml_idp_certs=validated_certs,
+            saml_sp_key_secret_ref=sp_key_ref,
+            saml_nameid_format=eff_nameid.strip() if eff_nameid and eff_nameid.strip() else None,
+            saml_attribute_mapping=normalized_attr_map,
+            jit_enabled=jit_enabled,
+            allow_email_linking=allow_email_linking,
+            role_claim_mapping=normalized_role_map,
+            clock_skew_seconds=clock_skew_seconds,
+            created_by=self._owner_id,
+        )
+        await self._audit.emit(
+            action=AuditAction.IDP_CREATED,
+            actor=AuditActor.user(self._owner_id),
+            resource_type="identity_provider",
+            resource_id=str(provider.id),
+            outcome=AuditOutcome.ALLOWED,
+            request_id=self._request_id,
+            source_ip=self._source_ip,
+            metadata={
+                "protocol": provider.protocol.value,
+                "provider_vendor": provider.provider_vendor.value,
+                "enabled": provider.enabled,
+                "certificate_count": len(validated_certs),
+                "has_saml_sp_key": provider.saml_sp_key_secret_ref is not None,
+            },
+        )
+        return provider
+
     @audited_resource(
         "identity_provider.read", "identity_provider", "provider_id", missing_result=True
     )
@@ -336,6 +527,47 @@ class IdentityProviderService:
         "identity_provider.update", "identity_provider", "provider_id", missing_result=True
     )
     async def update_oidc_provider(
+        self,
+        provider_id: UUID,
+        *,
+        name: str | None = None,
+        provider_vendor: IdentityProviderVendor | None = None,
+        issuer_url: str | None = None,
+        client_id: str | None = None,
+        client_secret: str | None = None,
+        clear_client_secret: bool = False,
+        enabled: bool | None = None,
+        scopes: Sequence[str] | None = None,
+        allowed_hosted_domains: Sequence[str] | None = None,
+        entra_tenant_id: str | None = None,
+        pinned_key_thumbprints: Sequence[str] | None = None,
+        jit_enabled: bool | None = None,
+        allow_email_linking: bool | None = None,
+        role_claim_mapping: dict[str, str] | None = None,
+        clear_role_claim_mapping: bool = False,
+        clock_skew_seconds: int | None = None,
+    ) -> IdentityProvider | None:
+        return await self._update_oidc_provider_inner(
+            provider_id,
+            name=name,
+            provider_vendor=provider_vendor,
+            issuer_url=issuer_url,
+            client_id=client_id,
+            client_secret=client_secret,
+            clear_client_secret=clear_client_secret,
+            enabled=enabled,
+            scopes=scopes,
+            allowed_hosted_domains=allowed_hosted_domains,
+            entra_tenant_id=entra_tenant_id,
+            pinned_key_thumbprints=pinned_key_thumbprints,
+            jit_enabled=jit_enabled,
+            allow_email_linking=allow_email_linking,
+            role_claim_mapping=role_claim_mapping,
+            clear_role_claim_mapping=clear_role_claim_mapping,
+            clock_skew_seconds=clock_skew_seconds,
+        )
+
+    async def _update_oidc_provider_inner(
         self,
         provider_id: UUID,
         *,
@@ -482,6 +714,303 @@ class IdentityProviderService:
         return updated
 
     @audited_resource(
+        "identity_provider.update", "identity_provider", "provider_id", missing_result=True
+    )
+    async def update_saml_provider(
+        self,
+        provider_id: UUID,
+        *,
+        name: str | None = None,
+        provider_vendor: IdentityProviderVendor | None = None,
+        saml_entity_id: str | None = None,
+        saml_sso_url: str | None = None,
+        saml_idp_certs: Sequence[str] | None = None,
+        saml_metadata_xml: str | None = None,
+        saml_sp_private_key: str | None = None,
+        clear_saml_sp_key: bool = False,
+        saml_nameid_format: str | None = None,
+        saml_attribute_mapping: Mapping[str, str] | None = None,
+        clear_saml_attribute_mapping: bool = False,
+        enabled: bool | None = None,
+        jit_enabled: bool | None = None,
+        allow_email_linking: bool | None = None,
+        role_claim_mapping: dict[str, str] | None = None,
+        clear_role_claim_mapping: bool = False,
+        clock_skew_seconds: int | None = None,
+    ) -> IdentityProvider | None:
+        return await self._update_saml_provider_inner(
+            provider_id,
+            name=name,
+            provider_vendor=provider_vendor,
+            saml_entity_id=saml_entity_id,
+            saml_sso_url=saml_sso_url,
+            saml_idp_certs=saml_idp_certs,
+            saml_metadata_xml=saml_metadata_xml,
+            saml_sp_private_key=saml_sp_private_key,
+            clear_saml_sp_key=clear_saml_sp_key,
+            saml_nameid_format=saml_nameid_format,
+            saml_attribute_mapping=saml_attribute_mapping,
+            clear_saml_attribute_mapping=clear_saml_attribute_mapping,
+            enabled=enabled,
+            jit_enabled=jit_enabled,
+            allow_email_linking=allow_email_linking,
+            role_claim_mapping=role_claim_mapping,
+            clear_role_claim_mapping=clear_role_claim_mapping,
+            clock_skew_seconds=clock_skew_seconds,
+        )
+
+    async def _update_saml_provider_inner(
+        self,
+        provider_id: UUID,
+        *,
+        name: str | None = None,
+        provider_vendor: IdentityProviderVendor | None = None,
+        saml_entity_id: str | None = None,
+        saml_sso_url: str | None = None,
+        saml_idp_certs: Sequence[str] | None = None,
+        saml_metadata_xml: str | None = None,
+        saml_sp_private_key: str | None = None,
+        clear_saml_sp_key: bool = False,
+        saml_nameid_format: str | None = None,
+        saml_attribute_mapping: Mapping[str, str] | None = None,
+        clear_saml_attribute_mapping: bool = False,
+        enabled: bool | None = None,
+        jit_enabled: bool | None = None,
+        allow_email_linking: bool | None = None,
+        role_claim_mapping: dict[str, str] | None = None,
+        clear_role_claim_mapping: bool = False,
+        clock_skew_seconds: int | None = None,
+    ) -> IdentityProvider | None:
+        await self._require_admin(
+            resource_type="identity_provider",
+            attempted_action="identity_provider.update",
+            resource_id=str(provider_id),
+        )
+        existing = await self._providers.get(provider_id)
+        if existing is None:
+            return None
+        if existing.protocol is not IdentityProviderProtocol.SAML:
+            raise ValidationError(
+                "Provider is not configured for SAML 2.0.", code="protocol_mismatch"
+            )
+
+        eff_name = existing.name if name is None else name.strip()
+        if not eff_name:
+            raise ValidationError("Provider name must not be blank.", code="invalid_provider_name")
+        if eff_name != existing.name and await self._providers.get_by_name(eff_name) is not None:
+            raise ConflictError(
+                "An identity provider with this name already exists.",
+                code="identity_provider_name_exists",
+            )
+
+        parsed_entity: str | None = None
+        parsed_sso: str | None = None
+        parsed_certs: Sequence[str] | None = None
+        parsed_nameid: str | None = None
+        if saml_metadata_xml is not None and saml_metadata_xml.strip():
+            parsed = parse_idp_metadata_xml(saml_metadata_xml)
+            parsed_entity = parsed.entity_id
+            parsed_sso = parsed.sso_url
+            parsed_certs = parsed.certificates
+            parsed_nameid = parsed.nameid_format
+
+        eff_vendor = existing.provider_vendor if provider_vendor is None else provider_vendor
+        eff_entity = (
+            saml_entity_id
+            if saml_entity_id is not None
+            else (parsed_entity if parsed_entity is not None else (existing.saml_entity_id or ""))
+        )
+        eff_sso = (
+            saml_sso_url
+            if saml_sso_url is not None
+            else (parsed_sso if parsed_sso is not None else (existing.saml_sso_url or ""))
+        )
+        eff_certs = (
+            saml_idp_certs
+            if saml_idp_certs is not None
+            else (parsed_certs if parsed_certs is not None else (existing.saml_idp_certs or ()))
+        )
+        eff_skew = existing.clock_skew_seconds if clock_skew_seconds is None else clock_skew_seconds
+
+        cleaned_entity, cleaned_sso, validated_certs = await self._validate_saml_config(
+            vendor=eff_vendor,
+            saml_entity_id=eff_entity,
+            saml_sso_url=eff_sso,
+            saml_idp_certs=eff_certs,
+            clock_skew_seconds=eff_skew,
+        )
+
+        eff_enabled = existing.enabled if enabled is None else enabled
+        if existing.enabled and not eff_enabled:
+            policy = await self._policies.get()
+            if policy is not None and policy.auth_mode is AuthMode.SSO_ENFORCED:
+                if await self._providers.count_enabled() <= 1:
+                    raise ConflictError(
+                        "Cannot disable the last enabled identity provider while "
+                        "sso_enforced is active.",
+                        code="last_enabled_idp",
+                    )
+
+        new_sp_key_ref = existing.saml_sp_key_secret_ref
+        if clear_saml_sp_key and existing.saml_sp_key_secret_ref is not None:
+            await self._delete_client_secret(existing.saml_sp_key_secret_ref)
+            new_sp_key_ref = None
+        elif saml_sp_private_key is not None:
+            if not saml_sp_private_key.strip():
+                raise ValidationError(
+                    "saml_sp_private_key must not be empty when supplied.",
+                    code="empty_saml_sp_key",
+                )
+            new_sp_key_ref = await self._store_saml_sp_key(provider_id, saml_sp_private_key)
+
+        eff_nameid = (
+            existing.saml_nameid_format
+            if saml_nameid_format is None and parsed_nameid is None
+            else ((saml_nameid_format or parsed_nameid or "").strip() or None)
+        )
+        eff_attr_map = (
+            None
+            if clear_saml_attribute_mapping
+            else (
+                existing.saml_attribute_mapping
+                if saml_attribute_mapping is None
+                else _normalize_saml_attribute_mapping(saml_attribute_mapping)
+            )
+        )
+        eff_role_map = (
+            None
+            if clear_role_claim_mapping
+            else (
+                existing.role_claim_mapping
+                if role_claim_mapping is None
+                else _normalize_role_claim_mapping(role_claim_mapping)
+            )
+        )
+
+        updated = await self._providers.update(
+            provider_id,
+            name=eff_name,
+            provider_vendor=eff_vendor,
+            enabled=eff_enabled,
+            saml_entity_id=cleaned_entity,
+            saml_sso_url=cleaned_sso,
+            saml_idp_certs=validated_certs,
+            saml_sp_key_secret_ref=new_sp_key_ref,
+            saml_nameid_format=eff_nameid,
+            saml_attribute_mapping=eff_attr_map,
+            jit_enabled=existing.jit_enabled if jit_enabled is None else jit_enabled,
+            allow_email_linking=(
+                existing.allow_email_linking if allow_email_linking is None else allow_email_linking
+            ),
+            role_claim_mapping=eff_role_map,
+            clock_skew_seconds=eff_skew,
+            updated_by=self._owner_id,
+        )
+        if updated is None:
+            return None
+
+        await self._audit.emit(
+            action=AuditAction.IDP_UPDATED,
+            actor=AuditActor.user(self._owner_id),
+            resource_type="identity_provider",
+            resource_id=str(updated.id),
+            outcome=AuditOutcome.ALLOWED,
+            request_id=self._request_id,
+            source_ip=self._source_ip,
+            metadata={
+                "protocol": updated.protocol.value,
+                "provider_vendor": updated.provider_vendor.value,
+                "enabled": updated.enabled,
+                "certificate_count": len(validated_certs),
+                "has_saml_sp_key": updated.saml_sp_key_secret_ref is not None,
+            },
+        )
+        return updated
+
+    @audited_resource(
+        "identity_provider.update", "identity_provider", "provider_id", missing_result=True
+    )
+    async def update_provider(
+        self,
+        provider_id: UUID,
+        *,
+        name: str | None = None,
+        provider_vendor: IdentityProviderVendor | None = None,
+        issuer_url: str | None = None,
+        client_id: str | None = None,
+        client_secret: str | None = None,
+        clear_client_secret: bool = False,
+        enabled: bool | None = None,
+        scopes: Sequence[str] | None = None,
+        allowed_hosted_domains: Sequence[str] | None = None,
+        entra_tenant_id: str | None = None,
+        pinned_key_thumbprints: Sequence[str] | None = None,
+        saml_entity_id: str | None = None,
+        saml_sso_url: str | None = None,
+        saml_idp_certs: Sequence[str] | None = None,
+        saml_metadata_xml: str | None = None,
+        saml_sp_private_key: str | None = None,
+        clear_saml_sp_key: bool = False,
+        saml_nameid_format: str | None = None,
+        saml_attribute_mapping: Mapping[str, str] | None = None,
+        clear_saml_attribute_mapping: bool = False,
+        jit_enabled: bool | None = None,
+        allow_email_linking: bool | None = None,
+        role_claim_mapping: dict[str, str] | None = None,
+        clear_role_claim_mapping: bool = False,
+        clock_skew_seconds: int | None = None,
+    ) -> IdentityProvider | None:
+        """Update either an OIDC or SAML provider, preserving protocol-specific validation."""
+        await self._require_admin(
+            resource_type="identity_provider",
+            attempted_action="identity_provider.update",
+            resource_id=str(provider_id),
+        )
+        existing = await self._providers.get(provider_id)
+        if existing is None:
+            return None
+        if existing.protocol is IdentityProviderProtocol.SAML:
+            return await self._update_saml_provider_inner(
+                provider_id,
+                name=name,
+                provider_vendor=provider_vendor,
+                saml_entity_id=saml_entity_id,
+                saml_sso_url=saml_sso_url,
+                saml_idp_certs=saml_idp_certs,
+                saml_metadata_xml=saml_metadata_xml,
+                saml_sp_private_key=saml_sp_private_key,
+                clear_saml_sp_key=clear_saml_sp_key,
+                saml_nameid_format=saml_nameid_format,
+                saml_attribute_mapping=saml_attribute_mapping,
+                clear_saml_attribute_mapping=clear_saml_attribute_mapping,
+                enabled=enabled,
+                jit_enabled=jit_enabled,
+                allow_email_linking=allow_email_linking,
+                role_claim_mapping=role_claim_mapping,
+                clear_role_claim_mapping=clear_role_claim_mapping,
+                clock_skew_seconds=clock_skew_seconds,
+            )
+        return await self._update_oidc_provider_inner(
+            provider_id,
+            name=name,
+            provider_vendor=provider_vendor,
+            issuer_url=issuer_url,
+            client_id=client_id,
+            client_secret=client_secret,
+            clear_client_secret=clear_client_secret,
+            enabled=enabled,
+            scopes=scopes,
+            allowed_hosted_domains=allowed_hosted_domains,
+            entra_tenant_id=entra_tenant_id,
+            pinned_key_thumbprints=pinned_key_thumbprints,
+            jit_enabled=jit_enabled,
+            allow_email_linking=allow_email_linking,
+            role_claim_mapping=role_claim_mapping,
+            clear_role_claim_mapping=clear_role_claim_mapping,
+            clock_skew_seconds=clock_skew_seconds,
+        )
+
+    @audited_resource(
         "identity_provider.delete", "identity_provider", "provider_id", missing_result=True
     )
     async def delete_provider(self, provider_id: UUID) -> bool:
@@ -510,6 +1039,8 @@ class IdentityProviderService:
 
         if existing.client_secret_ref is not None:
             await self._delete_client_secret(existing.client_secret_ref)
+        if existing.saml_sp_key_secret_ref is not None:
+            await self._delete_client_secret(existing.saml_sp_key_secret_ref)
 
         await self._audit.emit(
             action=AuditAction.IDP_DELETED,
@@ -532,7 +1063,7 @@ class IdentityProviderService:
     )
     async def test_provider(
         self, provider_id: UUID
-    ) -> tuple[IdentityProvider, OidcDiscoveryDocument] | None:
+    ) -> tuple[IdentityProvider, OidcDiscoveryDocument | SamlProviderTestResult] | None:
         await self._require_admin(
             resource_type="identity_provider",
             attempted_action="identity_provider.test",
@@ -541,8 +1072,75 @@ class IdentityProviderService:
         provider = await self._providers.get(provider_id)
         if provider is None:
             return None
+
+        if provider.protocol is IdentityProviderProtocol.SAML:
+            if (
+                not provider.saml_entity_id
+                or not provider.saml_sso_url
+                or not provider.saml_idp_certs
+            ):
+                raise ValidationError(
+                    "SAML provider configuration is incomplete.", code="saml_config_incomplete"
+                )
+            try:
+                await validate_oidc_url(
+                    provider.saml_sso_url,
+                    settings=self._settings,
+                    resolve_dns=self._http_client is None,
+                    field_name="saml_sso_url",
+                )
+                active_certs = load_active_certificates(provider.saml_idp_certs)
+                if not active_certs:
+                    raise ValidationError(
+                        "No currently valid (unexpired) X.509 certificate configured for SAML IdP.",
+                        code="saml_cert_expired",
+                    )
+            except (OidcEgressError, ValidationError) as exc:
+                await self._audit.emit(
+                    action=AuditAction.IDP_TESTED,
+                    actor=AuditActor.user(self._owner_id),
+                    resource_type="identity_provider",
+                    resource_id=str(provider.id),
+                    outcome=AuditOutcome.ERROR,
+                    request_id=self._request_id,
+                    source_ip=self._source_ip,
+                    metadata={
+                        "protocol": provider.protocol.value,
+                        "provider_vendor": provider.provider_vendor.value,
+                        "enabled": provider.enabled,
+                        "reason": getattr(exc, "code", "saml_validation_failed"),
+                    },
+                )
+                raise ValidationError(
+                    getattr(exc, "detail", "SAML provider verification failed."),
+                    code=getattr(exc, "code", "saml_validation_failed"),
+                ) from None
+
+            await self._audit.emit(
+                action=AuditAction.IDP_TESTED,
+                actor=AuditActor.user(self._owner_id),
+                resource_type="identity_provider",
+                resource_id=str(provider.id),
+                outcome=AuditOutcome.ALLOWED,
+                request_id=self._request_id,
+                source_ip=self._source_ip,
+                metadata={
+                    "protocol": provider.protocol.value,
+                    "provider_vendor": provider.provider_vendor.value,
+                    "enabled": provider.enabled,
+                    "active_certificate_count": len(active_certs),
+                },
+            )
+            return provider, SamlProviderTestResult(
+                saml_entity_id=provider.saml_entity_id,
+                saml_sso_url=provider.saml_sso_url,
+                active_certificate_count=len(active_certs),
+            )
+
         if provider.protocol is not IdentityProviderProtocol.OIDC or not provider.issuer_url:
-            raise ValidationError("Only OIDC providers can be discovery-tested.", code="not_oidc")
+            raise ValidationError(
+                "Only OIDC or SAML providers can be tested.", code="not_supported"
+            )
 
         try:
             doc = await fetch_discovery_document(
@@ -753,6 +1351,7 @@ class IdentityProviderService:
         *,
         auth_mode: AuthMode,
         default_idp_id: UUID | None = None,
+        scim_enabled: bool | None = None,
         break_glass_max_admins: int = 2,
     ) -> TenantAuthPolicy:
         await self._require_admin(
@@ -790,10 +1389,15 @@ class IdentityProviderService:
                 )
 
         existing = await self._policies.get()
+        eff_scim_enabled = (
+            scim_enabled
+            if scim_enabled is not None
+            else (existing.scim_enabled if existing is not None else False)
+        )
         updated = await self._policies.upsert(
             auth_mode=auth_mode,
             default_idp_id=default_idp_id,
-            scim_enabled=existing.scim_enabled if existing is not None else False,
+            scim_enabled=eff_scim_enabled,
             scim_reconcile_max_age_hours=(
                 existing.scim_reconcile_max_age_hours if existing is not None else None
             ),
@@ -911,4 +1515,8 @@ def build_identity_provider_service(
     )
 
 
-__all__ = ["IdentityProviderService", "build_identity_provider_service"]
+__all__ = [
+    "IdentityProviderService",
+    "SamlProviderTestResult",
+    "build_identity_provider_service",
+]

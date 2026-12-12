@@ -2855,3 +2855,189 @@ export interface TaskFilters {
   mine: boolean;
   status: 'all' | 'open' | 'done';
 }
+
+// --- Enterprise Identity, OIDC / SAML 2.0 SSO & SCIM 2.0 (ADR-0043, #1111/#1112/#1113) ---
+
+export type IdentityProviderProtocol = 'oidc' | 'saml';
+
+export type IdentityProviderVendor =
+  | 'keycloak'
+  | 'okta'
+  | 'entra'
+  | 'google_workspace'
+  | 'generic_oidc'
+  | 'generic_saml';
+
+export type TenantAuthMode = 'local_only' | 'sso_optional' | 'sso_enforced';
+
+export type DomainVerificationMethod = 'dns_txt' | 'operator_bootstrap';
+
+export interface IdentityProvider {
+  id: string;
+  name: string;
+  protocol: IdentityProviderProtocol;
+  provider_vendor: IdentityProviderVendor;
+  enabled: boolean;
+  issuer_url: string | null;
+  client_id: string | null;
+  has_client_secret: boolean;
+  scopes: string[];
+  allowed_hosted_domains: string[] | null;
+  entra_tenant_id: string | null;
+  pinned_key_thumbprints: string[] | null;
+  discovery_fetched_at: string | null;
+  saml_entity_id: string | null;
+  saml_sso_url: string | null;
+  saml_idp_certs: string[] | null;
+  saml_nameid_format: string | null;
+  saml_attribute_mapping: Record<string, string> | null;
+  has_saml_sp_key: boolean;
+  saml_acs_url: string | null;
+  saml_metadata_url: string | null;
+  jit_enabled: boolean;
+  allow_email_linking: boolean;
+  role_claim_mapping: Record<string, string> | null;
+  clock_skew_seconds: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface IdentityProviderList {
+  items: IdentityProvider[];
+}
+
+export interface IdentityProviderCreate {
+  name: string;
+  protocol?: IdentityProviderProtocol;
+  provider_vendor: IdentityProviderVendor;
+  issuer_url?: string | null;
+  client_id?: string | null;
+  client_secret?: string | null;
+  enabled?: boolean;
+  scopes?: string[];
+  allowed_hosted_domains?: string[] | null;
+  entra_tenant_id?: string | null;
+  pinned_key_thumbprints?: string[] | null;
+  saml_entity_id?: string | null;
+  saml_sso_url?: string | null;
+  saml_idp_certs?: string[] | null;
+  saml_metadata_xml?: string | null;
+  saml_sp_private_key?: string | null;
+  saml_nameid_format?: string | null;
+  saml_attribute_mapping?: Record<string, string> | null;
+  jit_enabled?: boolean;
+  allow_email_linking?: boolean;
+  role_claim_mapping?: Record<string, string> | null;
+  clock_skew_seconds?: number;
+}
+
+export interface IdentityProviderUpdate {
+  name?: string | null;
+  provider_vendor?: IdentityProviderVendor | null;
+  issuer_url?: string | null;
+  client_id?: string | null;
+  client_secret?: string | null;
+  clear_client_secret?: boolean;
+  enabled?: boolean | null;
+  scopes?: string[] | null;
+  allowed_hosted_domains?: string[] | null;
+  entra_tenant_id?: string | null;
+  pinned_key_thumbprints?: string[] | null;
+  saml_entity_id?: string | null;
+  saml_sso_url?: string | null;
+  saml_idp_certs?: string[] | null;
+  saml_metadata_xml?: string | null;
+  saml_sp_private_key?: string | null;
+  clear_saml_sp_key?: boolean;
+  saml_nameid_format?: string | null;
+  saml_attribute_mapping?: Record<string, string> | null;
+  clear_saml_attribute_mapping?: boolean;
+  jit_enabled?: boolean | null;
+  allow_email_linking?: boolean | null;
+  role_claim_mapping?: Record<string, string> | null;
+  clear_role_claim_mapping?: boolean;
+  clock_skew_seconds?: number | null;
+}
+
+export interface IdentityProviderTestResult {
+  provider_id: string;
+  status: 'ok';
+  protocol: IdentityProviderProtocol;
+  issuer?: string | null;
+  authorization_endpoint?: string | null;
+  token_endpoint?: string | null;
+  jwks_uri?: string | null;
+  saml_entity_id?: string | null;
+  saml_sso_url?: string | null;
+  active_certificate_count?: number | null;
+}
+
+export interface TenantDomain {
+  id: string;
+  domain: string;
+  verification_token: string;
+  verification_method: DomainVerificationMethod;
+  verified_at: string | null;
+  created_at: string;
+}
+
+export interface TenantDomainList {
+  items: TenantDomain[];
+}
+
+export interface TenantDomainCreate {
+  domain: string;
+  verification_method?: DomainVerificationMethod;
+}
+
+export interface TenantDomainVerifyRequest {
+  verification_method?: DomainVerificationMethod;
+}
+
+export interface TenantAuthPolicy {
+  tenant_id: string;
+  auth_mode: TenantAuthMode;
+  default_idp_id: string | null;
+  scim_enabled: boolean;
+  break_glass_max_admins: number;
+  updated_at: string;
+}
+
+export interface TenantAuthPolicyUpdate {
+  auth_mode: TenantAuthMode;
+  default_idp_id?: string | null;
+  scim_enabled?: boolean | null;
+  break_glass_max_admins?: number;
+}
+
+export interface ScimToken {
+  id: string;
+  name: string;
+  token_prefix: string;
+  expires_at: string | null;
+  revoked_at: string | null;
+  last_used_at: string | null;
+  created_at: string;
+}
+
+export interface ScimTokenCreated extends ScimToken {
+  token: string;
+}
+
+export interface ScimTokenList {
+  items: ScimToken[];
+}
+
+export interface ScimTokenCreate {
+  name: string;
+  expires_at?: string | null;
+}
+
+export interface BreakGlassUpdate {
+  is_break_glass: boolean;
+}
+
+export interface BreakGlassStatus {
+  member_id: string;
+  is_break_glass: boolean;
+}

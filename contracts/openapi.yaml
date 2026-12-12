@@ -385,7 +385,7 @@ paths:
   /auth/sso/discover:
     post:
       operationId: discoverSso
-      summary: Resolve an email domain to an enabled tenant OIDC provider or local mode.
+      summary: Resolve an email domain to an enabled tenant OIDC/SAML provider or local mode.
       tags: [auth]
       security: []
       requestBody:
@@ -452,6 +452,109 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/TokenResponse" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /auth/saml/start:
+    get:
+      operationId: startSamlLogin
+      summary: Initiate an SP-initiated SAML 2.0 HTTP-Redirect AuthnRequest flow.
+      tags: [auth]
+      security: []
+      parameters:
+        - name: provider_id
+          in: query
+          required: true
+          schema: { type: string, format: uuid }
+        - name: redirect
+          in: query
+          required: false
+          schema: { type: boolean, default: false }
+        - name: relay_state
+          in: query
+          required: false
+          schema: { type: string, maxLength: 512 }
+        - name: provider_scoped_acs
+          in: query
+          required: false
+          schema: { type: boolean, default: false }
+      responses:
+        "200":
+          description: Redirect URL, request ID, and SP binding metadata.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SamlStartResponse" }
+        "302":
+          description: Redirect to the configured IdP SSO endpoint when redirect=true.
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /auth/saml/acs:
+    post:
+      operationId: samlAcsCallback
+      summary: Complete a SAML 2.0 HTTP-POST ACS callback, verify signed assertion, and issue a Lumen session.
+      tags: [auth]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                SAMLResponse: { type: string }
+                RelayState: { type: string }
+      responses:
+        "200":
+          description: Access token issued and httpOnly refresh cookie set.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TokenResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /auth/saml/{providerId}/acs:
+    parameters:
+      - name: providerId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      operationId: samlProviderAcsCallback
+      summary: Provider-scoped SAML 2.0 HTTP-POST ACS callback (ADR-0043 §4).
+      tags: [auth]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                SAMLResponse: { type: string }
+                RelayState: { type: string }
+      responses:
+        "200":
+          description: Access token issued and httpOnly refresh cookie set.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TokenResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /auth/saml/{providerId}/metadata:
+    parameters:
+      - name: providerId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      operationId: getSamlSpMetadata
+      summary: Expose SAML 2.0 SP EntityDescriptor metadata XML for IdP import.
+      tags: [auth]
+      security: []
+      responses:
+        "200":
+          description: SAML 2.0 SP metadata XML document.
+          content:
+            application/samlmetadata+xml:
+              schema: { type: string }
+        "404": { $ref: "#/components/responses/NotFound" }
 
   /auth/native/login:
     post:
@@ -760,6 +863,68 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "409": { $ref: "#/components/responses/Conflict" }
         "422": { $ref: "#/components/responses/ValidationError" }
+
+  /admin/scim-tokens:
+    get:
+      operationId: listScimTokens
+      summary: List SCIM 2.0 bearer token metadata for the caller's tenant (admin only).
+      tags: [admin]
+      responses:
+        "200":
+          description: SCIM bearer tokens (metadata only; never raw token secrets).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ScimTokenList" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      operationId: createScimToken
+      summary: Mint a per-tenant SCIM 2.0 bearer token (raw token returned once; admin only).
+      tags: [admin]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ScimTokenCreate" }
+      responses:
+        "201":
+          description: Created SCIM bearer token with one-time raw secret.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ScimTokenCreated" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
+  /admin/scim-tokens/{tokenId}:
+    parameters:
+      - name: tokenId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      operationId: getScimToken
+      summary: Read one SCIM token's metadata (cross-tenant → 404; admin only).
+      tags: [admin]
+      responses:
+        "200":
+          description: SCIM token metadata.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ScimToken" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      operationId: revokeScimToken
+      summary: Immediately revoke a SCIM 2.0 bearer token (admin only).
+      tags: [admin]
+      responses:
+        "204": { description: Revoked. }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
 
   /admin/members/{memberId}/break-glass:
     parameters:
@@ -9494,7 +9659,7 @@ components:
       additionalProperties: false
       required: [mode]
       properties:
-        mode: { type: string, enum: [local, oidc] }
+        mode: { type: string, enum: [local, oidc, saml] }
         provider_id: { type: [string, "null"], format: uuid }
         provider_name: { type: [string, "null"] }
 
@@ -9506,17 +9671,32 @@ components:
         authorization_url: { type: string, format: uri }
         provider_id: { type: string, format: uuid }
 
+    SamlStartResponse:
+      type: object
+      additionalProperties: false
+      required: [redirect_url, request_id, provider_id, acs_url, sp_entity_id]
+      properties:
+        redirect_url: { type: string, format: uri }
+        request_id: { type: string }
+        provider_id: { type: string, format: uuid }
+        acs_url: { type: string, format: uri }
+        sp_entity_id: { type: string, format: uri }
+
     OidcProviderCreate:
       type: object
       additionalProperties: false
-      required: [name, provider_vendor, issuer_url, client_id]
+      required: [name, provider_vendor]
       properties:
         name: { type: string, minLength: 1, maxLength: 120 }
+        protocol:
+          type: string
+          enum: [oidc, saml]
+          default: oidc
         provider_vendor:
           type: string
-          enum: [keycloak, okta, entra, google_workspace, generic_oidc]
-        issuer_url: { type: string, format: uri }
-        client_id: { type: string, minLength: 1, maxLength: 255 }
+          enum: [keycloak, okta, entra, google_workspace, generic_oidc, generic_saml]
+        issuer_url: { type: [string, "null"], format: uri }
+        client_id: { type: [string, "null"], minLength: 1, maxLength: 255 }
         client_secret: { type: [string, "null"], writeOnly: true }
         enabled: { type: boolean, default: false }
         scopes:
@@ -9529,6 +9709,17 @@ components:
         pinned_key_thumbprints:
           type: [array, "null"]
           items: { type: string }
+        saml_entity_id: { type: [string, "null"] }
+        saml_sso_url: { type: [string, "null"], format: uri }
+        saml_idp_certs:
+          type: [array, "null"]
+          items: { type: string }
+        saml_metadata_xml: { type: [string, "null"] }
+        saml_sp_private_key: { type: [string, "null"], writeOnly: true }
+        saml_nameid_format: { type: [string, "null"], maxLength: 255 }
+        saml_attribute_mapping:
+          type: [object, "null"]
+          additionalProperties: { type: string }
         jit_enabled: { type: boolean, default: true }
         allow_email_linking: { type: boolean, default: true }
         role_claim_mapping:
@@ -9543,7 +9734,7 @@ components:
         name: { type: [string, "null"], maxLength: 120 }
         provider_vendor:
           type: [string, "null"]
-          enum: [keycloak, okta, entra, google_workspace, generic_oidc, null]
+          enum: [keycloak, okta, entra, google_workspace, generic_oidc, generic_saml, null]
         issuer_url: { type: [string, "null"], format: uri }
         client_id: { type: [string, "null"], maxLength: 255 }
         client_secret: { type: [string, "null"], writeOnly: true }
@@ -9559,6 +9750,19 @@ components:
         pinned_key_thumbprints:
           type: [array, "null"]
           items: { type: string }
+        saml_entity_id: { type: [string, "null"] }
+        saml_sso_url: { type: [string, "null"], format: uri }
+        saml_idp_certs:
+          type: [array, "null"]
+          items: { type: string }
+        saml_metadata_xml: { type: [string, "null"] }
+        saml_sp_private_key: { type: [string, "null"], writeOnly: true }
+        clear_saml_sp_key: { type: boolean, default: false }
+        saml_nameid_format: { type: [string, "null"], maxLength: 255 }
+        saml_attribute_mapping:
+          type: [object, "null"]
+          additionalProperties: { type: string }
+        clear_saml_attribute_mapping: { type: boolean, default: false }
         jit_enabled: { type: [boolean, "null"] }
         allow_email_linking: { type: [boolean, "null"] }
         role_claim_mapping:
@@ -9571,7 +9775,7 @@ components:
       type: object
       additionalProperties: false
       required:
-        [id, name, protocol, provider_vendor, enabled, has_client_secret, scopes, jit_enabled, allow_email_linking, clock_skew_seconds, created_at, updated_at]
+        [id, name, protocol, provider_vendor, enabled, has_client_secret, scopes, has_saml_sp_key, jit_enabled, allow_email_linking, clock_skew_seconds, created_at, updated_at]
       properties:
         id: { type: string, format: uuid }
         name: { type: string }
@@ -9592,6 +9796,18 @@ components:
           type: [array, "null"]
           items: { type: string }
         discovery_fetched_at: { type: [string, "null"], format: date-time }
+        saml_entity_id: { type: [string, "null"] }
+        saml_sso_url: { type: [string, "null"] }
+        saml_idp_certs:
+          type: [array, "null"]
+          items: { type: string }
+        saml_nameid_format: { type: [string, "null"] }
+        saml_attribute_mapping:
+          type: [object, "null"]
+          additionalProperties: { type: string }
+        has_saml_sp_key: { type: boolean }
+        saml_acs_url: { type: [string, "null"], format: uri }
+        saml_metadata_url: { type: [string, "null"], format: uri }
         jit_enabled: { type: boolean }
         allow_email_linking: { type: boolean }
         role_claim_mapping:
@@ -9613,14 +9829,18 @@ components:
     IdentityProviderTestResult:
       type: object
       additionalProperties: false
-      required: [provider_id, status, issuer, authorization_endpoint, token_endpoint, jwks_uri]
+      required: [provider_id, status, protocol]
       properties:
         provider_id: { type: string, format: uuid }
         status: { type: string, enum: [ok] }
-        issuer: { type: string }
-        authorization_endpoint: { type: string, format: uri }
-        token_endpoint: { type: string, format: uri }
-        jwks_uri: { type: string, format: uri }
+        protocol: { type: string, enum: [oidc, saml] }
+        issuer: { type: [string, "null"] }
+        authorization_endpoint: { type: [string, "null"], format: uri }
+        token_endpoint: { type: [string, "null"], format: uri }
+        jwks_uri: { type: [string, "null"], format: uri }
+        saml_entity_id: { type: [string, "null"] }
+        saml_sso_url: { type: [string, "null"], format: uri }
+        active_certificate_count: { type: [integer, "null"] }
 
     TenantDomainCreate:
       type: object
@@ -9673,7 +9893,52 @@ components:
       properties:
         auth_mode: { type: string, enum: [local_only, sso_optional, sso_enforced] }
         default_idp_id: { type: [string, "null"], format: uuid }
+        scim_enabled: { type: [boolean, "null"] }
         break_glass_max_admins: { type: integer, minimum: 1, maximum: 5, default: 2 }
+
+    ScimTokenCreate:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        expires_at: { type: [string, "null"], format: date-time }
+
+    ScimToken:
+      type: object
+      additionalProperties: false
+      required: [id, name, token_prefix, expires_at, revoked_at, last_used_at, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        token_prefix: { type: string }
+        expires_at: { type: [string, "null"], format: date-time }
+        revoked_at: { type: [string, "null"], format: date-time }
+        last_used_at: { type: [string, "null"], format: date-time }
+        created_at: { type: string, format: date-time }
+
+    ScimTokenCreated:
+      type: object
+      additionalProperties: false
+      required: [id, name, token_prefix, expires_at, revoked_at, last_used_at, created_at, token]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        token_prefix: { type: string }
+        expires_at: { type: [string, "null"], format: date-time }
+        revoked_at: { type: [string, "null"], format: date-time }
+        last_used_at: { type: [string, "null"], format: date-time }
+        created_at: { type: string, format: date-time }
+        token: { type: string }
+
+    ScimTokenList:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/ScimToken" }
 
     BreakGlassUpdate:
       type: object

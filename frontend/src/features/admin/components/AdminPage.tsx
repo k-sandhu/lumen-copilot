@@ -29,6 +29,7 @@ import { AdminTabs, type AdminTab } from './AdminTabs';
 import { adminTabIds } from './tabIds';
 import { MembersPanel } from './MembersPanel';
 import { GroupsPanel } from './GroupsPanel';
+import { IdentityPanel } from './IdentityPanel';
 import { ModelGovernancePanel } from './ModelGovernancePanel';
 import { ProvidersPanel } from './ProvidersPanel';
 import { RiskTierPanel } from './RiskTierPanel';
@@ -45,6 +46,7 @@ const TAB_PREFIX = 'admin';
 type TabId =
   | 'members'
   | 'groups'
+  | 'identity'
   | 'models'
   | 'providers'
   | 'approvals'
@@ -59,6 +61,7 @@ type TabId =
 const TABS: AdminTab[] = [
   { id: 'members', label: 'Members & roles', icon: 'user' },
   { id: 'groups', label: 'Groups', icon: 'lock' },
+  { id: 'identity', label: 'Identity & SSO', icon: 'shield-check' },
   { id: 'models', label: 'Model governance', icon: 'database' },
   { id: 'providers', label: 'LLM providers', icon: 'plug' },
   { id: 'approvals', label: 'Approvals & risk', icon: 'shield-check' },
@@ -77,6 +80,7 @@ const ALL_TABS: AdminTab[] = [
 const PANELS: Record<TabId, { label: string; render: () => ReactNode }> = {
   members: { label: 'Members', render: () => <MembersPanel /> },
   groups: { label: 'Groups', render: () => <GroupsPanel /> },
+  identity: { label: 'Identity & SSO', render: () => <IdentityPanel /> },
   models: { label: 'Model governance', render: () => <ModelGovernancePanel /> },
   providers: { label: 'LLM providers', render: () => <ProvidersPanel /> },
   approvals: { label: 'Risk tiers', render: () => <RiskTierPanel /> },
