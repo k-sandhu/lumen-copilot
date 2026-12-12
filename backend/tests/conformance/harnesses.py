@@ -1912,6 +1912,326 @@ _SLACK = _SlackHarness(
 )
 
 
+# --- linear ------------------------------------------------------------------
+
+
+class _FakeLinear:
+    """Minimal scriptable Linear GraphQL double for SDK conformance."""
+
+    def __init__(self) -> None:
+        self.fail_all = False
+        self.fault_since = "2026-07-18T07:00:00Z"
+        self.incomplete_since = "2026-07-18T08:00:00Z"
+        self.teams: list[dict[str, Any]] = [
+            {
+                "id": "team-eng",
+                "key": "ENG",
+                "name": "Engineering",
+                "description": "Public engineering team",
+                "private": False,
+                "archivedAt": None,
+                "updatedAt": "2026-07-18T08:30:00Z",
+                "members": {
+                    "nodes": [
+                        {"id": "u1", "email": "alice@acme.test", "active": True, "admin": True}
+                    ],
+                    "pageInfo": {"hasNextPage": False, "endCursor": None},
+                },
+            },
+            {
+                "id": "team-priv",
+                "key": "SEC",
+                "name": "Security",
+                "description": "Private security team",
+                "private": True,
+                "archivedAt": None,
+                "updatedAt": "2026-07-18T09:30:00Z",
+                "members": {
+                    "nodes": [
+                        {"id": "u1", "email": "alice@acme.test", "active": True, "admin": False},
+                        {"id": "u2", "email": "bob@acme.test", "active": True, "admin": False},
+                    ],
+                    "pageInfo": {"hasNextPage": False, "endCursor": None},
+                },
+            },
+        ]
+        self.issues: list[dict[str, Any]] = [
+            {
+                "id": "iss-1",
+                "identifier": "ENG-1",
+                "title": "Conformance issue",
+                "description": "Linear conformance body",
+                "url": "https://linear.app/acme/issue/ENG-1/conformance-issue",
+                "priority": 2,
+                "priorityLabel": "High",
+                "createdAt": "2026-07-18T09:00:00Z",
+                "updatedAt": "2026-07-18T10:30:00Z",
+                "archivedAt": None,
+                "trashed": False,
+                "state": {"name": "In Progress", "type": "started"},
+                "assignee": {"id": "u1", "name": "Alice", "email": "alice@acme.test"},
+                "creator": {"id": "u1", "name": "Alice", "email": "alice@acme.test"},
+                "team": {"id": "team-eng", "key": "ENG", "name": "Engineering", "private": False},
+                "project": None,
+                "cycle": None,
+                "labels": {"nodes": [{"name": "backend"}]},
+                "comments": {
+                    "nodes": [
+                        {
+                            "id": "cmt-1",
+                            "body": "Looks good",
+                            "url": "https://linear.app/acme/issue/ENG-1#comment-cmt-1",
+                            "createdAt": "2026-07-18T10:15:00Z",
+                            "updatedAt": "2026-07-18T10:15:00Z",
+                            "archivedAt": None,
+                            "user": {"id": "u1", "name": "Alice", "email": "alice@acme.test"},
+                        }
+                    ],
+                    "pageInfo": {"hasNextPage": False, "endCursor": None},
+                },
+            },
+            {
+                "id": "iss-sec-1",
+                "identifier": "SEC-1",
+                "title": "Private issue",
+                "description": "Secret audit",
+                "url": "https://linear.app/acme/issue/SEC-1/private-issue",
+                "priority": 1,
+                "priorityLabel": "Urgent",
+                "createdAt": "2026-07-18T09:00:00Z",
+                "updatedAt": "2026-07-18T09:10:00Z",
+                "archivedAt": None,
+                "trashed": False,
+                "state": {"name": "Todo", "type": "unstarted"},
+                "assignee": None,
+                "creator": None,
+                "team": {"id": "team-priv", "key": "SEC", "name": "Security", "private": True},
+                "project": None,
+                "cycle": None,
+                "labels": {"nodes": []},
+                "comments": {"nodes": [], "pageInfo": {"hasNextPage": False, "endCursor": None}},
+            },
+        ]
+
+    @staticmethod
+    def _conn(nodes: list[dict[str, Any]]) -> dict[str, Any]:
+        return {"nodes": nodes, "pageInfo": {"hasNextPage": False, "endCursor": None}}
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        if self.fail_all:
+            return httpx.Response(500, json={"error": "linear is unwell"})
+        body = json.loads(request.content.decode("utf-8"))
+        query = str(body.get("query", ""))
+        variables = body.get("variables") if isinstance(body.get("variables"), dict) else {}
+        flt = variables.get("filter") if isinstance(variables.get("filter"), dict) else {}
+        since = (
+            flt.get("updatedAt", {}).get("gte") if isinstance(flt.get("updatedAt"), dict) else None
+        )
+        if since == self.fault_since:
+            return httpx.Response(500, json={"error": "transient"})
+        if "query Viewer" in query:
+            return httpx.Response(
+                200,
+                json={
+                    "data": {"viewer": {"id": "u1", "email": "admin@acme.test", "name": "Admin"}}
+                },
+            )
+        if "query Teams" in query:
+            return httpx.Response(200, json={"data": {"teams": self._conn(self.teams)}})
+        if "query Issues" in query:
+            if since == self.incomplete_since:
+                # Live issue missing team metadata ⇒ rights unprovable ⇒ INCOMPLETE.
+                return httpx.Response(
+                    200,
+                    json={
+                        "data": {
+                            "issues": self._conn(
+                                [
+                                    {
+                                        "id": "iss-mystery",
+                                        "identifier": "MYS-1",
+                                        "title": "No team",
+                                        "updatedAt": "2026-07-18T08:05:00Z",
+                                        "trashed": False,
+                                        "archivedAt": None,
+                                        "team": None,
+                                        "comments": self._conn([]),
+                                    }
+                                ]
+                            )
+                        }
+                    },
+                )
+            if isinstance(flt.get("team"), dict):
+                tid = flt["team"].get("id", {}).get("eq")
+                matching = [i for i in self.issues if (i.get("team") or {}).get("id") == tid]
+                return httpx.Response(200, json={"data": {"issues": self._conn(matching)}})
+            if since == "2026-07-18T10:00:00Z":
+                trashed = {
+                    "id": "iss-removed",
+                    "identifier": "ENG-99",
+                    "title": "Removed",
+                    "updatedAt": "2026-07-18T10:20:00Z",
+                    "trashed": True,
+                    "archivedAt": None,
+                    "team": {
+                        "id": "team-eng",
+                        "key": "ENG",
+                        "name": "Engineering",
+                        "private": False,
+                    },
+                    "comments": self._conn([]),
+                }
+                return httpx.Response(
+                    200, json={"data": {"issues": self._conn([self.issues[0], trashed])}}
+                )
+            if since is not None:
+                matching = [i for i in self.issues if str(i.get("updatedAt", "")) >= str(since)]
+                return httpx.Response(200, json={"data": {"issues": self._conn(matching)}})
+            return httpx.Response(200, json={"data": {"issues": self._conn(self.issues)}})
+        for field in ("projects", "cycles", "comments"):
+            if f"query {field.capitalize()}" in query:
+                return httpx.Response(200, json={"data": {field: self._conn([])}})
+        return httpx.Response(404, json={"error": "unrouted"})  # pragma: no cover
+
+
+_LINEAR_CTX = AclMappingContext(
+    email_to_user_id={"alice@acme.test": _ALICE},
+    evaluated_at=datetime(2026, 7, 18, tzinfo=UTC),
+)
+
+
+class _LinearHarness(ConnectorHarness):
+    """The managed Linear connector: OAuth + updatedAt cursor + team ACL mirror."""
+
+    @asynccontextmanager
+    async def run(self, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[ConnectorRun]:
+        async with self._client(monkeypatch, _FakeLinear()) as http:
+            yield ConnectorRun(http=http, acl_context=_LINEAR_CTX)
+
+    @asynccontextmanager
+    async def faulting_run(self, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[ConnectorRun]:
+        fake = _FakeLinear()
+        fake.fail_all = True
+        async with self._client(monkeypatch, fake) as http:
+            yield ConnectorRun(http=http, acl_context=_LINEAR_CTX)
+
+    @asynccontextmanager
+    async def _client(
+        self, monkeypatch: pytest.MonkeyPatch, fake: _FakeLinear
+    ) -> AsyncIterator[httpx.AsyncClient]:
+        from app.connectors.oauth import build_authenticated_client
+        from app.connectors.registry import get_connector
+
+        monkeypatch.setattr(net_egress, "resolve_safe_ip", lambda host: "104.18.32.7")
+        monkeypatch.setattr(net_egress, "pin_url_to_ip", lambda url, ip: url)
+        spec = get_connector("linear").oauth_spec()  # type: ignore[attr-defined]
+        client = build_authenticated_client(
+            spec,
+            access_token="conformance-linear-token",
+            timeout=5.0,
+            inner_transport=httpx.MockTransport(fake.handler),
+        )
+        try:
+            yield client
+        finally:
+            await client.aclose()
+
+
+_LINEAR = _LinearHarness(
+    name="linear",
+    valid_config={"workspace_slug": "acme", "team_keys": ["eng", "sec"]},
+    invalid_configs=(
+        {"unknown_key": True},
+        {"team_keys": []},
+        {"team_keys": [""]},
+        {"team_keys": "ENG"},
+        {"workspace_slug": ""},
+        {"workspace_slug": "bad slug!"},
+        {"include_comments": "yes"},
+        {"include_projects": 1},
+    ),
+    sync_fault_code="linear_api_error",
+    changes_fault_code="linear_api_error",
+    start_cursor="linear-v1:2026-07-18T10:00:00Z",
+    expired_cursor="not-a-linear-cursor",
+    fault_cursor="linear-v1:2026-07-18T07:00:00Z",
+    cascade_cursor="linear-v1:2026-07-18T09:00:00Z",
+    cascade_scope_id="team:team-priv",
+    incomplete_cursor="linear-v1:2026-07-18T08:00:00Z",
+    acl_context=_LINEAR_CTX,
+    acl_cases=(
+        AclCase(
+            label="private team admits only attested active members",
+            raw={
+                "private": True,
+                "archived": False,
+                "grants": [
+                    {
+                        "type": "user",
+                        "role": "member",
+                        "email": "alice@acme.test",
+                        "active": True,
+                        "origin": "direct",
+                    },
+                    {
+                        "type": "user",
+                        "role": "member",
+                        "email": "bob@acme.test",
+                        "active": True,
+                        "origin": "direct",
+                    },
+                ],
+            },
+            source_allow=frozenset({f"user:{_ALICE}", "user:<bob-unattested>"}),
+            expected=frozenset({f"user:{_ALICE}"}),
+        ),
+        AclCase(
+            label="public team maps to tenant principal",
+            raw={
+                "private": False,
+                "archived": False,
+                "grants": [
+                    {"type": "public", "role": "viewer", "active": True, "origin": "direct"}
+                ],
+            },
+            source_allow=frozenset({"tenant"}),
+            expected=frozenset({"tenant"}),
+        ),
+        AclCase(
+            label="private team rejects public grant (fail closed)",
+            raw={
+                "private": True,
+                "archived": False,
+                "grants": [
+                    {"type": "public", "role": "viewer", "active": True, "origin": "direct"}
+                ],
+            },
+            source_allow=frozenset(),
+            expected=frozenset(),
+        ),
+        AclCase(
+            label="inactive private-team member grants nobody",
+            raw={
+                "private": True,
+                "archived": False,
+                "grants": [
+                    {
+                        "type": "user",
+                        "role": "member",
+                        "email": "alice@acme.test",
+                        "active": False,
+                        "origin": "direct",
+                    }
+                ],
+            },
+            source_allow=frozenset(),
+            expected=frozenset(),
+        ),
+    ),
+)
+
+
 _HARNESSES: dict[str, ConnectorHarness] = {
     _WEB.name: _WEB,
     _GDRIVE.name: _GDRIVE,
@@ -1920,6 +2240,7 @@ _HARNESSES: dict[str, ConnectorHarness] = {
     _JIRA.name: _JIRA,
     _GITHUB.name: _GITHUB,
     _SLACK.name: _SLACK,
+    _LINEAR.name: _LINEAR,
 }
 
 

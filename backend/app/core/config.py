@@ -422,6 +422,11 @@ class Settings(PasswordHashingSettings):
     # JWT/vault-key fail-fast rule applied to the connector's client secret.
     gdrive_oauth_client_id: str = Field(default="", alias="GDRIVE_OAUTH_CLIENT_ID")
     gdrive_oauth_client_secret: str = Field(default="", alias="GDRIVE_OAUTH_CLIENT_SECRET")
+    # --- Linear connector (ADR-0019, issue #1150) ---
+    # Optional deployment-level Linear OAuth 2.0 app registration. Blank defaults
+    # allow deployments that do not enable Linear to boot cleanly.
+    linear_oauth_client_id: str = Field(default="", alias="LINEAR_OAUTH_CLIENT_ID")
+    linear_oauth_client_secret: str = Field(default="", alias="LINEAR_OAUTH_CLIENT_SECRET")
     # Per-file download/export size cap for the Drive connector (bytes). Files
     # over the cap are skipped and counted in sync health, never truncated.
     gdrive_fetch_max_bytes: int = Field(
