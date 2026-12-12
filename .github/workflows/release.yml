@@ -1,0 +1,146 @@
+name: Release & Packages
+
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build & publish (e.g. v0.1.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  packages: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish-images:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: backend
+            context: ./backend
+            file: ./backend/Dockerfile
+          - name: frontend
+            context: .
+            file: ./frontend/Dockerfile.fast
+          - name: sandbox-runner
+            context: ./sandbox_runner
+            file: ./sandbox_runner/Dockerfile
+          - name: sandbox-exec
+            context: ./sandbox_exec
+            file: ./sandbox_exec/Dockerfile
+    steps:
+      - uses: actions/checkout@v4
+      - name: Resolve release metadata
+        id: meta
+        shell: bash
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          TAG="${INPUT_TAG:-$REF_NAME}"
+          if ! echo "$TAG" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.]+)?$'; then
+            echo "Invalid semver release tag: $TAG" >&2
+            exit 1
+          fi
+          REPO_LOWER=$(echo "$REPO" | tr '[:upper:]' '[:lower:]')
+          SEMVER="${TAG#v}"
+          IMAGE="ghcr.io/${REPO_LOWER}-${{ matrix.name }}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "semver=${SEMVER}" >> "$GITHUB_OUTPUT"
+          echo "image=${IMAGE}" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and push ${{ matrix.name }} image
+        id: push
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.file }}
+          push: true
+          tags: |
+            ${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.tag }}
+            ${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.semver }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ steps.meta.outputs.tag }}
+            org.opencontainers.image.licenses=MIT
+          cache-from: type=gha,scope=release-${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=release-${{ matrix.name }}
+      - name: Record image digest
+        shell: bash
+        run: |
+          mkdir -p digests
+          printf "| \`%s\` | \`%s:%s\` | \`%s\` |\n" \
+            "${{ matrix.name }}" \
+            "${{ steps.meta.outputs.image }}" \
+            "${{ steps.meta.outputs.tag }}" \
+            "${{ steps.push.outputs.digest }}" > "digests/${{ matrix.name }}.md"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-digest-${{ matrix.name }}
+          path: digests/${{ matrix.name }}.md
+          retention-days: 7
+
+  create-release:
+    needs: publish-images
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-digest-*
+          path: digests
+          merge-multiple: true
+      - name: Publish GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          TAG="${INPUT_TAG:-$REF_NAME}"
+          {
+            echo "## Container images (GHCR)"
+            echo ""
+            echo "| Service | Image | Digest |"
+            echo "|---|---|---|"
+            for svc in backend frontend sandbox-runner sandbox-exec; do
+              if [ -f "digests/${svc}.md" ]; then
+                cat "digests/${svc}.md"
+              fi
+            done
+            echo ""
+            echo "## Run this release"
+            echo ""
+            echo '```bash'
+            echo "cp .env.example .env   # add OPENROUTER_API_KEY"
+            echo "LUMEN_VERSION=${TAG} docker compose -f docker-compose.yml -f docker-compose.release.yml up -d"
+            echo "docker compose exec backend python -m app.auth.seed"
+            echo '```'
+          } > release-notes.md
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --notes-file release-notes.md
+            gh release upload "$TAG" docker-compose.release.yml --clobber
+          else
+            gh release create "$TAG" docker-compose.release.yml \
+              --title "Lumen Copilot ${TAG}" \
+              --notes-file release-notes.md \
+              --generate-notes
+          fi
