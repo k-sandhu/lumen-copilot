@@ -120,32 +120,39 @@ class RiskTierView:
 _RISK_TIERS: tuple[RiskTierView, ...] = (
     RiskTierView(
         tier="T0",
-        description="Read-only: retrieve, answer, summarize, draft-in-chat. The entire MVP is T0.",
+        description=("Read-only: retrieve, answer, summarize, draft-in-chat, and read-only tools."),
         approval="none",
     ),
     RiskTierView(
         tier="T1",
         description=(
             "Reversible internal write: create a collection, upload or delete "
-            "your own document, rename."
+            "your own document, write or delete an own artifact, or update tenant "
+            "admin settings."
         ),
-        approval="authorized owner; audited; no extra approval",
+        approval=(
+            "authorized owner or role; audited; no extra approval unless narrowed "
+            "by approval posture or tool policy"
+        ),
     ),
     RiskTierView(
         tier="T2",
         description=(
-            "Consequential / external write: write back to a source, send, "
-            "external share. Out of MVP."
+            "Consequential / external write: sandboxed code execution (run_python), "
+            "external MCP writes, or outbound actions."
         ),
-        approval="explicit human approval in-session + a stated risk tier",
+        approval=(
+            "recorded approval (configurable approval posture, tenant pre-approval, "
+            "or interactive human approval) + stated risk tier; audited"
+        ),
     ),
     RiskTierView(
         tier="T3",
         description=(
             "Destructive / irreversible external: bulk delete, change source "
-            "permissions. Out of MVP."
+            "permissions. Not currently shipped."
         ),
-        approval="explicit human approval + confirmation",
+        approval="explicit human approval + confirmation (never auto-approved)",
     ),
 )
 

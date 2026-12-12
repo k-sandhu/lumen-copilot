@@ -48,9 +48,26 @@ def test_risk_tiers_are_T0_through_T3_in_order() -> None:
 def test_risk_tier_t0_requires_no_approval() -> None:
     by_tier = {t.tier: t for t in _service().risk_tiers()}
     assert by_tier["T0"].approval == "none"
-    # T2/T3 are gated on explicit human approval (out of MVP).
+    # T2/T3 are gated on recorded/explicit human approval (spec 0004 §2.5, ADR-0044).
     assert "approval" in by_tier["T2"].approval.lower()
     assert "approval" in by_tier["T3"].approval.lower()
+
+
+def test_risk_tiers_reflect_current_spec_0004_and_adr_0044_without_obsolete_mvp_prose() -> None:
+    """Issue #594: risk-tier descriptions must not claim MVP-only T0 or Out of MVP."""
+    tiers = _service().risk_tiers()
+    by_tier = {t.tier: t for t in tiers}
+
+    for tier in tiers:
+        combined = f"{tier.description} {tier.approval}".lower()
+        assert "entire mvp" not in combined
+        assert "out of mvp" not in combined
+
+    assert "read-only" in by_tier["T0"].description.lower()
+    assert "artifact" in by_tier["T1"].description.lower()
+    assert "run_python" in by_tier["T2"].description.lower()
+    assert "not currently shipped" in by_tier["T3"].description.lower()
+    assert "never auto-approved" in by_tier["T3"].approval.lower()
 
 
 # --- Model governance (drawn from the curated registry, #47) ---------------

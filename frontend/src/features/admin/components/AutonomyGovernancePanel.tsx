@@ -19,8 +19,9 @@
 import { useState } from 'react';
 import { ApiError } from '@/api';
 import type { AutonomyLevel } from '@/api';
+import { ADMIN_PANEL_CAPABILITIES } from '../model/panelCapabilities';
 import { useAutonomyPolicy, useUpdateAutonomyPolicy } from '../model/queries';
-import { PanelBody } from './PanelState';
+import { PanelBody, PanelCapabilityBadge } from './PanelState';
 
 /** Human labels + a one-line meaning for each autonomy level (ADR-0011 §3). */
 const AUTONOMY_LABELS: Record<AutonomyLevel, { label: string; hint: string }> = {
@@ -79,13 +80,16 @@ export function AutonomyGovernancePanel() {
   return (
     <section aria-labelledby="admin-autonomy-heading" className="lc-surface-card overflow-hidden">
       <header className="border-b border-border px-5 py-4">
-        <h2 id="admin-autonomy-heading" className="text-sm font-semibold text-foreground">
-          Autonomy cap
-        </h2>
+        <div className="flex flex-wrap items-center gap-2">
+          <h2 id="admin-autonomy-heading" className="text-sm font-semibold text-foreground">
+            Autonomy cap
+          </h2>
+          <PanelCapabilityBadge capability={ADMIN_PANEL_CAPABILITIES.autonomy} />
+        </div>
         <p className="mt-0.5 text-xs text-foreground-muted">
-          The maximum autonomy any assistant in this tenant may run at. An assistant configured
-          above the cap is rejected at publish and clamped at run time — its effective autonomy is
-          the lower of its own level and this ceiling.
+          Set the maximum autonomy any assistant in this tenant may run at (audited T1 change). An
+          assistant configured above the cap is rejected at publish and clamped at run time — its
+          effective autonomy is the lower of its own level and this ceiling.
         </p>
       </header>
       {toast ? (

@@ -1,18 +1,20 @@
 /**
- * RiskTierPanel — the read-only Approvals & risk-tier map (#88, ADR-0007 §4):
- * the read-before-write action tiers T0–T3 (spec 0004 §2.5), each with what it
- * means and the approval it requires. Uses the design-system RiskTierBadge from
- * @/ui so the colour escalates with the tier (T0 auto → T3 dual approval),
+ * RiskTierPanel — the read-only Approvals & risk-tier reference (#88, #594):
+ * the read-before-write action tiers T0–T3 (spec 0004 §2.5, ADR-0044), each
+ * with what it covers and the approval it requires. Uses the design-system
+ * RiskTierBadge from @/ui so the colour escalates with the tier (T0 → T3),
  * keeping the cost of an action legible before it is taken.
  *
- * This is a REFERENCE map, not a control surface — there are no approve/deny
- * actions here; the screen is read-mostly for v1. The contract's RiskTierId
- * (T0–T3) maps 1:1 onto the kit's RiskTier prop.
+ * This is a read-only REFERENCE map, not a control surface — there are no
+ * approve/deny actions here (per-tool overrides live in Tool governance, and
+ * assistant ceilings live in Autonomy). The contract's RiskTierId (T0–T3) maps
+ * 1:1 onto the kit's RiskTier prop.
  */
 import { RiskTierBadge, type RiskTier as KitRiskTier } from '@/ui';
 import type { RiskTier, RiskTierId } from '@/api';
+import { ADMIN_PANEL_CAPABILITIES } from '../model/panelCapabilities';
 import { useRiskTiers } from '../model/queries';
-import { PanelBody } from './PanelState';
+import { PanelBody, PanelCapabilityBadge } from './PanelState';
 
 /** The contract's RiskTierId is a structural subset of the kit's RiskTier; this
  *  narrows the wire id onto the badge prop without an unsafe cast. */
@@ -67,12 +69,17 @@ export function RiskTierPanel() {
   return (
     <section aria-labelledby="admin-risk-heading" className="lc-surface-card overflow-hidden">
       <header className="border-b border-border px-5 py-4">
-        <h2 id="admin-risk-heading" className="text-sm font-semibold text-foreground">
-          Approvals &amp; risk tiers
-        </h2>
+        <div className="flex flex-wrap items-center gap-2">
+          <h2 id="admin-risk-heading" className="text-sm font-semibold text-foreground">
+            Approvals &amp; risk tiers
+          </h2>
+          <PanelCapabilityBadge capability={ADMIN_PANEL_CAPABILITIES.approvals} />
+        </div>
         <p className="mt-0.5 text-xs text-foreground-muted">
-          The read-before-write tiers (T0–T3): each action&rsquo;s risk level and the approval it
-          requires.
+          Read-only reference for the read-before-write risk tiers (T0–T3, spec 0004 §2.5). T0–T2
+          tools are governed by Tool governance, Autonomy caps, and the configurable approval
+          posture (auto-approve, confirm writes, or confirm all — ADR-0044); T3 actions are not
+          shipped and are never auto-approved.
         </p>
       </header>
       <PanelBody

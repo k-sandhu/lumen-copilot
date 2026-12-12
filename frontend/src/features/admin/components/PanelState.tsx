@@ -12,6 +12,31 @@
 import type { ReactNode } from 'react';
 import { ApiError } from '@/api';
 import { Icon } from '@/ui';
+import type { AdminPanelCapability } from '../model/panelCapabilities';
+
+/** Restrained hairline capability pill rendered alongside an admin panel heading (#594). */
+export function PanelCapabilityBadge({
+  capability,
+  id,
+}: {
+  capability: AdminPanelCapability;
+  id?: string;
+}) {
+  const tone =
+    capability.mode === 'unavailable'
+      ? 'border-dashed border-border bg-surface-muted/60 text-foreground-muted'
+      : capability.mode === 'mutable'
+        ? 'border-border bg-surface-muted text-foreground'
+        : 'border-border bg-surface-muted/50 text-foreground-muted';
+  return (
+    <span
+      id={id}
+      className={`inline-flex shrink-0 items-center rounded-full border px-2 py-0.5 text-[11px] font-medium ${tone}`}
+    >
+      {capability.badgeLabel}
+    </span>
+  );
+}
 
 /** Rows of shimmer placeholders while a panel's data is in flight. */
 export function PanelLoading({ rows = 3, label }: { rows?: number; label: string }) {

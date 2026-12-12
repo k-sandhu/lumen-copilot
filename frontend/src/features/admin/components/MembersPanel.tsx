@@ -21,8 +21,9 @@ import { useState } from 'react';
 import { StatusDot, type StatusTone } from '@/ui';
 import { ApiError } from '@/api';
 import type { Member, UserRole } from '@/api';
+import { ADMIN_PANEL_CAPABILITIES } from '../model/panelCapabilities';
 import { useAttestMemberIdentity, useMembers } from '../model/queries';
-import { PanelBody } from './PanelState';
+import { PanelBody, PanelCapabilityBadge } from './PanelState';
 
 /** Two-letter avatar initials derived from the email local part (e.g.
  *  "avery.madison@…" → "AM"). Purely presentational; no data is invented. */
@@ -212,13 +213,17 @@ export function MembersPanel() {
   return (
     <section aria-labelledby="admin-members-heading" className="lc-surface-card overflow-hidden">
       <header className="border-b border-border px-5 py-4">
-        <h2 id="admin-members-heading" className="text-sm font-semibold text-foreground">
-          Members &amp; roles
-        </h2>
+        <div className="flex flex-wrap items-center gap-2">
+          <h2 id="admin-members-heading" className="text-sm font-semibold text-foreground">
+            Members &amp; roles
+          </h2>
+          <PanelCapabilityBadge capability={ADMIN_PANEL_CAPABILITIES.members} />
+        </div>
         <p className="mt-0.5 text-xs text-foreground-muted">
-          This tenant&rsquo;s members and their RBAC roles. Attesting a member&rsquo;s identity lets
-          connector permission mirroring map source access to them (audited) — unattested members
-          never receive mirrored connector access.
+          Read-only view of this tenant&rsquo;s members and RBAC roles (invites and role edits are
+          not available here). Attesting a member&rsquo;s identity is an audited T1 change that lets
+          connector permission mirroring map source access to them — unattested members never
+          receive mirrored connector access.
         </p>
       </header>
       <PanelBody

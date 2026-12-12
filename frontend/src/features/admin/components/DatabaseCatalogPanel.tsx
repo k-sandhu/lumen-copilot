@@ -9,9 +9,11 @@ import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { WorkspacePanel } from '@/components/workspacePanels/WorkspacePanel';
 import { usePrincipalScopeKey } from '@/lib/usePrincipalScopeKey';
 import { Icon, StatusDot } from '@/ui';
+import { ADMIN_PANEL_CAPABILITIES } from '../model/panelCapabilities';
 import { useDatabaseCatalogAdmin } from '../model/useDatabaseCatalogAdmin';
 import { DatabaseConnectionForm } from './DatabaseConnectionForm';
 import { DatabaseViewEditor } from './DatabaseViewEditor';
+import { PanelCapabilityBadge } from './PanelState';
 import './databaseCatalog.css';
 
 const status = {
@@ -94,8 +96,14 @@ function AccountCatalog({ startRegistration }: { startRegistration: boolean }) {
             <Icon name="database" />
           </span>
           <div>
-            <h2>Database sources</h2>
-            <p>Validate approved PostgreSQL connections and curate the views people can query.</p>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2>Database sources</h2>
+              <PanelCapabilityBadge capability={ADMIN_PANEL_CAPABILITIES['database-sources']} />
+            </div>
+            <p>
+              Register, validate, or disable approved PostgreSQL connections and curate the views
+              people can query (audited changes).
+            </p>
           </div>
         </div>
         <button

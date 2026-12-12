@@ -27,6 +27,7 @@ import type {
   TenantAuthMode,
 } from '@/api';
 import { StatusDot } from '@/ui';
+import { ADMIN_PANEL_CAPABILITIES } from '../model/panelCapabilities';
 import {
   useAddTenantDomain,
   useCreateIdentityProvider,
@@ -43,7 +44,7 @@ import {
   useUpdateTenantAuthPolicy,
   useVerifyTenantDomain,
 } from '../model/queries';
-import { PanelBody, PanelEmpty } from './PanelState';
+import { PanelBody, PanelCapabilityBadge, PanelEmpty } from './PanelState';
 
 const READ_DEAD_ENDS = [401, 403];
 
@@ -203,7 +204,9 @@ function ProviderRow({
             {isSaml ? (
               <span>Certs: {provider.saml_idp_certs?.length ?? 0}</span>
             ) : (
-              <span>Client secret: {provider.has_client_secret ? 'Stored in vault' : 'Public'}</span>
+              <span>
+                Client secret: {provider.has_client_secret ? 'Stored in vault' : 'Public'}
+              </span>
             )}
           </div>
         </div>
@@ -623,12 +626,16 @@ export function IdentityPanel() {
     <section aria-labelledby={`${idPrefix}-heading`} className="space-y-5">
       <div className="lc-surface-card overflow-hidden">
         <div className="border-b border-border px-5 py-4">
-          <h2 id={`${idPrefix}-heading`} className="text-base font-semibold text-foreground">
-            Identity &amp; SSO
-          </h2>
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 id={`${idPrefix}-heading`} className="text-base font-semibold text-foreground">
+              Identity &amp; SSO
+            </h2>
+            <PanelCapabilityBadge capability={ADMIN_PANEL_CAPABILITIES.identity} />
+          </div>
           <p className="mt-1 text-sm text-foreground-muted">
             Configure OIDC 1.0 and SAML 2.0 identity providers, verified corporate domains, SSO
-            enforcement policy, and SCIM 2.0 provisioning tokens.
+            enforcement policy, and SCIM 2.0 provisioning tokens. Changes update tenant
+            authentication and are audited.
           </p>
         </div>
 

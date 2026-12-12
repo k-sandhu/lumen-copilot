@@ -16,8 +16,9 @@
  */
 import { useMemo } from 'react';
 import type { ModelGovernance, ModelGovernanceEntry } from '@/api';
+import { ADMIN_PANEL_CAPABILITIES } from '../model/panelCapabilities';
 import { useModelGovernance } from '../model/queries';
-import { PanelBody } from './PanelState';
+import { PanelBody, PanelCapabilityBadge } from './PanelState';
 
 interface GovernanceRow extends ModelGovernanceEntry {
   /** The tier's human description, when the contract declared one. */
@@ -98,9 +99,12 @@ export function ModelGovernancePanel() {
   return (
     <section aria-labelledby="admin-governance-heading" className="lc-surface-card overflow-hidden">
       <header className="border-b border-border px-5 py-4">
-        <h2 id="admin-governance-heading" className="text-sm font-semibold text-foreground">
-          Model governance
-        </h2>
+        <div className="flex flex-wrap items-center gap-2">
+          <h2 id="admin-governance-heading" className="text-sm font-semibold text-foreground">
+            Model governance
+          </h2>
+          <PanelCapabilityBadge capability={ADMIN_PANEL_CAPABILITIES.models} />
+        </div>
         <p className="mt-0.5 text-xs text-foreground-muted">
           Read-only view of the models allowed for this tenant and the governance tier each maps to.
           All model calls route through the gateway.
