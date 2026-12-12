@@ -418,6 +418,16 @@ class Settings(PasswordHashingSettings):
     # Optional deployment-level Atlassian OAuth 2.0 (3LO) app registration.
     jira_oauth_client_id: str = Field(default="", alias="JIRA_OAUTH_CLIENT_ID")
     jira_oauth_client_secret: str = Field(default="", alias="JIRA_OAUTH_CLIENT_SECRET")
+    # --- GitHub connector (issue #1126, ADR-0019) ---
+    # Optional deployment-level GitHub OAuth app registration. Blank defaults
+    # allow deployments without GitHub enabled to boot cleanly.
+    github_oauth_client_id: str = Field(default="", alias="GITHUB_OAUTH_CLIENT_ID")
+    github_oauth_client_secret: str = Field(default="", alias="GITHUB_OAUTH_CLIENT_SECRET")
+    # Per-file blob size cap for the GitHub connector (bytes). Oversized or
+    # binary files are skipped and counted in sync health, never truncated.
+    github_fetch_max_bytes: int = Field(
+        default=1 * 1024 * 1024, ge=1, alias="GITHUB_FETCH_MAX_BYTES"
+    )
     # Mirrored-ACL freshness window (ADR-0019 §2, spec 0004 §2.2): a mirrored
     # ACL older than this is DENIED at retrieval — a stalled sync progressively
     # hides connector content rather than serving stale rights. This is also the

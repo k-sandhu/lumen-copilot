@@ -42,6 +42,8 @@ import pytest
 import app.net.egress as net_egress
 from app.connectors.base import AclMappingContext, ConnectorRun
 from app.connectors.gdrive.connector import _MY_DRIVE_CURSOR_TAG
+from app.connectors.github.connector import _encode_cursor as _encode_github_cursor
+from app.connectors.github.connector import _hash_acl as _hash_github_acl
 from app.connectors.jira.connector import _acl_fingerprint as _jira_acl_fingerprint
 from app.domain.entities import Source, SourceStatus
 from tests.conformance.kit import AclCase, check_valid_config_round_trip
@@ -1351,12 +1353,278 @@ _JIRA = _JiraHarness(
 )
 
 
+# --- github ------------------------------------------------------------------
+
+
+class _FakeGitHubConformance:
+    """Minimal scriptable GitHub REST v3 double for SDK conformance checks."""
+
+    def __init__(self) -> None:
+        self.fail_all = False
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        if self.fail_all:
+            return httpx.Response(500, json={"message": "github is unwell"})
+        path = request.url.path
+        if path == "/user":
+            return httpx.Response(200, json={"login": "admin", "email": "admin@acme.test"})
+        if path == "/repos/acme/app":
+            return httpx.Response(
+                200,
+                json={
+                    "full_name": "acme/app",
+                    "name": "app",
+                    "private": True,
+                    "visibility": "private",
+                    "default_branch": "main",
+                    "owner": {"login": "acme", "type": "Organization"},
+                },
+            )
+        if path == "/repos/acme/app/branches/main":
+            return httpx.Response(
+                200,
+                json={
+                    "name": "main",
+                    "commit": {
+                        "sha": "sha-2",
+                        "commit": {
+                            "tree": {"sha": "tree-2"},
+                            "committer": {"date": "2026-07-20T10:00:00Z"},
+                        },
+                    },
+                },
+            )
+        if path == "/repos/acme/app/collaborators":
+            return httpx.Response(
+                200,
+                json=[
+                    {
+                        "login": "alice",
+                        "email": "alice@acme.test",
+                        "permissions": {"pull": True},
+                    }
+                ],
+            )
+        if path == "/repos/acme/app/teams":
+            return httpx.Response(200, json=[])
+        if path == "/repos/acme/app/git/trees/tree-2":
+            return httpx.Response(
+                200,
+                json={
+                    "truncated": False,
+                    "tree": [
+                        {
+                            "path": "README.md",
+                            "mode": "100644",
+                            "type": "blob",
+                            "sha": "blob-readme",
+                            "size": 16,
+                        }
+                    ],
+                },
+            )
+        if path == "/repos/acme/app/git/blobs/blob-readme":
+            return httpx.Response(
+                200,
+                content=b"# Conformance\n",
+                headers={"Content-Type": "application/vnd.github.raw+json"},
+            )
+        if path == "/repos/acme/app/compare/sha-1...sha-2":
+            return httpx.Response(
+                200,
+                json={
+                    "status": "ahead",
+                    "files": [
+                        {"filename": "README.md", "status": "modified"},
+                        {"filename": "old.md", "status": "removed"},
+                    ],
+                },
+            )
+        if path == "/repos/acme/app/compare/sha-expired...sha-2":
+            return httpx.Response(404, json={"message": "Not Found"})
+        if path == "/repos/acme/app/compare/sha-fault...sha-2":
+            return httpx.Response(500, json={"message": "transient"})
+        if path == "/repos/acme/app/compare/sha-incomplete...sha-2":
+            return httpx.Response(200, json={"status": "ahead"})
+        if path == "/repos/acme/app/issues":
+            return httpx.Response(200, json=[])
+        if path == "/repos/acme/app/pulls":
+            return httpx.Response(200, json=[])
+        return httpx.Response(404, json={"message": f"unrouted: {path}"})
+
+
+_GITHUB_ACL_HASH = _hash_github_acl(
+    {
+        "private": True,
+        "direct_only": False,
+        "permissions": [
+            {
+                "email": "alice@acme.test",
+                "inherited": False,
+                "role": "pull",
+                "type": "user",
+            }
+        ],
+    }
+)
+
+
+def _github_cursor(*, sha: str, acl_hash: str = _GITHUB_ACL_HASH) -> str:
+    return _encode_github_cursor(
+        since="2026-07-20T00:00:00Z",
+        repos={
+            "acme/app": {
+                "branch": "main",
+                "sha": sha,
+                "acl_hash": acl_hash,
+                "files": ["README.md", "old.md"],
+                "issues": [],
+                "prs": [],
+            }
+        },
+    )
+
+
+class _GitHubHarness(ConnectorHarness):
+    """Managed GitHub connector behind the REAL framework guarded client."""
+
+    @asynccontextmanager
+    async def run(self, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[ConnectorRun]:
+        async with self._client(monkeypatch, _FakeGitHubConformance()) as http:
+            yield ConnectorRun(http=http, acl_context=_GDRIVE_CTX)
+
+    @asynccontextmanager
+    async def faulting_run(self, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[ConnectorRun]:
+        fake = _FakeGitHubConformance()
+        fake.fail_all = True
+        async with self._client(monkeypatch, fake) as http:
+            yield ConnectorRun(http=http, acl_context=_GDRIVE_CTX)
+
+    @asynccontextmanager
+    async def _client(
+        self, monkeypatch: pytest.MonkeyPatch, fake: _FakeGitHubConformance
+    ) -> AsyncIterator[httpx.AsyncClient]:
+        from app.connectors.oauth import build_authenticated_client
+        from app.connectors.registry import get_connector
+
+        monkeypatch.setattr(net_egress, "resolve_safe_ip", lambda host: "140.82.113.4")
+        monkeypatch.setattr(net_egress, "pin_url_to_ip", lambda url, ip: url)
+        spec = get_connector("github").oauth_spec()  # type: ignore[attr-defined]
+        client = build_authenticated_client(
+            spec,
+            access_token="github-conformance-token",
+            timeout=5.0,
+            inner_transport=httpx.MockTransport(fake.handler),
+        )
+        try:
+            yield client
+        finally:
+            await client.aclose()
+
+
+_GITHUB = _GitHubHarness(
+    name="github",
+    valid_config={"repos": ["acme/app"]},
+    invalid_configs=(
+        {},
+        {"repos": []},
+        {"repos": "acme/app"},
+        {"repos": ["not-a-slug"]},
+        {"repos": ["acme/../evil"]},
+        {"org": ""},
+        {
+            "repos": ["acme/app"],
+            "include_code": False,
+            "include_issues": False,
+            "include_prs": False,
+        },
+    ),
+    sync_fault_code="github_api_error",
+    changes_fault_code="github_api_error",
+    start_cursor=_github_cursor(sha="sha-1"),
+    expired_cursor=_github_cursor(sha="sha-expired"),
+    fault_cursor=_github_cursor(sha="sha-fault"),
+    cascade_cursor=_github_cursor(sha="sha-2", acl_hash="stale-acl-hash"),
+    cascade_scope_id="repo:acme/app",
+    incomplete_cursor=_github_cursor(sha="sha-incomplete"),
+    acl_context=_GDRIVE_CTX,
+    acl_cases=(
+        AclCase(
+            label="attested collaborator maps to that user only",
+            raw={
+                "private": True,
+                "permissions": [
+                    {
+                        "type": "user",
+                        "role": "pull",
+                        "email": "alice@acme.test",
+                        "inherited": False,
+                    },
+                    {
+                        "type": "user",
+                        "role": "pull",
+                        "email": "bob@acme.test",
+                        "inherited": False,
+                    },
+                ],
+            },
+            source_allow=frozenset({f"user:{_ALICE}", "user:<bob-unattested>"}),
+            expected=frozenset({f"user:{_ALICE}"}),
+        ),
+        AclCase(
+            label="public repo maps to the tenant principal",
+            raw={"private": False, "permissions": [{"type": "anyone", "role": "pull"}]},
+            source_allow=frozenset({"tenant"}),
+            expected=frozenset({"tenant"}),
+        ),
+        AclCase(
+            label="private repo denies contradictory anyone wildcard",
+            raw={"private": True, "permissions": [{"type": "anyone", "role": "pull"}]},
+            source_allow=frozenset(),
+            expected=frozenset(),
+        ),
+        AclCase(
+            label="unexpanded org team grants nobody",
+            raw={"private": True, "permissions": [{"type": "team", "role": "pull", "slug": "eng"}]},
+            source_allow=frozenset({f"user:{_ALICE}"}),
+            expected=frozenset(),
+        ),
+        AclCase(
+            label="domain share grants nobody in v1",
+            raw={
+                "private": True,
+                "permissions": [{"type": "domain", "role": "pull", "domain": "acme.test"}],
+            },
+            source_allow=frozenset({"tenant"}),
+            expected=frozenset(),
+        ),
+        AclCase(
+            label="expiring grant denies",
+            raw={
+                "private": True,
+                "permissions": [
+                    {
+                        "type": "user",
+                        "role": "pull",
+                        "email": "alice@acme.test",
+                        "expires_at": "2030-01-01T00:00:00Z",
+                    }
+                ],
+            },
+            source_allow=frozenset({f"user:{_ALICE}"}),
+            expected=frozenset(),
+        ),
+    ),
+)
+
+
 _HARNESSES: dict[str, ConnectorHarness] = {
     _WEB.name: _WEB,
     _GDRIVE.name: _GDRIVE,
     _CONFLUENCE.name: _CONFLUENCE,
     _NOTION.name: _NOTION,
     _JIRA.name: _JIRA,
+    _GITHUB.name: _GITHUB,
 }
 
 
