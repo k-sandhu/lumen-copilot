@@ -21,6 +21,7 @@ import { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ApiError, createChatSession } from '@/api';
 import type { Assistant, AssistantStatus } from '@/api';
+import { useCurrentUser } from '@/features/auth';
 import { useChatStore } from '@/features/chat/controls';
 import { chatSessionPath } from '@/features/chat/launch';
 import { ScrollArea } from '@/components/ScrollArea';
@@ -44,6 +45,8 @@ export function AssistantLibrary() {
   const query = useAssistants();
   const models = useModels();
   const members = useMembers();
+  const me = useCurrentUser();
+  const currentUserId = me.data?.id;
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const lifetime = usePrincipalAbortScope();
@@ -226,6 +229,7 @@ export function AssistantLibrary() {
               filtered={filtered}
               models={models.data?.items}
               members={members.data?.items}
+              currentUserId={currentUserId}
               startingId={startingId}
               startError={startError}
               onStart={handleStart}
@@ -273,6 +277,7 @@ function Body({
   filtered,
   models,
   members,
+  currentUserId,
   startingId,
   startError,
   onStart,
@@ -283,6 +288,7 @@ function Body({
   filtered: Assistant[];
   models: Parameters<typeof AssistantCard>[0]['models'];
   members: Parameters<typeof AssistantCard>[0]['members'];
+  currentUserId?: string;
   startingId: string | null;
   startError: { id: string; message: string } | null;
   onStart: (assistant: Assistant) => void;
@@ -309,6 +315,7 @@ function Body({
             assistant={assistant}
             models={models}
             members={members}
+            currentUserId={currentUserId}
             starting={startingId === assistant.id}
             startError={startError?.id === assistant.id ? startError.message : null}
             onStart={onStart}

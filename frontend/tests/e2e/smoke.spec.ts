@@ -11,21 +11,38 @@ import { test, expect } from '@playwright/test';
 test('unauthenticated root routes to the login screen', async ({ page }) => {
   await page.goto('/');
 
-  await expect(page.getByRole('heading', { name: /sign in to lumen copilot/i })).toBeVisible();
+  await expect(page.getByText('Lumen Copilot', { exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /sign in to your workspace/i })).toBeVisible();
   await expect(page.getByLabel(/email/i)).toBeVisible();
   await expect(page.getByLabel(/password/i)).toBeVisible();
   await expect(page.getByRole('button', { name: /sign in/i })).toBeVisible();
 });
 
 /**
- * The developer pages are standalone, UNGUARDED top-level routes (the floating
- * overlay that links to them lives inside the now auth-gated shell, issue #48,
- * so we navigate to the routes directly). Both render real content.
+ * The developer pages (`/docs`, `/features`) are build-time gated behind
+ * `VITE_ENABLE_DEV_PAGES` (issue #40). In production builds where dev pages
+ * are omitted, `/docs` falls through to login or `Page not found` and this
+ * test skips cleanly; in dev builds with dev pages enabled, both render real
+ * content.
  */
 test('the docs viewer and features catalog render', async ({ page }) => {
   await page.goto('/docs');
+
+  const docsNav = page.getByRole('navigation', { name: /documentation/i });
+  const loginHeading = page.getByRole('heading', { name: /sign in to your workspace/i });
+  const notFoundHeading = page.getByRole('heading', { name: /page not found/i });
+
+  await expect(docsNav.or(loginHeading).or(notFoundHeading)).toBeVisible();
+
+  if ((await loginHeading.isVisible()) || (await notFoundHeading.isVisible())) {
+    test.skip(
+      true,
+      'Dev pages (/docs, /features) are omitted in production builds (VITE_ENABLE_DEV_PAGES=false)',
+    );
+  }
+
   await expect(page).toHaveURL(/\/docs\//); // index redirects to a default doc
-  await expect(page.getByRole('navigation', { name: /documentation/i })).toBeVisible();
+  await expect(docsNav).toBeVisible();
 
   await page.goto('/features');
   await expect(page.getByRole('heading', { name: 'Features built', level: 1 })).toBeVisible();

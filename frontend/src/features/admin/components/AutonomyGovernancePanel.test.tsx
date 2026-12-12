@@ -89,10 +89,11 @@ describe('AutonomyGovernancePanel', () => {
     expect(within(alert).getByText(/admin role/i)).toBeInTheDocument();
   });
 
-  it('surfaces a read 403 as an actionable panel error (INV-5)', async () => {
+  it('surfaces a read 403 as a dead-end panel error without Retry (INV-5)', async () => {
     getAutonomyPolicy.mockRejectedValue(new ApiError('forbidden', 403));
     renderWithQuery(<AutonomyGovernancePanel />);
     const alert = await screen.findByRole('alert');
     expect(within(alert).getByText(/admin role/i)).toBeInTheDocument();
+    expect(within(alert).queryByRole('button', { name: /retry/i })).not.toBeInTheDocument();
   });
 });

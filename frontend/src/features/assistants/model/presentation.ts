@@ -150,11 +150,18 @@ export function modelLabel(
 }
 
 /**
- * The owner's display label for a card. Falls back to the raw id when the member
- * roster hasn't loaded or the owner isn't in it (e.g. a non-admin caller can't
- * read `/admin/members`, so we degrade gracefully rather than blank the field).
+ * The owner's display label for a card. Displays `"You"` when the owner matches
+ * the signed-in user (`currentUserId`), otherwise resolves from the admin member
+ * roster and falls back to a short id when the roster hasn't loaded or the owner
+ * isn't in it (e.g. a non-admin caller can't read `/admin/members`, so we degrade
+ * gracefully rather than blank the field).
  */
-export function ownerLabel(ownerId: string, members: Member[] | undefined): string {
+export function ownerLabel(
+  ownerId: string,
+  members: Member[] | undefined,
+  currentUserId?: string,
+): string {
+  if (currentUserId && ownerId === currentUserId) return 'You';
   return members?.find((m) => m.id === ownerId)?.email ?? shortId(ownerId);
 }
 

@@ -12,9 +12,10 @@
  * --c-* tokens and the kit derives its full colors via rgb(var(--c-*)) — setting
  * [data-theme] re-skins BOTH layers, and overriding --c-accent (a triple) flows
  * to every Tailwind *-accent utility AND the derived kit accent shades. Density
- * scales the kit directly (it uses calc(px * var(--fs|--space))) and the rem-based
- * Tailwind screens via the `html { font-size: calc(16px * var(--fs)) }` rule in
- * index.css — so a density change moves the whole UI, not just kit components.
+ * scales both the kit and the Tailwind screens via the rem-based
+ * `html { font-size: calc(16px * var(--fs)) }` rule in index.css (plus
+ * `var(--space)` for kit spacing) — so both density changes and 200% browser
+ * root-font zoom move the whole UI cleanly.
  */
 import {
   resolveMode,

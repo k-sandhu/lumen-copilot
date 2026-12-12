@@ -59,6 +59,10 @@ beforeEach(() => {
   setAccessToken('jwt');
   vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    if (url.includes('/auth/me'))
+      return Promise.resolve(
+        json({ id: 'u1', email: 'user@acme.test', tenant_id: 't1', roles: ['member'] }),
+      );
     if (url.includes('/search/suggest')) return Promise.resolve(json({ suggestions: [] }));
     if (url.includes('/search/recent')) return Promise.resolve(json({ items: [] }));
     if (url.includes('/saved-searches')) return Promise.resolve(json({ items: [] }));

@@ -73,6 +73,18 @@ describe('AssistantCard', () => {
     expect(within(card).getByText('search_text')).toBeInTheDocument();
   });
 
+  it('displays "You" when currentUserId matches assistant.owner even without a member roster', () => {
+    const ownerUuid = '7247a138-4c9b-4e1a-9d3a-1b2c3d4e5f60';
+    renderCard({
+      assistant: makeAssistant({ owner: ownerUuid }),
+      members: undefined,
+      currentUserId: ownerUuid,
+    });
+    const card = screen.getByRole('article', { name: /benefits helper/i });
+    expect(within(card).getByText('You')).toBeInTheDocument();
+    expect(within(card).queryByText(/7247a138/)).not.toBeInTheDocument();
+  });
+
   it('resolves a null model to "Smart default"', () => {
     renderCard({ assistant: makeAssistant({ model: null }) });
     expect(screen.getByText('Smart default')).toBeInTheDocument();

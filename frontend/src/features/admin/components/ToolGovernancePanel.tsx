@@ -278,6 +278,7 @@ export function ToolGovernancePanel() {
         isEmpty={tools.length === 0}
         emptyMessage="No tools are registered."
         onRetry={() => void query.refetch()}
+        deadEndStatuses={[401, 403]}
         loadingRows={5}
       >
         <ToolPolicyTable tools={tools} savingTool={savingTool} onSet={handleSet} />

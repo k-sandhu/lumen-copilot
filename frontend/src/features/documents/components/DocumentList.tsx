@@ -56,8 +56,8 @@ const KIND_TONE: Record<FileKindTone, string> = {
   sheet: 'bg-ok/15 text-ok',
   slide: 'bg-warn/15 text-warn',
   image: 'bg-accent/15 text-accent',
-  text: 'bg-foreground-muted/15 text-foreground-muted',
-  default: 'bg-surface-muted text-foreground-muted',
+  text: 'bg-surface-muted text-foreground',
+  default: 'bg-surface-muted text-foreground',
 };
 
 export interface DocumentStatusSummary {

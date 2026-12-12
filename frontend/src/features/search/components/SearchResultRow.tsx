@@ -19,6 +19,7 @@ import {
   freshnessLabel,
   isStale,
   permissionLabel,
+  resultOwnerLabel,
   sourceGlyph,
   toPassageRuns,
   toPermissionLevel,
@@ -27,15 +28,18 @@ import { formatMediaTimestamp, validMediaTimeSpan } from '@/lib/mediaTime';
 
 interface SearchResultRowProps {
   result: SearchResult;
+  /** Signed-in user's id so their own results display "You" instead of a raw id. */
+  currentUserId?: string;
   /** Opens the result's document (present only when it resolves to one, #375). */
   onOpen?: () => void;
 }
 
-export function SearchResultRow({ result, onOpen }: SearchResultRowProps) {
+export function SearchResultRow({ result, currentUserId, onOpen }: SearchResultRowProps) {
   const passage = toPassageRuns(result.snippet, result.match_spans);
   const fresh = freshnessLabel(result.last_indexed);
   const stale = isStale(result.last_indexed);
   const level = toPermissionLevel(result.permission);
+  const owner = resultOwnerLabel(result.owner, currentUserId);
   const mediaSpan = validMediaTimeSpan(result.time_start_ms, result.time_end_ms);
 
   return (
@@ -112,10 +116,13 @@ export function SearchResultRow({ result, onOpen }: SearchResultRowProps) {
           </p>
 
           <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-border/70 pt-2.5">
-            {result.owner ? (
-              <span className="inline-flex items-center gap-1.5 text-xs text-foreground-muted">
+            {owner ? (
+              <span
+                className="inline-flex items-center gap-1.5 text-xs text-foreground-muted"
+                title={owner.title}
+              >
                 <Icon name="user" aria-hidden="true" />
-                {result.owner}
+                {owner.label}
               </span>
             ) : null}
             <FreshnessPill label={fresh} stale={stale} title={result.last_indexed} />

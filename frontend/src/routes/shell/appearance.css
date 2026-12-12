@@ -3,14 +3,19 @@
    top-bar appearance trigger. Token-driven (kit vars), so it re-skins with the
    very axes it controls. Theme preview cards render OTHER themes' colors via
    inline --p-* custom properties (independent of the active theme's tokens).
-   Sizes use calc(px * var(--fs|--space)) so the density axis moves the panel too.
+   Typography/icons use rem (inheriting --fs via html font-size + browser 200%
+   zoom) and spacing uses calc(px * var(--space)) so the density axis moves the
+   panel cleanly too.
    ============================================================================ */
 
-.lc-aps {
-  width: calc(312px * var(--space));
-  max-height: calc(100dvh - 5rem);
+.lc-menu--appearance {
+  max-height: calc(100dvh - 4.5rem);
   overflow-y: auto;
   overscroll-behavior: contain;
+}
+
+.lc-aps {
+  width: min(calc(312px * var(--space)), calc(100vw - 1.5rem));
   padding: 2px;
 }
 .lc-aps__section {
@@ -23,7 +28,7 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: calc(10.5px * var(--fs));
+  font-size: 0.65625rem;
   text-transform: uppercase;
   letter-spacing: 0.07em;
   font-weight: 650;
@@ -31,15 +36,15 @@
   margin-bottom: calc(8px * var(--space));
 }
 .lc-aps__label .lc-icon {
-  width: calc(13px * var(--fs));
-  height: calc(13px * var(--fs));
+  width: 0.8125rem;
+  height: 0.8125rem;
 }
 .lc-aps__reset {
   margin-left: auto;
   border: none;
   background: transparent;
   color: var(--accent-strong);
-  font-size: calc(10.5px * var(--fs));
+  font-size: 0.65625rem;
   font-weight: 600;
   letter-spacing: 0;
   text-transform: none;
@@ -104,8 +109,8 @@
   border: 1px solid var(--p-bd);
 }
 .lc-aps-theme__dot {
-  width: calc(11px * var(--fs));
-  height: calc(11px * var(--fs));
+  width: 0.6875rem;
+  height: 0.6875rem;
   border-radius: 50%;
   background: var(--p-ac);
   box-shadow: 0 0 0 2px var(--p-sf);
@@ -114,14 +119,14 @@
   display: flex;
   align-items: center;
   gap: 5px;
-  font-size: calc(11.5px * var(--fs));
+  font-size: 0.71875rem;
   font-weight: 560;
   color: var(--text);
 }
 .lc-aps-theme__name .lc-icon {
-  width: calc(13px * var(--fs));
-  height: calc(13px * var(--fs));
-  color: var(--accent);
+  width: 0.8125rem;
+  height: 0.8125rem;
+  color: var(--accent-strong);
 }
 
 /* ---- segmented controls (mode, density) ------------------------------- */
@@ -139,12 +144,13 @@
   align-items: center;
   justify-content: center;
   gap: 6px;
-  height: calc(30px * max(var(--fs), var(--space)));
+  min-height: max(1.875rem, calc(30px * var(--space)));
+  padding: calc(2px * var(--space)) calc(4px * var(--space));
   border: none;
   background: transparent;
   border-radius: var(--r-sm);
   color: var(--text-muted);
-  font-size: calc(12px * var(--fs));
+  font-size: 0.75rem;
   font-weight: 550;
   cursor: pointer;
   transition:
@@ -160,8 +166,8 @@
   box-shadow: var(--shadow-sm);
 }
 .lc-aps__seg .lc-icon {
-  width: calc(14px * var(--fs));
-  height: calc(14px * var(--fs));
+  width: 0.875rem;
+  height: 0.875rem;
 }
 
 /* ---- accent swatches -------------------------------------------------- */
@@ -172,8 +178,8 @@
   gap: calc(8px * var(--space));
 }
 .lc-aps-accent {
-  width: calc(24px * var(--fs));
-  height: calc(24px * var(--fs));
+  width: 1.5rem;
+  height: 1.5rem;
   border-radius: 50%;
   border: 2px solid transparent;
   background: var(--sw);
@@ -201,29 +207,29 @@
   background: var(--surface-2);
 }
 .lc-aps__preview-btn {
-  height: calc(28px * max(var(--fs), var(--space)));
-  padding: 0 calc(12px * var(--space));
+  min-height: max(1.75rem, calc(28px * var(--space)));
+  padding: calc(2px * var(--space)) calc(12px * var(--space));
   border: none;
   border-radius: var(--r-sm);
   background: var(--accent);
   color: var(--accent-contrast);
-  font-size: calc(12px * var(--fs));
+  font-size: 0.75rem;
   font-weight: 600;
   cursor: default;
 }
 .lc-aps__preview-chip {
   display: inline-flex;
   align-items: center;
-  height: calc(20px * max(var(--fs), var(--space)));
-  padding: 0 calc(8px * var(--space));
+  min-height: max(1.25rem, calc(20px * var(--space)));
+  padding: calc(2px * var(--space)) calc(8px * var(--space));
   border-radius: var(--r-full);
   background: var(--accent-weak);
   color: var(--accent-strong);
-  font-size: calc(11px * var(--fs));
+  font-size: 0.6875rem;
   font-weight: 600;
   font-family: var(--ds-font-mono);
 }
 .lc-aps__preview-text {
-  font-size: calc(11.5px * var(--fs));
+  font-size: 0.71875rem;
   color: var(--text-muted);
 }

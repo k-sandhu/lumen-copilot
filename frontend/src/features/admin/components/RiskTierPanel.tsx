@@ -82,6 +82,7 @@ export function RiskTierPanel() {
         isEmpty={tiers.length === 0}
         emptyMessage="No risk tiers are configured."
         onRetry={() => void query.refetch()}
+        deadEndStatuses={[401, 403]}
         loadingRows={4}
       >
         <RiskTierTable tiers={tiers} />

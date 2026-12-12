@@ -116,6 +116,7 @@ export function AutonomyGovernancePanel() {
         isEmpty={false}
         emptyMessage="No autonomy policy."
         onRetry={() => void query.refetch()}
+        deadEndStatuses={[401, 403]}
         loadingRows={2}
       >
         {policy ? (

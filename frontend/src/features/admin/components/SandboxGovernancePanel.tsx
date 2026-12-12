@@ -416,6 +416,7 @@ export function SandboxGovernancePanel() {
         isEmpty={!query.data}
         emptyMessage="No sandbox policy is available."
         onRetry={() => void query.refetch()}
+        deadEndStatuses={[401, 403]}
         loadingRows={6}
       >
         {query.data ? <SandboxPolicyForm policy={query.data} /> : null}

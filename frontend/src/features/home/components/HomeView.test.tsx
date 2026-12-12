@@ -284,4 +284,23 @@ describe('Home', () => {
     // Keep hero quick-action links uniquely resolvable by strict role+name locators.
     expect(screen.getAllByRole('link', { name: 'Upload a file' })).toHaveLength(1);
   });
+
+  it('renders the Spaces card in Team workspace with an aligned heading and Browse Spaces link', async () => {
+    fixture((url) => {
+      if (url.pathname.endsWith('/preferences')) {
+        return json({ ...prefs, home_layout: 'team_workspace' });
+      }
+    });
+    mount();
+
+    expect(await screen.findByRole('heading', { name: 'Team workspace' })).toBeVisible();
+    const spacesRegion = screen.getByRole('region', { name: 'Spaces' });
+    expect(spacesRegion).toHaveAttribute('aria-labelledby', 'home-spaces-heading');
+    const heading = within(spacesRegion).getByRole('heading', { name: 'Spaces', level: 2 });
+    expect(heading).toHaveAttribute('id', 'home-spaces-heading');
+    expect(within(spacesRegion).getByRole('link', { name: 'Browse Spaces' })).toHaveAttribute(
+      'href',
+      '/documents',
+    );
+  });
 });

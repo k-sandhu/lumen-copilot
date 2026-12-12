@@ -144,7 +144,9 @@ export const SOURCE_FILTERS: ResultSource[] = ['upload', 'chat', 'connector'];
  * so the source facet can show honest, data-backed counts. Only source kinds the
  * server actually returned appear — never an invented connector with a faked count.
  */
-export function sourceFacets(results: SearchResult[]): Array<{ source: ResultSource; count: number }> {
+export function sourceFacets(
+  results: SearchResult[],
+): Array<{ source: ResultSource; count: number }> {
   const counts = new Map<ResultSource, number>();
   for (const r of results) counts.set(r.source, (counts.get(r.source) ?? 0) + 1);
   return SOURCE_FILTERS.filter((s) => counts.has(s)).map((s) => ({
@@ -216,4 +218,27 @@ export function trimNotice(hiddenCount: number): string | null {
   if (hiddenCount <= 0) return null;
   const noun = hiddenCount === 1 ? 'result' : 'results';
   return `${hiddenCount} ${noun} hidden — you don't have access`;
+}
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Human-friendly owner label for a search result footer:
+ * - `"You"` when the result belongs to the signed-in user (`owner === currentUserId`)
+ * - `"Workspace member"` (with the raw UUID on `title`) when the backend returns a
+ *   raw UUID instead of a display name/email
+ * - Verbatim otherwise (real names like `"Maya Chen"` or emails like `"alice@acme.test"`).
+ */
+export function resultOwnerLabel(
+  owner: string | null | undefined,
+  currentUserId?: string,
+): { label: string; title?: string } | null {
+  if (!owner) return null;
+  if (currentUserId && owner === currentUserId) {
+    return { label: 'You' };
+  }
+  if (UUID_PATTERN.test(owner)) {
+    return { label: 'Workspace member', title: owner };
+  }
+  return { label: owner };
 }

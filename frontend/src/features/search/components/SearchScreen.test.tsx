@@ -51,6 +51,10 @@ function mockSearch(searchResponse: Response | ((url: string) => Response | Prom
     // The typeahead fires suggest/recent/saved on mount + as you type; route them
     // to FRESH empty responses so they never consume the single `/search` mock
     // Response (a Response body can be read once).
+    if (url.includes('/auth/me'))
+      return Promise.resolve(
+        json({ id: 'u1', email: 'user@acme.test', tenant_id: 't1', roles: ['member'] }),
+      );
     if (url.includes('/search/suggest')) return Promise.resolve(json({ suggestions: [] }));
     if (url.includes('/search/recent')) return Promise.resolve(json({ items: [] }));
     if (url.includes('/saved-searches')) return Promise.resolve(json({ items: [] }));
@@ -146,6 +150,10 @@ describe('SearchScreen', () => {
     });
     vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
       const url = urlOf(input);
+      if (url.includes('/auth/me'))
+        return Promise.resolve(
+          json({ id: 'u1', email: 'user@acme.test', tenant_id: 't1', roles: ['member'] }),
+        );
       if (url.includes('/search/suggest')) return Promise.resolve(json({ suggestions: [] }));
       if (url.includes('/search/recent')) return Promise.resolve(json({ items: [] }));
       if (url.includes('/saved-searches')) return Promise.resolve(json({ items: [] }));
@@ -230,6 +238,10 @@ describe('SearchScreen', () => {
     let searchCalls = 0;
     const spy = vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
       const url = urlOf(input);
+      if (url.includes('/auth/me'))
+        return Promise.resolve(
+          json({ id: 'u1', email: 'user@acme.test', tenant_id: 't1', roles: ['member'] }),
+        );
       if (url.includes('/search/suggest')) return Promise.resolve(json({ suggestions: [] }));
       if (url.includes('/search/recent')) return Promise.resolve(json({ items: [] }));
       if (url.includes('/saved-searches')) return Promise.resolve(json({ items: [] }));
@@ -482,6 +494,10 @@ function mockSavedSearches(opts: { items?: (typeof SAVED_ACME)[]; failListOnce?:
   return vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
     const url = urlOf(input);
     const method = (init?.method ?? 'GET').toUpperCase();
+    if (url.includes('/auth/me'))
+      return Promise.resolve(
+        json({ id: 'u1', email: 'user@acme.test', tenant_id: 't1', roles: ['member'] }),
+      );
     if (url.includes('/search/suggest')) return Promise.resolve(json({ suggestions: [] }));
     if (url.includes('/search/recent')) return Promise.resolve(json({ items: [] }));
     if (url.includes('/saved-searches')) {

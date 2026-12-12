@@ -327,7 +327,28 @@ describe('ProvidersPanel', () => {
     expect(screen.getByText(/req-history-1/)).toBeInTheDocument();
     expect(screen.getByText(/could not be resolved/i)).toBeInTheDocument();
     expect(screen.getByText(/last validated/i)).toBeInTheDocument();
-    expect(document.querySelector('time')).toHaveAttribute('datetime', '2026-10-29T10:00:00Z');
+    const expectedFormatted = new Intl.DateTimeFormat(undefined, {
+      dateStyle: 'medium',
+      timeStyle: 'short',
+    }).format(new Date('2026-10-29T10:00:00Z'));
+    const timeEl = document.querySelector('time');
+    expect(timeEl).toHaveAttribute('datetime', '2026-10-29T10:00:00Z');
+    expect(timeEl).toHaveAttribute('title', '2026-10-29T10:00:00Z');
+    expect(timeEl).toHaveTextContent(expectedFormatted);
+    expect(timeEl?.textContent).not.toBe('2026-10-29T10:00:00Z');
+  });
+
+  it('falls back to raw validated_at text when the timestamp cannot be parsed', async () => {
+    listLlmProviders.mockResolvedValue({
+      items: [{ ...PROVIDER_READY, validated_at: 'not-a-valid-date' }],
+    });
+    renderWithQuery(<ProvidersPanel />);
+    await screen.findByText('OpenRouter');
+
+    const timeEl = document.querySelector('time');
+    expect(timeEl).toHaveAttribute('datetime', 'not-a-valid-date');
+    expect(timeEl).toHaveAttribute('title', 'not-a-valid-date');
+    expect(timeEl).toHaveTextContent('not-a-valid-date');
   });
 
   it('renders a discovery-error provider with its last_error (never a blank pane)', async () => {

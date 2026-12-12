@@ -87,6 +87,16 @@ function safeCorrelationId(value: string): string {
   return /^[a-zA-Z0-9_-]{1,100}$/.test(value) ? value : 'unavailable';
 }
 
+/** Format an ISO validation timestamp into a clean local date+time, falling back to raw text if invalid. */
+function formatValidatedAt(iso: string): string {
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return iso;
+  return new Intl.DateTimeFormat(undefined, {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  }).format(parsed);
+}
+
 function validationDiagnostics(validation: ProviderValidationResult): string {
   const stage =
     validation.stage === 'connection_test'
@@ -202,7 +212,10 @@ function ProviderRow({
         <ValidationChecks checks={provider.validation_checks} />
         {validatedAt ? (
           <p className="mt-1 text-xs text-foreground-muted">
-            Last validated: <time dateTime={validatedAt}>{validatedAt}</time>
+            Last validated:{' '}
+            <time dateTime={validatedAt} title={validatedAt}>
+              {formatValidatedAt(validatedAt)}
+            </time>
           </p>
         ) : null}
         {provider.status === 'error' ? (

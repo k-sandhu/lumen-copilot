@@ -38,6 +38,8 @@ interface AssistantCardProps {
   assistant: Assistant;
   models: ChatModelInfo[] | undefined;
   members: Member[] | undefined;
+  /** Signed-in user's id so their own assistants show "You" instead of a raw id. */
+  currentUserId?: string;
   /** True while THIS card's "Start chat" mutation is in flight. */
   starting: boolean;
   onStart: (assistant: Assistant) => void;
@@ -49,11 +51,12 @@ export function AssistantCard({
   assistant,
   models,
   members,
+  currentUserId,
   starting,
   onStart,
   startError,
 }: AssistantCardProps) {
-  const owner = ownerLabel(assistant.owner, members);
+  const owner = ownerLabel(assistant.owner, members, currentUserId);
   const model = modelLabel(assistant.model, models);
   const autonomy = effectiveAutonomyDisplay(assistant);
   const tools = assistant.toolAllowlist;

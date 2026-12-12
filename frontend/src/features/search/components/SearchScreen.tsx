@@ -28,6 +28,7 @@
 import { useMemo, useRef, useState } from 'react';
 import { ApiError } from '@/api';
 import type { Collection, SavedSearch, SearchResult } from '@/api';
+import { useCurrentUser } from '@/features/auth';
 import { ScrollArea } from '@/components/ScrollArea';
 import { cn } from '@/lib/cn';
 import { Icon } from '@/ui';
@@ -87,6 +88,8 @@ export function SearchScreen() {
   });
   const collections = useSearchCollections();
   const recentSearches = useRecentSearches();
+  const me = useCurrentUser();
+  const currentUserId = me.data?.id;
   const data = query.data;
   const collectionItems = useMemo(() => collections.data?.items ?? [], [collections.data]);
   const collectionNames = useMemo(
@@ -310,6 +313,7 @@ export function SearchScreen() {
                           <li key={result.id}>
                             <SearchResultRow
                               result={result}
+                              currentUserId={currentUserId}
                               {...(documentId
                                 ? {
                                     onOpen: () =>

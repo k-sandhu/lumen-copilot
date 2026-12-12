@@ -65,10 +65,11 @@ describe('RiskTierPanel', () => {
     expect(await screen.findByText(/no risk tiers are configured/i)).toBeInTheDocument();
   });
 
-  it('surfaces a 403 as an actionable error (INV-5)', async () => {
+  it('surfaces a 403 as a dead-end panel error without Retry (INV-5)', async () => {
     getRiskTiers.mockRejectedValue(new ApiError('forbidden', 403));
     renderWithQuery(<RiskTierPanel />);
     const alert = await screen.findByRole('alert');
     expect(within(alert).getByText(/admin role/i)).toBeInTheDocument();
+    expect(within(alert).queryByRole('button', { name: /retry/i })).not.toBeInTheDocument();
   });
 });

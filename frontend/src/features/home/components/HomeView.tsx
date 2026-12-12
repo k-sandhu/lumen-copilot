@@ -218,14 +218,18 @@ function AccountHome() {
               className="lc-home__spaces"
               aria-labelledby="home-spaces-heading"
             >
-              <div className="lc-home__space-icon">
-                <Icon name="inbox" />
+              <h2 id="home-spaces-heading">
+                <span className="lc-home-feed__head-icon" aria-hidden="true">
+                  <Icon name="inbox" />
+                </span>
+                Spaces
+              </h2>
+              <div className="lc-home__spaces-body">
+                <p>Open Spaces to browse the files you can access.</p>
+                <Link to="/documents" className="lc-home__action">
+                  Browse Spaces <Icon name="arrow-up-right" />
+                </Link>
               </div>
-              <h2 id="home-spaces-heading">Spaces</h2>
-              <p>Open Spaces to browse the files you can access.</p>
-              <Link to="/documents" className="lc-home__action">
-                Browse Spaces <Icon name="arrow-up-right" />
-              </Link>
             </WorkspacePanel>
           )}
           <div className="lc-home__activity" key={iteration}>

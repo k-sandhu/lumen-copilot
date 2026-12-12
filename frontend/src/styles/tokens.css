@@ -19,12 +19,13 @@
                              Tailwind utilities and the derived kit shades follow)
      • --fs --space --radius text / spacing / roundness multipliers (density)
 
-   Accent shades are DERIVED from --accent via color-mix in :root, so a theme
-   default and a future override behave identically in both modes. ui-kit.css
-   expresses sizes as calc(px * var(--fs|--space)) so the density axis moves the
-   whole kit at once. To add a theme, copy a [data-theme][data-mode] block pair
-   below and set its neutrals + --c-accent; the derived shades and every screen
-   follow automatically. (src/styles/tokens.test.ts guards the invariants;
+   Accent shades are DERIVED from --accent via color-mix in :root / [data-mode],
+   so a theme default and a user accent override behave identically in both
+   modes. ui-kit.css expresses typography in rem (which inherits --fs via html
+   font-size and scales cleanly at 200% browser zoom) and spacing via
+   calc(px * var(--space)). To add a theme, copy a [data-theme][data-mode] block
+   pair below and set its neutrals + --c-accent; the derived shades and every
+   screen follow automatically. (src/styles/tokens.test.ts guards the invariants;
    src/styles/accentContrast.test.ts requires every theme x mode accent to clear
    WCAG AA 4.5:1 as small text on each surface it sits on — #779.)
    ============================================================================ */
@@ -92,16 +93,16 @@
 
   /* default semantics = light (overridden by [data-mode]) */
   color-scheme: light;
-  --c-ok: 20 118 56;
+  --c-ok: 14 98 46;
   --c-warn: 146 64 14;
-  --c-danger: 185 28 28;
+  --c-danger: 165 24 24;
   --ok: rgb(var(--c-ok));
   --warn: rgb(var(--c-warn));
   --danger: rgb(var(--c-danger));
   --ok-weak: #e7f6ec;
   --warn-weak: #fbf2dd;
   --danger-weak: #fdecec;
-  --info: #2563eb;
+  --info: #1d4ed8;
   --info-weak: #e8f0fe;
   --shadow-sm: 0 1px 2px rgba(17, 19, 24, 0.06), 0 1px 1px rgba(17, 19, 24, 0.04);
   --shadow-md: 0 4px 12px -2px rgba(17, 19, 24, 0.1), 0 2px 4px -2px rgba(17, 19, 24, 0.06);
@@ -113,16 +114,17 @@
 /* ═══ MODE: semantics, shadows, backdrop ════════════════════════════════ */
 [data-mode='light'] {
   color-scheme: light;
-  --c-ok: 20 118 56;
+  --accent-strong: color-mix(in srgb, var(--accent), var(--text) 22%);
+  --c-ok: 14 98 46;
   --c-warn: 146 64 14;
-  --c-danger: 185 28 28;
+  --c-danger: 165 24 24;
   --ok: rgb(var(--c-ok));
   --warn: rgb(var(--c-warn));
   --danger: rgb(var(--c-danger));
   --ok-weak: #e7f6ec;
   --warn-weak: #fbf2dd;
   --danger-weak: #fdecec;
-  --info: #2563eb;
+  --info: #1d4ed8;
   --info-weak: #e8f0fe;
   --shadow-sm: 0 1px 2px rgba(17, 19, 24, 0.06), 0 1px 1px rgba(17, 19, 24, 0.04);
   --shadow-md: 0 4px 12px -2px rgba(17, 19, 24, 0.1), 0 2px 4px -2px rgba(17, 19, 24, 0.06);
@@ -132,6 +134,10 @@
 }
 [data-mode='dark'] {
   color-scheme: dark;
+  /* Stronger mix toward --text in dark mode so AA-light accent overrides (e.g.
+     Red/Teal/Blue swatches) still clear WCAG AA 4.5:1 on --accent-weak and
+     dark surfaces while keeping button --accent-contrast white >= 4.5:1. */
+  --accent-strong: color-mix(in srgb, var(--accent), var(--text) 45%);
   --c-ok: 74 222 128;
   --c-warn: 251 191 36;
   --c-danger: 248 113 113;
