@@ -121,6 +121,8 @@ The enum (E7-7, [#218](https://github.com/k-sandhu/lumen-copilot/issues/218)):
 
 ### 4. Ownership — owner + backup to publish; audited transfer; orphan handling
 
+Assistant roster reads ([#1035](https://github.com/k-sandhu/lumen-copilot/issues/1035)) use the current authenticated principal. The library and editor request the admin-only member roster only after the current principal is confirmed as an admin. Members and security reviewers keep the existing assistant access and safe owner labels. The editor explains that setting owner and backup requires an admin. Cache entries are isolated to the current admin and tenant, and an account or role change cancels pending roster work and hides its result. The admin endpoint continues to enforce authorization.
+
 (E6-8, governed by [#217](https://github.com/k-sandhu/lumen-copilot/issues/217).)
 
 - Every assistant has a non-null **`owner_id`**. A **`backup_owner_id`** is **required before an assistant may be published** (draft may exist without one; publish validates its presence — an illegal publish without a backup is a **409**, INV-8). Owner and backup must be distinct users in the same tenant.

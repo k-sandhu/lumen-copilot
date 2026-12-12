@@ -18,12 +18,15 @@ export const currentUserQueryKey = ['auth', 'me'] as const;
  * no point calling /auth/me unauthenticated (it would just 401). Inherits the
  * shared QueryClient retry policy.
  */
-export function useCurrentUser() {
+export function useCurrentUser(fresh = false) {
   return useQuery<CurrentUser>({
     queryKey: currentUserQueryKey,
-    queryFn: ({ signal }) => getCurrentUser(signal),
+    queryFn: ({ signal }) =>
+      fresh ? getCurrentUser(signal, { cache: 'no-store' }) : getCurrentUser(signal),
     enabled: hasAccessToken(),
     staleTime: 60_000,
+    refetchOnMount: fresh ? 'always' : true,
+    refetchOnWindowFocus: fresh ? 'always' : true,
   });
 }
 

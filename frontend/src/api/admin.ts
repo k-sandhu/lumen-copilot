@@ -70,8 +70,12 @@ function buildQuery(params: Record<string, string | number | undefined>): string
 }
 
 /** The tenant's members and their roles (admin only). */
-export function listMembers(page: PageQuery = {}, signal?: AbortSignal): Promise<MemberList> {
-  return request<MemberList>(`/admin/members${buildQuery({ ...page })}`, { signal });
+export function listMembers(
+  page: PageQuery = {},
+  signal?: AbortSignal,
+  options: Pick<RequestInit, 'cache'> = {},
+): Promise<MemberList> {
+  return request<MemberList>(`/admin/members${buildQuery({ ...page })}`, { signal, ...options });
 }
 
 /**
