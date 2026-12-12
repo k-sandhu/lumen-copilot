@@ -10,6 +10,7 @@
 //! - System tray, `CmdOrCtrl+Shift+Space` global shortcut, and strict main-window IPC commands.
 
 pub mod config;
+pub mod exec_tools;
 pub mod fs_tools;
 pub mod keychain;
 pub mod local_mcp;
@@ -35,6 +36,11 @@ use crate::config::{
     MdmPolicy, MdmPolicyLoader, MountedWorkspace, ServerProfile, ShellPreferences,
     SystemMdmPolicyLoader, WorkspaceAdvertisement,
 };
+use crate::exec_tools::{
+    build_approval_prompt, cancel_local_exec as cancel_exec_in_registry,
+    run_local_exec_with_callback, ApprovalGrant, ApprovalRegistry, ExecPolicyContext, ExecRegistry,
+    LocalExecApprovalPrompt, LocalExecRequest, LocalExecResult, DEFAULT_APPROVAL_TTL_SECS,
+};
 use crate::fs_tools::{
     ApprovalStore, FsListInput, FsListResult, FsPatchInput, FsPolicyContext, FsReadInput,
     FsReadResult, FsSearchInput, FsSearchResult, FsToolOutcome, FsUndoInput, FsUndoResult,
@@ -55,6 +61,7 @@ const TRAY_ID: &str = "lumen-tray";
 const EVENT_QUICK_ASK: &str = "lumen://quick-ask";
 const EVENT_WS_MESSAGE: &str = "lumen://ws-message";
 const EVENT_WS_CLOSED: &str = "lumen://ws-closed";
+const EVENT_EXEC_OUTPUT: &str = "lumen://exec-output";
 
 /// Shared Rust host state managed by Tauri.
 pub struct AppState {
@@ -66,6 +73,8 @@ pub struct AppState {
     pub ws_tasks: RwLock<HashMap<String, JoinHandle<()>>>,
     pub undo_store: Arc<UndoStore>,
     pub approval_store: Arc<ApprovalStore>,
+    pub exec_registry: Arc<ExecRegistry>,
+    pub exec_approvals: Arc<ApprovalRegistry>,
 }
 
 impl AppState {
@@ -87,6 +96,8 @@ impl AppState {
             ws_tasks: RwLock::new(HashMap::new()),
             undo_store: Arc::new(UndoStore::new()),
             approval_store: Arc::new(ApprovalStore::new()),
+            exec_registry: Arc::new(ExecRegistry::new()),
+            exec_approvals: Arc::new(ApprovalRegistry::new()),
         })
     }
 
@@ -664,6 +675,85 @@ async fn local_mcp_call_tool(
         .await)
 }
 
+#[tauri::command]
+async fn preview_local_exec(
+    state: State<'_, AppState>,
+    request: LocalExecRequest,
+) -> Result<LocalExecApprovalPrompt, String> {
+    let cfg = state.config.read().await.clone();
+    let policy = ExecPolicyContext::from_config(
+        &cfg,
+        &state.mdm,
+        None,
+        None,
+        None,
+        None,
+        state.config_path.parent().map(PathBuf::from),
+    )
+    .map_err(|e| e.to_string())?;
+    build_approval_prompt(&request, &policy).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn approve_local_exec(
+    state: State<'_, AppState>,
+    request: LocalExecRequest,
+) -> Result<ApprovalGrant, String> {
+    let cfg = state.config.read().await.clone();
+    let policy = ExecPolicyContext::from_config(
+        &cfg,
+        &state.mdm,
+        None,
+        None,
+        None,
+        None,
+        state.config_path.parent().map(PathBuf::from),
+    )
+    .map_err(|e| e.to_string())?;
+    // Validate policy, workspace, cwd, and expected_args_hash before minting an approval token.
+    build_approval_prompt(&request, &policy).map_err(|e| e.to_string())?;
+    state
+        .exec_approvals
+        .issue_approval(&request, Duration::from_secs(DEFAULT_APPROVAL_TTL_SECS))
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn run_local_exec(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    request: LocalExecRequest,
+) -> Result<LocalExecResult, String> {
+    let cfg = state.config.read().await.clone();
+    let policy = ExecPolicyContext::from_config(
+        &cfg,
+        &state.mdm,
+        None,
+        None,
+        None,
+        None,
+        state.config_path.parent().map(PathBuf::from),
+    )
+    .map_err(|e| e.to_string())?;
+    let app_handle = app.clone();
+    run_local_exec_with_callback(
+        &request,
+        &policy,
+        &state.exec_registry,
+        &state.exec_approvals,
+        move |chunk| {
+            let _ = app_handle.emit_to(MAIN_WINDOW_LABEL, EVENT_EXEC_OUTPUT, chunk);
+        },
+    )
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn cancel_local_exec(state: State<'_, AppState>, call_id: String) -> Result<bool, String> {
+    Ok(cancel_exec_in_registry(&state.exec_registry, &call_id))
+}
+
 fn toggle_main_window(app: &AppHandle, emit_quick_ask: bool) {
     if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
         let is_visible = window.is_visible().unwrap_or(false);
@@ -803,6 +893,10 @@ pub fn run() {
             local_mcp_list_servers,
             local_mcp_advertised_tools,
             local_mcp_call_tool,
+            preview_local_exec,
+            approve_local_exec,
+            run_local_exec,
+            cancel_local_exec,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Lumen Copilot desktop shell")

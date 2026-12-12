@@ -357,6 +357,16 @@ impl DesktopConfig {
         )
     }
 
+    /// Resolves the effective local sandbox mode for the active profile clamped against MDM
+    /// (defaults to `LocalSandboxMode::WorkspaceScoped` per ADR-0045 sponsor directive).
+    pub fn effective_sandbox_mode(&self, mdm: &MdmPolicy) -> LocalSandboxMode {
+        let user_mode = self
+            .active_profile()
+            .map(|p| p.local_sandbox_mode)
+            .unwrap_or_default();
+        LocalSandboxMode::effective(user_mode, None, None, mdm.min_sandbox_mode)
+    }
+
     pub fn upsert_profile(
         &mut self,
         mut profile: ServerProfile,
@@ -430,6 +440,8 @@ pub struct MdmPolicy {
     #[serde(default)]
     pub allow_local_execution: Option<bool>,
     #[serde(default)]
+    pub disable_local_exec: Option<bool>,
+    #[serde(default)]
     pub min_approval_mode: Option<LocalApprovalMode>,
     #[serde(default)]
     pub min_sandbox_mode: Option<LocalSandboxMode>,
@@ -478,6 +490,11 @@ impl MdmPolicy {
             && !self.disable_local_mcp.unwrap_or(false)
     }
 
+    /// Returns `true` when enterprise MDM disables local command execution (fail-closed).
+    pub fn is_local_exec_disabled(&self) -> bool {
+        self.disable_local_exec.unwrap_or(false) || !self.allow_local_execution.unwrap_or(true)
+    }
+
     /// Computes effective posture using monotonic `max_strictness` clamping (ADR-0045 §5.2).
     pub fn resolve_effective_posture(
         &self,
@@ -488,7 +505,7 @@ impl MdmPolicy {
         tenant_sandbox_floor: Option<LocalSandboxMode>,
     ) -> EffectivePosture {
         EffectivePosture {
-            local_execution_allowed: self.allow_local_execution.unwrap_or(true),
+            local_execution_allowed: !self.is_local_exec_disabled(),
             local_mcp_allowed: self.is_local_mcp_allowed(),
             effective_approval_mode: LocalApprovalMode::effective(
                 profile.local_approval_mode,
