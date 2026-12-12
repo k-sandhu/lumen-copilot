@@ -30,7 +30,7 @@ export function AuditFilters({ draft, onChange, onApply, onClear, fetching }: Au
 
   return (
     <form
-      className="shrink-0 border-b border-border px-4 py-3"
+      className="lc-surface-card shrink-0 p-4"
       aria-label="Audit filters"
       onSubmit={(e) => {
         e.preventDefault();
@@ -45,7 +45,7 @@ export function AuditFilters({ draft, onChange, onApply, onClear, fetching }: Au
             value={draft.actor}
             onChange={(e) => set('actor', e.target.value)}
             placeholder="user id, system…"
-            className="w-44 rounded-md border border-border bg-surface px-3 py-1.5 text-sm"
+            className="w-44 rounded-[var(--r-md)] border border-border bg-surface px-3 py-1.5 text-sm text-foreground transition-colors focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/30"
           />
         </Field>
 
@@ -54,7 +54,7 @@ export function AuditFilters({ draft, onChange, onApply, onClear, fetching }: Au
             id="audit-type"
             value={draft.event_type}
             onChange={(e) => set('event_type', e.target.value as AuditFilterDraft['event_type'])}
-            className="w-52 rounded-md border border-border bg-surface px-3 py-1.5 text-sm"
+            className="w-52 rounded-[var(--r-md)] border border-border bg-surface px-3 py-1.5 text-sm text-foreground transition-colors focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/30"
           >
             <option value="">All event types</option>
             {EVENT_TYPES.map((t) => (
@@ -72,7 +72,7 @@ export function AuditFilters({ draft, onChange, onApply, onClear, fetching }: Au
             value={draft.resource_id}
             onChange={(e) => set('resource_id', e.target.value)}
             placeholder="doc-…, msg-…"
-            className="w-44 rounded-md border border-border bg-surface px-3 py-1.5 text-sm"
+            className="w-44 rounded-[var(--r-md)] border border-border bg-surface px-3 py-1.5 text-sm text-foreground transition-colors focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/30"
           />
         </Field>
 
@@ -82,7 +82,7 @@ export function AuditFilters({ draft, onChange, onApply, onClear, fetching }: Au
             type="datetime-local"
             value={draft.from}
             onChange={(e) => set('from', e.target.value)}
-            className="rounded-md border border-border bg-surface px-3 py-1.5 text-sm"
+            className="rounded-[var(--r-md)] border border-border bg-surface px-3 py-1.5 text-sm text-foreground transition-colors focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/30"
           />
         </Field>
 
@@ -92,15 +92,12 @@ export function AuditFilters({ draft, onChange, onApply, onClear, fetching }: Au
             type="datetime-local"
             value={draft.to}
             onChange={(e) => set('to', e.target.value)}
-            className="rounded-md border border-border bg-surface px-3 py-1.5 text-sm"
+            className="rounded-[var(--r-md)] border border-border bg-surface px-3 py-1.5 text-sm text-foreground transition-colors focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/30"
           />
         </Field>
 
         <div className="flex items-center gap-2">
-          <button
-            type="submit"
-            className="inline-flex items-center gap-1.5 rounded-md border border-border bg-surface px-3 py-1.5 text-sm font-medium hover:bg-surface-muted"
-          >
+          <button type="submit" className="lc-btn-primary !min-h-[34px]">
             <Icon name="filter" />
             Apply
           </button>
@@ -108,7 +105,7 @@ export function AuditFilters({ draft, onChange, onApply, onClear, fetching }: Au
             type="button"
             onClick={onClear}
             disabled={isEmptyDraft(draft)}
-            className="rounded-md px-3 py-1.5 text-sm hover:bg-surface-muted disabled:opacity-50"
+            className="lc-btn-secondary !min-h-[34px]"
           >
             Clear
           </button>

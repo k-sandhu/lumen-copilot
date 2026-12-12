@@ -159,7 +159,7 @@ function ToggleSwitch({
         disabled={disabled}
         aria-label={label}
         onChange={onToggle}
-        className="h-4 w-4 accent-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50"
+        className="lc-switch"
       />
 
       <span className="text-xs font-medium text-foreground-muted">{checked ? 'On' : 'Off'}</span>
@@ -385,12 +385,7 @@ function SandboxPolicyForm({ policy }: { policy: SandboxPolicy }) {
       </div>
 
       <div className="flex items-center gap-3">
-        <button
-          type="button"
-          onClick={handleSave}
-          disabled={saving}
-          className="rounded-md border border-accent bg-accent/10 px-3 py-1.5 text-sm font-medium text-foreground hover:bg-accent/20 disabled:opacity-50"
-        >
+        <button type="button" onClick={handleSave} disabled={saving} className="lc-btn-primary">
           {saving ? 'Saving…' : 'Save policy'}
         </button>
       </div>
@@ -402,8 +397,8 @@ export function SandboxGovernancePanel() {
   const query = useSandboxPolicy();
 
   return (
-    <section aria-labelledby="admin-sandbox-heading" className="rounded-lg border border-border">
-      <header className="border-b border-border px-4 py-3">
+    <section aria-labelledby="admin-sandbox-heading" className="lc-surface-card overflow-hidden">
+      <header className="border-b border-border px-5 py-4">
         <h2 id="admin-sandbox-heading" className="text-sm font-semibold text-foreground">
           Sandbox governance
         </h2>

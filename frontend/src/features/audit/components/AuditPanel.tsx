@@ -113,63 +113,85 @@ export function AuditPanel() {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="shrink-0 space-y-4 border-b border-border px-4 pb-4 pt-3">
-        <p className="text-sm text-foreground-muted">
-          Every retrieval, answer, and access decision — provable after the fact.
-        </p>
+      <header className="lc-page-header">
+        <div className="lc-page-header__inner">
+          <div className="min-w-0">
+            <span className="lc-page-header__eyebrow">Compliance &amp; Provenance</span>
+            <h1 className="lc-page-header__title">Audit log</h1>
+            <p className="lc-page-header__sub">
+              Every retrieval, answer, and access decision — provable after the fact.
+            </p>
+          </div>
+          <div className="lc-page-header__actions">
+            <ExportButton events={visibleEvents} />
+          </div>
+        </div>
+      </header>
+
+      <div className="flex min-h-0 flex-1 flex-col gap-4 px-6 py-5">
         {showSummary && (
           <WorkspacePanel workspace="audit" panel="summary" label="Audit summary">
             <AuditKpis metrics={metrics} loading={false} />
           </WorkspacePanel>
         )}
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <AuditSegmented value={segment} onChange={setSegment} counts={counts} />
-          <ExportButton events={visibleEvents} />
+
+        <WorkspacePanel workspace="audit" panel="filters" label="Audit filters">
+          <AuditFilters
+            draft={draft}
+            onChange={setDraft}
+            onApply={apply}
+            onClear={clear}
+            fetching={query.isFetching}
+          />
+        </WorkspacePanel>
+
+        <div className="min-h-0 flex-1">
+          <WorkspacePanel
+            workspace="audit"
+            panel="events"
+            label="Audit events"
+            canHide={!query.isError}
+            clampParentHeight
+            className="lc-workspace-panel--fill"
+          >
+            <div className="lc-surface-card flex h-full min-h-0 flex-col overflow-hidden">
+              <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-border bg-surface-muted/40 px-4 py-2.5">
+                <AuditSegmented value={segment} onChange={setSegment} counts={counts} />
+                <span className="text-xs text-foreground-muted tabular-nums">
+                  {visibleEvents.length} {visibleEvents.length === 1 ? 'event' : 'events'} visible
+                </span>
+              </div>
+
+              <div className="min-h-0 flex-1">
+                <ScrollArea viewportClassName="px-4 py-3">
+                  <AuditTableBody
+                    query={query}
+                    events={visibleEvents}
+                    hasFilters={hasFilters}
+                    segment={segment}
+                    onSelect={setSelected}
+                    onClearFilters={clear}
+                    onResetSegment={() => setSegment('all')}
+                    selectedId={selected?.id ?? null}
+                  />
+                </ScrollArea>
+              </div>
+
+              <div className="shrink-0 border-t border-border bg-surface-muted/30">
+                <Pagination
+                  canPrev={cursorStack.length > 1}
+                  canNext={Boolean(query.data?.next_cursor)}
+                  onPrev={prevPage}
+                  onNext={nextPage}
+                  page={cursorStack.length}
+                  count={visibleEvents.length}
+                />
+                <LedgerFooter shown={visibleEvents.length} />
+              </div>
+            </div>
+          </WorkspacePanel>
         </div>
       </div>
-
-      <WorkspacePanel workspace="audit" panel="filters" label="Audit filters">
-        <AuditFilters
-          draft={draft}
-          onChange={setDraft}
-          onApply={apply}
-          onClear={clear}
-          fetching={query.isFetching}
-        />
-      </WorkspacePanel>
-
-      <div className="min-h-0 flex-1">
-        <WorkspacePanel
-          workspace="audit"
-          panel="events"
-          label="Audit events"
-          canHide={!query.isError}
-          clampParentHeight
-          className="lc-workspace-panel--fill"
-        >
-          <ScrollArea viewportClassName="px-4 py-3">
-            <AuditTableBody
-              query={query}
-              events={visibleEvents}
-              hasFilters={hasFilters}
-              segment={segment}
-              onSelect={setSelected}
-              selectedId={selected?.id ?? null}
-            />
-          </ScrollArea>
-        </WorkspacePanel>
-      </div>
-
-      <Pagination
-        canPrev={cursorStack.length > 1}
-        canNext={Boolean(query.data?.next_cursor)}
-        onPrev={prevPage}
-        onNext={nextPage}
-        page={cursorStack.length}
-        count={visibleEvents.length}
-      />
-
-      <LedgerFooter shown={visibleEvents.length} />
 
       <ProvenanceDrawer
         open={selected !== null}
@@ -188,6 +210,8 @@ function AuditTableBody({
   hasFilters,
   segment,
   onSelect,
+  onClearFilters,
+  onResetSegment,
   selectedId,
 }: {
   query: AuditQueryResult;
@@ -196,18 +220,27 @@ function AuditTableBody({
   hasFilters: boolean;
   segment: AuditSegment;
   onSelect: (event: AuditEvent) => void;
+  onClearFilters: () => void;
+  onResetSegment: () => void;
   selectedId: string | null;
 }) {
   if (query.isPending) {
     return (
-      <div role="status" aria-live="polite" aria-busy="true" className="space-y-2">
+      <div role="status" aria-live="polite" aria-busy="true" className="space-y-2.5">
         <span className="sr-only">Loading audit events…</span>
         {[0, 1, 2, 3, 4, 5].map((i) => (
           <div
             key={i}
-            className="h-14 animate-pulse rounded-md bg-surface-muted"
+            className="flex items-center gap-3 rounded-[var(--r-md)] border border-border bg-surface p-3.5"
             aria-hidden="true"
-          />
+          >
+            <div className="lc-skeleton" style={{ width: 64 }} />
+            <div className="grow space-y-2">
+              <div className="lc-skeleton" style={{ width: '42%' }} />
+              <div className="lc-skeleton" style={{ width: '68%', height: 10 }} />
+            </div>
+            <div className="lc-skeleton" style={{ width: 72 }} />
+          </div>
         ))}
       </div>
     );
@@ -228,23 +261,79 @@ function AuditTableBody({
     // Distinguish three empties: a server-filtered page with nothing, a
     // genuinely empty trail, and a non-empty page narrowed away by the
     // client-side segment chip (issue #121).
-    const message = !pageEmpty
+    const isSegmentEmpty = !pageEmpty;
+    const isFilteredEmpty = pageEmpty && hasFilters;
+    const isLedgerEmpty = pageEmpty && !hasFilters;
+    const message = isSegmentEmpty
       ? 'No events of this type on this page. Pick another segment or page on.'
-      : hasFilters
+      : isFilteredEmpty
         ? 'No events match these filters. Try widening the time window or clearing a filter.'
         : 'Nothing has been recorded yet. Retrieval, answer, and access decisions will appear here.';
+
     return (
-      <div className="px-2 py-16 text-center">
-        <p className="text-sm font-medium">
-          {segment === 'all' ? 'No audit events' : 'No events in this segment'}
-        </p>
-        <p className="mt-1 text-sm text-foreground-muted">{message}</p>
+      <div className="py-4">
+        <div className="lc-empty-hero">
+          <span className="lc-empty-hero__icon" aria-hidden="true">
+            <Icon name={isFilteredEmpty || isSegmentEmpty ? 'filter' : 'shield-check'} />
+          </span>
+          <div>
+            <h2 className="lc-empty-hero__title">
+              {segment === 'all' ? 'No audit events' : 'No events in this segment'}
+            </h2>
+            <p className="lc-empty-hero__body">{message}</p>
+          </div>
+          {isFilteredEmpty ? (
+            <div className="lc-empty-hero__actions">
+              <button type="button" onClick={onClearFilters} className="lc-btn-secondary">
+                Clear filters
+              </button>
+            </div>
+          ) : isSegmentEmpty ? (
+            <div className="lc-empty-hero__actions">
+              <button type="button" onClick={onResetSegment} className="lc-btn-secondary">
+                Show all types
+              </button>
+            </div>
+          ) : null}
+          {isLedgerEmpty ? (
+            <div className="lc-empty-hero__grid">
+              <div className="lc-empty-hero__tile">
+                <div className="lc-empty-hero__tile-head">
+                  <Icon name="search" />
+                  <span>Retrieval provenance</span>
+                </div>
+                <p>
+                  Captures every candidate passage considered, allowed, or excluded at query time.
+                </p>
+              </div>
+              <div className="lc-empty-hero__tile">
+                <div className="lc-empty-hero__tile-head">
+                  <Icon name="file-text" />
+                  <span>Citation lineage</span>
+                </div>
+                <p>
+                  Traces generated responses back to source documents and recorded model payloads.
+                </p>
+              </div>
+              <div className="lc-empty-hero__tile">
+                <div className="lc-empty-hero__tile-head">
+                  <Icon name="lock" />
+                  <span>Access decisions</span>
+                </div>
+                <p>
+                  Preserves permission checks and policy outcomes in a tamper-evident append-only
+                  trail.
+                </p>
+              </div>
+            </div>
+          ) : null}
+        </div>
       </div>
     );
   }
 
   return (
-    <ul aria-label="Audit events" className="space-y-1">
+    <ul aria-label="Audit events" className="space-y-1.5">
       {events.map((event) => (
         <li key={event.id}>
           <AuditRow
@@ -320,9 +409,9 @@ function Pagination({
   return (
     <nav
       aria-label="Audit pagination"
-      className="flex shrink-0 items-center justify-between border-t border-border px-4 py-2 text-sm"
+      className="flex shrink-0 items-center justify-between gap-3 px-4 py-2.5 text-xs"
     >
-      <span className="text-foreground-muted">
+      <span className="font-medium text-foreground-muted tabular-nums">
         Page {page}
         {count > 0 ? ` · ${count} event${count === 1 ? '' : 's'}` : ''}
       </span>
@@ -331,7 +420,7 @@ function Pagination({
           type="button"
           onClick={onPrev}
           disabled={!canPrev}
-          className="rounded-md border border-border px-3 py-1 hover:bg-surface-muted disabled:opacity-50"
+          className="lc-btn-secondary !min-h-[30px] !px-3 !text-xs"
         >
           Previous
         </button>
@@ -339,7 +428,7 @@ function Pagination({
           type="button"
           onClick={onNext}
           disabled={!canNext}
-          className="rounded-md border border-border px-3 py-1 hover:bg-surface-muted disabled:opacity-50"
+          className="lc-btn-secondary !min-h-[30px] !px-3 !text-xs"
         >
           Next
         </button>

@@ -8,7 +8,15 @@
  * search, applies its filters). It degrades to plain submit-to-search if `suggest`
  * errors — typing and Enter always work.
  */
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type RefObject,
+} from 'react';
 import { Icon } from '@/ui';
 import { cn } from '@/lib/cn';
 import type { SavedSearch } from '@/api';
@@ -28,6 +36,8 @@ export interface SearchTypeaheadProps {
   /** Apply a saved search — its query AND its filters. */
   onApplySaved: (saved: SavedSearch) => void;
   busy?: boolean;
+  /** Optional external ref so parent quick-actions can focus the search box. */
+  inputRef?: RefObject<HTMLInputElement>;
 }
 
 /** One flat, keyboard-navigable option in the dropdown. */
@@ -49,8 +59,10 @@ export function SearchTypeahead({
   onRunQuery,
   onApplySaved,
   busy = false,
+  inputRef: externalRef,
 }: SearchTypeaheadProps) {
-  const inputRef = useRef<HTMLInputElement>(null);
+  const internalRef = useRef<HTMLInputElement>(null);
+  const inputRef = externalRef ?? internalRef;
   const inputId = useId();
   const listId = useId();
   const [open, setOpen] = useState(false);
@@ -178,12 +190,12 @@ export function SearchTypeahead({
       <label htmlFor={inputId} className="sr-only">
         Search your sources
       </label>
-      <div className="relative flex items-center">
+      <div className="flex items-center gap-1.5 rounded-xl border border-border bg-surface p-1.5 shadow-[var(--shadow-sm)] transition-shadow focus-within:border-accent/60 focus-within:shadow-[var(--shadow-md)] focus-within:ring-2 focus-within:ring-accent/20">
         <span
-          className="pointer-events-none absolute left-3 text-foreground-muted"
+          className="pointer-events-none flex shrink-0 items-center pl-2.5 text-foreground-muted"
           aria-hidden="true"
         >
-          <Icon name="search" />
+          <Icon name="search" className="h-4 w-4" />
         </span>
         <input
           ref={inputRef}
@@ -209,13 +221,13 @@ export function SearchTypeahead({
           }}
           placeholder="Search across your permitted sources…"
           aria-label="Search your sources"
-          className="w-full rounded-md border border-border bg-surface py-2 pl-10 pr-10 text-sm text-foreground placeholder:text-foreground-muted focus:outline-none focus:ring-2 focus:ring-accent"
+          className="min-w-0 flex-1 bg-transparent px-1.5 py-2 text-sm text-foreground placeholder:text-foreground-muted focus:outline-none"
         />
         {value.length > 0 ? (
           <button
             type="button"
             aria-label="Clear search"
-            className="absolute right-2 rounded p-1 text-foreground-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-foreground-muted transition-colors hover:bg-surface-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
             onClick={() => {
               if (blurTimer.current) clearTimeout(blurTimer.current);
               onChange('');
@@ -228,6 +240,19 @@ export function SearchTypeahead({
             <Icon name="x" className="h-4 w-4" />
           </button>
         ) : null}
+        <button
+          type="button"
+          disabled={trimmed.length === 0 || busy}
+          onClick={() => {
+            if (trimmed.length === 0) return;
+            onRunQuery(trimmed);
+            setOpen(false);
+            setActive(-1);
+          }}
+          className="lc-btn-primary shrink-0"
+        >
+          Search
+        </button>
       </div>
 
       {hasDropdown ? (
@@ -235,7 +260,7 @@ export function SearchTypeahead({
           id={listId}
           role="listbox"
           aria-label="Search suggestions"
-          className="absolute z-30 mt-1 max-h-80 w-full overflow-auto rounded-md border border-border bg-surface py-1 shadow-lg"
+          className="absolute z-30 mt-2 max-h-80 w-full overflow-auto rounded-xl border border-border bg-surface py-1.5 shadow-[var(--shadow-pop)]"
           // Keep focus on the input while the user mouses over options.
           onMouseDown={(e) => e.preventDefault()}
         >
@@ -244,7 +269,7 @@ export function SearchTypeahead({
             return (
               <li key={opt.key}>
                 {first && opt.group !== 'run' ? (
-                  <div className="flex items-center justify-between px-3 pb-1 pt-2 text-[11px] font-semibold uppercase tracking-wide text-foreground-muted">
+                  <div className="flex items-center justify-between px-3.5 pb-1 pt-2.5 text-[11px] font-semibold uppercase tracking-wide text-foreground-muted">
                     <span>
                       {opt.group === 'recent'
                         ? 'Recent'
@@ -270,11 +295,19 @@ export function SearchTypeahead({
                   onClick={() => choose(opt)}
                   onMouseEnter={() => setActive(i)}
                   className={cn(
-                    'flex cursor-pointer items-center gap-2 px-3 py-1.5 text-sm text-foreground',
-                    i === active ? 'bg-accent/15 text-accent' : 'hover:bg-surface-muted',
+                    'mx-1.5 flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm text-foreground transition-colors',
+                    i === active
+                      ? 'bg-[var(--accent-weak)] text-[var(--accent-strong)]'
+                      : 'hover:bg-surface-muted',
                   )}
                 >
-                  <Icon name={opt.icon} className="h-3.5 w-3.5 shrink-0 text-foreground-muted" />
+                  <Icon
+                    name={opt.icon}
+                    className={cn(
+                      'h-3.5 w-3.5 shrink-0',
+                      i === active ? 'text-accent' : 'text-foreground-muted',
+                    )}
+                  />
                   <span className="min-w-0 flex-1 truncate">{opt.label}</span>
                   {opt.savedId ? (
                     <button

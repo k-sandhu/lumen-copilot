@@ -751,3 +751,279 @@
   color: var(--text-muted);
   line-height: 1.5;
 }
+
+/* ============================================================================
+   PAGE LAYOUT & SURFACE PRIMITIVES (unified visual hierarchy across screens)
+   ============================================================================ */
+
+/* Editorial page header band — gives every screen clear title hierarchy,
+   optional eyebrow tag, subtitle, and right-aligned actions with subtle depth. */
+.lc-page-header {
+  flex: none;
+  border-bottom: 1px solid var(--border);
+  background: radial-gradient(
+      ellipse 46% 120% at 96% 0%,
+      color-mix(in srgb, var(--accent) 9%, transparent),
+      transparent 72%
+    ),
+    var(--surface);
+  padding: calc(18px * var(--space)) calc(24px * var(--space));
+}
+.lc-page-header__inner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: calc(12px * var(--space)) calc(18px * var(--space));
+}
+.lc-page-header__eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: calc(11px * var(--fs));
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--accent-strong);
+  margin-bottom: calc(4px * var(--space));
+}
+.lc-page-header__title {
+  margin: 0;
+  font-size: clamp(1.25rem, 1.8vw, 1.55rem);
+  font-weight: 680;
+  letter-spacing: -0.025em;
+  line-height: 1.2;
+  color: var(--text);
+}
+.lc-page-header__sub {
+  margin: calc(4px * var(--space)) 0 0;
+  font-size: calc(13.5px * var(--fs));
+  color: var(--text-muted);
+  max-width: 66ch;
+  line-height: 1.45;
+}
+.lc-page-header__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: calc(8px * var(--space));
+}
+
+/* Elevated surface card on the tinted canvas */
+.lc-surface-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-sm);
+}
+.lc-surface-card--interactive {
+  transition:
+    border-color var(--dur-1) var(--ease),
+    box-shadow var(--dur-2) var(--ease),
+    transform var(--dur-2) var(--ease);
+}
+.lc-surface-card--interactive:hover {
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-md);
+}
+
+/* Rich empty-state hero card — turns blank canvases into purposeful,
+   actionable workspaces with an icon medallion, CTA, and capability cards. */
+.lc-empty-hero {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: calc(14px * var(--space));
+  padding: clamp(2rem, 4.5vw, 3.25rem) clamp(1.25rem, 3.5vw, 2.5rem);
+  border: 1px solid var(--border);
+  border-radius: var(--r-xl);
+  background: radial-gradient(
+      ellipse 68% 58% at 50% 0%,
+      color-mix(in srgb, var(--accent) 11%, transparent),
+      transparent 72%
+    ),
+    var(--surface);
+  box-shadow: var(--shadow-sm);
+}
+.lc-empty-hero__icon {
+  width: calc(52px * var(--fs));
+  height: calc(52px * var(--fs));
+  border-radius: var(--r-lg);
+  display: grid;
+  place-items: center;
+  background: var(--accent-weak);
+  border: 1px solid var(--accent-line);
+  color: var(--accent-strong);
+  box-shadow: var(--shadow-sm);
+}
+.lc-empty-hero__icon .lc-icon {
+  width: calc(24px * var(--fs));
+  height: calc(24px * var(--fs));
+}
+.lc-empty-hero__title {
+  margin: 0;
+  font-size: calc(17px * var(--fs));
+  font-weight: 660;
+  letter-spacing: -0.02em;
+  color: var(--text);
+}
+.lc-empty-hero__body {
+  margin: calc(5px * var(--space)) auto 0;
+  max-width: 48ch;
+  font-size: calc(13.5px * var(--fs));
+  line-height: 1.55;
+  color: var(--text-muted);
+}
+.lc-empty-hero__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: calc(10px * var(--space));
+  margin-top: calc(2px * var(--space));
+}
+.lc-empty-hero__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(13.5rem, 100%), 1fr));
+  gap: calc(12px * var(--space));
+  width: 100%;
+  max-width: 52rem;
+  margin-top: calc(14px * var(--space));
+  padding-top: calc(18px * var(--space));
+  border-top: 1px solid var(--border);
+  text-align: left;
+}
+.lc-empty-hero__tile {
+  display: flex;
+  flex-direction: column;
+  gap: calc(6px * var(--space));
+  padding: calc(14px * var(--space));
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+  transition:
+    border-color var(--dur-1) var(--ease),
+    background var(--dur-1) var(--ease);
+}
+.lc-empty-hero__tile:hover {
+  border-color: var(--border-strong);
+  background: var(--surface-3);
+}
+.lc-empty-hero__tile-head {
+  display: flex;
+  align-items: center;
+  gap: calc(8px * var(--space));
+  font-size: calc(13px * var(--fs));
+  font-weight: 620;
+  color: var(--text);
+}
+.lc-empty-hero__tile-head .lc-icon {
+  color: var(--accent);
+}
+.lc-empty-hero__tile p {
+  margin: 0;
+  font-size: calc(12px * var(--fs));
+  line-height: 1.48;
+  color: var(--text-muted);
+}
+
+/* Primary & secondary button primitives */
+.lc-btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: calc(7px * var(--space));
+  min-height: calc(36px * max(var(--fs), var(--space)));
+  padding: 0 calc(14px * var(--space));
+  border-radius: var(--r-md);
+  border: 1px solid transparent;
+  background: var(--accent);
+  color: var(--accent-contrast);
+  font-size: calc(13px * var(--fs));
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: var(--shadow-sm);
+  transition:
+    filter var(--dur-1) var(--ease),
+    box-shadow var(--dur-1) var(--ease);
+}
+.lc-btn-primary:hover:not(:disabled) {
+  filter: brightness(1.06);
+  box-shadow: var(--shadow-md);
+}
+.lc-btn-primary:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.lc-btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: calc(7px * var(--space));
+  min-height: calc(36px * max(var(--fs), var(--space)));
+  padding: 0 calc(13px * var(--space));
+  border-radius: var(--r-md);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: calc(13px * var(--fs));
+  font-weight: 560;
+  cursor: pointer;
+  transition:
+    background var(--dur-1) var(--ease),
+    border-color var(--dur-1) var(--ease);
+}
+.lc-btn-secondary:hover:not(:disabled) {
+  background: var(--surface-3);
+  border-color: var(--border-strong);
+}
+.lc-btn-secondary:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+/* Accessible pure-CSS pill toggle for input[type="checkbox"][role="switch"] */
+.lc-switch {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  display: inline-block;
+  width: 2.25rem;
+  height: 1.25rem;
+  flex: none;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-3);
+  cursor: pointer;
+  vertical-align: middle;
+  transition:
+    background var(--dur-1) var(--ease),
+    border-color var(--dur-1) var(--ease);
+}
+.lc-switch::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 0.9rem;
+  height: 0.9rem;
+  border-radius: 50%;
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+  transition: transform var(--dur-1) var(--ease);
+}
+.lc-switch:checked {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.lc-switch:checked::after {
+  transform: translateX(0.95rem);
+  background: var(--accent-contrast);
+}
+.lc-switch:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}

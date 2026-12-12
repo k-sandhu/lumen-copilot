@@ -105,11 +105,22 @@ export function DirectAnswerBlock({ answer, resultsById, onOpenDocument }: Direc
       aria-label="Direct answer"
       // break-words inherits: the answer body AND the source inspector's
       // passage wrap long tokens instead of widening the card (#364).
-      className="break-words rounded-lg border border-accent/40 bg-accent/5 p-4"
+      className="break-words rounded-xl border border-[var(--accent-line)] bg-surface p-5 shadow-[var(--shadow-sm)]"
+      style={{
+        backgroundImage:
+          'radial-gradient(ellipse 65% 80% at 100% 0%, color-mix(in srgb, var(--accent) 9%, transparent), transparent 72%)',
+      }}
     >
-      <div className="mb-2 flex items-center gap-2">
-        <Icon name="sparkles" aria-hidden="true" className="text-accent" />
-        <h2 className="text-xs font-semibold uppercase tracking-wide text-accent">Direct answer</h2>
+      <div className="mb-3 flex items-center gap-2">
+        <span
+          aria-hidden="true"
+          className="grid h-6 w-6 shrink-0 place-items-center rounded-md border border-[var(--accent-line)] bg-[var(--accent-weak)] text-[var(--accent-strong)]"
+        >
+          <Icon name="sparkles" />
+        </span>
+        <h2 className="text-xs font-semibold uppercase tracking-wide text-[var(--accent-strong)]">
+          Direct answer
+        </h2>
         {resolved.length > 0 ? (
           <span className="lc-badge lc-badge--info ml-auto">Cited</span>
         ) : null}

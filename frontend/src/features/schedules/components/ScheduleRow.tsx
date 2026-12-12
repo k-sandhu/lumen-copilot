@@ -11,7 +11,12 @@ import { Link } from 'react-router-dom';
 import type { Schedule } from '@/api';
 import { Icon, StatusDot } from '@/ui';
 import { describeCadence } from '../model/cadence';
-import { formatDateTime, lastStatusLabel, lastStatusTone, relativeTime } from '../model/presentation';
+import {
+  formatDateTime,
+  lastStatusLabel,
+  lastStatusTone,
+  relativeTime,
+} from '../model/presentation';
 
 interface ScheduleRowProps {
   schedule: Schedule;
@@ -34,33 +39,49 @@ export function ScheduleRow({
 }: ScheduleRowProps) {
   const { enabled } = schedule;
   return (
-    <div className="grid grid-cols-1 gap-3 rounded-lg border border-border bg-surface p-4 md:grid-cols-[minmax(0,1fr)_auto] md:items-center">
-      <div className="min-w-0 space-y-1">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="truncate text-sm font-semibold">{assistantName}</span>
-          <StatusDot
-            tone={enabled ? lastStatusTone(schedule.last_status) : 'muted'}
-            label={enabled ? lastStatusLabel(schedule.last_status) : 'Paused'}
-          />
+    <div className="lc-surface-card lc-surface-card--interactive grid grid-cols-1 gap-4 p-4 lg:grid-cols-[minmax(0,1.25fr)_auto_auto] lg:items-center">
+      <div className="flex min-w-0 items-start gap-3">
+        <span
+          aria-hidden="true"
+          className={
+            enabled
+              ? 'grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-[var(--accent-line)] bg-[var(--accent-weak)] text-[var(--accent-strong)]'
+              : 'grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-border bg-[var(--surface-2)] text-foreground-muted'
+          }
+        >
+          <Icon name="calendar" />
+        </span>
+        <div className="min-w-0 space-y-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="truncate text-sm font-semibold tracking-tight">{assistantName}</span>
+            <StatusDot
+              tone={enabled ? lastStatusTone(schedule.last_status) : 'muted'}
+              label={enabled ? lastStatusLabel(schedule.last_status) : 'Paused'}
+            />
+          </div>
+          <p className="flex flex-wrap items-center gap-1.5 text-sm text-foreground-muted">
+            <Icon name="clock" className="shrink-0 text-[var(--text-subtle)]" aria-hidden="true" />
+            <span>
+              {describeCadence(schedule.cadence)} · {schedule.timezone}
+            </span>
+          </p>
         </div>
-        <p className="text-sm text-foreground-muted">
-          {describeCadence(schedule.cadence)} · {schedule.timezone}
-        </p>
-        <dl className="flex flex-wrap gap-x-6 gap-y-1 text-xs text-foreground-muted">
-          <div className="flex gap-1">
-            <dt className="font-medium">Next run:</dt>
-            <dd title={formatDateTime(schedule.next_run_at)}>
-              {enabled ? relativeTime(schedule.next_run_at) : 'Paused'}
-            </dd>
-          </div>
-          <div className="flex gap-1">
-            <dt className="font-medium">Last run:</dt>
-            <dd title={formatDateTime(schedule.last_run_at)}>{relativeTime(schedule.last_run_at)}</dd>
-          </div>
-        </dl>
       </div>
 
-      <div className="flex flex-wrap items-center gap-2 md:justify-end">
+      <dl className="flex flex-wrap gap-2 text-xs text-foreground-muted">
+        <div className="flex items-center gap-1.5 rounded-lg border border-border/80 bg-[var(--surface-2)] px-2.5 py-1.5">
+          <dt className="font-medium text-foreground">Next run:</dt>
+          <dd title={formatDateTime(schedule.next_run_at)}>
+            {enabled ? relativeTime(schedule.next_run_at) : 'Paused'}
+          </dd>
+        </div>
+        <div className="flex items-center gap-1.5 rounded-lg border border-border/80 bg-[var(--surface-2)] px-2.5 py-1.5">
+          <dt className="font-medium text-foreground">Last run:</dt>
+          <dd title={formatDateTime(schedule.last_run_at)}>{relativeTime(schedule.last_run_at)}</dd>
+        </div>
+      </dl>
+
+      <div className="flex flex-wrap items-center gap-2 lg:justify-end">
         <button
           type="button"
           role="switch"
@@ -68,7 +89,7 @@ export function ScheduleRow({
           aria-label={`${enabled ? 'Pause' : 'Resume'} schedule for ${assistantName}`}
           disabled={toggling}
           onClick={() => onToggleEnabled(schedule)}
-          className="inline-flex items-center gap-1.5 rounded-md border border-border px-2.5 py-1.5 text-sm hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-60"
+          className="lc-btn-secondary min-h-[34px] px-3 text-xs"
         >
           <Icon name={enabled ? 'pause' : 'play'} className="shrink-0" />
           {toggling ? '…' : enabled ? 'Pause' : 'Resume'}
@@ -79,7 +100,7 @@ export function ScheduleRow({
           onClick={() => onRunNow(schedule)}
           disabled={running}
           aria-label={`Run ${assistantName} now`}
-          className="inline-flex items-center gap-1.5 rounded-md border border-accent px-2.5 py-1.5 text-sm font-medium text-accent hover:bg-accent/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-60"
+          className="lc-btn-secondary min-h-[34px] border-[var(--accent-line)] px-3 text-xs font-semibold text-[var(--accent-strong)]"
         >
           <Icon name="play" className="shrink-0" />
           {running ? 'Starting…' : 'Run now'}
@@ -88,7 +109,7 @@ export function ScheduleRow({
         <Link
           to={`/schedules/${schedule.id}`}
           aria-label={`Edit schedule for ${assistantName}`}
-          className="inline-flex items-center gap-1.5 rounded-md border border-border px-2.5 py-1.5 text-sm hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          className="lc-btn-secondary min-h-[34px] px-3 text-xs"
         >
           <Icon name="settings" className="shrink-0" />
           Edit

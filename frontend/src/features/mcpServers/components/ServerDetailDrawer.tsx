@@ -48,12 +48,22 @@ export function ServerDetailDrawer({ serverId, onClose }: ServerDetailDrawerProp
       initialWidth={448}
       onClose={onClose}
     >
-      {' '}
-      <header className="flex items-center gap-3 border-b border-border px-5 py-3.5">
-        <h2 className="min-w-0 truncate text-sm font-semibold">Server details</h2>
+      <header className="flex items-center gap-3 border-b border-border bg-surface px-5 py-4">
+        <span
+          aria-hidden="true"
+          className="grid h-8 w-8 shrink-0 place-items-center rounded-lg border border-[var(--accent-line)] bg-[var(--accent-weak)] text-[var(--accent-strong)]"
+        >
+          <Icon name="database" />
+        </span>
+        <div className="min-w-0">
+          <h2 className="truncate text-sm font-semibold tracking-tight">Server details</h2>
+          <p className="truncate text-xs text-foreground-muted">
+            Connection health &amp; tool catalog
+          </p>
+        </div>
       </header>
       <div className="min-h-0 flex-1">
-        <ScrollArea viewportClassName="px-5 py-4">
+        <ScrollArea viewportClassName="px-5 py-5">
           <DetailBody serverId={serverId} />
         </ScrollArea>
       </div>
@@ -98,7 +108,7 @@ function DetailBody({ serverId }: { serverId: string }) {
           type="button"
           onClick={() => test.mutate()}
           disabled={test.isPending}
-          className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-white hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-60"
+          className="lc-btn-primary"
         >
           <Icon name="sparkles" className="shrink-0" />
           {test.isPending ? 'Testing…' : 'Test connection'}
@@ -137,13 +147,16 @@ function ServerSummary({ server }: { server: McpServer }) {
   const tone = statusTone(server.status);
   const badge = statusBadge(server.status);
   return (
-    <div className="space-y-3 rounded-xl border border-border bg-surface-muted/40 p-4">
-      <div className="flex min-w-0 items-start gap-2">
+    <div className="lc-surface-card space-y-3 p-4">
+      <div className="flex min-w-0 items-start gap-2.5">
         <div className="min-w-0 grow">
-          <h3 className="truncate text-sm font-semibold" title={server.name}>
+          <h3 className="truncate text-sm font-semibold tracking-tight" title={server.name}>
             {server.name}
           </h3>
-          <p className="truncate text-xs text-foreground-muted" title={server.endpoint_url}>
+          <p
+            className="lc-mono mt-0.5 truncate text-xs text-foreground-muted"
+            title={server.endpoint_url}
+          >
             {endpointHost(server)}
           </p>
         </div>
@@ -241,15 +254,18 @@ function ToolsBody({
 
 function ToolRow({ tool }: { tool: McpTool }) {
   return (
-    <article className="space-y-1 rounded-lg border border-border bg-surface p-3">
+    <article className="lc-surface-card lc-surface-card--interactive space-y-1.5 p-3.5">
       <div className="flex min-w-0 items-start gap-2">
-        <h4 className="lc-mono min-w-0 grow break-all text-xs font-semibold" title={tool.name}>
+        <h4
+          className="lc-mono min-w-0 grow break-all text-xs font-semibold text-foreground"
+          title={tool.name}
+        >
           {tool.name}
         </h4>
         <RiskTierBadge tier={tool.risk_tier} className="shrink-0" />
       </div>
       {tool.description ? (
-        <p className="text-xs text-foreground-muted">{tool.description}</p>
+        <p className="text-xs leading-relaxed text-foreground-muted">{tool.description}</p>
       ) : (
         <p className="text-xs italic text-foreground-muted">No description provided.</p>
       )}

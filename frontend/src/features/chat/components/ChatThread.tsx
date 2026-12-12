@@ -33,7 +33,7 @@ import type {
   WsProblem,
 } from '@/api';
 import { ScrollArea } from '@/components/ScrollArea';
-import type { TraceStep } from '@/ui';
+import { Icon, type IconName, type TraceStep } from '@/ui';
 import { MessageBubble, type SourceMeta } from './MessageBubble';
 import { SuggestionChips } from './SuggestionChips';
 import {
@@ -103,6 +103,8 @@ export interface ChatThreadProps {
    * inert (e.g. read-only contexts).
    */
   onSendText?: ((text: string) => void) | undefined;
+  /** Prefill the composer draft without sending (e.g. empty-thread starter cards). */
+  onPrefillDraft?: ((text: string) => void) | undefined;
   /** True while a send/stream is in flight — options/chips render but can't fire. */
   sendBusy?: boolean;
   /** Follow-up suggestions for the latest settled answer (spec 0006 #429). */
@@ -120,6 +122,24 @@ function labelForModel(
 
 /** Shared empty tool list — persisted turns feed no live tools into the trace. */
 const NO_TOOLS: ToolActivity[] = [];
+
+const EMPTY_THREAD_STARTERS: { label: string; prompt: string; icon: IconName }[] = [
+  {
+    label: 'Summarize recent files',
+    prompt: 'Summarize the key points from my most recent documents.',
+    icon: 'file-text',
+  },
+  {
+    label: 'Extract action items',
+    prompt: 'List the open questions and action items across my permitted sources.',
+    icon: 'check',
+  },
+  {
+    label: 'Draft with citations',
+    prompt: 'Draft a concise executive brief and cite every source passage.',
+    icon: 'sparkles',
+  },
+];
 
 /** One persisted row's fully-derived render inputs — computed once per data change. */
 interface DerivedRow {
@@ -380,6 +400,7 @@ export function ChatThread({
   onRetryStream,
   onOpenCitation,
   onSendText,
+  onPrefillDraft,
   sendBusy = false,
   suggestions = [],
 }: ChatThreadProps) {
@@ -449,7 +470,7 @@ export function ChatThread({
   return (
     <ScrollArea viewportRef={viewportRef}>
       <div
-        className="lc-thread"
+        className={`lc-thread${showEmpty ? ' lc-thread--empty' : ''}`}
         // The ScrollArea viewport is the scroller; this just lays out content.
       >
         {isLoading && (
@@ -468,9 +489,42 @@ export function ChatThread({
         )}
 
         {showEmpty && (
-          <p className="lc-thread__status">
-            Ask a question to start. Answers cite the documents they draw from.
-          </p>
+          <div className="lc-thread-empty">
+            <div className="lc-thread-empty__icon" aria-hidden="true">
+              <Icon name="sparkles" />
+            </div>
+            <h3 className="lc-thread-empty__title">Start a grounded conversation</h3>
+            <p className="lc-thread__status">
+              Ask a question to start. Answers cite the documents they draw from.
+            </p>
+            <div className="lc-thread-empty__tips">
+              <span className="lc-thread-empty__tip">
+                <Icon name="at-sign" /> Type <code>@</code> to pin specific documents
+              </span>
+              <span className="lc-thread-empty__tip">
+                <Icon name="sliders" /> Check active knowledge modes below
+              </span>
+            </div>
+            <div className="lc-thread-empty__starters" role="group" aria-label="Starter prompts">
+              {EMPTY_THREAD_STARTERS.map((starter) => (
+                <button
+                  key={starter.label}
+                  type="button"
+                  className="lc-thread-empty__card"
+                  disabled={sendBusy}
+                  onClick={() => onPrefillDraft?.(starter.prompt)}
+                >
+                  <span className="lc-thread-empty__card-head">
+                    <span className="lc-thread-empty__card-icon" aria-hidden="true">
+                      <Icon name={starter.icon} />
+                    </span>
+                    <span>{starter.label}</span>
+                  </span>
+                  <span className="lc-thread-empty__card-prompt">{starter.prompt}</span>
+                </button>
+              ))}
+            </div>
+          </div>
         )}
 
         <PersistedMessages

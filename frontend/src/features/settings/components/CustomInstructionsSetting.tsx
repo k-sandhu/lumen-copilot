@@ -19,7 +19,8 @@ const MAX_CHARS = 2000;
 function describeError(error: unknown): string {
   if (error instanceof ApiError) {
     if (error.status === 401) return 'Your session has expired. Sign in again.';
-    if (error.status === 422) return 'Those instructions are too long. Keep them under 2000 characters.';
+    if (error.status === 422)
+      return 'Those instructions are too long. Keep them under 2000 characters.';
     return error.displayMessage;
   }
   if (error instanceof Error) return error.message;
@@ -66,30 +67,37 @@ export function CustomInstructionsSetting() {
 
   if (prefs.isLoading) {
     return (
-      <section aria-labelledby="settings-instructions-heading" className="rounded-lg border border-border">
-        <header className="border-b border-border px-4 py-3">
+      <section aria-labelledby="settings-instructions-heading">
+        <header className="border-b border-border px-5 py-4">
           <h2 id="settings-instructions-heading" className="text-sm font-semibold text-foreground">
             Custom instructions
           </h2>
         </header>
-        <p className="p-4 text-xs text-foreground-muted">Loading…</p>
+        <div role="status" aria-busy="true" aria-live="polite" className="space-y-3 p-5">
+          <span className="sr-only">Loading…</span>
+          <div className="lc-skeleton" style={{ width: '100%', height: 108 }} aria-hidden="true" />
+          <div className="flex items-center justify-between" aria-hidden="true">
+            <div className="lc-skeleton" style={{ width: 64, height: 12 }} />
+            <div className="lc-skeleton" style={{ width: 72, height: 32 }} />
+          </div>
+        </div>
       </section>
     );
   }
 
   return (
-    <section aria-labelledby="settings-instructions-heading" className="rounded-lg border border-border">
-      <header className="border-b border-border px-4 py-3">
+    <section aria-labelledby="settings-instructions-heading">
+      <header className="border-b border-border px-5 py-4">
         <h2 id="settings-instructions-heading" className="text-sm font-semibold text-foreground">
           Custom instructions
         </h2>
         <p className="mt-0.5 text-xs text-foreground-muted">
-          Standing context added to the start of every chat (your persona, tone, or
-          preferences). Grounding and citations always still apply.
+          Standing context added to the start of every chat (your persona, tone, or preferences).
+          Grounding and citations always still apply.
         </p>
       </header>
 
-      <div className="space-y-3 p-4">
+      <div className="space-y-3 p-5">
         {prefs.isError ? (
           <p role="alert" className="text-xs text-danger">
             Couldn&apos;t load your instructions. Please try again.
@@ -110,13 +118,17 @@ export function CustomInstructionsSetting() {
           rows={6}
           placeholder="e.g. Always answer concisely and prefer bullet points."
           aria-describedby="settings-instructions-count"
-          className="block w-full resize-y rounded-md border border-border bg-surface p-2 text-sm text-foreground disabled:opacity-50"
+          className="block w-full resize-y rounded-[var(--r-md)] border border-border bg-surface p-3 text-sm text-foreground transition-colors focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/30 disabled:opacity-50"
         />
 
         <div className="flex items-center justify-between gap-3">
           <span
             id="settings-instructions-count"
-            className={overCap ? 'text-xs text-danger' : 'text-xs text-foreground-muted'}
+            className={
+              overCap
+                ? 'text-xs font-medium text-danger tabular-nums'
+                : 'text-xs text-foreground-muted tabular-nums'
+            }
             aria-live="polite"
           >
             {draft.length} / {MAX_CHARS}
@@ -125,7 +137,7 @@ export function CustomInstructionsSetting() {
             type="button"
             onClick={onSave}
             disabled={saving || overCap || !dirty}
-            className="rounded-md border border-accent bg-accent/10 px-3 py-1.5 text-sm font-medium text-foreground hover:bg-accent/20 disabled:opacity-50"
+            className="lc-btn-primary"
           >
             {saving ? 'Saving…' : 'Save'}
           </button>
@@ -134,7 +146,9 @@ export function CustomInstructionsSetting() {
         {status ? (
           <p
             role={status.kind === 'error' ? 'alert' : 'status'}
-            className={status.kind === 'error' ? 'text-xs text-danger' : 'text-xs text-foreground-muted'}
+            className={
+              status.kind === 'error' ? 'text-xs text-danger' : 'text-xs text-foreground-muted'
+            }
           >
             {status.message}
           </p>

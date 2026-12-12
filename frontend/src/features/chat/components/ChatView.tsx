@@ -22,14 +22,21 @@ import { ApiError } from '@/api';
 import type { ChatModelInfo, Message, SendMessageRequest } from '@/api';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { WorkspacePanel } from '@/components/workspacePanels/WorkspacePanel';
-import { Icon } from '@/ui';
+import { Icon, type IconName } from '@/ui';
+import { usePrincipalAbortScope } from '@/lib/usePrincipalAbortScope';
 import { usePreferences, useUpdatePreferences } from '@/features/preferences';
 import { useModels } from '@/features/models';
 import { useChatStore, type ViewerTarget } from '../model/chatStore';
 import { availabilityFromEffectiveScope, modesFromEffectiveScope } from '../model/presentation';
 import { fromRestCitation, type UiCitation } from '../model/citation';
 import '../chat.css';
-import { useChatSession, useMessages, useSendMessage, useUpdateSession } from '../model/queries';
+import {
+  useChatSession,
+  useCreateSession,
+  useMessages,
+  useSendMessage,
+  useUpdateSession,
+} from '../model/queries';
 import type { SessionRoute } from '../model/sessionRoute';
 import { useChatStream } from '../model/useChatStream';
 import { useQueryClient } from '@tanstack/react-query';
@@ -54,6 +61,32 @@ function rejectedModel(error: unknown): boolean {
 const EMPTY_MODELS: ChatModelInfo[] = [];
 const EMPTY_MESSAGES: Message[] = [];
 
+const WELCOME_CARDS: {
+  title: string;
+  description: string;
+  icon: IconName;
+  prompt: string;
+}[] = [
+  {
+    title: 'Grounded in Spaces',
+    description: 'Search uploaded files and connected sources using your exact permissions.',
+    icon: 'inbox',
+    prompt: 'Summarize the key takeaways from my latest Spaces documents',
+  },
+  {
+    title: 'Verified citations',
+    description: 'Every claim links to its source passage so you can inspect and verify.',
+    icon: 'shield-check',
+    prompt: 'Find the most important decisions across my files and cite each source',
+  },
+  {
+    title: 'Code & artifacts',
+    description: 'Run Python analysis in a sandbox and generate downloadable reports or charts.',
+    icon: 'package',
+    prompt: 'Analyze the numbers in my recent documents and create a summary table',
+  },
+];
+
 export interface ChatViewProps {
   /** The URL binding for the open session (#380); omitted → store-only. */
   sessionRoute?: SessionRoute;
@@ -67,6 +100,7 @@ export function ChatView({ sessionRoute }: ChatViewProps = {}) {
   const storeSessionId = useChatStore((s) => s.activeSessionId);
   const openSession = useChatStore((s) => s.openSession);
   const closeSession = useChatStore((s) => s.closeSession);
+  const setDraft = useChatStore((s) => s.setDraft);
   const clearDraft = useChatStore((s) => s.clearDraft);
   const storeStreamId = useChatStore((s) => s.activeStreamId);
   const routedSessionId = sessionRoute?.sessionId;
@@ -161,6 +195,27 @@ export function ChatView({ sessionRoute }: ChatViewProps = {}) {
     [openSession, navigateSession, routedSessionId],
   );
 
+  const createSession = useCreateSession();
+  const createSessionMutate = createSession.mutate;
+  const creationScope = usePrincipalAbortScope();
+  const handleStartChat = useCallback(
+    (initialPrompt?: string) => {
+      const signal = creationScope.current?.signal;
+      if (!signal || signal.aborted) return;
+      createSessionMutate(
+        { body: {}, signal },
+        {
+          onSuccess: (session) => {
+            if (signal.aborted) return;
+            if (initialPrompt) setDraft(session.id, initialPrompt);
+            openAndClose(session.id);
+          },
+        },
+      );
+    },
+    [creationScope, createSessionMutate, setDraft, openAndClose],
+  );
+
   return (
     <div className="lc-chat">
       <WorkspacePanel
@@ -232,24 +287,75 @@ export function ChatView({ sessionRoute }: ChatViewProps = {}) {
           </ErrorBoundary>
         ) : (
           <div className="lc-chat-empty">
-            <div className="lc-chat-empty__logo" aria-hidden="true">
-              <Icon name="sparkles" />
+            <div className="lc-empty-hero lc-chat-empty__card">
+              <div className="lc-chat-empty__logo" aria-hidden="true">
+                <Icon name="sparkles" />
+              </div>
+              <div className="lc-chat-empty__head">
+                <h2 className="lc-chat-empty__title">Ask across your work</h2>
+                <p className="lc-chat-empty__sub">
+                  Pick a chat from the sidebar or start a new one. Every answer is grounded in your
+                  permitted sources and cited so you can verify it.
+                </p>
+              </div>
+              {unavailable && (
+                // Deliberately one message for "deleted", "never existed", and
+                // "someone else's": the 404 does not say which (INV-1/INV-2).
+                <p role="status" className="lc-chat-empty__notice">
+                  This chat isn’t available. It may have been deleted, or the link may be wrong.
+                </p>
+              )}
+              {createSession.isError && (
+                <p role="alert" className="lc-chat-empty__error">
+                  Couldn’t start a new chat. Try again.
+                </p>
+              )}
+              <div className="lc-empty-hero__actions">
+                <button
+                  type="button"
+                  className="lc-btn-primary"
+                  disabled={createSession.isPending}
+                  onClick={() => handleStartChat()}
+                >
+                  <Icon name="plus" />
+                  {createSession.isPending ? 'Creating…' : 'Start a new chat'}
+                </button>
+                <a className="lc-btn-secondary" href="/databases">
+                  <Icon name="database" /> Ask a database
+                </a>
+              </div>
+              <div className="lc-empty-hero__grid lc-chat-empty__grid">
+                {WELCOME_CARDS.map((card) => (
+                  <button
+                    key={card.title}
+                    type="button"
+                    className="lc-empty-hero__tile lc-chat-empty__tile"
+                    disabled={createSession.isPending}
+                    onClick={() => handleStartChat(card.prompt)}
+                  >
+                    <span className="lc-empty-hero__tile-head">
+                      <span className="lc-chat-empty__tile-icon" aria-hidden="true">
+                        <Icon name={card.icon} />
+                      </span>
+                      <span>{card.title}</span>
+                      <Icon name="arrow-up-right" className="lc-chat-empty__tile-arrow" />
+                    </span>
+                    <p>{card.description}</p>
+                  </button>
+                ))}
+              </div>
+              <div className="lc-chat-empty__trust" aria-label="Workspace guarantees">
+                <span className="lc-chat-empty__badge">
+                  <Icon name="shield-check" /> Permissioned retrieval
+                </span>
+                <span className="lc-chat-empty__badge">
+                  <Icon name="file-text" /> Inline citations
+                </span>
+                <span className="lc-chat-empty__badge">
+                  <Icon name="eye" /> Audit logged
+                </span>
+              </div>
             </div>
-            <h2 className="lc-chat-empty__title">Ask across your work</h2>
-            {unavailable && (
-              // Deliberately one message for "deleted", "never existed", and
-              // "someone else's": the 404 does not say which (INV-1/INV-2).
-              <p role="status" className="lc-chat-empty__notice">
-                This chat isn’t available. It may have been deleted, or the link may be wrong.
-              </p>
-            )}
-            <p className="lc-chat-empty__sub">
-              Pick a chat from the sidebar or start a new one. Every answer is grounded in your
-              permitted sources and cited so you can verify it.
-            </p>
-            <a className="lc-chat__database" href="/databases">
-              <Icon name="database" /> Ask a database
-            </a>
           </div>
         )}
       </div>
@@ -465,6 +571,10 @@ function ActiveSession({
   // view remounts per session, key=sessionId) and written back on every change.
   // Not a subscription — typing must not re-render the conversation.
   const [initialDraft] = useState(() => useChatStore.getState().drafts[sessionId] ?? '');
+  const [draftPrefill, setDraftPrefill] = useState<{ text: string; seq: number } | null>(null);
+  const onPrefillDraft = useCallback((text: string) => {
+    setDraftPrefill((prev) => ({ text, seq: (prev?.seq ?? 0) + 1 }));
+  }, []);
   const setDraft = useChatStore((s) => s.setDraft);
   const onDraftChange = useCallback(
     (text: string) => setDraft(sessionId, text),
@@ -831,6 +941,7 @@ function ActiveSession({
           live={live}
           onRetryStream={onRetryStream}
           onSendText={onSend}
+          onPrefillDraft={onPrefillDraft}
           sendBusy={busy || !model}
           suggestions={followUps}
           onOpenCitation={onOpenCitation}
@@ -944,6 +1055,7 @@ function ActiveSession({
           onPinDocument={pinDocument}
           onUnpinDocument={unpinDocument}
           initialDraft={initialDraft}
+          prefill={draftPrefill}
           onDraftChange={onDraftChange}
         />
       </div>

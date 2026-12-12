@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import type { HomeLayout } from '@/api';
 import { WorkspacePanel } from '@/components/workspacePanels/WorkspacePanel';
@@ -13,6 +13,12 @@ const LAYOUTS: Record<HomeLayout, { label: string; title: string }> = {
   start_task: { label: 'Start a task', title: 'Start a task' },
   team_workspace: { label: 'Team workspace', title: 'Team workspace' },
 };
+
+const STARTER_PROMPTS = [
+  'Summarize my latest uploaded documents',
+  'Find key action items across recent files',
+  'Draft a brief with verified citations',
+] as const;
 
 const ACTIONS: { href: string; label: string; detail: string; icon: IconName }[] = [
   {
@@ -50,6 +56,7 @@ function AccountHome() {
   const preference = useHomeLayout();
   const [iteration, setIteration] = useState(0);
   const [question, setQuestion] = useState('');
+  const inputRef = useRef<HTMLInputElement>(null);
   const start = useStartQuestion();
   const { layout } = preference;
   const taskLayout = layout === 'start_task';
@@ -64,32 +71,38 @@ function AccountHome() {
     <div className="lc-home" data-layout={layout}>
       <div className="lc-home__page">
         <div className="lc-home__tools">
-          <label className="lc-home__picker">
-            Home layout
-            <select
-              value={layout}
-              aria-disabled={preference.pending || preference.loading}
-              onChange={(event) => {
-                if (preference.pending || preference.loading) return;
-                const choice = event.target.value as HomeLayout;
-                if (choice !== layout) preference.select(choice);
-              }}
+          <div className="lc-home__trust">
+            <Icon name="shield-check" />
+            <span>Permissioned · Cited · Auditable</span>
+          </div>
+          <div className="lc-home__controls">
+            <label className="lc-home__picker">
+              Home layout
+              <select
+                value={layout}
+                aria-disabled={preference.pending || preference.loading}
+                onChange={(event) => {
+                  if (preference.pending || preference.loading) return;
+                  const choice = event.target.value as HomeLayout;
+                  if (choice !== layout) preference.select(choice);
+                }}
+              >
+                {Object.entries(LAYOUTS).map(([value, info]) => (
+                  <option value={value} key={value}>
+                    {info.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button
+              className="lc-home__text-button"
+              type="button"
+              disabled={preference.pending || preference.loading || preference.readError}
+              onClick={() => preference.select(null)}
             >
-              {Object.entries(LAYOUTS).map(([value, info]) => (
-                <option value={value} key={value}>
-                  {info.label}
-                </option>
-              ))}
-            </select>
-          </label>
-          <button
-            className="lc-home__text-button"
-            type="button"
-            disabled={preference.pending || preference.loading || preference.readError}
-            onClick={() => preference.select(null)}
-          >
-            Reset layout
-          </button>
+              Reset layout
+            </button>
+          </div>
         </div>
         <p className="sr-only" role="status">
           {preference.pending
@@ -117,10 +130,17 @@ function AccountHome() {
 
         <div className="lc-home__hero">
           <div className="lc-home__intro">
+            <div className="lc-home__eyebrow">
+              <Icon name="sparkles" />
+              <span>Lumen Workspace</span>
+            </div>
             <h1>{LAYOUTS[layout].title}</h1>
             <form className="lc-home__question" onSubmit={ask}>
-              <Icon name="sparkles" />
+              <span className="lc-home__question-icon" aria-hidden="true">
+                <Icon name="sparkles" />
+              </span>
               <input
+                ref={inputRef}
                 aria-label="Ask Lumen"
                 placeholder="Ask Lumen about your work"
                 required
@@ -137,6 +157,23 @@ function AccountHome() {
                 <span>{start.isPending ? 'Opening chat…' : 'Continue in chat'}</span>
               </button>
             </form>
+            <div className="lc-home__starters" role="group" aria-label="Suggested prompts">
+              {STARTER_PROMPTS.map((prompt) => (
+                <button
+                  key={prompt}
+                  type="button"
+                  className="lc-home__starter"
+                  disabled={start.isPending}
+                  onClick={() => {
+                    setQuestion(prompt);
+                    inputRef.current?.focus();
+                  }}
+                >
+                  <Icon name="sparkles" />
+                  <span>{prompt}</span>
+                </button>
+              ))}
+            </div>
             {start.isError && (
               <p className="lc-home__notice" role="alert">
                 Couldn’t start a chat. Try again.
@@ -147,12 +184,14 @@ function AccountHome() {
           <nav className="lc-home__actions" aria-label="Start working">
             {ACTIONS.map(({ href, label, detail, icon }) => (
               <Link to={href} key={href} className="lc-home__action">
-                <Icon name={icon} />
-                <span>
+                <span className="lc-home__action-icon" aria-hidden="true">
+                  <Icon name={icon} />
+                </span>
+                <span className="lc-home__action-text">
                   {label}
                   {taskLayout && <small>{detail}</small>}
                 </span>
-                {taskLayout && <Icon name="arrow-up-right" />}
+                {taskLayout && <Icon name="arrow-up-right" className="lc-home__action-arrow" />}
               </Link>
             ))}
           </nav>

@@ -18,6 +18,7 @@
  */
 import { useEffect, useId, useRef, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
+import { Icon } from '@/ui';
 import { hasCapability, type Capability } from '../model/capabilities';
 import { useCurrentUser } from '../model/queries';
 
@@ -40,29 +41,50 @@ export function RequireCapability({
 
   if (me.isPending) {
     return (
-      <div
-        role="status"
-        aria-live="polite"
-        className="flex flex-1 items-center justify-center p-6 text-sm text-foreground-muted"
-      >
-        Checking access…
+      <div className="flex flex-1 items-center justify-center bg-[var(--bg)] p-6">
+        <div
+          role="status"
+          aria-live="polite"
+          className="lc-surface-card flex w-full max-w-xs flex-col items-center gap-4 px-7 py-8 text-center"
+        >
+          <span
+            aria-hidden="true"
+            className="grid h-12 w-12 place-items-center rounded-xl text-[var(--accent-contrast)] shadow-md"
+            style={{ background: 'var(--accent-grad)' }}
+          >
+            <Icon name="shield-check" className="!h-6 !w-6" />
+          </span>
+          <p className="text-sm font-medium text-foreground">Checking access…</p>
+          <div className="lc-skeleton w-full" style={{ height: 6 }} aria-hidden="true" />
+        </div>
       </div>
     );
   }
 
   if (me.isError) {
     return (
-      <div role="alert" className="space-y-2 p-6 text-sm">
-        <p className="font-medium text-danger">Couldn’t verify your access</p>
-        <p className="text-foreground-muted">Your account details didn’t load. Try again.</p>
-        <button
-          type="button"
-          onClick={() => void me.refetch()}
-          disabled={me.isFetching}
-          className="rounded-md border border-border bg-surface px-3 py-1.5 hover:bg-surface-muted disabled:opacity-60"
+      <div className="flex flex-1 items-center justify-center bg-[var(--bg)] p-6">
+        <div
+          role="alert"
+          className="lc-surface-card flex w-full max-w-md flex-col items-center gap-3 p-7 text-center text-sm"
         >
-          {me.isFetching ? 'Retrying…' : 'Retry'}
-        </button>
+          <span
+            aria-hidden="true"
+            className="grid h-12 w-12 place-items-center rounded-xl border border-danger/30 bg-danger/10 text-danger"
+          >
+            <Icon name="alert-triangle" className="!h-6 !w-6" />
+          </span>
+          <p className="font-semibold text-foreground">Couldn’t verify your access</p>
+          <p className="text-foreground-muted">Your account details didn’t load. Try again.</p>
+          <button
+            type="button"
+            onClick={() => void me.refetch()}
+            disabled={me.isFetching}
+            className="lc-btn-secondary mt-1"
+          >
+            {me.isFetching ? 'Retrying…' : 'Retry'}
+          </button>
+        </div>
       </div>
     );
   }
@@ -89,30 +111,37 @@ function Forbidden({
   }, []);
 
   return (
-    <section
-      aria-labelledby={headingId}
-      className="mx-auto flex max-w-md flex-1 flex-col justify-center gap-3 p-6 text-sm"
-    >
-      <h1
-        id={headingId}
-        ref={headingRef}
-        tabIndex={-1}
-        className="text-lg font-semibold focus:outline-none"
+    <div className="flex flex-1 items-center justify-center bg-[var(--bg)] p-6">
+      <section
+        aria-labelledby={headingId}
+        className="lc-surface-card flex w-full max-w-md flex-col items-center gap-4 p-8 text-center text-sm"
       >
-        You don’t have access to {resourceLabel}
-      </h1>
-      <p className="text-foreground-muted">
-        {resourceLabel.charAt(0).toUpperCase() + resourceLabel.slice(1)} is available to{' '}
-        {allowedLabel}. Ask a tenant admin if you need access.
-      </p>
-      <p>
-        <Link
-          to="/chat"
-          className="inline-flex rounded-md border border-border px-3 py-1.5 hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+        <span
+          aria-hidden="true"
+          className="grid h-12 w-12 place-items-center rounded-xl border border-[var(--accent-line)] bg-[var(--accent-weak)] text-[var(--accent-strong)]"
         >
-          Back to Assistant
-        </Link>
-      </p>
-    </section>
+          <Icon name="lock" className="!h-6 !w-6" />
+        </span>
+        <div className="space-y-1.5">
+          <h1
+            id={headingId}
+            ref={headingRef}
+            tabIndex={-1}
+            className="text-lg font-semibold tracking-tight text-foreground focus:outline-none"
+          >
+            You don’t have access to {resourceLabel}
+          </h1>
+          <p className="leading-relaxed text-foreground-muted">
+            {resourceLabel.charAt(0).toUpperCase() + resourceLabel.slice(1)} is available to{' '}
+            {allowedLabel}. Ask a tenant admin if you need access.
+          </p>
+        </div>
+        <div className="pt-1">
+          <Link to="/chat" className="lc-btn-secondary no-underline">
+            Back to Assistant
+          </Link>
+        </div>
+      </section>
+    </div>
   );
 }

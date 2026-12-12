@@ -118,7 +118,7 @@ export function ExportButton({ events }: ExportButtonProps) {
         disabled={disabled}
         aria-busy={pending}
         aria-describedby={descriptionId}
-        className="inline-flex items-center gap-1.5 rounded-md border border-border bg-surface px-3 py-1.5 text-sm font-medium hover:bg-surface-muted disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+        className="lc-btn-secondary"
       >
         <Icon name="arrow-up-right" />
         {pending ? 'Exporting…' : 'Export CSV'}

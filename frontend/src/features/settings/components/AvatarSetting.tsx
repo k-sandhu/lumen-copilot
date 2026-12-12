@@ -117,8 +117,8 @@ export function AvatarSetting() {
   };
 
   return (
-    <section aria-labelledby="settings-avatar-heading" className="rounded-lg border border-border">
-      <header className="border-b border-border px-4 py-3">
+    <section aria-labelledby="settings-avatar-heading">
+      <header className="border-b border-border px-5 py-4">
         <h2 id="settings-avatar-heading" className="text-sm font-semibold text-foreground">
           Profile picture
         </h2>
@@ -128,14 +128,14 @@ export function AvatarSetting() {
         </p>
       </header>
 
-      <div className="space-y-5 p-4">
+      <div className="space-y-5 p-5">
         {toast ? (
           <div
             role={toast.kind === 'error' ? 'alert' : 'status'}
             className={
               toast.kind === 'error'
-                ? 'rounded-md border border-danger/40 bg-danger/5 p-3 text-sm'
-                : 'rounded-md border border-border bg-surface-muted p-3 text-sm'
+                ? 'rounded-[var(--r-md)] border border-danger/40 bg-danger/5 p-3 text-sm'
+                : 'rounded-[var(--r-md)] border border-border bg-surface-muted p-3 text-sm'
             }
           >
             <div className="flex items-center justify-between gap-3">
@@ -143,7 +143,7 @@ export function AvatarSetting() {
               <button
                 type="button"
                 onClick={() => setToast(null)}
-                className="rounded-md border border-border px-2 py-0.5 text-xs hover:bg-surface"
+                className="lc-btn-secondary !min-h-[26px] !px-2 !text-xs"
               >
                 Dismiss
               </button>
@@ -154,11 +154,11 @@ export function AvatarSetting() {
         {/* Current avatar */}
         <div className="flex items-center gap-4">
           <div
-            className="flex h-16 w-16 flex-none items-center justify-center overflow-hidden rounded-full border border-border bg-surface-muted text-sm font-medium text-foreground-muted"
+            className="flex h-16 w-16 flex-none items-center justify-center overflow-hidden rounded-full border border-[var(--accent-line)] bg-[var(--accent-weak)] text-sm font-semibold text-[var(--accent-strong)] shadow-sm"
             aria-hidden="true"
           >
             {me.isLoading ? (
-              <span className="text-xs">…</span>
+              <div className="lc-skeleton h-full w-full !rounded-full" />
             ) : visibleImage ? (
               <img
                 src={visibleImage}
@@ -173,19 +173,23 @@ export function AvatarSetting() {
           <div className="text-sm">
             <div className="font-medium text-foreground">Current picture</div>
             <div className="text-xs text-foreground-muted">
-              {me.isLoading
-                ? 'Loading…'
-                : me.isError
-                  ? 'Could not load your current picture.'
-                  : currentAvatarUrl
-                    ? 'A custom picture is set.'
-                    : 'No custom picture — your initials are shown.'}
+              {me.isLoading ? (
+                <span role="status" aria-live="polite">
+                  Loading…
+                </span>
+              ) : me.isError ? (
+                'Could not load your current picture.'
+              ) : currentAvatarUrl ? (
+                'A custom picture is set.'
+              ) : (
+                'No custom picture — your initials are shown.'
+              )}
             </div>
           </div>
         </div>
 
         {/* File picker + preview */}
-        <div className="flex flex-col gap-2">
+        <div className="flex flex-col gap-2.5 rounded-[var(--r-md)] border border-dashed border-[var(--border-strong)] bg-surface-muted/40 p-4">
           <label htmlFor="avatar-file" className="text-xs font-medium text-foreground">
             Choose an image
           </label>
@@ -196,7 +200,7 @@ export function AvatarSetting() {
             accept={ACCEPT_ATTR}
             disabled={saving}
             onChange={handleSelect}
-            className="block w-full text-sm text-foreground file:mr-3 file:rounded-md file:border file:border-border file:bg-surface file:px-3 file:py-1.5 file:text-sm file:font-medium hover:file:bg-surface-muted disabled:opacity-50"
+            className="block w-full text-sm text-foreground file:mr-3 file:rounded-[var(--r-md)] file:border file:border-border file:bg-surface file:px-3 file:py-1.5 file:text-xs file:font-medium file:text-foreground hover:file:bg-surface-muted disabled:opacity-50"
           />
           {previewUrl ? (
             <div className="mt-1 flex items-center gap-3">
@@ -205,7 +209,7 @@ export function AvatarSetting() {
                 src={previewUrl}
                 alt="Selected picture preview"
                 data-testid="avatar-preview"
-                className="h-12 w-12 rounded-full border border-border object-cover"
+                className="h-12 w-12 rounded-full border border-border object-cover shadow-sm"
               />
             </div>
           ) : null}
@@ -217,7 +221,7 @@ export function AvatarSetting() {
             type="button"
             onClick={handleUpload}
             disabled={saving || file === null}
-            className="rounded-md border border-accent bg-accent/10 px-3 py-1.5 text-sm font-medium text-foreground hover:bg-accent/20 disabled:opacity-50"
+            className="lc-btn-primary"
           >
             {uploadMutation.isPending ? 'Uploading…' : 'Upload'}
           </button>
@@ -225,7 +229,7 @@ export function AvatarSetting() {
             type="button"
             onClick={handleRemove}
             disabled={saving || (!currentAvatarUrl && !me.isLoading)}
-            className="rounded-md border border-border px-3 py-1.5 text-sm font-medium text-foreground hover:bg-surface-muted disabled:opacity-50"
+            className="lc-btn-secondary"
           >
             {clearMutation.isPending ? 'Removing…' : 'Remove'}
           </button>

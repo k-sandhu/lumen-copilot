@@ -29,7 +29,7 @@
   --lc-panel-default-height: 100%;
   min-height: 0;
   border-right: 1px solid var(--border);
-  background: color-mix(in srgb, var(--surface) 45%, transparent);
+  background: var(--surface);
 }
 .lc-chat__main {
   display: flex;
@@ -97,10 +97,149 @@
   max-width: calc(840px * var(--space));
   margin: 0 auto;
   width: 100%;
-  padding: calc(28px * var(--space));
+  padding: calc(24px * var(--space)) calc(28px * var(--space));
   display: flex;
   flex-direction: column;
-  gap: calc(26px * var(--space));
+  gap: calc(22px * var(--space));
+}
+.lc-thread--empty {
+  min-height: 100%;
+  justify-content: center;
+  padding-block: clamp(1.5rem, 6vh, 4rem);
+}
+
+/* empty active thread welcome card */
+.lc-thread-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: calc(12px * var(--space));
+  padding: clamp(1.5rem, 3.5vw, 2.5rem) clamp(1.25rem, 3vw, 2rem);
+  border: 1px solid var(--border);
+  border-radius: var(--r-xl);
+  background: radial-gradient(
+      ellipse 64% 58% at 50% 0%,
+      color-mix(in srgb, var(--accent) 11%, transparent),
+      transparent 72%
+    ),
+    var(--surface);
+  box-shadow: var(--shadow-sm);
+}
+.lc-thread-empty__icon {
+  width: calc(46px * var(--fs));
+  height: calc(46px * var(--fs));
+  border-radius: var(--r-lg);
+  display: grid;
+  place-items: center;
+  background: var(--accent-grad);
+  color: var(--accent-contrast);
+  box-shadow:
+    0 0 0 4px color-mix(in srgb, var(--accent) 14%, transparent),
+    var(--shadow-sm);
+}
+.lc-thread-empty__icon .lc-icon {
+  width: calc(22px * var(--fs));
+  height: calc(22px * var(--fs));
+  color: var(--accent-contrast);
+}
+.lc-thread-empty__title {
+  margin: 0;
+  font-size: calc(17px * var(--fs));
+  font-weight: 660;
+  letter-spacing: -0.02em;
+  color: var(--text);
+}
+.lc-thread-empty__tips {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: calc(8px * var(--space));
+}
+.lc-thread-empty__tip {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(6px * var(--space));
+  padding: calc(4px * var(--space)) calc(10px * var(--space));
+  border-radius: var(--r-full);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text-muted);
+  font-size: calc(12px * var(--fs));
+}
+.lc-thread-empty__tip .lc-icon {
+  width: calc(13px * var(--fs));
+  height: calc(13px * var(--fs));
+  color: var(--accent);
+}
+.lc-thread-empty__tip code {
+  font-family: var(--ds-font-mono);
+  font-weight: 650;
+  color: var(--accent-strong);
+}
+.lc-thread-empty__starters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(13rem, 100%), 1fr));
+  gap: calc(10px * var(--space));
+  width: 100%;
+  margin-top: calc(6px * var(--space));
+  padding-top: calc(16px * var(--space));
+  border-top: 1px solid var(--border);
+  text-align: left;
+}
+.lc-thread-empty__card {
+  display: flex;
+  flex-direction: column;
+  gap: calc(6px * var(--space));
+  padding: calc(12px * var(--space)) calc(14px * var(--space));
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background var(--dur-1) var(--ease),
+    border-color var(--dur-1) var(--ease),
+    box-shadow var(--dur-2) var(--ease),
+    transform var(--dur-2) var(--ease);
+}
+.lc-thread-empty__card:hover:not(:disabled) {
+  border-color: var(--accent-line);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+  transform: translateY(-1px);
+}
+.lc-thread-empty__card:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.lc-thread-empty__card-head {
+  display: flex;
+  align-items: center;
+  gap: calc(8px * var(--space));
+  font-size: calc(13px * var(--fs));
+  font-weight: 620;
+  color: var(--text);
+}
+.lc-thread-empty__card-icon {
+  display: grid;
+  place-items: center;
+  width: calc(24px * var(--fs));
+  height: calc(24px * var(--fs));
+  border-radius: var(--r-sm);
+  background: var(--accent-weak);
+  color: var(--accent-strong);
+  flex: none;
+}
+.lc-thread-empty__card-icon .lc-icon {
+  width: calc(13px * var(--fs));
+  height: calc(13px * var(--fs));
+}
+.lc-thread-empty__card-prompt {
+  font-size: calc(12px * var(--fs));
+  line-height: 1.45;
+  color: var(--text-muted);
 }
 
 .lc-turn {
@@ -124,12 +263,20 @@
   margin-bottom: calc(6px * var(--space));
   color: var(--text);
 }
-/* user turn body is a soft accent card; assistant prose sits flush */
+/* user turn body is a soft accent card; assistant sits on an elevated surface card */
 .lc-turn--user .lc-turn__body {
   background: var(--accent-weak);
   border: 1px solid var(--accent-line);
   border-radius: var(--r-lg);
-  padding: calc(12px * var(--space)) calc(15px * var(--space));
+  padding: calc(12px * var(--space)) calc(16px * var(--space));
+  box-shadow: var(--shadow-sm);
+}
+.lc-turn--assistant .lc-turn__body {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  padding: calc(15px * var(--space)) calc(18px * var(--space));
+  box-shadow: var(--shadow-sm);
 }
 .lc-turn--user .lc-turn__text {
   font-size: calc(14px * var(--fs));
@@ -149,13 +296,14 @@
   font-size: calc(11.5px * var(--fs));
   color: var(--accent-contrast);
   background: var(--accent-grad);
+  box-shadow: var(--shadow-sm);
   flex: none;
 }
 /* keep the user glyph on the density-scaled kit path, like the assistant mark */
 .lc-turn__avatar .lc-icon {
   width: calc(14px * var(--fs));
   height: calc(14px * var(--fs));
-  color: #fff;
+  color: var(--accent-contrast);
 }
 .lc-turn__logo {
   width: calc(30px * var(--fs));
@@ -164,14 +312,14 @@
   display: grid;
   place-items: center;
   background: var(--accent-grad);
-  color: #fff;
+  color: var(--accent-contrast);
   box-shadow: var(--shadow-sm);
   flex: none;
 }
 .lc-turn__logo .lc-icon {
   width: calc(18px * var(--fs));
   height: calc(18px * var(--fs));
-  color: #fff;
+  color: var(--accent-contrast);
 }
 
 /* model badge beside the "Lumen" name */
@@ -348,18 +496,20 @@
   display: flex;
   align-items: center;
   gap: calc(11px * var(--space));
-  padding: calc(9px * var(--space)) calc(11px * var(--space));
+  padding: calc(10px * var(--space)) calc(12px * var(--space));
   border-radius: var(--r-md);
   border: 1px solid var(--border);
   background: var(--surface-2);
   transition:
-    border-color var(--dur-1),
-    background var(--dur-1);
+    border-color var(--dur-1) var(--ease),
+    background var(--dur-1) var(--ease),
+    box-shadow var(--dur-1) var(--ease);
 }
 .lc-source-row:hover,
 .lc-source-row:focus-within {
   border-color: var(--accent-line);
   background: var(--surface);
+  box-shadow: var(--shadow-sm);
 }
 /* One card per document (#248): the title block flexes, the passage-number
    buttons and the permission pill are fixed siblings. */
@@ -586,8 +736,8 @@
 /* ---- composer (elevated, focus glow) ----------------------------------- */
 .lc-composer-wrap {
   flex: none;
-  border-top: 1px solid var(--border);
-  background: color-mix(in srgb, var(--surface) 70%, transparent);
+  border-top: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+  background: color-mix(in srgb, var(--surface) 74%, var(--bg));
   backdrop-filter: saturate(1.2) blur(8px);
   padding: calc(14px * var(--space)) calc(20px * var(--space)) calc(18px * var(--space));
 }
@@ -596,6 +746,10 @@
   margin: 0 auto;
 }
 .lc-composer__chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: calc(6px * var(--space));
   margin-bottom: calc(10px * var(--space));
 }
 .lc-composer__box {
@@ -604,14 +758,14 @@
   background: var(--surface);
   box-shadow: var(--shadow-md);
   transition:
-    border-color var(--dur-2),
-    box-shadow var(--dur-2);
+    border-color var(--dur-2) var(--ease),
+    box-shadow var(--dur-2) var(--ease);
 }
 .lc-composer__box:focus-within {
   border-color: var(--accent);
   box-shadow:
-    0 0 0 3px var(--accent-weak),
-    var(--shadow-md);
+    0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent),
+    var(--shadow-lg);
 }
 .lc-composer__input {
   display: block;
@@ -927,8 +1081,8 @@
   background: var(--surface-3);
 }
 .lc-histitem.is-active {
-  background: var(--surface);
-  border-color: var(--border);
+  background: var(--accent-weak);
+  border-color: var(--accent-line);
   box-shadow: var(--shadow-sm);
 }
 .lc-histitem__open {
@@ -1071,50 +1225,144 @@
 /* ---- empty / no-session hero ------------------------------------------ */
 .lc-chat-empty {
   flex: 1;
+  min-height: 0;
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: calc(14px * var(--space));
-  padding: calc(40px * var(--space));
-  text-align: center;
+  padding: clamp(1.25rem, 4vw, 2.75rem);
+}
+.lc-chat-empty__card {
+  width: 100%;
+  max-width: 52rem;
+}
+.lc-chat-empty__head {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: calc(6px * var(--space));
 }
 .lc-chat-empty__logo {
-  width: calc(52px * var(--fs));
-  height: calc(52px * var(--fs));
+  width: calc(56px * var(--fs));
+  height: calc(56px * var(--fs));
   border-radius: var(--r-lg);
   display: grid;
   place-items: center;
   background: var(--accent-grad);
-  color: #fff;
-  box-shadow: var(--shadow-md);
+  color: var(--accent-contrast);
+  box-shadow:
+    0 0 0 5px color-mix(in srgb, var(--accent) 16%, transparent),
+    var(--shadow-md);
 }
 .lc-chat-empty__logo .lc-icon {
   width: calc(26px * var(--fs));
   height: calc(26px * var(--fs));
-  color: #fff;
+  color: var(--accent-contrast);
 }
 .lc-chat-empty__title {
-  font-size: calc(18px * var(--fs));
+  margin: 0;
+  font-size: clamp(1.35rem, 2.2vw, 1.75rem);
   font-weight: 680;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.025em;
   color: var(--text);
 }
 /* #380: a /c/:sessionId the server answered 404 for (missing or not yours). */
 .lc-chat-empty__notice {
-  max-width: calc(360px * var(--fs));
-  padding: calc(8px * var(--space)) calc(12px * var(--space));
-  border: 1px solid var(--border);
+  margin: 0;
+  max-width: 44ch;
+  padding: calc(9px * var(--space)) calc(13px * var(--space));
+  border: 1px solid color-mix(in srgb, var(--warn) 34%, transparent);
   border-radius: var(--r-md);
-  font-size: calc(13.5px * var(--fs));
+  background: var(--warn-weak);
+  font-size: calc(13px * var(--fs));
   line-height: 1.5;
   color: var(--text);
 }
+.lc-chat-empty__error {
+  margin: 0;
+  font-size: calc(13px * var(--fs));
+  color: var(--danger);
+}
 .lc-chat-empty__sub {
-  max-width: calc(360px * var(--fs));
-  font-size: calc(13.5px * var(--fs));
+  margin: 0;
+  max-width: 50ch;
+  font-size: calc(14px * var(--fs));
   line-height: 1.55;
   color: var(--text-muted);
+}
+.lc-chat-empty__grid {
+  max-width: 100%;
+}
+.lc-chat-empty__tile {
+  cursor: pointer;
+  text-align: left;
+  width: 100%;
+  transition:
+    border-color var(--dur-1) var(--ease),
+    background var(--dur-1) var(--ease),
+    box-shadow var(--dur-2) var(--ease),
+    transform var(--dur-2) var(--ease);
+}
+.lc-chat-empty__tile:hover:not(:disabled) {
+  border-color: var(--accent-line);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+  transform: translateY(-1px);
+}
+.lc-chat-empty__tile:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.lc-chat-empty__tile-icon {
+  display: grid;
+  place-items: center;
+  width: calc(26px * var(--fs));
+  height: calc(26px * var(--fs));
+  border-radius: var(--r-sm);
+  background: var(--accent-weak);
+  color: var(--accent-strong);
+  flex: none;
+}
+.lc-chat-empty__tile-icon .lc-icon {
+  width: calc(14px * var(--fs));
+  height: calc(14px * var(--fs));
+  color: var(--accent-strong);
+}
+.lc-chat-empty__tile-arrow {
+  margin-left: auto;
+  color: var(--text-subtle);
+  transition:
+    color var(--dur-1) var(--ease),
+    transform var(--dur-1) var(--ease);
+}
+.lc-chat-empty__tile:hover:not(:disabled) .lc-chat-empty__tile-arrow {
+  color: var(--accent);
+  transform: translate(1px, -1px);
+}
+.lc-chat-empty__trust {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: calc(8px * var(--space));
+  margin-top: calc(4px * var(--space));
+}
+.lc-chat-empty__badge {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(5px * var(--space));
+  padding: calc(4px * var(--space)) calc(10px * var(--space));
+  border-radius: var(--r-full);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  font-size: calc(11.5px * var(--fs));
+  font-weight: 550;
+  color: var(--text-muted);
+}
+.lc-chat-empty__badge .lc-icon {
+  width: calc(13px * var(--fs));
+  height: calc(13px * var(--fs));
+  color: var(--ok);
 }
 
 /* ---- document-viewer / inspector head ---------------------------------- */
@@ -1405,10 +1653,11 @@
   display: flex;
   align-items: center;
   gap: calc(8px * var(--space));
-  padding: calc(6px * var(--space)) calc(16px * var(--space));
-  border-bottom: 1px solid var(--border);
-  background: var(--surface);
-  min-height: calc(38px * var(--space));
+  padding: calc(7px * var(--space)) calc(18px * var(--space));
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
+  background: color-mix(in srgb, var(--surface) 74%, var(--bg));
+  backdrop-filter: blur(8px);
+  min-height: calc(40px * var(--space));
 }
 .lc-chat__toolbar-spacer {
   flex: 1;
@@ -1417,17 +1666,27 @@
   display: inline-flex;
   align-items: center;
   gap: calc(6px * var(--space));
-  padding: calc(4px * var(--space)) calc(10px * var(--space));
+  padding: calc(5px * var(--space)) calc(11px * var(--space));
   border-radius: var(--r-full);
   border: 1px solid var(--border);
   background: var(--surface);
   color: var(--text-muted);
   font-size: calc(12px * var(--fs));
+  font-weight: 560;
+  box-shadow: var(--shadow-sm);
   cursor: pointer;
+  transition:
+    background var(--dur-1) var(--ease),
+    border-color var(--dur-1) var(--ease),
+    color var(--dur-1) var(--ease);
 }
 .lc-chat__toolbtn:hover {
-  background: var(--surface-3);
+  background: var(--surface-2);
+  border-color: var(--accent-line);
   color: var(--text);
+}
+.lc-chat__toolbtn:hover .lc-icon {
+  color: var(--accent);
 }
 .lc-chat__toolbtn .lc-icon {
   width: calc(13px * var(--fs));
@@ -1616,7 +1875,7 @@
   border-radius: calc(10px * var(--space));
   border: 1px solid var(--border);
   background: var(--surface);
-  box-shadow: var(--shadow-2, 0 8px 24px rgb(0 0 0 / 0.12));
+  box-shadow: var(--shadow-pop);
   z-index: 20;
   display: flex;
   flex-direction: column;
@@ -1701,7 +1960,7 @@
 
 /* ---- #434 round-1 remediation + research pass ---------------------------- */
 .lc-ctx-meter__fill--warn {
-  background: var(--warn, #d97706);
+  background: var(--warn);
 }
 .lc-ctx-meter__fill--hot {
   background: var(--danger);
@@ -1723,23 +1982,30 @@
 .lc-chat__database {
   display: inline-flex;
   align-items: center;
-  gap: 0.35rem;
-  min-block-size: 1.85rem;
-  padding-inline: 0.55rem;
+  gap: calc(6px * var(--space));
+  height: calc(28px * max(var(--fs), var(--space)));
+  padding: 0 calc(11px * var(--space));
   border: 1px solid var(--border);
-  border-radius: var(--r-sm, 0.35rem);
+  border-radius: var(--r-full);
   background: var(--surface);
   color: var(--text-muted);
-  font-size: 0.78rem;
+  font-size: calc(12px * var(--fs));
+  font-weight: 540;
+  transition:
+    background var(--dur-1) var(--ease),
+    border-color var(--dur-1) var(--ease),
+    color var(--dur-1) var(--ease);
 }
 .lc-chat__database:hover {
   color: var(--text);
+  border-color: var(--border-strong);
   background: var(--surface-3);
 }
 .lc-chat__database:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: var(--ring-w) solid var(--accent);
+  outline-offset: 2px;
 }
 .lc-chat__database svg {
-  inline-size: 0.9rem;
-  block-size: 0.9rem;
+  inline-size: calc(14px * var(--fs));
+  block-size: calc(14px * var(--fs));
 }

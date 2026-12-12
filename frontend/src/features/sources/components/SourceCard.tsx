@@ -91,21 +91,26 @@ export function SourceCard({
     <article
       aria-label={`Source: ${name}`}
       data-status={source.status}
-      className="flex min-w-0 flex-col gap-3 rounded-xl border border-border bg-surface p-4"
+      className="lc-surface-card lc-surface-card--interactive flex h-full min-w-0 flex-col gap-3.5 p-5"
     >
       {/* Top: glyph + name/detail + status badge */}
       <div className="flex min-w-0 items-start gap-3">
         <span
           aria-hidden="true"
-          className="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-surface-muted text-xs font-bold text-foreground-muted"
+          className={cn(
+            'grid h-10 w-10 shrink-0 place-items-center rounded-xl border text-xs font-bold tracking-tight',
+            managed
+              ? 'border-[var(--accent-line)] bg-[var(--accent-weak)] text-[var(--accent-strong)]'
+              : 'border-border bg-surface-muted text-foreground',
+          )}
         >
           {glyph}
         </span>
         <div className="min-w-0 grow">
-          <h3 className="truncate text-sm font-semibold" title={name}>
+          <h3 className="truncate text-sm font-semibold tracking-tight" title={name}>
             {name}
           </h3>
-          <p className="truncate text-xs text-foreground-muted" title={detail}>
+          <p className="mt-0.5 truncate text-xs text-foreground-muted" title={detail}>
             {detail}
           </p>
         </div>
@@ -197,13 +202,13 @@ export function SourceCard({
 
       {/* Actions — none at all for a non-admin on a managed source (INV-5) */}
       {canMutate ? (
-        <div className="mt-auto flex items-center gap-2 pt-1">
+        <div className="mt-auto flex items-center gap-2 border-t border-border pt-3">
           {showConnect ? (
             <button
               type="button"
               onClick={() => onConnect?.(source)}
               disabled={connecting || removing}
-              className="inline-flex items-center gap-1.5 rounded-md bg-accent px-2.5 py-1.5 text-xs font-medium text-white hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50"
+              className="lc-btn-primary !min-h-[30px] !px-2.5 !text-xs"
             >
               <Icon name="plug" className="shrink-0" />
               {connecting ? 'Starting…' : needsReauthorize ? 'Reauthorize' : 'Connect'}
@@ -213,7 +218,7 @@ export function SourceCard({
               type="button"
               onClick={() => onSync(source)}
               disabled={inFlight || removing}
-              className="inline-flex items-center gap-1.5 rounded-md border border-border px-2.5 py-1.5 text-xs font-medium hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50"
+              className="lc-btn-secondary !min-h-[30px] !px-2.5 !text-xs"
             >
               <Icon name="sparkles" className="shrink-0" />
               {inFlight ? 'Syncing…' : 'Sync now'}
@@ -224,7 +229,7 @@ export function SourceCard({
             onClick={() => onRemove(source)}
             disabled={removing}
             aria-label={`Remove ${name}`}
-            className="ml-auto inline-flex items-center gap-1.5 rounded-md border border-border px-2.5 py-1.5 text-xs font-medium text-danger hover:bg-danger/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-danger disabled:opacity-50"
+            className="ml-auto inline-flex min-h-[30px] items-center gap-1.5 rounded-[var(--r-md)] border border-border bg-surface px-2.5 text-xs font-medium text-danger transition-colors hover:border-danger/40 hover:bg-danger/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-danger disabled:opacity-50"
           >
             <Icon name="x" className="shrink-0" />
             Remove
@@ -248,5 +253,7 @@ export function SourceCard({
 /** The mirrored-ACL freshness pill (managed sources only). */
 function AclFreshness({ source }: { source: Extract<Source, { type: 'gdrive' }> }) {
   const acl = aclFreshness(source);
-  return <FreshnessPill label={acl.label} stale={acl.stale} title={source.acl_synced_at ?? undefined} />;
+  return (
+    <FreshnessPill label={acl.label} stale={acl.stale} title={source.acl_synced_at ?? undefined} />
+  );
 }

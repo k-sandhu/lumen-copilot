@@ -61,11 +61,13 @@ export function TaskListPane({
     setFilters(next);
   }
 
+  const hasActiveFilters = filters.mine || filters.status !== 'all';
+
   return (
     <section className="tasks-list tasks-card" aria-label="Tasks in this list">
-      <div className="tasks-card-header">
-        <div>
-          <p className="tasks-eyebrow">
+      <div className="tasks-card-header tasks-list__header">
+        <div className="tasks-list__heading">
+          <p className="tasks-kind-pill" data-kind={list.kind}>
             <Icon name={list.kind === 'team' ? 'user' : 'lock'} />{' '}
             {list.kind === 'team' ? 'Team list' : 'Personal list'}
           </p>
@@ -73,9 +75,10 @@ export function TaskListPane({
         </div>
         {list.kind === 'team' && (
           <button
-            className="tasks-button"
+            className="tasks-button tasks-button--compact"
             type="button"
             aria-expanded={members}
+            data-active={members || undefined}
             onClick={() => setMembers(!members)}
           >
             <Icon name="user" /> Members
@@ -95,9 +98,12 @@ export function TaskListPane({
         </WorkspacePanel>
       )}
       <QuickCreateTask listId={list.id} onCreated={page.reset} recheckList={recheckList} />
-      <div className="tasks-filters">
-        <label>
-          Assigned to
+      <div className="tasks-filters" role="group" aria-label="Filter tasks">
+        <span className="tasks-filters__icon" aria-hidden="true">
+          <Icon name="filter" />
+        </span>
+        <label className="tasks-filter-field">
+          <span>Assigned to</span>
           <select
             value={filters.mine ? 'mine' : 'everyone'}
             onChange={(event) => applyFilter({ ...filters, mine: event.target.value === 'mine' })}
@@ -106,8 +112,8 @@ export function TaskListPane({
             <option value="mine">Me</option>
           </select>
         </label>
-        <label>
-          Status
+        <label className="tasks-filter-field">
+          <span>Status</span>
           <select
             value={filters.status}
             onChange={(event) => {
@@ -123,6 +129,15 @@ export function TaskListPane({
             <option value="done">Completed</option>
           </select>
         </label>
+        {hasActiveFilters && (
+          <button
+            type="button"
+            className="tasks-filter-reset"
+            onClick={() => applyFilter({ mine: false, status: 'all' })}
+          >
+            Clear filters
+          </button>
+        )}
       </div>
       <TaskReadStatus
         waiting={tasks.isFetching}
@@ -136,36 +151,65 @@ export function TaskListPane({
         <>
           {tasks.data.items.length ? (
             <ul className="tasks-rows">
-              {tasks.data.items.map((task) => (
-                <li key={task.id}>
-                  <TaskLink className="tasks-row" to={taskHref(list.id, task.id)}>
-                    <span className="tasks-status-dot" data-done={!!task.completed_at}>
-                      {task.completed_at && <Icon name="check" />}
-                    </span>
-                    <span className="tasks-row-text">
-                      <strong>{task.title}</strong>
-                      <small>
-                        {task.completed_at ? 'Completed' : 'Open'} ·{' '}
-                        {memberNames.get(task.assignee_id) ?? 'Assignee unavailable'}
-                        {task.due_date && (
-                          <>
-                            {' '}
-                            · Due <time dateTime={task.due_date}>{task.due_date}</time>
-                          </>
-                        )}
-                      </small>
-                    </span>
-                    <Icon name="arrow-up-right" />
-                  </TaskLink>
-                </li>
-              ))}
+              {tasks.data.items.map((task) => {
+                const isDone = Boolean(task.completed_at);
+                const assigneeLabel = memberNames.get(task.assignee_id) ?? 'Assignee unavailable';
+                return (
+                  <li key={task.id}>
+                    <TaskLink
+                      className="tasks-row tasks-item-row"
+                      to={taskHref(list.id, task.id)}
+                      data-done={isDone || undefined}
+                    >
+                      <span className="tasks-status-dot" data-done={isDone}>
+                        {isDone && <Icon name="check" />}
+                      </span>
+                      <span className="tasks-row-text">
+                        <strong>{task.title}</strong>
+                        <span className="tasks-row-meta">
+                          <span className="tasks-status-pill" data-done={isDone}>
+                            {isDone ? 'Completed' : 'Open'}
+                          </span>
+                          <span className="tasks-meta-chip">
+                            <Icon name="user" /> {assigneeLabel}
+                          </span>
+                          {task.due_date && (
+                            <span className="tasks-due-chip">
+                              <Icon name="calendar" /> Due{' '}
+                              <time dateTime={task.due_date}>{task.due_date}</time>
+                            </span>
+                          )}
+                        </span>
+                      </span>
+                      <Icon name="arrow-up-right" className="tasks-row-chevron" />
+                    </TaskLink>
+                  </li>
+                );
+              })}
             </ul>
           ) : (
-            <p className="tasks-state">
-              {filters.mine || filters.status !== 'all'
-                ? 'No tasks match these filters.'
-                : 'Add your first task above.'}
-            </p>
+            <div className="tasks-empty-card">
+              <span className="tasks-empty-card__icon" aria-hidden="true">
+                <Icon name={hasActiveFilters ? 'filter' : 'inbox'} />
+              </span>
+              <strong>
+                {hasActiveFilters ? 'No tasks match these filters.' : 'Add your first task above.'}
+              </strong>
+              <p>
+                {hasActiveFilters
+                  ? 'Try broadening the assignee or status filter to view other items in this list.'
+                  : 'Type a title in the quick-add bar and press Enter to capture a task right away.'}
+              </p>
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  className="tasks-button tasks-button--compact"
+                  onClick={() => applyFilter({ mine: false, status: 'all' })}
+                >
+                  Reset filters
+                </button>
+              )}
+            </div>
           )}
           <TaskPager page={page} next={tasks.data.next_cursor} />
         </>

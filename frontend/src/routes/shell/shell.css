@@ -300,7 +300,7 @@
 .lc-shell__rail {
   grid-area: rail;
   border-right: 1px solid var(--border);
-  background: color-mix(in srgb, var(--surface) 55%, transparent);
+  background: color-mix(in srgb, var(--surface) 84%, var(--bg));
   display: flex;
   flex-direction: column;
   overflow: hidden;

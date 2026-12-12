@@ -146,34 +146,32 @@ export function SourcesPanel() {
   return (
     <div className="flex h-full min-h-0 flex-col">
       {/* Header */}
-      <header className="flex shrink-0 flex-wrap items-start justify-between gap-3 border-b border-border px-5 py-4">
-        <div className="min-w-0">
-          <h1 className="text-base font-semibold">Sources</h1>
-          <p className="mt-0.5 text-sm text-foreground-muted">
-            Connected systems Lumen reads from. Synced documents appear in Spaces with source
-            permissions applied.
-          </p>
+      <header className="lc-page-header">
+        <div className="lc-page-header__inner">
+          <div className="min-w-0">
+            <span className="lc-page-header__eyebrow">Integrations</span>
+            <h1 className="lc-page-header__title">Sources</h1>
+            <p className="lc-page-header__sub">
+              Connected systems Lumen reads from. Synced documents appear in Spaces with source
+              permissions applied.
+            </p>
+          </div>
+          <div className="lc-page-header__actions">
+            <button type="button" onClick={() => setAddOpen(true)} className="lc-btn-primary">
+              <Icon name="plug" className="shrink-0" />
+              Add source
+            </button>
+          </div>
         </div>
-        <button
-          type="button"
-          onClick={() => setAddOpen(true)}
-          className="inline-flex shrink-0 items-center gap-1.5 rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-white hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-        >
-          <Icon name="plug" className="shrink-0" />
-          Add source
-        </button>
       </header>
 
       {/* OAuth consent return banner (the frozen ?connect=ok|error contract) */}
       {connectReturn.result ? (
-        <ConnectReturnBanner
-          result={connectReturn.result}
-          onDismiss={connectReturn.dismiss}
-        />
+        <ConnectReturnBanner result={connectReturn.result} onDismiss={connectReturn.dismiss} />
       ) : null}
 
       <div className="min-h-0 flex-1">
-        <ScrollArea viewportClassName="px-5 py-5">
+        <ScrollArea viewportClassName="px-6 py-6">
           <Body
             query={query}
             items={items}
@@ -277,7 +275,13 @@ function Body({
 }) {
   if (query.isPending) return <LoadingGrid />;
   if (query.isError) {
-    return <ErrorState error={query.error} onRetry={() => void query.refetch()} busy={query.isFetching} />;
+    return (
+      <ErrorState
+        error={query.error}
+        onRetry={() => void query.refetch()}
+        busy={query.isFetching}
+      />
+    );
   }
   if (items.length === 0) return <EmptyState onAdd={onAdd} isAdmin={isAdmin} />;
 
@@ -366,7 +370,7 @@ function LoadingGrid() {
       <span className="sr-only">Loading connected sources…</span>
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         {[0, 1, 2, 3].map((i) => (
-          <div key={i} className="rounded-xl border border-border bg-surface p-4" aria-hidden="true">
+          <div key={i} className="lc-surface-card p-4" aria-hidden="true">
             <div className="lc-skeleton" style={{ width: '60%' }} />
             <div className="lc-skeleton" style={{ width: '40%', marginTop: 12, height: 24 }} />
           </div>
@@ -374,13 +378,9 @@ function LoadingGrid() {
       </div>
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
         {[0, 1, 2, 3, 4, 5].map((i) => (
-          <div
-            key={i}
-            className="h-48 rounded-xl border border-border bg-surface p-4"
-            aria-hidden="true"
-          >
+          <div key={i} className="lc-surface-card h-52 p-5" aria-hidden="true">
             <div className="flex gap-3">
-              <div className="lc-skeleton" style={{ width: 40, height: 40, borderRadius: 8 }} />
+              <div className="lc-skeleton" style={{ width: 42, height: 42, borderRadius: 10 }} />
               <div className="grow space-y-2">
                 <div className="lc-skeleton" style={{ width: '50%' }} />
                 <div className="lc-skeleton" style={{ width: '80%' }} />
@@ -396,13 +396,13 @@ function LoadingGrid() {
 
 function EmptyState({ onAdd, isAdmin }: { onAdd: () => void; isAdmin: boolean }) {
   return (
-    <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed border-border px-6 py-20 text-center">
-      <span className="grid h-12 w-12 place-items-center rounded-xl bg-surface-muted text-foreground-muted">
+    <div className="lc-empty-hero">
+      <span className="lc-empty-hero__icon" aria-hidden="true">
         <Icon name="plug" />
       </span>
       <div>
-        <p className="text-sm font-medium">Add your first source — paste a link</p>
-        <p className="mx-auto mt-1 max-w-sm text-sm text-foreground-muted">
+        <h2 className="lc-empty-hero__title">Add your first source — paste a link</h2>
+        <p className="lc-empty-hero__body">
           Connect a web page, an RSS/Atom feed, or a sitemap and Lumen will ingest it so you can
           chat over it. Zero setup — just a URL.
           {isAdmin
@@ -410,14 +410,46 @@ function EmptyState({ onAdd, isAdmin }: { onAdd: () => void; isAdmin: boolean })
             : ''}
         </p>
       </div>
-      <button
-        type="button"
-        onClick={onAdd}
-        className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-white hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-      >
-        <Icon name="plug" className="shrink-0" />
-        Add source
-      </button>
+      <div className="lc-empty-hero__actions">
+        <button type="button" onClick={onAdd} className="lc-btn-primary">
+          <Icon name="plug" className="shrink-0" />
+          Add source
+        </button>
+      </div>
+      <div className="lc-empty-hero__grid">
+        <div className="lc-empty-hero__tile">
+          <div className="lc-empty-hero__tile-head">
+            <Icon name="globe" />
+            <span>Web pages</span>
+          </div>
+          <p>Crawl and index documentation pages, runbooks, and public references from any URL.</p>
+        </div>
+        <div className="lc-empty-hero__tile">
+          <div className="lc-empty-hero__tile-head">
+            <Icon name="bell" />
+            <span>RSS &amp; Atom feeds</span>
+          </div>
+          <p>Stay synced automatically as changelogs, release notes, and team updates publish.</p>
+        </div>
+        <div className="lc-empty-hero__tile">
+          <div className="lc-empty-hero__tile-head">
+            <Icon name="list" />
+            <span>Sitemaps</span>
+          </div>
+          <p>Bulk index entire documentation sites and handbooks from a single sitemap URL.</p>
+        </div>
+        {isAdmin ? (
+          <div className="lc-empty-hero__tile">
+            <div className="lc-empty-hero__tile-head">
+              <Icon name="shield-check" />
+              <span>Google Drive</span>
+            </div>
+            <p>
+              Mirror workspace files and folders with source permissions enforced at retrieval time.
+            </p>
+          </div>
+        ) : null}
+      </div>
     </div>
   );
 }
@@ -435,12 +467,11 @@ function ErrorState({
   // message it honestly. Everything else is transient — offer a retry.
   const status = error instanceof ApiError ? error.status : 0;
   const unauthorized = status === 401;
-  const message =
-    unauthorized
-      ? 'Your session expired. Sign in again to manage your sources.'
-      : error instanceof ApiError
-        ? error.displayMessage || 'Could not load your sources.'
-        : 'Could not load your sources.';
+  const message = unauthorized
+    ? 'Your session expired. Sign in again to manage your sources.'
+    : error instanceof ApiError
+      ? error.displayMessage || 'Could not load your sources.'
+      : 'Could not load your sources.';
 
   return (
     <div
@@ -469,10 +500,15 @@ function AddTile({ onAdd }: { onAdd: () => void }) {
     <button
       type="button"
       onClick={onAdd}
-      className="flex h-full min-h-[12rem] w-full flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border bg-surface text-sm text-foreground-muted hover:border-accent/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+      className="group flex h-full min-h-[13rem] w-full flex-col items-center justify-center gap-2.5 rounded-[var(--r-lg)] border border-dashed border-[var(--border-strong)] bg-surface/70 p-5 text-sm font-medium text-foreground-muted transition-colors hover:border-accent/60 hover:bg-surface hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
     >
-      <Icon name="plug" />
-      Add a source
+      <span
+        aria-hidden="true"
+        className="grid h-10 w-10 place-items-center rounded-xl border border-border bg-surface-muted text-foreground-muted transition-colors group-hover:border-[var(--accent-line)] group-hover:bg-[var(--accent-weak)] group-hover:text-[var(--accent-strong)]"
+      >
+        <Icon name="plus" />
+      </span>
+      <span>Add a source</span>
     </button>
   );
 }

@@ -4,7 +4,9 @@
  * transfer, finalization, cancel, resume/start-again, and typed failure states.
  */
 import { useLayoutEffect, useRef, useState } from 'react';
+import type { Collection } from '@/api';
 import { cn } from '@/lib/cn';
+import { Icon } from '@/ui';
 import {
   isActiveUpload,
   isCancellableUpload,
@@ -13,12 +15,22 @@ import {
 } from '../model/uploadStore';
 import { useUploadDocuments } from '../model/useUploadDocuments';
 
+const SUPPORTED_FORMATS = ['PDF', 'DOCX', 'PPTX', 'XLSX', 'Audio', 'Video', 'Markdown'] as const;
+
 interface DocumentUploadProps {
   collectionId: string | undefined;
   focusUpload?: boolean;
+  /** Available spaces so the All-documents dropzone can offer one-click targeting. */
+  collections?: Collection[];
+  onSelectCollection?: (id: string) => void;
 }
 
-export function DocumentUpload({ collectionId, focusUpload }: DocumentUploadProps) {
+export function DocumentUpload({
+  collectionId,
+  focusUpload,
+  collections,
+  onSelectCollection,
+}: DocumentUploadProps) {
   const region = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
     if (focusUpload) region.current?.focus();
@@ -65,28 +77,81 @@ export function DocumentUpload({ collectionId, focusUpload }: DocumentUploadProp
           handleFiles(e.dataTransfer.files);
         }}
         className={cn(
-          'rounded-lg border-2 border-dashed p-6 text-center transition-colors',
+          'rounded-xl border border-dashed bg-surface p-5 shadow-[var(--shadow-sm)] transition-colors',
           disabled
-            ? 'border-border bg-surface-muted/40 text-foreground-muted'
+            ? 'border-[var(--border-strong)]'
             : dragging
-              ? 'border-accent bg-accent/10'
-              : 'border-border hover:border-accent/60',
+              ? 'border-accent bg-[var(--accent-weak)]'
+              : 'border-[var(--border-strong)] hover:border-accent/60',
         )}
       >
-        <p className="text-sm">
-          {disabled
-            ? 'Select a space to upload documents.'
-            : 'Drag documents, audio, or video here, or'}
-        </p>
-        {!disabled && (
-          <button
-            type="button"
-            onClick={() => inputRef.current?.click()}
-            className="mt-2 rounded-md border border-border bg-surface px-3 py-1.5 text-sm hover:bg-surface-muted"
+        <div className="flex flex-col items-center gap-3 text-center">
+          <span
+            aria-hidden="true"
+            className="grid h-10 w-10 place-items-center rounded-xl border border-[var(--accent-line)] bg-[var(--accent-weak)] text-[var(--accent-strong)] shadow-[var(--shadow-sm)]"
           >
-            Choose files
-          </button>
-        )}
+            <Icon name={disabled ? 'database' : 'file-text'} className="h-5 w-5" />
+          </span>
+
+          <div className="space-y-1">
+            <p className="text-sm font-medium text-foreground">
+              {disabled
+                ? 'Select a space to upload documents.'
+                : 'Drag documents, audio, or video here, or'}
+            </p>
+            {disabled ? (
+              <p className="text-xs text-foreground-muted">
+                Every upload belongs to a Space so access permissions stay clear and auditable.
+              </p>
+            ) : null}
+          </div>
+
+          {!disabled && (
+            <button
+              type="button"
+              onClick={() => inputRef.current?.click()}
+              className="lc-btn-primary"
+            >
+              <Icon name="plus" aria-hidden="true" />
+              Choose files
+            </button>
+          )}
+
+          {disabled && collections && collections.length > 0 && onSelectCollection ? (
+            <div className="flex flex-wrap items-center justify-center gap-1.5 pt-0.5">
+              <span className="text-xs text-foreground-muted">Quick-select:</span>
+              {collections.slice(0, 6).map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  aria-label={`Upload to ${c.name}`}
+                  onClick={() => onSelectCollection(c.id)}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-border bg-[var(--surface-2)] px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:border-[var(--accent-line)] hover:bg-[var(--accent-weak)] hover:text-[var(--accent-strong)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                >
+                  <span className="max-w-[12rem] truncate">{c.name}</span>
+                  <span className="tabular-nums text-[10px] text-foreground-muted">
+                    {c.document_count}
+                  </span>
+                </button>
+              ))}
+            </div>
+          ) : null}
+
+          <div
+            aria-label="Supported formats"
+            className="flex flex-wrap items-center justify-center gap-1.5 pt-1"
+          >
+            {SUPPORTED_FORMATS.map((fmt) => (
+              <span
+                key={fmt}
+                className="rounded-md border border-border bg-[var(--surface-2)] px-2 py-0.5 text-[11px] font-medium text-foreground-muted"
+              >
+                {fmt}
+              </span>
+            ))}
+          </div>
+        </div>
+
         <input
           ref={inputRef}
           type="file"
@@ -105,8 +170,10 @@ export function DocumentUpload({ collectionId, focusUpload }: DocumentUploadProp
 
       {entries.length > 0 && (
         <div>
-          <div className="mb-1 flex items-center justify-between">
-            <h3 className="text-xs font-medium text-foreground-muted">Uploads</h3>
+          <div className="mb-1.5 flex items-center justify-between">
+            <h3 className="text-xs font-semibold uppercase tracking-wide text-foreground-muted">
+              Uploads
+            </h3>
             {hasFinished && (
               <button
                 type="button"
@@ -117,22 +184,18 @@ export function DocumentUpload({ collectionId, focusUpload }: DocumentUploadProp
               </button>
             )}
           </div>
-          <ul className="space-y-1.5" aria-label="Upload progress">
+          <ul className="space-y-2" aria-label="Upload progress">
             {entries.map((u) => (
-              <li
-                key={u.id}
-                className="rounded-md border border-border px-3 py-2 text-sm"
-                data-state={u.state}
-              >
+              <li key={u.id} className="lc-surface-card px-3.5 py-2.5 text-sm" data-state={u.state}>
                 <div className="flex items-center justify-between gap-2">
-                  <span className="truncate">{u.filename}</span>
+                  <span className="truncate font-medium text-foreground">{u.filename}</span>
                   <UploadStateTag state={u.state} progress={u.progress} />
                   {isCancellableUpload(u.state) ? (
                     <button
                       type="button"
                       onClick={() => uploadActions.cancel(u.id)}
                       aria-label={`Cancel ${u.filename}`}
-                      className="shrink-0 rounded border border-border px-1.5 py-0.5 text-xs text-foreground-muted hover:bg-surface-muted"
+                      className="shrink-0 rounded-md border border-border px-2 py-0.5 text-xs text-foreground-muted hover:bg-surface-muted"
                     >
                       Cancel
                     </button>
@@ -141,9 +204,9 @@ export function DocumentUpload({ collectionId, focusUpload }: DocumentUploadProp
                       type="button"
                       onClick={() => remove(u.id)}
                       aria-label={`Dismiss ${u.filename}`}
-                      className="shrink-0 rounded px-1 text-foreground-muted hover:bg-surface-muted"
+                      className="shrink-0 rounded-md p-1 text-foreground-muted hover:bg-surface-muted hover:text-foreground"
                     >
-                      ✕
+                      <Icon name="x" className="h-3.5 w-3.5" aria-hidden="true" />
                     </button>
                   ) : null}
                 </div>

@@ -145,12 +145,12 @@ export function ArtifactPreview({ artifactId, filename, mimeType }: ArtifactPrev
 
   if (state.kind === 'image') {
     return (
-      <div className="flex h-full items-center justify-center overflow-auto bg-surface-muted/30 p-3">
+      <div className="flex h-full items-center justify-center overflow-auto bg-[var(--surface-inset)] p-4">
         {/* A blob: image; raster only (svg is routed to download, never inline). */}
         <img
           src={state.url}
           alt={`Preview of ${filename}`}
-          className="max-h-full max-w-full object-contain"
+          className="max-h-full max-w-full rounded-lg border border-border bg-surface object-contain shadow-[var(--shadow-sm)]"
         />
       </div>
     );
@@ -160,16 +160,16 @@ export function ArtifactPreview({ artifactId, filename, mimeType }: ArtifactPrev
   return (
     <div className="flex h-full flex-col">
       {state.truncated && (
-        <p className="shrink-0 border-b border-border bg-surface-muted/40 px-3 py-1 text-[11px] text-foreground-muted">
+        <p className="shrink-0 border-b border-border bg-[var(--surface-2)] px-4 py-1.5 text-[11px] text-foreground-muted">
           Large file — preview truncated. Download the original for the full content.
         </p>
       )}
       {state.markdown ? (
-        <div className="min-h-0 flex-1 overflow-auto p-3">
-          <MarkdownView className="text-sm">{state.text}</MarkdownView>
+        <div className="min-h-0 flex-1 overflow-auto p-5">
+          <MarkdownView className="text-sm leading-relaxed">{state.text}</MarkdownView>
         </div>
       ) : (
-        <pre className="min-h-0 flex-1 overflow-auto whitespace-pre-wrap break-words p-3 font-mono text-xs leading-relaxed text-foreground">
+        <pre className="min-h-0 flex-1 overflow-auto whitespace-pre-wrap break-words bg-[var(--surface-inset)] p-4 font-mono text-xs leading-relaxed text-foreground">
           {state.text}
         </pre>
       )}

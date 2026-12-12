@@ -62,7 +62,7 @@ function ToggleSwitch({
         disabled={disabled}
         aria-label={label}
         onChange={onToggle}
-        className="h-4 w-4 accent-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50"
+        className="lc-switch"
       />
       <span className="text-xs font-medium text-foreground-muted">{checked ? 'On' : 'Off'}</span>
     </label>
@@ -240,8 +240,8 @@ export function ToolGovernancePanel() {
   const savingTool = mutation.isPending ? (mutation.variables?.tool_name ?? null) : null;
 
   return (
-    <section aria-labelledby="admin-tools-heading" className="rounded-lg border border-border">
-      <header className="border-b border-border px-4 py-3">
+    <section aria-labelledby="admin-tools-heading" className="lc-surface-card overflow-hidden">
+      <header className="border-b border-border px-5 py-4">
         <h2 id="admin-tools-heading" className="text-sm font-semibold text-foreground">
           Tool governance
         </h2>

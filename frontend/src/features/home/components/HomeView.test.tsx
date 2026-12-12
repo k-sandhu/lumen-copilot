@@ -243,4 +243,43 @@ describe('Home', () => {
     ).toBeVisible();
     expect(screen.queryByRole('heading', { name: 'Start a task' })).not.toBeInTheDocument();
   });
+
+  it('prefills the Ask Lumen input when clicking a starter prompt chip without making an API call', async () => {
+    const fetch = fixture();
+    const { user } = mount();
+    await screen.findByRole('heading', { name: 'What would you like to work on?' });
+    const callsBefore = fetch.mock.calls.length;
+
+    await user.click(
+      screen.getByRole('button', { name: 'Summarize my latest uploaded documents' }),
+    );
+    const input = screen.getByRole('textbox', { name: 'Ask Lumen' });
+    expect(input).toHaveValue('Summarize my latest uploaded documents');
+    expect(input).toHaveFocus();
+    expect(fetch.mock.calls).toHaveLength(callsBefore);
+  });
+
+  it('renders contextual empty-state links when activity feeds have no rows', async () => {
+    fixture((url) => {
+      if (url.pathname.endsWith('/chat/sessions')) return json({ items: [] });
+      if (url.pathname.endsWith('/home/documents')) return json({ items: [], next_cursor: null });
+    });
+    mount();
+
+    expect(
+      await panel('Recent chats').findByText('Your conversations will appear here.'),
+    ).toBeVisible();
+    expect(panel('Recent chats').getByRole('link', { name: 'Start a chat' })).toHaveAttribute(
+      'href',
+      '/chat',
+    );
+    expect(panel('My uploads').getByRole('link', { name: 'Upload a file' })).toHaveAttribute(
+      'href',
+      '/documents#upload',
+    );
+    expect(panel('New files').getByRole('link', { name: 'Browse Spaces' })).toHaveAttribute(
+      'href',
+      '/documents',
+    );
+  });
 });

@@ -73,92 +73,99 @@ export function DescribeAssistant() {
   };
 
   return (
-    <div className="mx-auto max-w-3xl space-y-6 px-5 py-6">
-      <header className="space-y-1">
-        <h1 className="flex items-center gap-2 text-base font-semibold">
-          <Icon name="sparkles" className="shrink-0 text-accent" aria-hidden="true" />
-          Describe your assistant
-        </h1>
-        <p className="text-sm text-foreground-muted">
-          Tell the builder what you want in plain language. It drafts a name, instructions, the
-          sources it should read, and its tools — you review and edit everything before saving.
-          Nothing is created until you save.
-        </p>
+    <div className="flex h-full min-h-0 flex-col">
+      <header className="lc-page-header">
+        <div className="lc-page-header__inner mx-auto max-w-4xl">
+          <div className="min-w-0">
+            <span className="lc-page-header__eyebrow">
+              <Icon name="sparkles" aria-hidden="true" />
+              Conversational Builder
+            </span>
+            <h1 className="lc-page-header__title">Describe your assistant</h1>
+            <p className="lc-page-header__sub">
+              Tell the builder what you want in plain language. It drafts a name, instructions, the
+              sources it should read, and its tools — you review and edit everything before saving.
+              Nothing is created until you save.
+            </p>
+          </div>
+          <div className="lc-page-header__actions">
+            <Link to="/assistants" className="lc-btn-secondary">
+              Back to library
+            </Link>
+          </div>
+        </div>
       </header>
 
-      <form
-        className="space-y-4"
-        onSubmit={(e) => {
-          e.preventDefault();
-          handleSubmit();
-        }}
-        noValidate
-      >
-        {error ? (
-          <p
-            role="alert"
-            className="flex items-start gap-1.5 rounded-md border border-danger/40 bg-danger/10 p-3 text-sm text-danger"
-          >
-            <Icon name="alert-triangle" className="mt-px shrink-0" aria-hidden="true" />
-            <span>{error}</span>
-          </p>
-        ) : null}
-
-        <div>
-          <label htmlFor="assistant-description-prompt" className="mb-1 block text-sm font-medium">
-            What should it do?
-          </label>
-          <textarea
-            id="assistant-description-prompt"
-            ref={textareaRef}
-            value={description}
-            disabled={busy}
-            rows={6}
-            maxLength={MAX_DESCRIPTION}
-            aria-invalid={error ? true : undefined}
-            aria-describedby={error ? 'assistant-description-prompt-error' : undefined}
-            onChange={(e) => {
-              setDescription(e.target.value);
-              if (error) setError(null);
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="mx-auto max-w-4xl space-y-6 px-6 py-6">
+          <form
+            className="lc-surface-card space-y-5 p-6"
+            onSubmit={(e) => {
+              e.preventDefault();
+              handleSubmit();
             }}
-            placeholder="e.g. A benefits helper that answers questions from our HR handbook and always cites the policy it used. It should only read the HR space."
-            className="w-full resize-y rounded-md border border-border bg-surface px-3 py-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-60 aria-[invalid=true]:border-danger"
-          />
-          {error ? (
-            <p id="assistant-description-prompt-error" className="sr-only">
-              {error}
-            </p>
-          ) : (
-            <p className="mt-1 text-xs text-foreground-muted">
-              The more specific you are about sources and tools, the fewer questions the builder
-              needs to ask.
-            </p>
-          )}
-        </div>
+            noValidate
+          >
+            {error ? (
+              <p
+                role="alert"
+                className="flex items-start gap-2 rounded-xl border border-danger/40 bg-danger/10 p-3.5 text-sm text-danger"
+              >
+                <Icon name="alert-triangle" className="mt-px shrink-0" aria-hidden="true" />
+                <span>{error}</span>
+              </p>
+            ) : null}
 
-        <div className="flex flex-wrap items-center gap-2 border-t border-border pt-4">
-          <button
-            type="submit"
-            disabled={busy}
-            className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-white hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-60"
-          >
-            <Icon name="sparkles" className="shrink-0" aria-hidden="true" />
-            {busy ? 'Drafting…' : 'Draft it'}
-          </button>
-          <Link
-            to="/assistants/new"
-            className="rounded-md border border-border px-3 py-1.5 text-sm hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-          >
-            Start from a blank form instead
-          </Link>
-          <Link
-            to="/assistants"
-            className="ml-auto rounded-md border border-border px-3 py-1.5 text-sm hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-          >
-            Back to library
-          </Link>
+            <div>
+              <label
+                htmlFor="assistant-description-prompt"
+                className="mb-1.5 block text-sm font-semibold tracking-tight"
+              >
+                What should it do?
+              </label>
+              <textarea
+                id="assistant-description-prompt"
+                ref={textareaRef}
+                value={description}
+                disabled={busy}
+                rows={6}
+                maxLength={MAX_DESCRIPTION}
+                aria-invalid={error ? true : undefined}
+                aria-describedby={error ? 'assistant-description-prompt-error' : undefined}
+                onChange={(e) => {
+                  setDescription(e.target.value);
+                  if (error) setError(null);
+                }}
+                placeholder="e.g. A benefits helper that answers questions from our HR handbook and always cites the policy it used. It should only read the HR space."
+                className="w-full resize-y rounded-lg border border-border bg-[var(--surface-2)] px-3.5 py-2.5 text-sm leading-relaxed outline-none transition-colors focus:bg-surface focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-60 aria-[invalid=true]:border-danger"
+              />
+              {error ? (
+                <p id="assistant-description-prompt-error" className="sr-only">
+                  {error}
+                </p>
+              ) : (
+                <p className="mt-1.5 text-xs text-foreground-muted">
+                  The more specific you are about sources and tools, the fewer questions the builder
+                  needs to ask.
+                </p>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5 border-t border-border pt-4">
+              <button type="submit" disabled={busy} className="lc-btn-primary">
+                <Icon name="sparkles" className="shrink-0" aria-hidden="true" />
+                {busy ? 'Drafting…' : 'Draft it'}
+              </button>
+              <Link to="/assistants/new" className="lc-btn-secondary">
+                Start from a blank form instead
+              </Link>
+              <Link to="/assistants" className="lc-btn-secondary ml-auto">
+                Back to library
+              </Link>
+            </div>
+          </form>
         </div>
-      </form>
+      </div>
     </div>
   );
 }

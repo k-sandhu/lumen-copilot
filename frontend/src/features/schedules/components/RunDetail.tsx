@@ -104,24 +104,20 @@ function RunBody({ run, live }: { run: Run; live: boolean }) {
   return (
     <div className="flex h-full min-h-0 flex-col overflow-auto lg:flex-row lg:overflow-hidden">
       {/* --- Run body (independently scrollable) --- */}
-      <div className="min-h-0 min-w-0 flex-auto px-5 py-6 lg:flex-1 lg:overflow-y-auto">
-        <div className="mx-auto max-w-2xl space-y-6">
-          <header className="space-y-2">
-            <Link
-              to="/runs"
-              className="inline-flex items-center gap-1 text-sm text-foreground-muted hover:text-foreground"
-            >
-              <Icon name="corner-down-left" className="shrink-0" />
-              Back to run history
-            </Link>
-            <div className="flex flex-wrap items-center gap-2">
-              <StatusDot tone={RUN_STATUS_TONE[run.status]} label={RUN_STATUS_LABEL[run.status]} />
-              <span className="rounded-full bg-surface-muted px-2 py-0.5 text-xs text-foreground-muted">
-                {TRIGGER_LABEL[run.trigger]}
-              </span>
+      <div className="min-h-0 min-w-0 flex-auto px-6 py-6 lg:flex-1 lg:overflow-y-auto">
+        <div className="mx-auto max-w-3xl space-y-5">
+          <header className="lc-surface-card space-y-3.5 p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <Link
+                to="/runs"
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-foreground-muted transition-colors hover:text-foreground"
+              >
+                <Icon name="corner-down-left" className="shrink-0" />
+                Back to run history
+              </Link>
               {live ? (
                 <span
-                  className="inline-flex items-center gap-1 text-xs text-foreground-muted"
+                  className="inline-flex items-center gap-1.5 rounded-full border border-border bg-[var(--surface-2)] px-2.5 py-0.5 text-xs text-foreground-muted"
                   aria-live="polite"
                 >
                   <StatusDot tone="sync" title="Live" />
@@ -129,17 +125,29 @@ function RunBody({ run, live }: { run: Run; live: boolean }) {
                 </span>
               ) : null}
             </div>
-            <dl className="flex flex-wrap gap-x-6 gap-y-1 text-xs text-foreground-muted">
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              <StatusDot tone={RUN_STATUS_TONE[run.status]} label={RUN_STATUS_LABEL[run.status]} />
+              <span className="rounded-full border border-border bg-[var(--surface-2)] px-2.5 py-0.5 text-xs font-medium text-foreground-muted">
+                {TRIGGER_LABEL[run.trigger]}
+              </span>
+              <span className="lc-mono text-xs text-[var(--text-subtle)]">
+                #{run.id.slice(0, 8)}
+              </span>
+            </div>
+
+            <dl className="flex flex-wrap gap-2 text-xs text-foreground-muted">
               <Meta label="Queued" value={formatDateTime(run.created_at)} />
               <Meta label="Started" value={formatDateTime(run.started_at)} />
               <Meta label="Finished" value={formatDateTime(run.finished_at)} />
             </dl>
+
             {/* A stuck run must not read as healthy (#376): an age-based cue. */}
             {stall ? (
               <p
                 role="status"
                 aria-label="Possibly stalled"
-                className="flex items-start gap-1.5 rounded-md border border-warn/50 bg-warn/10 p-3 text-sm text-warn"
+                className="flex items-start gap-2 rounded-lg border border-warn/50 bg-warn/10 p-3 text-sm text-warn"
               >
                 <Icon name="clock" className="mt-0.5 shrink-0" />
                 <span>{stall}</span>
@@ -154,10 +162,10 @@ function RunBody({ run, live }: { run: Run; live: boolean }) {
               role="alert"
               className={
                 cancelled
-                  ? 'space-y-1 rounded-lg border border-border bg-surface-muted p-4'
+                  ? 'lc-surface-card space-y-1.5 bg-[var(--surface-2)] p-5'
                   : run.status === 'failed'
-                    ? 'space-y-1 rounded-lg border border-danger/50 bg-danger/10 p-4'
-                    : 'space-y-1 rounded-lg border border-warn/50 bg-warn/10 p-4'
+                    ? 'space-y-1.5 rounded-xl border border-danger/50 bg-danger/10 p-5 shadow-sm'
+                    : 'space-y-1.5 rounded-xl border border-warn/50 bg-warn/10 p-5 shadow-sm'
               }
             >
               <p
@@ -187,17 +195,17 @@ function RunBody({ run, live }: { run: Run; live: boolean }) {
 
           {run.summary ? (
             <WorkspacePanel workspace="runs" panel="summary" label="Run summary">
-              <section className="space-y-1">
-                <h2 className="text-sm font-medium">Summary</h2>
-                <p className="text-sm text-foreground-muted">{run.summary}</p>
+              <section className="lc-surface-card space-y-1.5 p-5">
+                <h2 className="text-sm font-semibold tracking-tight">Summary</h2>
+                <p className="text-sm leading-relaxed text-foreground-muted">{run.summary}</p>
               </section>
             </WorkspacePanel>
           ) : null}
 
           {/* Transcript trace (tool calls / citations) via the kit RetrievalTrace. */}
           <WorkspacePanel workspace="runs" panel="transcript" label="Run transcript">
-            <section className="space-y-2">
-              <h2 className="text-sm font-medium">Transcript</h2>
+            <section className="lc-surface-card space-y-3 p-5">
+              <h2 className="text-sm font-semibold tracking-tight">Transcript</h2>
               <RetrievalTrace
                 summary={traceSummary(run.steps, run.citations)}
                 defaultOpen={transcript.length > 0}
@@ -211,8 +219,8 @@ function RunBody({ run, live }: { run: Run; live: boolean }) {
 
           {/* The assistant's answer — rendered, never raw. */}
           <WorkspacePanel workspace="runs" panel="output" label="Run output">
-            <section className="space-y-2">
-              <h2 className="text-sm font-medium">Output</h2>
+            <section className="lc-surface-card space-y-3 p-5">
+              <h2 className="text-sm font-semibold tracking-tight">Output</h2>
               {answer ? (
                 <MarkdownView className="text-sm">{answer}</MarkdownView>
               ) : run.status === 'queued' ? (
@@ -226,8 +234,8 @@ function RunBody({ run, live }: { run: Run; live: boolean }) {
               )}
 
               {citations.length > 0 ? (
-                <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                  <span className="text-xs text-foreground-muted">Citations:</span>
+                <div className="flex flex-wrap items-center gap-1.5 border-t border-border pt-3">
+                  <span className="text-xs font-medium text-foreground-muted">Citations:</span>
                   {citations.map((c, i) => {
                     const span = validMediaTimeSpan(c.time_start_ms, c.time_end_ms);
                     return (
@@ -249,9 +257,9 @@ function RunBody({ run, live }: { run: Run; live: boolean }) {
           {/* Output artifacts (structured outputs). */}
           {outputsText ? (
             <WorkspacePanel workspace="runs" panel="artifacts" label="Output artifacts">
-              <section className="space-y-2">
-                <h2 className="text-sm font-medium">Output artifacts</h2>
-                <pre className="lc-pre overflow-x-auto rounded-md border border-border bg-surface-muted p-3 text-xs">
+              <section className="lc-surface-card space-y-2.5 p-5">
+                <h2 className="text-sm font-semibold tracking-tight">Output artifacts</h2>
+                <pre className="lc-pre overflow-x-auto rounded-lg border border-border bg-[var(--surface-inset)] p-3.5 text-xs">
                   {outputsText}
                 </pre>
               </section>
@@ -261,9 +269,9 @@ function RunBody({ run, live }: { run: Run; live: boolean }) {
           {/* Inputs snapshot. */}
           {inputsText ? (
             <WorkspacePanel workspace="runs" panel="inputs" label="Run inputs">
-              <section className="space-y-2">
-                <h2 className="text-sm font-medium">Inputs</h2>
-                <pre className="lc-pre overflow-x-auto rounded-md border border-border bg-surface-muted p-3 text-xs">
+              <section className="lc-surface-card space-y-2.5 p-5">
+                <h2 className="text-sm font-semibold tracking-tight">Inputs</h2>
+                <pre className="lc-pre overflow-x-auto rounded-lg border border-border bg-[var(--surface-inset)] p-3.5 text-xs">
                   {inputsText}
                 </pre>
               </section>
@@ -283,7 +291,7 @@ function RunBody({ run, live }: { run: Run; live: boolean }) {
         maxWideWidth={0.4}
         className="min-h-0 border-l border-border bg-surface"
       >
-        <div className="p-4">
+        <div className="p-5">
           {selected ? (
             <>
               <SourceInspector
@@ -292,7 +300,7 @@ function RunBody({ run, live }: { run: Run; live: boolean }) {
                 onClose={() => setSelected(null)}
               />
               {selectedMediaSpan ? (
-                <div className="mt-3 h-[28rem] overflow-hidden rounded-md border border-border">
+                <div className="mt-3 h-[28rem] overflow-hidden rounded-lg border border-border">
                   <DocumentPreviewBody
                     documentId={selected.document_id}
                     filename={selected.document_name}
@@ -302,9 +310,24 @@ function RunBody({ run, live }: { run: Run; live: boolean }) {
               ) : null}
             </>
           ) : (
-            <div className="lc-state">
-              <Icon name="file-text" />
-              <span>Select a citation to view its source.</span>
+            <div className="flex flex-col items-center gap-3 rounded-xl border border-border bg-[var(--surface-2)] px-5 py-10 text-center">
+              <span
+                aria-hidden="true"
+                className="grid h-12 w-12 place-items-center rounded-xl border border-[var(--accent-line)] bg-[var(--accent-weak)] text-[var(--accent-strong)]"
+              >
+                <Icon name="file-text" />
+              </span>
+              <div className="space-y-1">
+                <p className="text-sm font-semibold text-foreground">Citation inspector</p>
+                <p className="text-xs leading-relaxed text-foreground-muted">
+                  Select a citation to view its source.
+                </p>
+                <p className="text-xs text-[var(--text-subtle)]">
+                  {citations.length > 0
+                    ? `${citations.length} grounded citation${citations.length === 1 ? '' : 's'} available in this run.`
+                    : 'No citations were attached to this run.'}
+                </p>
+              </div>
             </div>
           )}
         </div>
@@ -315,8 +338,8 @@ function RunBody({ run, live }: { run: Run; live: boolean }) {
 
 function Meta({ label, value }: { label: string; value: string }) {
   return (
-    <div className="flex gap-1">
-      <dt className="font-medium">{label}:</dt>
+    <div className="flex items-center gap-1.5 rounded-lg border border-border/80 bg-[var(--surface-2)] px-2.5 py-1">
+      <dt className="font-medium text-foreground">{label}:</dt>
       <dd>{value}</dd>
     </div>
   );

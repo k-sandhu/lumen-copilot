@@ -48,18 +48,18 @@ export function AuditSegmented({ value, onChange, counts }: AuditSegmentedProps)
             aria-pressed={active}
             onClick={() => onChange(seg.value)}
             className={cn(
-              'inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-sm font-medium transition-colors',
+              'inline-flex items-center gap-1.5 rounded-[var(--r-sm)] px-3 py-1 text-xs font-medium transition-colors',
               'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent',
               active
-                ? 'bg-accent text-white'
+                ? 'bg-accent text-[var(--accent-contrast)] shadow-sm'
                 : 'text-foreground-muted hover:bg-surface-muted hover:text-foreground',
             )}
           >
             {seg.label}
             <span
               className={cn(
-                'tabular-nums text-xs',
-                active ? 'text-white/80' : 'text-foreground-muted',
+                'tabular-nums text-[11px]',
+                active ? 'text-[var(--accent-contrast)]/80' : 'text-foreground-muted',
               )}
             >
               {count}

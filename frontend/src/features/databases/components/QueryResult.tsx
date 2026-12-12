@@ -36,12 +36,12 @@ export function QueryResult({
   return (
     <div className="db-result">
       <div className="db-result__status">
-        <strong>
+        <strong className="db-result__count">
           {rowCount} {rowCount === 1 ? 'row' : 'rows'} · Page {pageNumber}
         </strong>
-        <span>{page.elapsed_ms} ms</span>
+        <span className="lc-badge lc-mono">{page.elapsed_ms} ms</span>
         {page.truncated && (
-          <span className="db-result__partial">
+          <span className="lc-badge lc-badge--warn db-result__partial">
             {page.next_cursor ? 'More rows available' : 'Result truncated'}
           </span>
         )}
@@ -102,10 +102,12 @@ export function QueryResult({
             <table id={tableId} aria-label="Query results">
               <thead>
                 <tr>
-                  <th scope="col">Row</th>
+                  <th scope="col" className="db-result__row-col">
+                    Row
+                  </th>
                   {page.columns.map((column) => (
                     <th scope="col" key={column.name}>
-                      {column.name}
+                      <span className="db-result__col-name">{column.name}</span>
                       <small>
                         {column.kind}
                         {column.unit ? ` · ${column.unit}` : ''}
@@ -118,7 +120,9 @@ export function QueryResult({
               <tbody>
                 {page.rows.map((row, rowIndex) => (
                   <tr key={rowIndex}>
-                    <th scope="row">{rowIndex + 1}</th>
+                    <th scope="row" className="db-result__row-num">
+                      {rowIndex + 1}
+                    </th>
                     {page.columns.map((column, columnIndex) => {
                       const value = row[columnIndex];
                       const isNull = value === null || value === undefined;
@@ -147,7 +151,7 @@ export function QueryResult({
         </>
       )}
       <div className="db-result__footer">
-        <details>
+        <details className="db-result__evidence">
           <summary>Executed query and evidence</summary>
           <dl>
             <dt>Evidence ID</dt>
@@ -165,7 +169,11 @@ export function QueryResult({
           </dl>
         </details>
         {page.next_cursor && (
-          <button type="button" className="db-workspace__button" onClick={onNextPage}>
+          <button
+            type="button"
+            className="lc-btn-secondary db-workspace__button"
+            onClick={onNextPage}
+          >
             Next page
           </button>
         )}

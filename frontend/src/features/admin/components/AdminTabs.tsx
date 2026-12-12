@@ -79,8 +79,7 @@ export function AdminTabs({ tabs, value, onChange, idPrefix }: AdminTabsProps) {
     <div
       role="tablist"
       aria-label="Admin sections"
-      aria-orientation="horizontal"
-      className="inline-flex flex-wrap gap-1 rounded-lg border border-border bg-surface-muted p-1"
+      className="lc-surface-card flex gap-1 overflow-x-auto p-1.5 lg:sticky lg:top-0 lg:flex-col lg:overflow-visible lg:p-2"
     >
       {tabs.map((tab, index) => {
         const selected = tab.id === value;
@@ -100,15 +99,19 @@ export function AdminTabs({ tabs, value, onChange, idPrefix }: AdminTabsProps) {
             onClick={() => onChange(tab.id)}
             onKeyDown={(event) => onKeyDown(event, index)}
             className={cn(
-              'inline-flex items-center gap-2 rounded-md px-3 py-1.5 text-sm font-medium transition-colors',
+              'inline-flex shrink-0 items-center gap-2.5 whitespace-nowrap rounded-[var(--r-md)] px-3 py-2 text-left text-sm transition-colors lg:w-full',
               'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent',
               selected
-                ? 'bg-surface text-foreground shadow-sm'
-                : 'text-foreground-muted hover:text-foreground',
+                ? 'bg-[var(--accent-weak)] font-semibold text-[var(--accent-strong)] shadow-sm'
+                : 'font-medium text-foreground-muted hover:bg-surface-muted hover:text-foreground',
             )}
           >
-            <Icon name={tab.icon} aria-hidden="true" />
-            <span>{tab.label}</span>
+            <Icon
+              name={tab.icon}
+              aria-hidden="true"
+              className={cn('shrink-0', selected ? 'text-accent' : 'text-foreground-muted')}
+            />
+            <span className="truncate">{tab.label}</span>
           </button>
         );
       })}

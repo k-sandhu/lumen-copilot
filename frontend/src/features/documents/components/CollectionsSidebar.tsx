@@ -13,6 +13,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ApiError } from '@/api';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { ScrollArea } from '@/components/ScrollArea';
+import { Icon } from '@/ui';
 import { cn } from '@/lib/cn';
 import {
   useCollections,
@@ -31,15 +32,22 @@ interface CollectionsSidebarProps {
 
 export function CollectionsSidebar({ selectedId, onSelect }: CollectionsSidebarProps) {
   const query = useCollections();
+  const count = query.data?.items.length ?? 0;
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      <div className="shrink-0 border-b border-border px-4 py-3">
-        <h2 className="text-sm font-semibold">Spaces</h2>
+    <div className="flex h-full min-h-0 flex-col bg-surface">
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-4 py-3">
+        <div className="flex items-center gap-2">
+          <Icon name="database" className="text-accent" aria-hidden="true" />
+          <h2 className="text-sm font-semibold text-foreground">Spaces</h2>
+        </div>
+        {query.isSuccess && count > 0 ? (
+          <span className="lc-badge tabular-nums">{count}</span>
+        ) : null}
       </div>
 
       <div className="min-h-0 flex-1">
-        <ScrollArea viewportClassName="px-2 py-2">
+        <ScrollArea viewportClassName="px-2.5 py-2.5">
           <AllDocumentsRow
             selected={selectedId === undefined}
             onSelect={() => onSelect(undefined)}
@@ -48,7 +56,7 @@ export function CollectionsSidebar({ selectedId, onSelect }: CollectionsSidebarP
         </ScrollArea>
       </div>
 
-      <div className="shrink-0 border-t border-border p-3">
+      <div className="shrink-0 border-t border-border bg-[var(--surface-2)] p-3">
         <CreateCollectionForm />
       </div>
     </div>
@@ -66,17 +74,24 @@ function spaceErrorMessage(error: unknown, fallback: string): string {
 /** The unscoped "All documents" entry (#383) — the default landing scope. */
 function AllDocumentsRow({ selected, onSelect }: { selected: boolean; onSelect: () => void }) {
   return (
-    <div className="mb-1 border-b border-border pb-1">
+    <div className="mb-2 border-b border-border pb-2">
       <button
         type="button"
         onClick={onSelect}
         aria-current={selected ? 'true' : undefined}
         className={cn(
-          'flex w-full items-center rounded-md px-2 py-1.5 text-left text-sm',
-          selected ? 'bg-accent/15 font-medium' : 'hover:bg-surface-muted',
+          'flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent',
+          selected
+            ? 'bg-[var(--accent-weak)] font-medium text-[var(--accent-strong)]'
+            : 'text-foreground hover:bg-surface-muted',
         )}
       >
-        All documents
+        <Icon
+          name="file-text"
+          className={cn('shrink-0', selected ? 'text-accent' : 'text-foreground-muted')}
+          aria-hidden="true"
+        />
+        <span>All documents</span>
       </button>
     </div>
   );
@@ -123,9 +138,17 @@ function CollectionsBody({
   const collections = query.data.items;
   if (collections.length === 0) {
     return (
-      <p className="px-2 py-6 text-center text-sm text-foreground-muted">
-        No spaces yet. Create one below to start uploading documents.
-      </p>
+      <div className="flex flex-col items-center gap-2 rounded-xl border border-dashed border-border bg-[var(--surface-2)] px-3 py-6 text-center">
+        <span
+          aria-hidden="true"
+          className="grid h-8 w-8 place-items-center rounded-lg border border-border bg-surface text-foreground-muted"
+        >
+          <Icon name="inbox" />
+        </span>
+        <p className="text-xs leading-relaxed text-foreground-muted">
+          No spaces yet. Create one below to start uploading documents.
+        </p>
+      </div>
     );
   }
 
@@ -224,22 +247,33 @@ function CollectionRow({
     <li className="group">
       <div
         className={cn(
-          'flex items-center gap-2 rounded-md px-2 py-1.5',
-          selected ? 'bg-accent/15' : 'hover:bg-surface-muted',
+          'flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 transition-colors',
+          selected
+            ? 'bg-[var(--accent-weak)] text-[var(--accent-strong)]'
+            : 'text-foreground hover:bg-surface-muted',
         )}
       >
         <button
           type="button"
           onClick={onSelect}
           aria-current={selected ? 'true' : undefined}
-          className="flex min-w-0 flex-1 items-center justify-between gap-2 text-left"
+          className="flex min-w-0 flex-1 items-center justify-between gap-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
         >
-          <span className="truncate text-sm">{collection.name}</span>
-          <span className="shrink-0 rounded-full bg-surface-muted px-1.5 py-0.5 text-xs text-foreground-muted">
+          <span className={cn('truncate text-sm', selected && 'font-medium')}>
+            {collection.name}
+          </span>
+          <span
+            className={cn(
+              'shrink-0 rounded-full px-1.5 py-0.5 text-[11px] tabular-nums',
+              selected
+                ? 'bg-surface/80 font-medium text-[var(--accent-strong)]'
+                : 'bg-[var(--surface-3)] text-foreground-muted',
+            )}
+          >
             {collection.document_count}
           </span>
         </button>
-        <div className="flex shrink-0 items-center gap-0.5 opacity-0 focus-within:opacity-100 group-hover:opacity-100">
+        <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
           <button
             type="button"
             onClick={() => {
@@ -247,18 +281,18 @@ function CollectionRow({
               setRenaming(true);
             }}
             aria-label={`Rename ${collection.name}`}
-            className="rounded p-1 text-xs hover:bg-surface"
+            className="rounded-md p-1 text-foreground-muted transition-colors hover:bg-surface hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
           >
-            ✎
+            <Icon name="pencil" className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
           <button
             type="button"
             disabled={remove.isPending}
             onClick={() => setConfirmOpen(true)}
             aria-label={`Delete ${collection.name}`}
-            className="rounded p-1 text-xs text-danger hover:bg-surface disabled:opacity-60"
+            className="rounded-md p-1 text-foreground-muted transition-colors hover:bg-danger/10 hover:text-danger disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-danger"
           >
-            🗑
+            <Icon name="trash" className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
         </div>
       </div>
@@ -301,19 +335,19 @@ function CreateCollectionForm() {
       <label htmlFor="new-collection" className="sr-only">
         New space name
       </label>
-      <div className="flex items-center gap-1">
+      <div className="flex items-center gap-1.5">
         <input
           id="new-collection"
           value={name}
           onChange={(e) => setName(e.target.value)}
           placeholder="New space…"
           maxLength={200}
-          className="min-w-0 flex-1 rounded-md border border-border bg-surface px-2 py-1.5 text-sm"
+          className="min-w-0 flex-1 rounded-lg border border-border bg-surface px-2.5 py-1.5 text-sm text-foreground placeholder:text-foreground-muted focus:border-accent/60 focus:outline-none focus:ring-2 focus:ring-accent/20"
         />
         <button
           type="submit"
           disabled={create.isPending || name.trim().length === 0}
-          className="rounded-md border border-border bg-surface px-3 py-1.5 text-sm hover:bg-surface-muted disabled:opacity-60"
+          className="inline-flex items-center gap-1 rounded-lg border border-border bg-surface px-3 py-1.5 text-sm font-medium text-foreground transition-colors hover:border-[var(--border-strong)] hover:bg-surface-muted disabled:opacity-55 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
         >
           {create.isPending ? 'Adding…' : 'Add'}
         </button>

@@ -15,7 +15,7 @@ import { Link } from 'react-router-dom';
 import { ApiError } from '@/api';
 import type { Assistant, Schedule } from '@/api';
 import { ScrollArea } from '@/components/ScrollArea';
-import { Icon } from '@/ui';
+import { Icon, KpiCard } from '@/ui';
 import {
   useAssistantsList,
   usePauseSchedule,
@@ -77,114 +77,165 @@ export function ScheduleList() {
   };
 
   const hasFilters = assistantId !== '' || enabledFilter !== 'all';
+  const items = schedules.data?.items ?? [];
+  const activeCount = items.filter((s) => s.enabled).length;
+  const pausedCount = items.length - activeCount;
+  const showPagination = items.length > 0 || cursorStack.length > 1;
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="shrink-0 space-y-3 border-b border-border px-4 pb-4 pt-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <p className="text-sm text-foreground-muted">
-            Recurring assistant runs — configure cadence, pause/resume, or run one now.
-          </p>
-          <Link
-            to="/schedules/new"
-            className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-white hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-          >
-            <Icon name="plus" className="shrink-0" />
-            New schedule
-          </Link>
+      <header className="lc-page-header">
+        <div className="lc-page-header__inner">
+          <div className="min-w-0">
+            <span className="lc-page-header__eyebrow">
+              <Icon name="calendar" aria-hidden="true" />
+              Automation
+            </span>
+            <h1 className="lc-page-header__title">Schedules</h1>
+            <p className="lc-page-header__sub">
+              Recurring assistant runs — configure cadence, pause/resume, or run one on demand.
+            </p>
+          </div>
+          <div className="lc-page-header__actions">
+            <Link to="/runs" className="lc-btn-secondary">
+              <Icon name="inbox" className="shrink-0" />
+              Run history
+            </Link>
+            <Link to="/schedules/new" className="lc-btn-primary">
+              <Icon name="plus" className="shrink-0" />
+              New schedule
+            </Link>
+          </div>
         </div>
-
-        <form
-          aria-label="Schedule filters"
-          className="flex flex-wrap items-end gap-3"
-          onSubmit={(e) => e.preventDefault()}
-        >
-          <label htmlFor="sched-assistant" className="flex flex-col gap-1 text-xs text-foreground-muted">
-            <span>Assistant</span>
-            <select
-              id="sched-assistant"
-              value={assistantId}
-              onChange={(e) => {
-                setAssistantId(e.target.value);
-                resetPaging();
-              }}
-              className="w-52 rounded-md border border-border bg-surface px-3 py-1.5 text-sm"
-            >
-              <option value="">All assistants</option>
-              {assistants.data?.items.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.name}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <label htmlFor="sched-enabled" className="flex flex-col gap-1 text-xs text-foreground-muted">
-            <span>Status</span>
-            <select
-              id="sched-enabled"
-              value={enabledFilter}
-              onChange={(e) => {
-                setEnabledFilter(e.target.value as EnabledFilter);
-                resetPaging();
-              }}
-              className="w-40 rounded-md border border-border bg-surface px-3 py-1.5 text-sm"
-            >
-              <option value="all">All</option>
-              <option value="enabled">Enabled</option>
-              <option value="paused">Paused</option>
-            </select>
-          </label>
-
-          <Link
-            to="/runs"
-            className="ml-auto inline-flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-sm hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-          >
-            <Icon name="inbox" className="shrink-0" />
-            Run history
-          </Link>
-        </form>
-
-        {toast ? (
-          <p
-            role="status"
-            className="flex items-center justify-between gap-2 rounded-md border border-accent/40 bg-accent/10 px-3 py-2 text-sm"
-          >
-            <span>{toast}</span>
-            <button
-              type="button"
-              onClick={() => setToast(null)}
-              aria-label="Dismiss"
-              className="rounded p-0.5 hover:bg-surface-muted"
-            >
-              <Icon name="x" />
-            </button>
-          </p>
-        ) : null}
-      </div>
+      </header>
 
       <div className="min-h-0 flex-1">
-        <ScrollArea viewportClassName="px-4 py-3">
-          <ScheduleListBody
-            query={schedules}
-            hasFilters={hasFilters}
-            assistantName={assistantName}
-            onToggleEnabled={onToggleEnabled}
-            onRunNow={onRunNow}
-            togglingId={pause.isPending ? pause.variables : resume.isPending ? resume.variables : null}
-            runningId={runNow.isPending ? runNow.variables : null}
-          />
+        <ScrollArea viewportClassName="px-6 py-6">
+          <div className="mx-auto max-w-6xl space-y-5">
+            {toast ? (
+              <p
+                role="status"
+                className="flex items-center justify-between gap-2 rounded-xl border border-[var(--accent-line)] bg-[var(--accent-weak)] px-4 py-3 text-sm text-foreground shadow-sm"
+              >
+                <span>{toast}</span>
+                <button
+                  type="button"
+                  onClick={() => setToast(null)}
+                  aria-label="Dismiss"
+                  className="rounded-md p-1 hover:bg-surface/60"
+                >
+                  <Icon name="x" />
+                </button>
+              </p>
+            ) : null}
+
+            {schedules.isSuccess && items.length > 0 ? (
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <KpiCard label="Schedules on page" value={items.length} />
+                <KpiCard
+                  label="Active"
+                  value={activeCount}
+                  delta={activeCount > 0 ? 'Running on cadence' : 'None active'}
+                  trend={activeCount > 0 ? 'up' : 'flat'}
+                />
+                <KpiCard
+                  label="Paused"
+                  value={pausedCount}
+                  delta={pausedCount > 0 ? 'Holding next run' : 'All enabled'}
+                />
+              </div>
+            ) : null}
+
+            {schedules.isSuccess && (items.length > 0 || hasFilters) ? (
+              <form
+                aria-label="Schedule filters"
+                className="lc-surface-card flex flex-wrap items-end gap-3 p-4"
+                onSubmit={(e) => e.preventDefault()}
+              >
+                <label
+                  htmlFor="sched-assistant"
+                  className="flex flex-col gap-1 text-xs font-medium text-foreground-muted"
+                >
+                  <span>Assistant</span>
+                  <select
+                    id="sched-assistant"
+                    value={assistantId}
+                    onChange={(e) => {
+                      setAssistantId(e.target.value);
+                      resetPaging();
+                    }}
+                    className="w-56 rounded-lg border border-border bg-[var(--surface-2)] px-3 py-1.5 text-sm text-foreground outline-none transition-colors focus:bg-surface focus-visible:ring-2 focus-visible:ring-accent"
+                  >
+                    <option value="">All assistants</option>
+                    {assistants.data?.items.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label
+                  htmlFor="sched-enabled"
+                  className="flex flex-col gap-1 text-xs font-medium text-foreground-muted"
+                >
+                  <span>Status</span>
+                  <select
+                    id="sched-enabled"
+                    value={enabledFilter}
+                    onChange={(e) => {
+                      setEnabledFilter(e.target.value as EnabledFilter);
+                      resetPaging();
+                    }}
+                    className="w-40 rounded-lg border border-border bg-[var(--surface-2)] px-3 py-1.5 text-sm text-foreground outline-none transition-colors focus:bg-surface focus-visible:ring-2 focus-visible:ring-accent"
+                  >
+                    <option value="all">All</option>
+                    <option value="enabled">Enabled</option>
+                    <option value="paused">Paused</option>
+                  </select>
+                </label>
+
+                {hasFilters ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAssistantId('');
+                      setEnabledFilter('all');
+                      resetPaging();
+                    }}
+                    className="lc-btn-secondary ml-auto min-h-[34px] px-3 text-xs"
+                  >
+                    Clear filters
+                  </button>
+                ) : null}
+              </form>
+            ) : null}
+
+            <ScheduleListBody
+              query={schedules}
+              hasFilters={hasFilters}
+              assistantName={assistantName}
+              onToggleEnabled={onToggleEnabled}
+              onRunNow={onRunNow}
+              togglingId={
+                pause.isPending ? pause.variables : resume.isPending ? resume.variables : null
+              }
+              runningId={runNow.isPending ? runNow.variables : null}
+            />
+          </div>
         </ScrollArea>
       </div>
 
-      <Pagination
-        label="Schedule pagination"
-        page={cursorStack.length}
-        canPrev={cursorStack.length > 1}
-        canNext={Boolean(schedules.data?.next_cursor)}
-        onPrev={prevPage}
-        onNext={nextPage}
-      />
+      {showPagination ? (
+        <Pagination
+          label="Schedule pagination"
+          page={cursorStack.length}
+          canPrev={cursorStack.length > 1}
+          canNext={Boolean(schedules.data?.next_cursor)}
+          onPrev={prevPage}
+          onNext={nextPage}
+        />
+      ) : null}
     </div>
   );
 }
@@ -223,13 +274,38 @@ function ScheduleListBody({
   if (query.data.items.length === 0) {
     return hasFilters ? (
       <EmptyState
+        icon="filter"
         title="No matching schedules"
         message="No schedules match these filters. Clear a filter to see them all."
       />
     ) : (
       <EmptyState
+        icon="calendar"
         title="No schedules yet"
-        message="Create a schedule to run one of your assistants on a cadence."
+        message="Create a schedule to run one of your assistants automatically on a cadence."
+        action={
+          <Link to="/schedules/new" className="lc-btn-primary">
+            <Icon name="plus" className="shrink-0" />
+            New schedule
+          </Link>
+        }
+        tiles={[
+          {
+            icon: 'sun',
+            title: 'Morning digest',
+            body: 'Summarize overnight updates, open issues, and fresh documents every weekday morning.',
+          },
+          {
+            icon: 'file-text',
+            title: 'Weekly status report',
+            body: 'Compile team milestones and blockers every Friday with verifiable inline citations.',
+          },
+          {
+            icon: 'shield-check',
+            title: 'Policy monitor',
+            body: 'Watch newly revised handbook or compliance pages and send cited alerts to your inbox.',
+          },
+        ]}
       />
     );
   }

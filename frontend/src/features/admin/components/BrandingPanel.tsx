@@ -111,8 +111,8 @@ export function BrandingPanel() {
   };
 
   return (
-    <section aria-labelledby="admin-branding-heading" className="rounded-lg border border-border">
-      <header className="border-b border-border px-4 py-3">
+    <section aria-labelledby="admin-branding-heading" className="lc-surface-card overflow-hidden">
+      <header className="border-b border-border px-5 py-4">
         <h2 id="admin-branding-heading" className="text-sm font-semibold text-foreground">
           Application logo
         </h2>
@@ -211,7 +211,7 @@ export function BrandingPanel() {
             type="button"
             onClick={handleUpload}
             disabled={saving || file === null}
-            className="rounded-md border border-accent bg-accent/10 px-3 py-1.5 text-sm font-medium text-foreground hover:bg-accent/20 disabled:opacity-50"
+            className="lc-btn-primary"
           >
             {uploadMutation.isPending ? 'Uploading…' : 'Upload logo'}
           </button>
@@ -219,7 +219,7 @@ export function BrandingPanel() {
             type="button"
             onClick={handleRemove}
             disabled={saving || (!currentLogoUrl && !me.isLoading)}
-            className="rounded-md border border-border px-3 py-1.5 text-sm font-medium text-foreground hover:bg-surface-muted disabled:opacity-50"
+            className="lc-btn-secondary"
           >
             {clearMutation.isPending ? 'Removing…' : 'Remove logo'}
           </button>

@@ -68,8 +68,8 @@ export function TaskDetail({
       />
       {task.data && (
         <div hidden={!visible} className="tasks-detail-body">
-          <header>
-            <p className="tasks-eyebrow">
+          <header className="tasks-detail-header">
+            <p className="tasks-status-pill" data-done={Boolean(task.data.completed_at)}>
               <Icon name={task.data.completed_at ? 'check' : 'clock'} />
               {task.data.completed_at ? 'Completed' : 'Open'}
             </p>

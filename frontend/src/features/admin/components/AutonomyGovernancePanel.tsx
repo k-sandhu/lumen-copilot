@@ -77,15 +77,15 @@ export function AutonomyGovernancePanel() {
   };
 
   return (
-    <section aria-labelledby="admin-autonomy-heading" className="rounded-lg border border-border">
-      <header className="border-b border-border px-4 py-3">
+    <section aria-labelledby="admin-autonomy-heading" className="lc-surface-card overflow-hidden">
+      <header className="border-b border-border px-5 py-4">
         <h2 id="admin-autonomy-heading" className="text-sm font-semibold text-foreground">
           Autonomy cap
         </h2>
         <p className="mt-0.5 text-xs text-foreground-muted">
-          The maximum autonomy any assistant in this tenant may run at. An assistant
-          configured above the cap is rejected at publish and clamped at run time — its
-          effective autonomy is the lower of its own level and this ceiling.
+          The maximum autonomy any assistant in this tenant may run at. An assistant configured
+          above the cap is rejected at publish and clamped at run time — its effective autonomy is
+          the lower of its own level and this ceiling.
         </p>
       </header>
       {toast ? (
