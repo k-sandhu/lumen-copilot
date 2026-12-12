@@ -97,6 +97,14 @@ class DirectViewSetting(_OperatorModel):
         )
 
 
+class QueryCeiling(_OperatorModel):
+    concurrency: int = Field(default=2, ge=1, le=64)
+    queue: int = Field(default=4, ge=0, le=128)
+    timeout_seconds: float = Field(default=30, gt=0, le=30)
+    rows: int = Field(default=100, ge=1, le=100)
+    max_bytes: int = Field(default=512000, ge=512, le=512000)
+
+
 class DirectPostgresTarget(_OperatorModel):
     alias: _LogicalName
     enabled: bool = False
@@ -111,6 +119,7 @@ class DirectPostgresTarget(_OperatorModel):
     source_principals: dict[UUID, _SourcePrincipal] = Field(min_length=1, max_length=10_000)
     views: tuple[DirectViewSetting, ...] = Field(min_length=1, max_length=100)
     max_concurrency: int = Field(default=4, ge=1, le=16)
+    max_daily: int = Field(default=5000, ge=1, le=100000)
     max_queue: int = Field(default=8, ge=0, le=64)
     timeout_seconds: float = Field(default=5, gt=0, le=30)
     max_rows: int = Field(default=20, ge=1, le=100)

@@ -19,9 +19,11 @@ from app.api.deps import (
     DbSession,
     SettingsDep,
     extract_request_id,
+    require_roles,
 )
 from app.core.errors import DependencyError
 from app.domain.direct_query import ColumnType
+from app.domain.entities import Role
 from app.services.database_workspace import DatabaseWorkspace
 
 router = APIRouter(prefix="/database", tags=["sources"])
@@ -52,13 +54,43 @@ class DatabaseDraft(_Scope):
     parameters: dict[Key, Value] = Field(max_length=8)
 
 
+OperationID = Annotated[
+    str,
+    Field(pattern=r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"),
+]
+
+
+class DatabaseCancel(_Body):
+    operation_id: OperationID
+
+
+class DatabaseCancellation(_Body):
+    status: str
+
+
+class DatabaseControlChange(_Body):
+    connection: Alias
+    revision: int = Field(ge=0, le=9007199254740991)
+    paused: bool
+
+
+class DatabaseControl(DatabaseControlChange):
+    active: int
+    waiting: int
+
+
+class DatabaseControls(_Body):
+    sources: list[DatabaseControl]
+
+
 class DatabaseQuery(DatabaseDraft):
+    operation_id: OperationID | None = None
     limit: int | None = Field(default=None, ge=1, le=100)
     cursor: str | None = Field(default=None, min_length=1, max_length=512)
 
     @model_validator(mode="after")
     def optional_not_null(self) -> Self:
-        for key in ("limit", "cursor"):
+        for key in ("limit", "cursor", "operation_id"):
             if key in self.model_fields_set and getattr(self, key) is None:
                 raise ValueError("Omit unused options.")
         return self
@@ -154,7 +186,17 @@ async def _until_disconnect[T](request: Request, work: Coroutine[Any, Any, T]) -
         for task in (operation, watcher):
             if not task.done():
                 task.cancel()
-        await asyncio.gather(operation, watcher, return_exceptions=True)
+        interrupted = False
+        while not operation.done() or not watcher.done():
+            try:
+                await asyncio.wait((operation, watcher))
+            except asyncio.CancelledError:
+                interrupted = True
+        for task in (operation, watcher):
+            if not task.cancelled():
+                task.exception()
+        if interrupted:
+            raise asyncio.CancelledError()
 
 
 @router.get("/catalog", operation_id="listDatabaseSources")
@@ -223,6 +265,7 @@ async def run_database_query(
             parameters=body.parameters,
             limit=body.limit,
             cursor=body.cursor,
+            operation_id=UUID(body.operation_id) if body.operation_id else None,
         ),
     )
     return DatabasePage(
@@ -238,3 +281,34 @@ async def run_database_query(
         truncated=page.truncated,
         next_cursor=page.next_cursor,
     )
+
+
+@router.post("/cancel", operation_id="cancelDatabaseQuery")
+async def cancel_database_query(body: DatabaseCancel, service: Workspace) -> DatabaseCancellation:
+    return DatabaseCancellation(status=await service.governor().cancel(UUID(body.operation_id)))
+
+
+@router.get(
+    "/controls",
+    operation_id="listDatabaseControls",
+    dependencies=[Depends(require_roles(Role.ADMIN))],
+)
+async def list_database_controls(service: Workspace) -> DatabaseControls:
+    return DatabaseControls(
+        sources=[
+            DatabaseControl.model_validate(item, from_attributes=True)
+            for item in await service.governor().controls()
+        ]
+    )
+
+
+@router.patch(
+    "/controls",
+    operation_id="changeDatabaseControl",
+    dependencies=[Depends(require_roles(Role.ADMIN))],
+)
+async def change_database_control(
+    body: DatabaseControlChange, service: Workspace
+) -> DatabaseControl:
+    result = await service.governor().controls(body.connection, body.paused, body.revision)
+    return DatabaseControl.model_validate(result[0], from_attributes=True)

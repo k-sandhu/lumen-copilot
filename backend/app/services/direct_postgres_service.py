@@ -20,12 +20,13 @@ from app.connectors.postgres import Cell, DirectReadFailure, PostgresConnector, 
 from app.connectors.postgres_sql import CompiledQuery, ResultColumn, compile_query
 from app.core.config import Settings
 from app.core.direct_postgres_settings import DirectPostgresTarget, DirectViewSetting
-from app.core.errors import DependencyError, NotFoundError, ValidationError
+from app.core.errors import ConflictError, DependencyError, NotFoundError, ValidationError
 from app.db.repositories import GroupRepository
 from app.domain.audit import AuditAction, AuditActor
 from app.domain.direct_query import MAX_OFFSET, QueryRejected, View, parse_query
 from app.domain.entities import AuditOutcome
 from app.services.audit import AuditSink
+from app.services.query_governor import QueryGovernor, bounded_target
 
 _CURSOR_MAX = 512
 
@@ -38,7 +39,11 @@ class DirectQueryConnector(Protocol):
         view: View,
         query: CompiledQuery,
         deadline: float,
+        execution_id: UUID | None = None,
+        check_running: Callable[[], Awaitable[None]] | None = None,
     ) -> RowPage: ...
+
+    async def confirm_gone(self, target: DirectPostgresTarget, execution_id: UUID) -> bool: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,7 +100,9 @@ class DirectPostgresService:
         cursor_key: str,
         request_id: str,
         source_ip: str,
+        governor: QueryGovernor | None = None,
     ) -> None:
+        self._governor = governor
         self._target_lookup = target_lookup
         self._connector = connector
         self._groups = groups_for_user
@@ -116,12 +123,18 @@ class DirectPostgresService:
         limit: int | None = None,
         cursor: str | None = None,
         selected_view: str | None = None,
+        operation_id: UUID | None = None,
     ) -> DirectQueryPage:
         started = time.monotonic()
         try:
             if selected_view is not None and parse_query(statement).view != selected_view:
                 raise NotFoundError("Direct data source is unavailable.")
-            result = await self._query(principal, connection, statement, parameters, limit, cursor)
+            result, reauthorize = await self._query(
+                principal, connection, statement, parameters, limit, cursor, operation_id
+            )
+        except (ConflictError, DependencyError) as control:
+            await self._record(principal, AuditOutcome.DENIED, started, reason=control.code)
+            raise
         except NotFoundError:
             await self._record(principal, AuditOutcome.DENIED, started, reason="scope")
             raise
@@ -142,7 +155,9 @@ class DirectPostgresService:
         except asyncio.CancelledError:
             await self._record(principal, AuditOutcome.ERROR, started, reason="cancelled")
             raise
-        await self._record(principal, AuditOutcome.ALLOWED, started, result=result)
+        await self._record(
+            principal, AuditOutcome.ALLOWED, started, result=result, authorize=reauthorize
+        )
         return result
 
     async def _query(
@@ -153,7 +168,8 @@ class DirectPostgresService:
         parameters: Mapping[str, object],
         limit: int | None,
         cursor: str | None,
-    ) -> DirectQueryPage:
+        operation_id: UUID | None,
+    ) -> tuple[DirectQueryPage, Callable[[], Awaitable[None]]]:
         loop = asyncio.get_running_loop()
         admission_time = loop.time()
         if (
@@ -177,7 +193,7 @@ class DirectPostgresService:
                 raise NotFoundError("Direct data source is unavailable.")
             try:
                 groups = await self._groups(principal)
-            except Exception:  # noqa: BLE001 — membership failure cannot authorize a page
+            except Exception:  # noqa: BLE001 â€” membership failure cannot authorize a page
                 raise DirectReadFailure("direct_query_membership_unavailable") from None
             allowed = granted_columns(config, principal, groups)
             if not allowed:
@@ -203,27 +219,43 @@ class DirectPostgresService:
             )
             compiled = replace(compiled, values=(*compiled.values[:-1], offset))
             started = datetime.now(UTC)
-            rows = await self._connector.rows(
-                target=target, view=view, query=compiled, deadline=deadline
-            )
-            # Queueing and source reads are asynchronous. Never publish a page
-            # under an authorization that changed while the operation ran.
-            fresh = self._target_lookup(connection)
-            if (
-                fresh is None
-                or fresh != target
-                or fresh.source_principals.get(principal.user_id) != subject
-            ):
-                raise NotFoundError("Direct data source is unavailable.")
-            try:
-                current_groups = await self._groups(principal)
-            except Exception:  # noqa: BLE001 — fail closed on reauthorization failure
-                raise DirectReadFailure("direct_query_membership_unavailable") from None
-            if (
-                current_groups != groups
-                or granted_columns(config, principal, current_groups) != allowed
-            ):
-                raise NotFoundError("Direct data source is unavailable.")
+
+            async def reauthorize() -> None:
+                fresh = self._target_lookup(connection)
+                if (
+                    fresh is None
+                    or fresh != target
+                    or fresh.source_principals.get(principal.user_id) != subject
+                ):
+                    raise NotFoundError("Direct data source is unavailable.")
+                try:
+                    current_groups = await self._groups(principal)
+                except Exception:  # noqa: BLE001 — membership failure cannot authorize a page
+                    raise DependencyError(
+                        "Direct data source is unavailable.",
+                        code="direct_query_membership_unavailable",
+                    ) from None
+                if (
+                    current_groups != groups
+                    or granted_columns(config, principal, current_groups) != allowed
+                ):
+                    raise NotFoundError("Direct data source is unavailable.")
+
+            governor = self._governor
+            if governor is not None:
+                await governor.recover(target, self._connector.confirm_gone)
+                await governor.admit(
+                    target, operation_id or uuid4(), compiled.sql, compiled.values, deadline
+                )
+                await governor.check_running(reauthorize)
+                rows = await self._read_governed(
+                    governor, target, view, compiled, deadline, reauthorize
+                )
+            else:
+                rows = await self._connector.rows(
+                    target=target, view=view, query=compiled, deadline=deadline
+                )
+                await reauthorize()
             occurred_at = occurred_at or rows.occurred_at or started
             next_offset = offset + len(rows.rows)
             continuation = (
@@ -231,7 +263,7 @@ class DirectPostgresService:
                 if rows.has_more and next_offset > offset and next_offset <= MAX_OFFSET
                 else None
             )
-            return DirectQueryPage(
+            page = DirectQueryPage(
                 compiled.columns,
                 rows.rows,
                 QueryEvidence(evidence_id, target.alias, view.alias, occurred_at),
@@ -239,6 +271,56 @@ class DirectPostgresService:
                 rows.truncated or rows.has_more,
                 continuation,
             )
+            return page, reauthorize
+
+    async def _read_governed(
+        self,
+        governor: QueryGovernor,
+        target: DirectPostgresTarget,
+        view: View,
+        compiled: CompiledQuery,
+        deadline: float,
+        authorize: Callable[[], Awaitable[None]],
+    ) -> RowPage:
+        assert governor.lease is not None
+
+        async def check_connection() -> None:
+            await governor.check_running(authorize)
+
+        operation = asyncio.create_task(
+            self._connector.rows(
+                target=target,
+                view=view,
+                query=compiled,
+                deadline=deadline,
+                execution_id=governor.lease.id,
+                check_running=check_connection,
+            )
+        )
+        try:
+            while not operation.done():
+                ready, _ = await asyncio.wait((operation,), timeout=0.1)
+                if not ready:
+                    await governor.check_running()
+            return operation.result()
+        finally:
+            if not operation.done():
+                operation.cancel()
+            interrupted = False
+            while not operation.done():
+                try:
+                    await asyncio.wait((operation,))
+                except asyncio.CancelledError:
+                    interrupted = True
+            if not operation.cancelled():
+                error = operation.exception()
+                if (
+                    isinstance(error, DirectReadFailure)
+                    and error.reason == "database_cleanup_pending"
+                ):
+                    raise error
+            if interrupted:
+                raise asyncio.CancelledError()
 
     def _binding(
         self,
@@ -319,6 +401,7 @@ class DirectPostgresService:
         *,
         reason: str | None = None,
         result: DirectQueryPage | None = None,
+        authorize: Callable[[], Awaitable[None]] | None = None,
     ) -> None:
         metadata: dict[str, object] = {"duration_ms": round(1000 * (time.monotonic() - started))}
         if reason is not None:
@@ -331,6 +414,23 @@ class DirectPostgresService:
                 evidence_id=str(result.evidence.id),
                 truncated=result.truncated,
             )
+        if self._governor and self._governor.lease is not None:
+            if result is not None:
+                del metadata["connection"]
+                del metadata["view"]
+                metadata["view_digest"] = self._governor.digest(result.evidence.view)
+            settlement = asyncio.create_task(self._governor.settle(outcome, metadata, authorize))
+            try:
+                await asyncio.shield(settlement)
+            except asyncio.CancelledError:
+                while not settlement.done():
+                    try:
+                        await asyncio.wait((settlement,))
+                    except asyncio.CancelledError:
+                        continue
+                settlement.result()
+                raise
+            return
         await self._audit.emit(
             action=AuditAction.RETRIEVAL_QUERY,
             actor=AuditActor.user(principal.user_id),
@@ -346,6 +446,7 @@ class DirectPostgresService:
 
 def build_direct_postgres_service(
     *,
+    principal: Principal,
     settings: Settings,
     session: AsyncSession,
     connector: PostgresConnector,
@@ -354,15 +455,23 @@ def build_direct_postgres_service(
     source_ip: str,
 ) -> DirectPostgresService:
     """Compose the service around one process-owned connector and request session."""
-    targets = {target.alias: target for target in settings.direct_postgres_targets}
+    targets = {
+        target.alias: bounded_target(target, settings)
+        for target in settings.direct_postgres_targets
+    }
+    governor = QueryGovernor(session, principal, settings, request_id, source_ip)
 
     async def groups(principal: Principal) -> frozenset[UUID]:
+        from app.db.tenant_context import bind_tenant
+
+        await bind_tenant(session, principal.tenant_id)
         return await GroupRepository(session, principal.tenant_id).group_ids_for_user(
             principal.user_id
         )
 
     return DirectPostgresService(
         target_lookup=targets.get,
+        governor=governor,
         connector=connector,
         groups_for_user=groups,
         audit=audit,
