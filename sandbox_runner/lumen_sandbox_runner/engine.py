@@ -19,6 +19,8 @@ import tempfile
 import threading
 import time
 from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path, PurePosixPath
 from typing import Any
 from uuid import UUID
@@ -134,6 +136,7 @@ _OUTPUT_BYTES_CEILING = 64 * 1024 * 1024
 #: event in the caller's transaction. Generous for a chat turn, fatal as a fan-out.
 _MAX_OUTPUT_MEMBERS = 64
 _MAX_ARCHIVE_ENTRIES = 256
+_MAX_ANALYTICAL_OPERATIONS = 64
 
 #: Cap on the stdout/stderr this process retains per execution — and, since #519,
 #: on what it ever HOLDS. Model-code execs stream through the low-level API and drop
@@ -323,6 +326,16 @@ class SessionLocks:
             return self._locks.setdefault(session_id, threading.RLock())
 
 
+@dataclass(slots=True)
+class _AnalyticalOperation:
+    deadline: ExecutionDeadline
+    stopping: bool = False
+    finished: bool = False
+    creating: str | None = None
+    unconfirmed: set[str] = field(default_factory=set)
+    removed_during_create: set[str] = field(default_factory=set)
+
+
 class DockerSandboxEngine:
     """The only code that holds and uses the Docker socket."""
 
@@ -352,7 +365,7 @@ class DockerSandboxEngine:
         self._download = package_downloader or self._download_binary_packages
         self._results: dict[tuple[UUID, int, UUID], dict[str, object]] = {}
         self._analytical_lock = threading.Lock()
-        self._analytical_active: dict[tuple[UUID, int], ExecutionDeadline] = {}
+        self._analytical_active: dict[tuple[UUID, int], _AnalyticalOperation] = {}
         self._analytical_closing: dict[tuple[UUID, int | None], int] = {}
         #: Retained bytes per cached key, so eviction can bound memory
         #: rather than only entry count.
@@ -550,6 +563,7 @@ class DockerSandboxEngine:
         key = (session_id, request.generation, request.execution_id)
         with self._locks.get(session_id):
             self._require_profile(request.profile)
+            self._require_reconciled_generation(session_id, request.generation)
             cached = self._results.get(key)
             if cached is not None and (transfer is not None or cached.get("binary_settled")):
                 raise RunnerError("sandbox execution already settled", status_code=409)
@@ -591,25 +605,40 @@ class DockerSandboxEngine:
         closure = (session_id, generation)
         with self._analytical_lock:
             self._analytical_closing[closure] = self._analytical_closing.get(closure, 0) + 1
-            lifetimes = tuple(
-                deadline
-                for (owner, current), deadline in self._analytical_active.items()
-                if owner == session_id and (generation is None or current == generation)
+            operations = tuple(
+                (key, operation)
+                for key, operation in self._analytical_active.items()
+                if key[0] == session_id and (generation is None or key[1] == generation)
             )
+            for _, operation in operations:
+                operation.stopping = True
+        pending = False
         try:
-            for deadline in lifetimes:
-                deadline.expire()
+            for _, operation in operations:
+                operation.deadline.expire()
             if self._hardened is not None:
                 try:
                     self._hardened.require_host(self._client)
                 except HardenedProfileError as exc:
                     raise RunnerError(str(exc), status_code=503) from exc
+            removed: set[str] = set()
             for container in self._containers(session_id, include_analytical=True):
                 current = int(container.labels[_GENERATION_LABEL])
                 if generation is None or current == generation:
                     self._remove(container)
+                    if operations:
+                        removed.add(container.name)
             if self._hardened is not None:
-                self._remove_analytical_volumes(session_id, generation)
+                removed.update(self._remove_analytical_volumes(session_id, generation))
+            with self._analytical_lock:
+                for key, operation in operations:
+                    operation.unconfirmed.difference_update(removed)
+                    if operation.creating is not None and operation.creating in removed:
+                        operation.removed_during_create.add(operation.creating)
+                    if operation.creating is not None or operation.unconfirmed:
+                        pending = True
+                    elif operation.finished:
+                        self._analytical_active.pop(key, None)
         finally:
             with self._analytical_lock:
                 self._analytical_closing[closure] -= 1
@@ -619,13 +648,22 @@ class DockerSandboxEngine:
             if key[0] == session_id and (generation is None or key[1] == generation):
                 self._results.pop(key, None)
                 self._result_bytes.pop(key, None)
+        if pending:
+            raise RunnerError("analytical sandbox cleanup pending", status_code=503)
 
     def cancel(self, session_id: UUID, generation: int, execution_id: UUID) -> None:
         del execution_id  # container teardown is intentionally generation-wide
         self.close(session_id, generation)
 
+    def _require_reconciled_generation(self, session_id: UUID, generation: int) -> None:
+        with self._analytical_lock:
+            operation = self._analytical_active.get((session_id, generation))
+            if operation is not None and operation.unconfirmed:
+                raise RunnerError("analytical sandbox cleanup pending", status_code=503)
+
     def _ensure_unlocked(self, session_id: UUID, request: EnsureSessionRequest) -> Any:
         self._require_profile(request.profile)
+        self._require_reconciled_generation(session_id, request.generation)
         hardened_image = None
         if self._hardened is not None:
             self._require_hardened_bounds(request.container)
@@ -681,6 +719,7 @@ class DockerSandboxEngine:
         execution_id: UUID | None = None,
         input_volume: str | None = None,
         cleanup: contextlib.ExitStack | None = None,
+        operation: _AnalyticalOperation | None = None,
     ) -> Any:
         # Preconditions of LAUNCH, checked before anything is created.
         self._require_agreed_runtime(request.container.runtime)
@@ -723,7 +762,8 @@ class DockerSandboxEngine:
         name = f"lumen-sandbox-{session_id}-{request.generation}"
         if execution_id is not None:
             name += f"-{execution_id}"
-        container = launch(
+        create = partial(
+            launch,
             launch_ref,
             command=HARDENED_IDLE_COMMAND if self._hardened is not None else _IDLE_COMMAND,
             **({"detach": True} if self._hardened is None else {}),
@@ -744,6 +784,9 @@ class DockerSandboxEngine:
             init=self._hardened is None,
             **({"privileged": False, "ipc_mode": "none"} if self._hardened is not None else {}),
             **bounds,
+        )
+        container = (
+            create() if operation is None else self._create_analytical(operation, name, create)
         )
         if cleanup is not None:
             cleanup.callback(self._remove, container)
@@ -933,6 +976,27 @@ class DockerSandboxEngine:
             bounds["mounts"] = [_workspace_volume(policy.scratch_bytes, hardened=hardened)]
         return bounds
 
+    def _create_analytical(
+        self, operation: _AnalyticalOperation, name: str, create: Callable[[], Any]
+    ) -> Any:
+        check_deadline()
+        with self._analytical_lock:
+            if operation.stopping:
+                raise RunnerError("sandbox generation closed", status_code=409)
+            operation.creating = name
+        try:
+            return create()
+        except BaseException:
+            # The daemon may have acted even if its reply was lost. Keep this
+            # exact name fenced until a teardown sees and removes the object.
+            with self._analytical_lock:
+                if name not in operation.removed_during_create:
+                    operation.unconfirmed.add(name)
+            raise
+        finally:
+            with self._analytical_lock:
+                operation.creating = None
+
     def _execute_analytical(
         self, session_id: UUID, anchor: Any, request: ExecuteRequest, transfer: Transfer
     ) -> dict[str, object]:
@@ -945,15 +1009,20 @@ class DockerSandboxEngine:
             budgets.append(request.wall_clock_seconds)
         if request.deadline_unix is not None:
             budgets.append(request.deadline_unix - time.time())
-        deadline = ExecutionDeadline(min(budgets))
+        operation = _AnalyticalOperation(ExecutionDeadline(min(budgets)))
         key = (session_id, request.generation)
         # Register a short generation fence. Docker calls and permit cleanup
         # run outside this lock so independent Stop requests remain runnable.
         with self._analytical_lock:
             if key in self._analytical_closing or (session_id, None) in self._analytical_closing:
                 raise RunnerError("sandbox generation closed", status_code=409)
-            self._analytical_active[key] = deadline
-        token = current_deadline.set(deadline)
+            if (
+                key in self._analytical_active
+                or len(self._analytical_active) >= _MAX_ANALYTICAL_OPERATIONS
+            ):
+                raise RunnerError("analytical sandbox cleanup pending", status_code=503)
+            self._analytical_active[key] = operation
+        token = current_deadline.set(operation.deadline)
         cleanup = contextlib.ExitStack()
         try:
             check_deadline()
@@ -969,7 +1038,8 @@ class DockerSandboxEngine:
                 HARDENED_LABEL: self._hardened.daemon_id,
             }
             size = sum(file.manifest.size for file in transfer.inputs)
-            volume = self._client.volumes.create(
+            create_volume = partial(
+                self._client.volumes.create,
                 name=volume_name,
                 driver="local",
                 driver_opts={
@@ -979,11 +1049,13 @@ class DockerSandboxEngine:
                 },
                 labels=labels,
             )
+            volume = self._create_analytical(operation, volume_name, create_volume)
             cleanup.callback(self._remove_volume, volume)
-            check_deadline()
-            staging = self._client.containers.create(
+            staging_name = f"{volume_name}-staging"
+            create_staging = partial(
+                self._client.containers.create,
                 image_id,
-                name=f"{volume_name}-staging",
+                name=staging_name,
                 labels=labels,
                 command=HARDENED_IDLE_COMMAND,
                 network_mode="none",
@@ -1002,6 +1074,7 @@ class DockerSandboxEngine:
                 environment={},
                 working_dir="/",
             )
+            staging = self._create_analytical(operation, staging_name, create_staging)
             cleanup.callback(self._remove, staging)
             check_deadline()
             staging.start()
@@ -1022,6 +1095,7 @@ class DockerSandboxEngine:
                 execution_id=request.execution_id,
                 input_volume=volume_name,
                 cleanup=cleanup,
+                operation=operation,
             )
             self._exec_checked(workload, ["python3", "-I", "-S", "-c", HARDENED_INPUTS_CHECK])
             # Keep the staging mount alive until the workload holds the tmpfs.
@@ -1035,7 +1109,9 @@ class DockerSandboxEngine:
                 cleanup.close()
             finally:
                 with self._analytical_lock:
-                    del self._analytical_active[key]
+                    operation.finished = True
+                    if not operation.unconfirmed:
+                        self._analytical_active.pop(key, None)
 
     def _execute_unlocked(
         self, container: Any, request: ExecuteRequest, transfer: Transfer | None = None
@@ -1424,15 +1500,18 @@ class DockerSandboxEngine:
 
     def _remove_analytical_volumes(
         self, session_id: UUID | None = None, generation: int | None = None
-    ) -> None:
+    ) -> set[str]:
         assert self._hardened is not None
         labels = [f"{HARDENED_LABEL}={self._hardened.daemon_id}", _ANALYTICAL_LABEL]
         if session_id is not None:
             labels.append(f"{_SESSION_LABEL}={session_id}")
         if generation is not None:
             labels.append(f"{_GENERATION_LABEL}={generation}")
+        removed = set()
         for volume in self._client.volumes.list(filters={"label": labels}):
             self._remove_volume(volume)
+            removed.add(volume.name)
+        return removed
 
     @staticmethod
     def _remove_volume(volume: Any) -> None:

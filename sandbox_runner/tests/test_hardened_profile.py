@@ -29,6 +29,7 @@ IMAGE_ID = "sha256:" + "b" * 64
 class HardenedContainers(_Containers):
     def create(self, image: str, **kwargs: object) -> _Container:
         value = super().run(image, **kwargs)
+        value.name = str(kwargs.get("name", value.id))
         value.attrs["Image"] = image
         value.attrs["HostConfig"].update(
             {
@@ -88,13 +89,26 @@ class Daemon(_Client):
         )
         self.images.get = lambda name: self.image if name == IMAGE else None
         self.named_volumes: list[Any] = []
-        self.volumes = SimpleNamespace(create=self._volume, list=lambda **_: [])
+        self.volumes = SimpleNamespace(create=self._volume, list=self._list_volumes)
 
     def _volume(self, *, name, **kwargs):
         volume = SimpleNamespace(name=name, removed=False, attrs=kwargs)
         volume.remove = lambda **_: setattr(volume, "removed", True)
         self.named_volumes.append(volume)
         return volume
+
+    def _list_volumes(self, *, filters):
+        volumes = []
+        for volume in self.named_volumes:
+            labels = volume.attrs["labels"]
+            if not volume.removed and all(
+                key in labels and (not separator or labels[key] == value)
+                for key, separator, value in (
+                    label.partition("=") for label in filters.get("label", [])
+                )
+            ):
+                volumes.append(volume)
+        return volumes
 
     def info(self) -> dict[str, Any]:
         return deepcopy(self.inspection)
@@ -303,6 +317,86 @@ def test_stop_finishes_while_analytical_attestation_is_stalled(
         else:
             assert running.result(timeout=2)["status"] == "succeeded"
         assert all(volume.removed for volume in daemon.named_volumes)
+
+
+def test_stop_reports_pending_when_analytical_create_can_finish_later(
+    daemon: Daemon,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    engine = DockerSandboxEngine(daemon)
+    analytical, unrelated = uuid4(), uuid4()
+    engine.ensure(analytical, session_request())
+    engine.ensure(unrelated, session_request())
+    entered = threading.Event()
+    resume = threading.Event()
+    create = daemon.volumes.create
+
+    def delayed_create(**kwargs):
+        entered.set()
+        assert resume.wait(5)
+        return create(**kwargs)
+
+    monkeypatch.setattr(daemon.volumes, "create", delayed_create)
+    with ThreadPoolExecutor(3) as pool:
+        running = pool.submit(
+            engine.execute_existing,
+            analytical,
+            execute_request(analytical=True),
+            Transfer(),
+        )
+        try:
+            assert entered.wait(2)
+            with pytest.raises(RunnerError, match="cleanup pending") as pending:
+                pool.submit(engine.close, analytical, 1).result(timeout=0.5)
+            assert pending.value.status_code == 503
+            pool.submit(engine.close, unrelated, 1).result(timeout=0.5)
+            assert not daemon.named_volumes
+        finally:
+            resume.set()
+        with pytest.raises((TimeoutError, RunnerError)):
+            running.result(timeout=2)
+    assert all(container.python_calls == 0 for container in daemon.containers.values)
+    assert len(daemon.named_volumes) == 1 and daemon.named_volumes[0].removed
+    engine.close(analytical, 1)
+
+
+@pytest.mark.parametrize("kind", ["volume", "container"])
+def test_stop_requires_positive_reconciliation_after_lost_create_reply(
+    daemon: Daemon,
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+) -> None:
+    engine = DockerSandboxEngine(daemon)
+    analytical, unrelated = uuid4(), uuid4()
+    for session in (analytical, unrelated):
+        engine.ensure(session, session_request())
+    collection = daemon.volumes if kind == "volume" else daemon.containers
+    original_create = collection.create
+    submitted_args: list[object] = []
+    submitted: dict[str, object] = {}
+
+    def lose_reply(*args, **kwargs):
+        submitted_args.extend(args)
+        submitted.update(kwargs)
+        raise TimeoutError("isolated daemon fixture lost reply")
+
+    monkeypatch.setattr(collection, "create", lose_reply)
+    with pytest.raises(TimeoutError):
+        engine.execute_existing(analytical, execute_request(analytical=True), Transfer())
+    for _ in range(2):
+        with pytest.raises(RunnerError, match="cleanup pending") as pending:
+            engine.close(analytical, 1)
+        assert pending.value.status_code == 503
+    with pytest.raises(RunnerError, match="cleanup pending"):
+        engine.ensure(analytical, session_request())
+    with pytest.raises(RunnerError, match="cleanup pending"):
+        engine.execute_existing(analytical, execute_request())
+    engine.close(unrelated, 1)
+    # The original RPC can still become visible under the exact submitted name.
+    late = original_create(*submitted_args, **submitted)
+    engine.close(analytical, 1)
+    assert late.removed
+    assert all(container.python_calls == 0 for container in daemon.containers.values)
 
 
 def test_launch_inspects_controls_and_packages_cannot_reach_the_resolver(daemon: Daemon) -> None:

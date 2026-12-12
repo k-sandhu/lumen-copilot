@@ -50,7 +50,10 @@ deadline through admission, staging and execution. Bound the actual response
 writes by ten seconds and the execution deadline plus a five-second transfer
 grace, whichever comes first. A stalled recipient releases the spool and
 permit. Stop fences only the addressed generation, and a blocked Docker
-call in one sandbox cannot hold the lifecycle lock of another. Authenticate
+call in one sandbox cannot hold the lifecycle lock of another. Track each
+analytical resource name before creation. Stop reports pending while a create
+is in flight or its outcome remains unconfirmed. A lost reply requires positive
+reconciliation of the exact resource from the enrolled daemon. Authenticate
 before reading the body. Reject oversize manifests or payloads, incomplete and
 extra bytes, length/hash mismatches, duplicate destinations, and stale
 generations before model dispatch. Always close temporary files on error or
