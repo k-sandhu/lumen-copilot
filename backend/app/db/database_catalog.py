@@ -7,7 +7,9 @@ from uuid import UUID
 
 from sqlalchemy import Select, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as postgres_insert
+from sqlalchemy.dialects.postgresql.dml import Insert as PgInsert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from sqlalchemy.dialects.sqlite.dml import Insert as SQLiteInsert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import DatabaseCatalogProbeGate, DatabaseCatalogSource
@@ -22,20 +24,22 @@ class DatabaseCatalogRepository:
         return select(DatabaseCatalogSource).where(DatabaseCatalogSource.tenant_id == self.tenant)
 
     async def get(self, source_id: UUID) -> DatabaseCatalogSource | None:
-        return await self.db.scalar(
+        result = await self.db.scalars(
             self._sources()
             .where(DatabaseCatalogSource.id == source_id)
             .execution_options(populate_existing=True)
         )
+        return result.one_or_none()
 
     async def policy_source(self, policy_alias: str) -> DatabaseCatalogSource | None:
-        return await self.db.scalar(
+        result = await self.db.scalars(
             self._sources()
             .where(DatabaseCatalogSource.policy_alias == policy_alias)
             .execution_options(populate_existing=True)
         )
+        return result.one_or_none()
 
-    async def list(self, limit: int, after: UUID | None = None) -> list[DatabaseCatalogSource]:
+    async def list_page(self, limit: int, after: UUID | None = None) -> list[DatabaseCatalogSource]:
         query = self._sources()
         if after is not None:
             query = query.where(DatabaseCatalogSource.id > after)
@@ -67,7 +71,7 @@ class DatabaseCatalogRepository:
     async def compare_and_swap(
         self, source_id: UUID, revision: int, **values: object
     ) -> DatabaseCatalogSource | None:
-        return await self.db.scalar(
+        row = await self.db.scalar(
             update(DatabaseCatalogSource)
             .where(
                 DatabaseCatalogSource.id == source_id,
@@ -78,9 +82,11 @@ class DatabaseCatalogRepository:
             .returning(DatabaseCatalogSource)
             .execution_options(populate_existing=True)
         )
+        return row
 
     async def reserve_probe(self, source_id: UUID, revision: int) -> bool:
         """One concurrent attempt for this source and a separate tenant cooldown."""
+        insert: PgInsert | SQLiteInsert
         if self.db.get_bind().dialect.name == "postgresql":
             now = await self.db.scalar(select(func.clock_timestamp()))
             assert isinstance(now, datetime)

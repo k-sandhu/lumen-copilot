@@ -45,8 +45,8 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
-from app.core.crypto import EncryptedSecret, SecretsCipher
-from app.core.errors import NotFoundError, ValidationError
+from app.core.crypto import EncryptedSecret, SecretDecryptionError, SecretsCipher
+from app.core.errors import DependencyError, NotFoundError, ValidationError
 from app.db.repositories import SecretRepository
 from app.domain.audit import AuditAction, AuditActor
 from app.domain.entities import AuditOutcome, Role, Secret, SecretKind, SecretRef
@@ -367,13 +367,20 @@ class SecretsService:
         # Decrypt only after authorization. A wrong key raises (fail-closed) — the
         # `secret.accessed` audit below is reached only on a successful decrypt, so
         # a failed read is not recorded as an access (it is a crypto failure).
-        plaintext = self._cipher.decrypt(
-            EncryptedSecret(
-                ciphertext=secret.ciphertext,
-                nonce=secret.nonce,
-                key_version=secret.key_version,
+        try:
+            plaintext = self._cipher.decrypt(
+                EncryptedSecret(
+                    ciphertext=secret.ciphertext,
+                    nonce=secret.nonce,
+                    key_version=secret.key_version,
+                )
             )
-        )
+        except SecretDecryptionError:
+            if expected_kind is not SecretKind.POSTGRES_READ:
+                raise
+            raise DependencyError(
+                "Database source credential unavailable.", code="database_catalog_unavailable"
+            ) from None
         await self._audit.emit(
             action=AuditAction.SECRET_ACCESSED,
             actor=actor,

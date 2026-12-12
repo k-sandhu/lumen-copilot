@@ -29,6 +29,7 @@ from pydantic import BaseModel, Field, StrictInt, field_validator, model_validat
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 from app import __version__ as _APP_VERSION
+from app.core.database_catalog_settings import DatabaseCatalogPolicy
 from app.core.direct_postgres_settings import DirectPostgresTarget
 from app.core.managed_model_settings import ManagedModelSetting, ManagedProvider
 from app.domain.models import ModelTier
@@ -434,6 +435,17 @@ class Settings(PasswordHashingSettings):
     direct_postgres_targets: tuple[DirectPostgresTarget, ...] = Field(
         default=(), alias="DIRECT_POSTGRES_TARGETS", repr=False
     )
+    database_catalog_policies: tuple[DatabaseCatalogPolicy, ...] = Field(
+        default=(), alias="DATABASE_CATALOG_POLICIES", max_length=100, repr=False
+    )
+
+    @model_validator(mode="after")
+    def _database_catalog_aliases(self) -> Self:
+        aliases = [target.alias for target in self.direct_postgres_targets]
+        aliases.extend(policy.policy_alias for policy in self.database_catalog_policies)
+        if len(set(aliases)) != len(aliases):
+            raise ValueError("Database source and catalog policy aliases must be distinct.")
+        return self
 
     @field_validator("direct_postgres_targets")
     @classmethod
