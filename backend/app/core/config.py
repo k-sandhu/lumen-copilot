@@ -533,6 +533,15 @@ class Settings(PasswordHashingSettings):
     # Per-file download size cap for the Box connector (bytes). Files over the
     # cap are skipped and counted in sync health, never truncated.
     box_fetch_max_bytes: int = Field(default=20 * 1024 * 1024, ge=1, alias="BOX_FETCH_MAX_BYTES")
+    # --- Asana connector (issue #1157, ADR-0019) ---
+    # Optional deployment-level Asana OAuth 2.0 app registration. Blank defaults
+    # allow deployments without Asana enabled to boot cleanly.
+    asana_oauth_client_id: str = Field(default="", alias="ASANA_OAUTH_CLIENT_ID")
+    asana_oauth_client_secret: str = Field(default="", alias="ASANA_OAUTH_CLIENT_SECRET")
+    # Per-attachment download size cap for the Asana connector (bytes).
+    asana_fetch_max_bytes: int = Field(
+        default=20 * 1024 * 1024, ge=1, alias="ASANA_FETCH_MAX_BYTES"
+    )
     # --- GitHub connector (issue #1126, ADR-0019) ---
     # Optional deployment-level GitHub OAuth app registration. Blank defaults
     # allow deployments without GitHub enabled to boot cleanly.

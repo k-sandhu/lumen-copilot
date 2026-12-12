@@ -17,6 +17,7 @@ from app.connectors.base import get_map_acl
 from app.connectors.registry import get_connector, registered_types
 
 from . import (
+    asana,
     box,
     confluence,
     dropbox,
@@ -39,6 +40,7 @@ from . import (
 from .subject import AclSubject
 
 SUBJECTS: tuple[AclSubject, ...] = (
+    asana.SUBJECT,
     box.SUBJECT,
     confluence.SUBJECT,
     dropbox.SUBJECT,
