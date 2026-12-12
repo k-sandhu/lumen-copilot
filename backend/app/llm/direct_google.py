@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import AsyncGenerator, AsyncIterator, Sequence
+from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
 from types import SimpleNamespace as Reply
@@ -52,23 +52,22 @@ def _wire(value: Any) -> bytes:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
 
 
-def _digest(messages: Sequence[dict[str, Any]]) -> bytes:
-    return hashlib.sha256(_wire(messages)).digest()
+def _digest(value: object) -> bytes:
+    return hashlib.sha256(_wire(value)).digest()
 
 
 @dataclass(frozen=True)
 class _RecordedCall:
     credential: bytes = field(repr=False)
     prior_messages: bytes = field(repr=False)
+    turn_calls: bytes = field(repr=False)
     part: dict[str, Any] = field(repr=False)
 
-    def reusable(self, credential: bytes, prefix: bytes, name: str, args: dict[str, Any]) -> bool:
-        original = self.part["functionCall"]
+    def reusable(self, credential: bytes, prefix: bytes, turn_calls: bytes) -> bool:
         return (
             self.credential == credential
             and self.prior_messages == prefix
-            and original["name"] == name
-            and _wire(original.get("args", {})) == _wire(args)
+            and self.turn_calls == turn_calls
         )
 
 
@@ -97,6 +96,16 @@ def _history(
     return result
 
 
+def _tool_identity(tool: Any) -> tuple[str, str, dict[str, Any]]:
+    item = _object(tool, 400)
+    function = _object(item.get("function"), 400)
+    return (
+        _name(item.get("id"), 400),
+        _name(function.get("name"), 400),
+        _object(json.loads(_name(function.get("arguments"), 400)), 400),
+    )
+
+
 def _assistant_history(
     messages: list[dict[str, Any]],
     index: int,
@@ -108,18 +117,14 @@ def _assistant_history(
     content = message.get("content")
     parts: list[dict[str, Any]] = [{"text": _name(content, 400)}] if content else []
     calls: dict[str, tuple[str, str | None]] = {}
-    tool_calls = _array(message.get("tool_calls", []), 400)
+    tool_calls = [_tool_identity(tool) for tool in _array(message.get("tool_calls", []), 400)]
     prefix = _digest(messages[:index]) if tool_calls else b""
-    for tool in tool_calls:
-        tool = _object(tool, 400)
-        call_id = _name(tool.get("id"), 400)
-        function = _object(tool.get("function"), 400)
-        name = _name(function.get("name"), 400)
-        args = _object(json.loads(_name(function.get("arguments"), 400)), 400)
+    turn_calls = _digest(tool_calls) if tool_calls else b""
+    for call_id, name, args in tool_calls:
         if call_id in calls:
             raise GoogleResponseError(400)
         prior = replay.get(call_id)
-        if isinstance(prior, _RecordedCall) and prior.reusable(credential, prefix, name, args):
+        if isinstance(prior, _RecordedCall) and prior.reusable(credential, prefix, turn_calls):
             part = prior.part
         else:
             part = {"functionCall": {"name": name, "args": args}}
@@ -227,7 +232,7 @@ class _Response:
         self._used_ids.update(m["tool_call_id"] for m in messages if "tool_call_id" in m)
         self._replay = replay
         self._credential = credential
-        self.calls: dict[str, _RecordedCall] = {}
+        self.calls: dict[str, dict[str, Any]] = {}
         self._native_ids: set[str] = set()
         self.reason: str | None = None
         self.usage: Reply | None = None
@@ -239,10 +244,12 @@ class _Response:
             raise GoogleResponseError(code if type(code) is int and 400 <= code < 600 else 502)
         self.usage = _usage(body.get("usageMetadata")) or self.usage
         candidates = _array(body.get("candidates", []))
+        feedback = _object(body.get("promptFeedback", {}))
+        if feedback.get("blockReason") not in (None, "BLOCK_REASON_UNSPECIFIED"):
+            if self.calls or candidates:
+                raise GoogleResponseError(502)
+            self.reason = "content_filter"
         if not candidates:
-            feedback = _object(body.get("promptFeedback", {}))
-            if feedback.get("blockReason"):
-                self.reason = "content_filter"
             return Reply(content="", tool_calls=[])
         candidate = _object(candidates[0])
         content = _object(candidate.get("content", {}))
@@ -313,7 +320,7 @@ class _Response:
         entry: dict[str, Any] = {"functionCall": dict(call)}
         if signature is not None:
             entry["thoughtSignature"] = signature
-        self.calls[call_id] = _RecordedCall(self._credential, self._prior, entry)
+        self.calls[call_id] = entry
         return Reply(
             index=index, id=emitted_id, function=Reply(name=name, arguments=_wire(args).decode())
         )
@@ -321,7 +328,19 @@ class _Response:
     def complete(self) -> str:
         if self.reason is None:
             raise GoogleResponseError(502)
-        self._replay.update(self.calls)
+        if self.calls:
+            turn_calls = _digest(
+                [
+                    (call_id, part["functionCall"]["name"], part["functionCall"].get("args", {}))
+                    for call_id, part in self.calls.items()
+                ]
+            )
+            self._replay.update(
+                {
+                    call_id: _RecordedCall(self._credential, self._prior, turn_calls, part)
+                    for call_id, part in self.calls.items()
+                }
+            )
         return self.reason
 
 

@@ -210,10 +210,26 @@ async def test_parallel_calls_replay_same_parts_and_responses_in_order(
         )
         assert "opaque-first" not in repr(requests[4])
 
+        omitted = [
+            history[0],
+            {**history[1], "tool_calls": history[1]["tool_calls"][:1]},
+            history[-1],
+        ]
+        reordered = [
+            history[0],
+            {**history[1], "tool_calls": list(reversed(history[1]["tool_calls"]))},
+            *history[2:],
+        ]
+        changed_sibling = json.loads(json.dumps(history))
+        changed_sibling[1]["tool_calls"][1]["function"]["arguments"] = '{"n":4}'
+        for changed_group in (omitted, reordered, changed_sibling):
+            await _call(messages=changed_group, tools=[_TOOL])
+        assert all("opaque-first" not in repr(request) for request in requests[5:8])
+
     with direct_answer_scope():
         reply = await _call(messages=history, tools=[_TOOL])
     assert reply.usage is None
-    assert "opaque-first" not in repr(requests[5])
+    assert "opaque-first" not in repr(requests[-1])
     assert all(client.is_closed for client in clients)
 
 
@@ -346,3 +362,37 @@ async def test_closes_on_cancel_or_before_iteration(
             await pending
     await stream.aclose()
     assert stalled.closed and clients[0].is_closed
+
+
+async def test_block_after_function_cannot_dispatch(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.core.errors import AppError
+    from app.domain.llm import ChatMessage, Role, ToolSpec
+    from app.llm.gateway import LLMGateway
+    from tests.test_llm_gateway import _settings
+
+    model = "direct/google/" + _MODEL
+    frame = {
+        "candidates": [{"content": {"parts": [{"functionCall": {"name": "lookup", "args": {}}}]}}]
+    }
+    blocked = {"promptFeedback": {"blockReason": "SAFETY"}}
+    clients = _install(
+        monkeypatch,
+        lambda req: httpx.Response(
+            200,
+            headers={"content-type": "text/event-stream"},
+            content=_data(frame) + _data(blocked),
+        ),
+    )
+    gw = LLMGateway(
+        _settings(LUMEN_DIRECT_GOOGLE_KEY=_KEY, LUMEN_DIRECT_CHAT_MODELS=json.dumps([model]))
+    )
+    started = False
+    with pytest.raises(AppError):
+        async for event in gw.stream_tools(
+            [ChatMessage(Role.USER, "Synthetic")],
+            model=model,
+            tools=[ToolSpec("lookup", "fixture", {"type": "object"})],
+        ):
+            started |= event.tool_call_started
+            assert not event.tool_calls
+    assert started and len(clients) == 1 and clients[0].is_closed
