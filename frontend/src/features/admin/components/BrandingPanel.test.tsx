@@ -43,7 +43,7 @@ const ME_NO_LOGO: CurrentUser = {
   logo_url: null,
 };
 
-const ME_WITH_LOGO: CurrentUser = { ...ME_NO_LOGO, logo_url: 'https://storage.test/logo.png' };
+const ME_WITH_LOGO: CurrentUser = { ...ME_NO_LOGO, logo_url: '/test-storage/logo.png' };
 
 function pngFile(name = 'logo.png'): File {
   return new File([new Uint8Array([1, 2, 3])], name, { type: 'image/png' });
@@ -77,7 +77,7 @@ describe('BrandingPanel', () => {
 
   it('previews a selected file and Upload calls updateTenantBranding with the file', async () => {
     getCurrentUser.mockResolvedValue(ME_NO_LOGO);
-    updateTenantBranding.mockResolvedValue({ logo_url: 'https://storage.test/new.png' });
+    updateTenantBranding.mockResolvedValue({ logo_url: '/test-storage/new.png' });
     renderWithQuery(<BrandingPanel />);
     await screen.findByText(/no custom logo/i);
 

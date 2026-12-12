@@ -249,6 +249,7 @@ const MarkdownPipeline = memo(function MarkdownPipeline({
         highlighter ? [highlighter, [rehypeSanitize, schema]] : [[rehypeSanitize, schema]]
       }
       components={{
+        img: ({ alt }) => <>{alt}</>,
         a: ({ children: linkChildren, href, node }) => {
           const marker = href?.match(/^#lc-evidence:(S[1-9][0-9]*|W[1-9][0-9]*)$/);
           if (marker?.[1] && node?.properties.dataEvidenceHandle === marker[1]) {

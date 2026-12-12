@@ -1,0 +1,307 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ADR-0041 presentation schema draft",
+  "description": "Design only. This draft validates the T0 present_data tool inputs and the ui_block event. UUID and date-time format checking is required. Runtime checks authorize exact revisions, fields and lineage, validate compatible types and finite chart ranges, enforce aggregate size limits, and verify that the x field is distinct from the y fields.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/PresentDataArguments"
+    },
+    {
+      "$ref": "#/$defs/UiBlockEvent"
+    }
+  ],
+  "examples": [
+    {
+      "schema_version": 1,
+      "dataset_ref": {
+        "dataset_id": "8a87e9d1-ebe5-47e8-b0c9-8361e2bdbab5",
+        "revision_id": "1dd9b548-bd96-4ee2-83e9-e16351e8c09e"
+      },
+      "spec": {
+        "kind": "table",
+        "field_ids": [
+          "93321cbd-3d50-48ad-a6d5-b8b1b8538301"
+        ]
+      }
+    },
+    {
+      "type": "event",
+      "streamId": "aa020728-0fc7-4fd4-9bae-0c50104a7888",
+      "seq": 44,
+      "name": "ui_block",
+      "data": {
+        "messageId": "267fcb10-60c1-43c0-aff6-7cd106ef5268",
+        "block_id": "4b8d10d7-b9ee-4879-bcd0-081b721e8e71",
+        "artifact_ref": {
+          "artifact_id": "1d0b7644-7c51-452a-a808-24d2d05062d2",
+          "revision_id": "8092f739-b215-433d-8618-bf4a44a638e0"
+        },
+        "schema_version": 1,
+        "dataset_ref": {
+          "dataset_id": "8a87e9d1-ebe5-47e8-b0c9-8361e2bdbab5",
+          "revision_id": "1dd9b548-bd96-4ee2-83e9-e16351e8c09e"
+        },
+        "spec": {
+          "kind": "table",
+          "field_ids": [
+            "93321cbd-3d50-48ad-a6d5-b8b1b8538301"
+          ]
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "uuid": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "DatasetRevisionRef": {
+      "description": "Exact immutable dataset revision per #1053.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "dataset_id",
+        "revision_id"
+      ],
+      "properties": {
+        "dataset_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "revision_id": {
+          "$ref": "#/$defs/uuid"
+        }
+      }
+    },
+    "ArtifactRevisionRef": {
+      "description": "Exact immutable presentation revision.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "artifact_id",
+        "revision_id"
+      ],
+      "properties": {
+        "artifact_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "revision_id": {
+          "$ref": "#/$defs/uuid"
+        }
+      }
+    },
+    "DatasetCellRef": {
+      "description": "Absolute row ordinal within the exact revision, independent of page and display order.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "dataset_ref",
+        "row_index",
+        "field_id"
+      ],
+      "properties": {
+        "kind": {
+          "const": "dataset_cell"
+        },
+        "dataset_ref": {
+          "$ref": "#/$defs/DatasetRevisionRef"
+        },
+        "row_index": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "field_id": {
+          "$ref": "#/$defs/uuid"
+        }
+      }
+    },
+    "TableSpec": {
+      "description": "Columns of a native table in the requested order.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "field_ids"
+      ],
+      "properties": {
+        "kind": {
+          "const": "table"
+        },
+        "field_ids": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/uuid"
+          },
+          "minItems": 1,
+          "maxItems": 12,
+          "uniqueItems": true
+        }
+      }
+    },
+    "ChartSpec": {
+      "description": "Verified data selection for a fixed app-owned SVG renderer.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "chart",
+        "x_field_id",
+        "y_field_ids"
+      ],
+      "properties": {
+        "kind": {
+          "const": "chart"
+        },
+        "chart": {
+          "enum": [
+            "bar",
+            "line"
+          ]
+        },
+        "x_field_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "y_field_ids": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/uuid"
+          },
+          "minItems": 1,
+          "maxItems": 4,
+          "uniqueItems": true
+        }
+      }
+    },
+    "KpiGridSpec": {
+      "description": "Exact cell values from one verified row, ordered by field selection.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "row_index",
+        "field_ids"
+      ],
+      "properties": {
+        "kind": {
+          "const": "kpi_grid"
+        },
+        "row_index": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "field_ids": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/uuid"
+          },
+          "minItems": 1,
+          "maxItems": 6,
+          "uniqueItems": true
+        }
+      }
+    },
+    "PresentationSpec": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/TableSpec"
+        },
+        {
+          "$ref": "#/$defs/ChartSpec"
+        },
+        {
+          "$ref": "#/$defs/KpiGridSpec"
+        }
+      ]
+    },
+    "PresentDataArguments": {
+      "description": "Arguments to the single governed present_data tool. No raw cell values, markup, code, URLs, or private credentials.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "dataset_ref",
+        "spec"
+      ],
+      "properties": {
+        "schema_version": {
+          "const": 1
+        },
+        "dataset_ref": {
+          "$ref": "#/$defs/DatasetRevisionRef"
+        },
+        "spec": {
+          "$ref": "#/$defs/PresentationSpec"
+        }
+      }
+    },
+    "UiBlockData": {
+      "description": "A complete, immutable presentation descriptor committed with the message.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "messageId",
+        "block_id",
+        "artifact_ref",
+        "dataset_ref",
+        "spec"
+      ],
+      "properties": {
+        "schema_version": {
+          "const": 1
+        },
+        "messageId": {
+          "$ref": "#/$defs/uuid"
+        },
+        "block_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "artifact_ref": {
+          "$ref": "#/$defs/ArtifactRevisionRef"
+        },
+        "dataset_ref": {
+          "$ref": "#/$defs/DatasetRevisionRef"
+        },
+        "spec": {
+          "$ref": "#/$defs/PresentationSpec"
+        }
+      }
+    },
+    "UiBlockEvent": {
+      "description": "One additive WebSocket event. Preserve the base envelope and order before done.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "streamId",
+        "seq",
+        "name",
+        "data"
+      ],
+      "properties": {
+        "type": {
+          "const": "event"
+        },
+        "streamId": {
+          "type": "string"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "ts": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "name": {
+          "const": "ui_block"
+        },
+        "data": {
+          "$ref": "#/$defs/UiBlockData"
+        }
+      }
+    }
+  }
+}

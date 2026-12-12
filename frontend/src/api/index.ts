@@ -173,3 +173,15 @@ export {
   getWorkTask,
   updateWorkTask,
 } from './workTasks';
+
+export { listDatabaseSources, planDatabaseQuery, runDatabaseQuery } from './database';
+export type {
+  DatabaseCatalog,
+  DatabaseDraft,
+  DatabasePage,
+  DatabaseParameters,
+  DatabaseQuery,
+  DatabaseQuestion,
+  DatabaseSource,
+  DatabaseView,
+} from './database';

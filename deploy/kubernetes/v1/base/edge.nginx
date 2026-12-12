@@ -28,6 +28,11 @@ http {
 
     server {
         listen 8443 ssl;
+        # Spec 0047. Pin the pre-paint script and the configured storage origin.
+        set $lumen_csp "default-src 'self'; script-src 'self' 'sha256-bDi5xIC0jV6O/1yFCFP/Dq1VPtKhbHkzcF+Qa8ThWU8='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://objects.example.invalid; media-src 'self' blob: https://objects.example.invalid; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-src 'none'; frame-ancestors 'none'; form-action 'self'";
+        add_header Content-Security-Policy $lumen_csp always;
+        add_header X-Content-Type-Options nosniff always;
+        add_header Referrer-Policy no-referrer always;
         ssl_certificate /tls/tls.crt;
         ssl_certificate_key /tls/tls.key;
         ssl_protocols TLSv1.2 TLSv1.3;
@@ -51,10 +56,16 @@ http {
 
         location /assets/ {
             try_files $uri =404;
+            add_header Content-Security-Policy $lumen_csp always;
+            add_header X-Content-Type-Options nosniff always;
+            add_header Referrer-Policy no-referrer always;
             add_header Cache-Control "public, max-age=31536000, immutable";
         }
         location / {
             try_files $uri $uri /index.html;
+            add_header Content-Security-Policy $lumen_csp always;
+            add_header X-Content-Type-Options nosniff always;
+            add_header Referrer-Policy no-referrer always;
             add_header Cache-Control "no-cache";
         }
     }

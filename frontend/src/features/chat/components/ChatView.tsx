@@ -247,6 +247,9 @@ export function ChatView({ sessionRoute }: ChatViewProps = {}) {
               Pick a chat from the sidebar or start a new one. Every answer is grounded in your
               permitted sources and cited so you can verify it.
             </p>
+            <a className="lc-chat__database" href="/databases">
+              <Icon name="database" /> Ask a database
+            </a>
           </div>
         )}
       </div>

@@ -391,7 +391,7 @@ function MessageBubbleComponent({
 
 /**
  * Web citations, rendered DISTINCTLY from corpus-document sources (#221 AC-2):
- * each shows the page title, its host (+ a favicon affordance), the cited
+ * each shows the page title, its host, the cited
  * snippet, and an external-link that opens the page in a new tab with
  * `rel="noopener noreferrer"`. Clicking the row opens the web-source inspector
  * pane (host + snippet + safe link) — the same click-through corpus sources get.
@@ -421,19 +421,6 @@ function WebSources({
                 onClick={() => onOpen(citation)}
               >
                 <span className="lc-web-source__icon" aria-hidden="true">
-                  {/* Favicon affordance: the site's favicon by host, with the
-                      globe glyph as the always-present fallback beneath it. */}
-                  {host ? (
-                    <img
-                      src={`https://www.google.com/s2/favicons?domain=${encodeURIComponent(host)}&sz=32`}
-                      alt=""
-                      width={16}
-                      height={16}
-                      loading="lazy"
-                      referrerPolicy="no-referrer"
-                      className="lc-web-source__favicon"
-                    />
-                  ) : null}
                   <Icon name="globe" className="lc-web-source__globe" />
                 </span>
                 <span className="lc-web-source__main">

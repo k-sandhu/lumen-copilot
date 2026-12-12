@@ -70,6 +70,18 @@ def _decode(value: str) -> bytes:
     return decoded
 
 
+def granted_columns(
+    config: DirectViewSetting, principal: Principal, groups: frozenset[UUID]
+) -> frozenset[str]:
+    """Resolve one set of columns for catalog, planning and execution."""
+    return frozenset(
+        name
+        for grant in config.grants
+        if principal.user_id in grant.users or groups & grant.groups
+        for name in grant.columns
+    )
+
+
 class DirectPostgresService:
     """Authorize each page before opening the external database connection."""
 
@@ -103,9 +115,12 @@ class DirectPostgresService:
         parameters: Mapping[str, object],
         limit: int | None = None,
         cursor: str | None = None,
+        selected_view: str | None = None,
     ) -> DirectQueryPage:
         started = time.monotonic()
         try:
+            if selected_view is not None and parse_query(statement).view != selected_view:
+                raise NotFoundError("Direct data source is unavailable.")
             result = await self._query(principal, connection, statement, parameters, limit, cursor)
         except NotFoundError:
             await self._record(principal, AuditOutcome.DENIED, started, reason="scope")
@@ -164,12 +179,7 @@ class DirectPostgresService:
                 groups = await self._groups(principal)
             except Exception:  # noqa: BLE001 — membership failure cannot authorize a page
                 raise DirectReadFailure("direct_query_membership_unavailable") from None
-            allowed = frozenset(
-                name
-                for grant in config.grants
-                if principal.user_id in grant.users or groups & grant.groups
-                for name in grant.columns
-            )
+            allowed = granted_columns(config, principal, groups)
             if not allowed:
                 raise NotFoundError("Direct data source is unavailable.")
 
@@ -196,6 +206,24 @@ class DirectPostgresService:
             rows = await self._connector.rows(
                 target=target, view=view, query=compiled, deadline=deadline
             )
+            # Queueing and source reads are asynchronous. Never publish a page
+            # under an authorization that changed while the operation ran.
+            fresh = self._target_lookup(connection)
+            if (
+                fresh is None
+                or fresh != target
+                or fresh.source_principals.get(principal.user_id) != subject
+            ):
+                raise NotFoundError("Direct data source is unavailable.")
+            try:
+                current_groups = await self._groups(principal)
+            except Exception:  # noqa: BLE001 — fail closed on reauthorization failure
+                raise DirectReadFailure("direct_query_membership_unavailable") from None
+            if (
+                current_groups != groups
+                or granted_columns(config, principal, current_groups) != allowed
+            ):
+                raise NotFoundError("Direct data source is unavailable.")
             occurred_at = occurred_at or rows.occurred_at or started
             next_offset = offset + len(rows.rows)
             continuation = (

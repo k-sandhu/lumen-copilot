@@ -10,7 +10,7 @@
   },
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "build": "pnpm typecheck && vite build",
     "preview": "vite preview --host 0.0.0.0 --port 5173",
     "test": "vitest run",
     "test:watch": "vitest",
@@ -18,7 +18,7 @@
     "lint": "eslint . --max-warnings 0",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "pnpm gen:api && tsc --noEmit",
     "gen:api": "openapi-typescript ../contracts/openapi.yaml -o src/api/generated/schema.ts"
   },
   "dependencies": {

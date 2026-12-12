@@ -6,6 +6,7 @@
  * popover handles loading/error like every async surface (quality bar).
  */
 import { Link } from 'react-router-dom';
+import { useAccountImage } from '@/api/useAccountImage';
 import { CurrentUserMenu, useCurrentUser } from '@/features/auth';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { Icon } from '@/ui';
@@ -23,7 +24,7 @@ function initials(email: string | undefined): string {
 export function AccountMenu() {
   const me = useCurrentUser();
   const { open, toggle, triggerRef, menuRef } = useDisclosure();
-  const avatarUrl = me.data?.avatar_url ?? null;
+  const avatarUrl = useAccountImage(me.data?.avatar_url ?? null);
 
   return (
     <div style={{ position: 'relative' }}>
