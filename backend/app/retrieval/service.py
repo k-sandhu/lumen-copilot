@@ -55,6 +55,7 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.principal import Principal
+from app.core.config import Settings
 from app.core.errors import AppError
 from app.core.logging import get_logger
 from app.db.repositories import GrantRepository, GroupRepository, MessageRepository
@@ -76,6 +77,7 @@ from app.retrieval.ranking import (
     order_by_relevance,
     unique_passages,
 )
+from app.retrieval.reranker import NoopReranker, Reranker, build_reranker
 from app.search import OpenSearchStore, SearchAllowFilter, get_search_store
 
 log = get_logger(__name__)
@@ -150,6 +152,7 @@ class RetrievalService:
         *,
         gateway: LLMGateway,
         store: OpenSearchStore | None = None,
+        reranker: Reranker | None = None,
         rerank_gateway: RankingGateway | None = None,
         rerank_timeout: float = MAX_RERANK_SECONDS,
         rerank_candidates: int = MAX_RERANK_CANDIDATES,
@@ -157,6 +160,15 @@ class RetrievalService:
         self._session = session
         self._gateway = gateway
         self._store = store
+        if reranker is not None:
+            self._reranker: Reranker = reranker
+        else:
+            gateway_settings = getattr(gateway, "_settings", None)
+            self._reranker = (
+                build_reranker(gateway_settings)
+                if isinstance(gateway_settings, Settings)
+                else NoopReranker()
+            )
         self._rerank_gateway = rerank_gateway
         if not 0 < rerank_timeout <= MAX_RERANK_SECONDS:
             raise ValueError("Rerank timeout must be positive and at most one second.")
@@ -414,7 +426,48 @@ class RetrievalService:
                     speaker_name=row.speaker_name,
                 )
             )
+        passages = await self._apply_post_filter_reranker(query=query, passages=passages, k=k)
         return passages, len(hits)
+
+    async def _apply_post_filter_reranker(
+        self,
+        *,
+        query: str,
+        passages: list[RetrievedPassage],
+        k: int,
+    ) -> list[RetrievedPassage]:
+        """Reorder already-permitted passages after INV-2 OpenSearch+Postgres filtering.
+
+        Structurally enforces INV-2: only ``chunk_id`` values present in the
+        already-permitted ``passages`` list may appear in the result, with all
+        text and citation provenance preserved verbatim from Postgres. Any
+        reranker error degrades cleanly to the original OpenSearch hybrid rank.
+        """
+        if isinstance(self._reranker, NoopReranker) or len(passages) < 2:
+            return passages[:k]
+        try:
+            ranked = await self._reranker.rerank(query, passages, top_n=k)
+        except Exception:  # noqa: BLE001 — reranker must never break retrieval
+            log.warning("retrieval.reranker_fallback", reason="service_guard")
+            return passages[:k]
+
+        permitted_by_id: dict[UUID, RetrievedPassage] = {p.chunk_id: p for p in passages}
+        seen: set[UUID] = set()
+        safe_ranked: list[RetrievedPassage] = []
+        for item in ranked:
+            original = permitted_by_id.get(item.chunk_id)
+            if original is None or item.chunk_id in seen:
+                continue
+            seen.add(item.chunk_id)
+            score = (
+                float(item.score)
+                if not isinstance(item.score, bool) and isinstance(item.score, int | float)
+                else original.score
+            )
+            safe_ranked.append(replace(original, score=score))
+        if not safe_ranked:
+            return passages[:k]
+        return safe_ranked[:k]
 
     async def read_passages(
         self,
