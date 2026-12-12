@@ -102,7 +102,7 @@ spec:
     matchExpressions:
       - key: app.kubernetes.io/name
         operator: In
-        values: [lumen-api, lumen-worker, lumen-media, lumen-scheduler]
+        values: [lumen-api, lumen-worker, lumen-media]
   policyTypes:
     - Egress
   egress:
@@ -136,6 +136,33 @@ spec:
       ports:
         - protocol: TCP
           port: 3128
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: lumen-scheduler-data
+  labels:
+    app.kubernetes.io/part-of: lumen
+    lumen.dev/phase: foundation
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: lumen-scheduler
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 192.0.2.10/32
+      ports:
+        - protocol: TCP
+          port: 5432
+    - to:
+        - ipBlock:
+            cidr: 192.0.2.11/32
+      ports:
+        - protocol: TCP
+          port: 6379
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

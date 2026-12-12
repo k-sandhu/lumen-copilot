@@ -88,3 +88,18 @@ def test_secret_material_cannot_be_embedded_in_profile(profile):
     )
     with pytest.raises(InvalidProfile, match="inline Secret"):
         validate(documents, provider, allow_examples=True)
+
+
+def test_scheduler_egress_uses_only_postgres_and_redis(profile):
+    provider, documents = profile
+    backend = resource(documents, "NetworkPolicy", "lumen-backend-data")["spec"]
+    assert "lumen-scheduler" not in backend["podSelector"]["matchExpressions"][0]["values"]
+    scheduler = resource(documents, "NetworkPolicy", "lumen-scheduler-data")["spec"]
+    assert scheduler["podSelector"] == {
+        "matchLabels": {"app.kubernetes.io/name": "lumen-scheduler"}
+    }
+    assert scheduler["egress"] == backend["egress"][:2]
+
+    scheduler["egress"].append(backend["egress"][-1])
+    with pytest.raises(InvalidProfile, match="scheduler egress"):
+        validate(documents, provider, allow_examples=True)

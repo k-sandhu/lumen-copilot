@@ -306,6 +306,40 @@ def validate(documents: list[dict], provider: str, *, allow_examples: bool = Fal
     )
 
     policies = by_kind.get("NetworkPolicy", {})
+    app_label = "app.kubernetes.io/name"
+    expected_egress_selectors = {
+        "lumen-dns": {},
+        "lumen-frontend": {"matchLabels": {app_label: "lumen-frontend"}},
+        "lumen-backend-data": {
+            "matchExpressions": [
+                {
+                    "key": app_label,
+                    "operator": "In",
+                    "values": ["lumen-api", "lumen-worker", "lumen-media"],
+                }
+            ]
+        },
+        "lumen-scheduler-data": {"matchLabels": {app_label: "lumen-scheduler"}},
+        "lumen-migration-database": {"matchLabels": {app_label: "lumen-migrate"}},
+    }
+    for name, document in policies.items():
+        spec = document["spec"]
+        if spec.get("egress"):
+            require(
+                spec["podSelector"] == expected_egress_selectors.get(name),
+                f"{name} must use the scoped egress selector",
+            )
+    backend_egress = policies.get("lumen-backend-data", {}).get("spec", {}).get("egress", [])
+    scheduler_egress = policies.get("lumen-scheduler-data", {}).get("spec", {}).get("egress", [])
+    migration_egress = (
+        policies.get("lumen-migration-database", {}).get("spec", {}).get("egress", [])
+    )
+    require(
+        len(scheduler_egress) == 2
+        and scheduler_egress == backend_egress[:2]
+        and migration_egress == scheduler_egress[:1],
+        "scheduler egress is limited to DB and Redis",
+    )
     deny = policies.get("lumen-default-deny", {}).get("spec", {})
     require(
         deny.get("podSelector") == {}
@@ -320,6 +354,13 @@ def validate(documents: list[dict], provider: str, *, allow_examples: bool = Fal
                 require(
                     peers and rule.get("ports"), "network policy needs explicit peers and ports"
                 )
+                if policy["metadata"]["name"] == "lumen-dns":
+                    require(
+                        all(
+                            port["port"] == 53 and not port.get("endPort") for port in rule["ports"]
+                        ),
+                        "namespace DNS egress may only access port 53",
+                    )
                 for peer in peers:
                     require(peer, "empty network peer permits unrestricted traffic")
                     block = peer.get("ipBlock")
