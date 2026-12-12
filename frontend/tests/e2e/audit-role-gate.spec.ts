@@ -3,12 +3,16 @@ import { expect, test } from '@playwright/test';
 // #363: a member never discovers the audit log and a direct deep link renders
 // one forbidden page with zero audit requests; an admin keeps the full screen.
 for (const width of [1280, 390]) {
-  for (const role of ['member', 'admin'] as const) {
+  for (const role of ['member', 'security', 'admin'] as const) {
     test(`audit route gating for a ${role} at ${width}px (#363)`, async ({ page }) => {
       test.setTimeout(90_000); // first test pays the cold dev-server compile
       await page.setViewportSize({ width, height: 844 });
+      await page.emulateMedia({
+        colorScheme: width > 390 ? 'light' : 'dark',
+        reducedMotion: 'reduce',
+      });
       const auditRequests: string[] = [];
-      await page.route('**/api/v1/**', async (route) => {
+      await page.route('**/api/**', async (route) => {
         const url = new URL(route.request().url());
         const path = url.pathname;
         const json = (body: unknown, status = 200) =>
@@ -31,7 +35,7 @@ for (const width of [1280, 390]) {
           });
         if (path.endsWith('/audit')) {
           auditRequests.push(url.toString());
-          return role === 'admin'
+          return role !== 'member'
             ? json({ items: [], next_cursor: null })
             : json({ title: 'Forbidden', status: 403 }, 403);
         }
