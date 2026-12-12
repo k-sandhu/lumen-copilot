@@ -198,7 +198,9 @@ def test_migration_chain_is_linear_single_head() -> None:
     one-element list is the offline form of the ``alembic heads`` == 1 acceptance.
     """
     script = ScriptDirectory.from_config(_alembic_config())
-    assert list(script.get_heads()) == ["0058_home_layout"]
+    assert list(script.get_heads()) == ["0059_rls_sentinel"]
+    guarded = script.get_revision("0059_rls_sentinel")
+    assert guarded is not None and guarded.down_revision == "0058_home_layout"
     home_layout = script.get_revision("0058_home_layout")
     assert home_layout is not None
     assert home_layout.down_revision == "0057_message_history_index"
@@ -1336,7 +1338,7 @@ async def test_live_upgrade_then_downgrade_round_trip() -> None:
         async with engine.connect() as conn:
             names = set(await conn.run_sync(lambda c: inspect(c).get_table_names()))
             assert await conn.scalar(text("SELECT version_num FROM alembic_version")) == (
-                "0058_home_layout"
+                "0059_rls_sentinel"
             )
             historical = (
                 await conn.execute(
