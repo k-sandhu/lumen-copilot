@@ -43,6 +43,7 @@ from app.services.saved_searches_service import SavedSearchService
 from app.services.schedules_service import SchedulesService
 from app.services.sources_service import SourcesService
 from app.services.stream_cancellation import StreamCancellationService
+from app.services.work_tasks import WorkTaskService
 
 _OWNER_SEAMS = {
     "AssistantsService": AssistantsService,
@@ -66,6 +67,7 @@ _OWNER_SEAMS = {
     "ConnectorOAuthService": ConnectorOAuthService.start_connect,
     "ArtifactsService": ArtifactsService,
     "SavedSearchService": SavedSearchService,
+    "WorkTaskService": WorkTaskService,
     "RunDeliveryService": RunDeliveryService,
     "GroupsService": GroupsService,
     "LlmProviderService": LlmProviderService,

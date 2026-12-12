@@ -221,6 +221,7 @@ describe('AppShell', () => {
       ['Assistants', '/assistants'],
       ['Schedules', '/schedules'],
       ['Run history', '/runs'],
+      ['Tasks', '/tasks'],
       ['Artifacts', '/artifacts'],
       ['MCP servers', '/mcp-servers'],
     ] as const) {

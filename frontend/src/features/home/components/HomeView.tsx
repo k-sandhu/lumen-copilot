@@ -16,6 +16,12 @@ const LAYOUTS: Record<HomeLayout, { label: string; title: string }> = {
 
 const ACTIONS: { href: string; label: string; detail: string; icon: IconName }[] = [
   {
+    href: '/tasks',
+    label: 'Open Tasks',
+    detail: 'Create or update tasks in your lists',
+    icon: 'check',
+  },
+  {
     href: '/documents#upload',
     label: 'Upload a file',
     detail: 'Add a document to a Space',

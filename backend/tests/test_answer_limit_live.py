@@ -88,7 +88,7 @@ async def test_live_limit_http_reload_audit_isolation_and_migration(
         async with engine.connect() as connection:
             assert (
                 await connection.scalar(text("SELECT version_num FROM alembic_version"))
-                == "0059_rls_sentinel"
+                == "0060_shared_tasks"
             )
             assert (
                 await connection.scalar(
