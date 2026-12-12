@@ -10,6 +10,7 @@
  * disabled "Soon" entry rather than a dead link. Icons come from `ui/Icon`.
  */
 import { Link, useLocation } from 'react-router-dom';
+import { WorkspacePanel } from '@/components/workspacePanels/WorkspacePanel';
 import { Icon } from '@/ui';
 import { cn } from '@/lib/cn';
 import { useCurrentUser } from '@/features/auth';
@@ -65,15 +66,25 @@ export function NavRail({ onNavigate }: NavRailProps) {
   const groups = buildRailGroups(featureNavItems, featureRoutes, roles);
 
   return (
-    <nav className="lc-shell__rail" aria-label="Primary" onClick={onNavigate}>
-      {groups.map((group) => (
-        <div key={group.label}>
-          <div className="lc-rail__group-label">{group.label}</div>
-          {group.links.map((link) => (
-            <RailItem key={link.to} link={link} active={isActive(pathname, link.to)} />
-          ))}
-        </div>
-      ))}
-    </nav>
+    <WorkspacePanel
+      as="aside"
+      workspace="shell"
+      panel="navigation"
+      label="Primary navigation"
+      maxWideWidth={0.35}
+      clampParentHeight
+      className="lc-shell__rail"
+    >
+      <nav aria-label="Primary" onClick={onNavigate}>
+        {groups.map((group) => (
+          <div key={group.label}>
+            <div className="lc-rail__group-label">{group.label}</div>
+            {group.links.map((link) => (
+              <RailItem key={link.to} link={link} active={isActive(pathname, link.to)} />
+            ))}
+          </div>
+        ))}
+      </nav>
+    </WorkspacePanel>
   );
 }

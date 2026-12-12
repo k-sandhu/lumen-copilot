@@ -21,6 +21,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError } from '@/api';
 import type { ChatModelInfo, Message, SendMessageRequest } from '@/api';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
+import { WorkspacePanel } from '@/components/workspacePanels/WorkspacePanel';
 import { Icon } from '@/ui';
 import { usePreferences, useUpdatePreferences } from '@/features/preferences';
 import { useModels } from '@/features/models';
@@ -155,7 +156,16 @@ export function ChatView({ sessionRoute }: ChatViewProps = {}) {
 
   return (
     <div className="lc-chat">
-      <aside className="lc-chat__subrail" data-open={historyOpen ? 'true' : 'false'}>
+      <WorkspacePanel
+        as="aside"
+        workspace="chat"
+        panel="history"
+        label="Chat history"
+        maxWideWidth={0.28}
+        clampParentHeight
+        className="lc-chat__subrail"
+        data-open={historyOpen ? 'true' : 'false'}
+      >
         <ErrorBoundary label="Chat history">
           <HistorySidebar
             activeSessionId={activeSessionId}
@@ -169,7 +179,7 @@ export function ChatView({ sessionRoute }: ChatViewProps = {}) {
             }}
           />
         </ErrorBoundary>
-      </aside>
+      </WorkspacePanel>
 
       {historyOpen && (
         <button
@@ -252,7 +262,16 @@ export function ChatView({ sessionRoute }: ChatViewProps = {}) {
         />
       )}
       {panel === 'context' && activeSessionId && (
-        <aside className="lc-chat__inspector">
+        <WorkspacePanel
+          as="aside"
+          workspace="chat"
+          panel="context"
+          label="Context"
+          widthEdge="start"
+          maxWideWidth={0.38}
+          clampParentHeight
+          className="lc-chat__inspector"
+        >
           <ErrorBoundary label="Context panel">
             <ContextPanel
               sessionId={activeSessionId}
@@ -287,10 +306,19 @@ export function ChatView({ sessionRoute }: ChatViewProps = {}) {
               onClose={closePanel}
             />
           </ErrorBoundary>
-        </aside>
+        </WorkspacePanel>
       )}
       {panel === 'artifacts' && activeSessionId && (
-        <aside className="lc-chat__inspector lc-chat__inspector--artifacts">
+        <WorkspacePanel
+          as="aside"
+          workspace="chat"
+          panel="artifacts"
+          label="Conversation artifacts"
+          widthEdge="start"
+          maxWideWidth={0.38}
+          clampParentHeight
+          className="lc-chat__inspector lc-chat__inspector--artifacts"
+        >
           <ErrorBoundary label="Artifacts">
             <div className="lc-ctxpanel__head">
               <h2 className="lc-ctxpanel__title" id="chat-artifacts-heading">
@@ -317,11 +345,20 @@ export function ChatView({ sessionRoute }: ChatViewProps = {}) {
               />
             </div>
           </ErrorBoundary>
-        </aside>
+        </WorkspacePanel>
       )}
 
       {viewer && (
-        <aside className="lc-chat__inspector">
+        <WorkspacePanel
+          as="aside"
+          workspace="chat"
+          panel={viewer.kind === 'web' ? 'web-source' : 'citation'}
+          label={viewer.kind === 'web' ? 'Web source' : 'Cited document'}
+          widthEdge="start"
+          maxWideWidth={0.38}
+          clampParentHeight
+          className="lc-chat__inspector"
+        >
           {viewer.kind === 'web' ? (
             // A web citation (#221): render the web-source pane (host + snippet +
             // safe external link), NOT the document-bytes viewer — a web result
@@ -358,7 +395,7 @@ export function ChatView({ sessionRoute }: ChatViewProps = {}) {
               />
             </ErrorBoundary>
           )}
-        </aside>
+        </WorkspacePanel>
       )}
     </div>
   );

@@ -8,6 +8,7 @@
  * The slice owns only its own files (ADR-0008 §1) — no edit to routes/.
  */
 import { ErrorBoundary } from '@/components/ErrorBoundary';
+import { WorkspacePanel } from '@/components/workspacePanels/WorkspacePanel';
 import { PageChrome } from '@/components/PageChrome';
 import { SourcesPanel } from './SourcesPanel';
 
@@ -15,7 +16,15 @@ export function SourcesPage() {
   return (
     <PageChrome title="Sources">
       <ErrorBoundary label="Sources">
-        <SourcesPanel />
+        <WorkspacePanel
+          workspace="sources"
+          panel="list"
+          label="Connected sources"
+          clampParentHeight
+          className="lc-workspace-panel--fill"
+        >
+          <SourcesPanel />
+        </WorkspacePanel>
       </ErrorBoundary>
     </PageChrome>
   );

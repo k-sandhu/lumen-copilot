@@ -19,6 +19,8 @@
  * actionable per-panel error rather than a blank screen.
  */
 import { useState, type ReactNode } from 'react';
+import { WorkspacePanel } from '@/components/workspacePanels/WorkspacePanel';
+import { useCurrentUser } from '@/features/auth';
 import { PageChrome } from '@/components/PageChrome';
 import { ScrollArea } from '@/components/ScrollArea';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
@@ -80,6 +82,8 @@ export function AdminPage() {
   const [active, setActive] = useState<TabId>('members');
   const panel = PANELS[active];
   const ids = adminTabIds(TAB_PREFIX, active);
+  const canArrange = useCurrentUser().data?.roles.includes('admin') ?? false;
+  const content = <ErrorBoundary label={panel.label}>{panel.render()}</ErrorBoundary>;
 
   return (
     <PageChrome title="Admin">
@@ -93,7 +97,13 @@ export function AdminPage() {
             idPrefix={TAB_PREFIX}
           />
           <div role="tabpanel" id={ids.panel} aria-labelledby={ids.tab} tabIndex={0}>
-            <ErrorBoundary label={panel.label}>{panel.render()}</ErrorBoundary>
+            {canArrange ? (
+              <WorkspacePanel workspace="admin" panel={active} label={panel.label}>
+                {content}
+              </WorkspacePanel>
+            ) : (
+              content
+            )}
           </div>
         </div>
       </ScrollArea>

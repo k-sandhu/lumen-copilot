@@ -6,6 +6,7 @@
  * engine (useAppearance), so they stay in lock-step with the Appearance panel.
  */
 import { useMemo } from 'react';
+import { useWorkspacePanelPreferences } from '@/components/workspacePanels/WorkspacePanelPreferences';
 import { useNavigate } from 'react-router-dom';
 import { useAppearance, THEMES, DENSITIES, type CommandItem, type ThemeMode } from '@/ui';
 import { featureNavItems, featureRoutes } from '@/routes/discovery';
@@ -14,6 +15,7 @@ import { buildRailGroups } from './navModel';
 
 export function useShellCommands(): CommandItem[] {
   const navigate = useNavigate();
+  const { resetAll } = useWorkspacePanelPreferences();
   const { setMode, setTheme, setDensity } = useAppearance();
   // Same capability gating as the rail (#363) — the palette never offers a
   // screen the rail hides.
@@ -66,6 +68,13 @@ export function useShellCommands(): CommandItem[] {
       run: () => setDensity(d.id),
     }));
 
-    return [...navCommands, ...modeCommands, ...themeCommands, ...densityCommands];
-  }, [navigate, setMode, setTheme, setDensity, roles]);
+    const resetPanels: CommandItem = {
+      id: 'appearance:reset-panel-layouts',
+      label: 'Reset panel layouts',
+      keywords: 'appearance reset resize width height show panels',
+      icon: 'sliders',
+      run: resetAll,
+    };
+    return [...navCommands, ...modeCommands, ...themeCommands, ...densityCommands, resetPanels];
+  }, [navigate, setMode, setTheme, setDensity, roles, resetAll]);
 }
