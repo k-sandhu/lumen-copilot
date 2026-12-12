@@ -794,6 +794,13 @@ async def test_kit_bites_malformed_fault_codes(code: str, expected: str) -> None
         )
 
 
+# RFC 7644 §3.12 mandates camelCase ``scimType`` error keywords on SCIM 2.0
+# error responses. Exempt only these three wire-standard tokens in
+# ``app/services/scim_service.py`` so every other ``code="..."`` literal across
+# ``backend/app/`` stays strictly lowercase snake_case.
+_RFC7644_SCIM_ERROR_CODES = frozenset({"invalidFilter", "invalidSyntax", "invalidValue"})
+
+
 def test_code_token_matches_every_code_the_repo_already_uses() -> None:
     """The pattern is the repo's convention, not a new rule invented here.
 
@@ -804,11 +811,13 @@ def test_code_token_matches_every_code_the_repo_already_uses() -> None:
     from pathlib import Path as _Path
 
     app_root = _Path(__file__).resolve().parent.parent / "app"
-    literals = {
-        match
-        for path in app_root.rglob("*.py")
-        for match in _re.findall(r'code="([^"]*)"', path.read_text(encoding="utf-8"))
-    }
+    scim_service = app_root / "services" / "scim_service.py"
+    literals: set[str] = set()
+    for path in app_root.rglob("*.py"):
+        matches = _re.findall(r'code="([^"]*)"', path.read_text(encoding="utf-8"))
+        if path == scim_service:
+            matches = [m for m in matches if m not in _RFC7644_SCIM_ERROR_CODES]
+        literals.update(matches)
     assert literals, "found no code= literals — the convention check would be vacuous"
     offenders = sorted(c for c in literals if not kit.CODE_TOKEN.match(c))
     assert not offenders, (
