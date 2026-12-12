@@ -57,6 +57,7 @@ export interface ComposerProps {
   onStop: () => void;
   /** Disable everything (e.g. no session selected). */
   disabled?: boolean;
+  modelDisabled?: boolean;
   /** The caller's saved default model id (spec 0005); null when unset. */
   defaultModelId?: string | null;
   /** Persist the currently-selected model as the caller's default (#144). */
@@ -107,6 +108,7 @@ function ComposerComponent({
   onSend,
   onStop,
   disabled = false,
+  modelDisabled = false,
   defaultModelId,
   onSetDefaultModel,
   settingDefault = false,
@@ -135,7 +137,7 @@ function ComposerComponent({
   // restored when navigating back past the newest entry (or on Escape).
   const [historyIndex, setHistoryIndex] = useState<number | null>(null);
   const stashRef = useRef('');
-  const canSend = draft.trim().length > 0 && !busy && !disabled;
+  const canSend = !!model && draft.trim().length > 0 && !busy && !disabled;
 
   // @-mention document picker (spec 0007 #432, AC-4): active while the draft
   // ends in an @token; suggestions come from the permission-trimmed suggest
@@ -466,7 +468,7 @@ function ComposerComponent({
             models={models}
             value={model}
             onChange={onModelChange}
-            disabled={disabled || streaming}
+            disabled={disabled || streaming || modelDisabled}
           />
           {model && onSetDefaultModel ? (
             model === defaultModelId ? (

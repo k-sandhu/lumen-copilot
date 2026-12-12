@@ -143,7 +143,14 @@ export function useUpdateSession() {
   const qc = useQueryClient();
   return useMutation<ChatSession, unknown, { sessionId: string; body: ChatSessionUpdate }>({
     mutationFn: ({ sessionId, body }) => updateChatSession(sessionId, body),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: chatKeys.sessions() }),
+    onSuccess: (session, { sessionId, body }) => {
+      if (body.model && session.id === sessionId) {
+        qc.setQueryData<ChatSession>(chatKeys.session(sessionId), (old) =>
+          old ? { ...old, model: session.model } : old,
+        );
+      }
+      void qc.invalidateQueries({ queryKey: chatKeys.sessions() });
+    },
   });
 }
 

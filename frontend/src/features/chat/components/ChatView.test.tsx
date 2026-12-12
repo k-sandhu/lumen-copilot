@@ -506,7 +506,7 @@ describe('ChatView (critical flow)', () => {
   });
 
   it('treats a WS error as terminal with a Retry (AC-5)', async () => {
-    installFetch(() => EMPTY_MESSAGES);
+    const fetcher = installFetch(() => EMPTY_MESSAGES);
     const user = userEvent.setup();
     renderView();
     await user.click(await screen.findByRole('button', { name: 'My chat' }));
@@ -526,7 +526,19 @@ describe('ChatView (critical flow)', () => {
 
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent(/model unavailable/i);
-    expect(within(alert).getByRole('button', { name: /retry/i })).toBeInTheDocument();
+    const retry = within(alert).getByRole('button', { name: /retry/i });
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Model' }), 'fast/haiku');
+    await user.click(retry);
+    await waitFor(() => {
+      const posts = fetcher.mock.calls.filter(
+        ([url, init]) => String(url).includes('/messages') && init?.method === 'POST',
+      );
+      expect(posts).toHaveLength(2);
+      expect(JSON.parse(String(posts[1]?.[1]?.body))).toMatchObject({
+        model: 'fast/haiku',
+        content: 'hi',
+      });
+    });
   });
 
   it('retracts speculatively-streamed text and re-surfaces it as narration (#488, AC-4)', async () => {
@@ -1179,4 +1191,54 @@ it('#833 keeps the done limitation visible through a parked authoritative histor
   expect(screen.getAllByRole('note')).toHaveLength(1);
   expect(screen.getByRole('note')).toHaveTextContent(limit.message);
   expect(screen.getAllByText('Available answer.')).toHaveLength(1);
+});
+
+describe('Session model routing (#1094)', () => {
+  it('waits without guessing, allows typing and submits to the saved route', async () => {
+    let release!: (s: unknown) => void;
+    const saved = new Promise<unknown>((resolve) => {
+      release = resolve;
+    });
+    const fetcher = installFetch(
+      () => EMPTY_MESSAGES,
+      undefined,
+      () => saved,
+    );
+    const user = userEvent.setup();
+    renderView();
+    await user.click(await screen.findByRole('button', { name: 'My chat' }));
+    const picker = await screen.findByRole('combobox', { name: 'Model' });
+    expect(picker).toHaveValue('');
+    expect(picker).toBeDisabled();
+    const draft = screen.getByLabelText('Message');
+    await user.type(draft, 'Keep me{Enter}');
+    expect(draft).toHaveValue('Keep me');
+    expect(screen.getByRole('button', { name: /send/i })).toBeDisabled();
+    release({ ...SESSIONS.items[0], model: 'fast/haiku' });
+    await waitFor(() => expect(picker).toHaveValue('fast/haiku'));
+    await user.click(screen.getByRole('button', { name: /send/i }));
+    const body = fetcher.mock.calls.find(
+      ([url, init]) => String(url).includes('/messages') && init?.method === 'POST',
+    )?.[1]?.body;
+    expect(JSON.parse(String(body))).toMatchObject({ content: 'Keep me', model: 'fast/haiku' });
+  });
+
+  it('requires a deliberate replacement for an unavailable saved model', async () => {
+    installFetch(
+      () => EMPTY_MESSAGES,
+      undefined,
+      () => ({ ...SESSIONS.items[0], model: 'retired/route' }),
+    );
+    const user = userEvent.setup();
+    renderView();
+    await user.click(await screen.findByRole('button', { name: 'My chat' }));
+    expect(await screen.findByText(/saved model is unavailable/i)).toBeInTheDocument();
+    const picker = screen.getByRole('combobox', { name: 'Model' });
+    expect(picker).toHaveValue('');
+    await user.type(screen.getByLabelText('Message'), 'My draft');
+    expect(screen.getByRole('button', { name: /send/i })).toBeDisabled();
+    await user.selectOptions(picker, 'fast/haiku');
+    expect(picker).toHaveValue('fast/haiku');
+    expect(screen.getByRole('button', { name: /send/i })).toBeEnabled();
+  });
 });
