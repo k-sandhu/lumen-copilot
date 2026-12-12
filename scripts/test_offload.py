@@ -382,7 +382,7 @@ def remote_commands_for_targets(targets: list[str], fast: bool = False) -> list[
     cmds: list[str] = []
     for target in targets:
         if target == "infra":
-            cmds.append('python3 -m unittest discover -s tests -p "test_*.py" -v')
+            cmds.append('cp -n .env.example .env 2>/dev/null || true; python3 -m unittest discover -s tests -p "test_*.py" -v')
         elif target == "qa-tracking":
             cmds.append(
                 'python3 scripts/qa_tracking.py validate && python3 -m unittest discover -s tests -p "test_qa_tracking.py" -v'

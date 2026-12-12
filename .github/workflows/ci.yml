@@ -98,12 +98,14 @@ jobs:
         with:
           python-version: "3.12.5"
       - name: Root repository & infra tests
-        run: python -m unittest discover -s tests -p "test_*.py" -v
+        run: |
+          cp -n .env.example .env || true
+          python -m unittest discover -s tests -p "test_*.py" -v
       - name: Validate Docker Compose configs
         run: |
-          docker compose config --no-env-resolution -q
-          docker compose -f docker-compose.yml -f docker-compose.fast.yml config --no-env-resolution -q
-          LUMEN_VERSION=v0.0.0-ci docker compose -f docker-compose.yml -f docker-compose.release.yml config --no-env-resolution -q
+          docker compose config -q
+          docker compose -f docker-compose.yml -f docker-compose.fast.yml config -q
+          LUMEN_VERSION=v0.0.0-ci docker compose -f docker-compose.yml -f docker-compose.release.yml config -q
 
   sandbox-runner:
     needs: changes
