@@ -12,7 +12,7 @@
 import { lazy, useCallback, useMemo } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
-import { ChatView, chatSessionPath, type SessionRoute } from '@/features/chat';
+import { ChatView, chatAnswerPath, chatSessionPath, type SessionRoute } from '@/features/chat';
 import { CHAT_WORKSPACE_PATH } from '@/features/chat/launch';
 import { AssistantWorkspaceLayout } from './AssistantWorkspaceLayout';
 
@@ -32,7 +32,15 @@ export function App() {
   const location = useLocation();
   const navigate = useNavigate();
   const goToSession = useCallback<SessionRoute['navigate']>(
-    (id, options) => navigate(id === null ? CHAT_WORKSPACE_PATH : chatSessionPath(id), options),
+    (id, options) => {
+      const path =
+        id === null
+          ? CHAT_WORKSPACE_PATH
+          : options?.answerId
+            ? chatAnswerPath(id, options.answerId)
+            : chatSessionPath(id);
+      navigate(path, options?.replace ? { replace: true } : undefined);
+    },
     [navigate],
   );
   const sessionRoute = useMemo<SessionRoute>(

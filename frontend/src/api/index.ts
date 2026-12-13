@@ -43,6 +43,7 @@ export type {
 } from './documentUploads';
 export {
   listChatSessions,
+  searchChatMessages,
   createChatSession,
   getChatSession,
   updateChatSession,

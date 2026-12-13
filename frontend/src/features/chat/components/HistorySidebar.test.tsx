@@ -58,6 +58,72 @@ function render(props: Partial<React.ComponentProps<typeof HistorySidebar>> = {}
   );
 }
 
+describe('HistorySidebar message search (#977)', () => {
+  const HIT = {
+    message_id: 'm9',
+    session_id: 's7',
+    session_title: 'Old planning chat',
+    role: 'user',
+    created_at: '2026-01-01T00:00:00Z',
+    snippet: 'we discussed the quarterly budget last week',
+    match_start: 17,
+    match_end: 33,
+  };
+
+  it('finds a message body and jumps to that exact message', async () => {
+    const urls: string[] = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      urls.push(url);
+      if (url.includes('/chat/messages/search')) {
+        return json({ items: [HIT], total: 1, has_more: false });
+      }
+      return json(SESSIONS);
+    });
+    const onOpenMessage = vi.fn();
+    renderWithQuery(
+      <HistorySidebar
+        activeSessionId={null}
+        onSelect={() => {}}
+        onOpenMessage={onOpenMessage}
+        onCreated={() => {}}
+        onDeleted={() => {}}
+      />,
+    );
+    const user = userEvent.setup();
+    await screen.findByText('Budget questions');
+    await user.type(screen.getByRole('textbox', { name: /search chats/i }), 'quarterly budget');
+    const result = await screen.findByRole('button', {
+      name: /open message in old planning chat/i,
+    });
+    expect(result.querySelector('mark')).toHaveTextContent('quarterly budget');
+    await user.click(result);
+    expect(onOpenMessage).toHaveBeenCalledWith('s7', 'm9');
+    expect(urls.some((u) => u.includes('q=quarterly+budget'))).toBe(true);
+  });
+
+  it('shows an honest empty state when no message matches', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) =>
+      String(input).includes('/chat/messages/search')
+        ? json({ items: [], total: 0, has_more: false })
+        : json(SESSIONS),
+    );
+    renderWithQuery(
+      <HistorySidebar
+        activeSessionId={null}
+        onSelect={() => {}}
+        onOpenMessage={() => {}}
+        onCreated={() => {}}
+        onDeleted={() => {}}
+      />,
+    );
+    const user = userEvent.setup();
+    await screen.findByText('Budget questions');
+    await user.type(screen.getByRole('textbox', { name: /search chats/i }), 'nothing here');
+    expect(await screen.findByText(/no messages match/i)).toBeInTheDocument();
+  });
+});
+
 describe('HistorySidebar', () => {
   it('shows a loading state then the session list (AC-4)', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(json(SESSIONS));

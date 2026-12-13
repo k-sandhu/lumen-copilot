@@ -195,6 +195,18 @@ export function ChatView({ sessionRoute }: ChatViewProps = {}) {
     [openSession, navigateSession, routedSessionId],
   );
 
+  // A message-search hit (#977): open the conversation and focus the exact
+  // message through the same `?answer=` deep link a fork origin uses. Navigating
+  // always (even within the open session) mints a new visit so focus re-applies.
+  const openMessage = useCallback(
+    (id: string, messageId: string) => {
+      openSession(id);
+      navigateSession?.(id, { answerId: messageId });
+      setHistoryOpen(false);
+    },
+    [openSession, navigateSession],
+  );
+
   const createSession = useCreateSession();
   const createSessionMutate = createSession.mutate;
   const creationScope = usePrincipalAbortScope();
@@ -232,6 +244,7 @@ export function ChatView({ sessionRoute }: ChatViewProps = {}) {
           <HistorySidebar
             activeSessionId={activeSessionId}
             onSelect={openAndClose}
+            onOpenMessage={openMessage}
             onCreated={openAndClose}
             onDeleted={(id) => {
               clearDraft(id);

@@ -68,6 +68,7 @@ from app.services.chat_runtime import ChatRuntime
 from app.services.chat_service import (
     ChatService,
     MessagePage,
+    MessageSearchPage,
     MessageView,
     SendResult,
     SessionPage,
@@ -175,6 +176,51 @@ class ChatSessionResponse(BaseModel):
     fork_origin: ForkOriginResponse | None = None
     # The pinned version's effective scope (#581); null for ad-hoc chat.
     effective_scope: EffectiveKnowledgeScopeResponse | None = None
+
+
+class MessageSearchHitResponse(BaseModel):
+    """``#/components/schemas/ChatMessageSearchHit``."""
+
+    model_config = {"extra": "forbid"}
+
+    message_id: UUID
+    session_id: UUID
+    session_title: str
+    role: Literal["user", "assistant"]
+    created_at: datetime
+    snippet: str
+    match_start: int
+    match_end: int
+
+
+class MessageSearchResponse(BaseModel):
+    """``#/components/schemas/ChatMessageSearchResult``."""
+
+    model_config = {"extra": "forbid"}
+
+    items: list[MessageSearchHitResponse]
+    total: int
+    has_more: bool
+
+
+def _search_to_response(page: MessageSearchPage) -> MessageSearchResponse:
+    return MessageSearchResponse(
+        items=[
+            MessageSearchHitResponse(
+                message_id=h.message_id,
+                session_id=h.session_id,
+                session_title=h.session_title,
+                role=h.role,
+                created_at=h.created_at,
+                snippet=h.snippet,
+                match_start=h.match_start,
+                match_end=h.match_end,
+            )
+            for h in page.items
+        ],
+        total=page.total,
+        has_more=page.has_more,
+    )
 
 
 class ChatSessionListResponse(BaseModel):
@@ -744,6 +790,35 @@ async def list_sessions(
     )
     page = await service.list_sessions(cursor=cursor, limit=limit)
     return _session_list_to_response(page)
+
+
+@router.get("/messages/search", response_model=MessageSearchResponse)
+async def search_messages(
+    request: Request,
+    session: DbSession,
+    principal: CurrentUser,
+    tenant_id: CurrentTenant,
+    settings: SettingsDep,
+    make_audit_sink: AuditSinkFactory,
+    q: Annotated[str, Query(min_length=1, max_length=200)],
+    limit: Annotated[int, Query(ge=1, le=50)] = 20,
+    offset: Annotated[int, Query(ge=0, le=10_000)] = 0,
+) -> MessageSearchResponse:
+    """Find messages in the caller's OWN sessions only (INV-1/INV-2, #977)."""
+    query = q.strip()
+    if not query:
+        raise ValidationError("Search query must not be blank.")
+    service = _build_service(
+        session=session,
+        principal=principal,
+        tenant_id=tenant_id,
+        settings=settings,
+        request=request,
+        make_audit_sink=make_audit_sink,
+    )
+    page = await service.search_messages(query=query, limit=limit, offset=offset)
+    await session.commit()
+    return _search_to_response(page)
 
 
 @router.post(

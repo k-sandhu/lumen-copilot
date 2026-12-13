@@ -5206,6 +5206,47 @@ class MessageRepository(_TenantScopedRepository):
             for mid, ids in (await self._session.execute(stmt)).all()
         }
 
+    async def search_for_owner(
+        self,
+        owner_id: UUID,
+        *,
+        query: str,
+        limit: int,
+        offset: int,
+    ) -> tuple[list[tuple[Message, str]], int]:
+        """Case-insensitive body search across ONE owner's own sessions (#977).
+
+        Tenant + owner scoped through the parent session join (INV-1/INV-2), so
+        another user's or tenant's transcript can never match. Only user and
+        assistant turns are searched (system rows are never a user-visible
+        message). Newest first; returns ``(message, session_title)`` pairs plus
+        the total match count.
+        """
+        cs = models.ChatSession
+        m = models.Message
+        cond = (
+            m.tenant_id == self._tenant_id,
+            cs.tenant_id == self._tenant_id,
+            cs.owner_id == owner_id,
+            m.role.in_([MessageRole.USER.value, MessageRole.ASSISTANT.value]),
+            m.content.icontains(query, autoescape=True),
+        )
+        total = (
+            await self._session.execute(
+                select(func.count()).select_from(m).join(cs, cs.id == m.session_id).where(*cond)
+            )
+        ).scalar_one()
+        stmt = (
+            select(m, cs.title)
+            .join(cs, cs.id == m.session_id)
+            .where(*cond)
+            .order_by(m.created_at.desc(), m.id.desc())
+            .limit(limit)
+            .offset(offset)
+        )
+        rows = (await self._session.execute(stmt)).all()
+        return [(_to_message(row), title) for row, title in rows], int(total)
+
     async def get(self, message_id: UUID) -> Message | None:
         stmt = select(models.Message).where(
             models.Message.tenant_id == self._tenant_id,

@@ -588,6 +588,24 @@ export interface ChatSessionList {
   next_cursor?: string | null;
 }
 
+/** One hit of GET /chat/messages/search (#977); `snippet` is plain text. */
+export interface ChatMessageSearchHit {
+  message_id: string;
+  session_id: string;
+  session_title: string;
+  role: 'user' | 'assistant';
+  created_at: string;
+  snippet: string;
+  match_start: number;
+  match_end: number;
+}
+
+export interface ChatMessageSearchResult {
+  items: ChatMessageSearchHit[];
+  total: number;
+  has_more: boolean;
+}
+
 /** POST /chat/sessions body. */
 export interface ChatSessionCreate {
   /**

@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import hashlib
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -159,6 +160,44 @@ class MessagePage:
 
     items: list[MessageView]
     next_cursor: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class MessageSearchHit:
+    """One matching message: bounded excerpt + offsets of the match inside it."""
+
+    message_id: UUID
+    session_id: UUID
+    session_title: str
+    role: str
+    created_at: datetime
+    snippet: str
+    match_start: int
+    match_end: int
+
+
+@dataclass(frozen=True, slots=True)
+class MessageSearchPage:
+    items: list[MessageSearchHit]
+    total: int
+    has_more: bool
+
+
+_SNIPPET_RADIUS = 80
+
+
+def _excerpt(content: str, query: str) -> tuple[str, int, int]:
+    """A bounded excerpt around the first case-insensitive match (plain text)."""
+    idx = content.lower().find(query.lower())
+    if idx < 0:  # casefold length drift: fall back to the head, no highlight
+        return content[: 2 * _SNIPPET_RADIUS], 0, 0
+    start = max(0, idx - _SNIPPET_RADIUS)
+    end = min(len(content), idx + len(query) + _SNIPPET_RADIUS)
+    prefix = "…" if start > 0 else ""
+    suffix = "…" if end < len(content) else ""
+    body = content[start:end]
+    mstart = len(prefix) + idx - start
+    return prefix + body + suffix, mstart, mstart + len(query)
 
 
 @dataclass(frozen=True, slots=True)
@@ -596,6 +635,40 @@ class ChatService:
                 SessionView(session=s, message_count=counts.get(s.id, 0), effective_scope=scope)
             )
         return SessionPage(items=items, next_cursor=next_cursor)
+
+    async def search_messages(self, *, query: str, limit: int, offset: int) -> MessageSearchPage:
+        """Search the caller's OWN message bodies (#977); audited without raw text."""
+        rows, total = await self._messages.search_for_owner(
+            self._owner_id, query=query, limit=limit, offset=offset
+        )
+        items = []
+        for message, title in rows:
+            snippet, ms, me = _excerpt(message.content, query)
+            items.append(
+                MessageSearchHit(
+                    message_id=message.id,
+                    session_id=message.session_id,
+                    session_title=title,
+                    role=message.role.value,
+                    created_at=message.created_at,
+                    snippet=snippet,
+                    match_start=ms,
+                    match_end=me,
+                )
+            )
+        if self._audit is not None:
+            query_hash = hashlib.sha256(query.encode("utf-8")).hexdigest()
+            await self._audit.emit(
+                action=AuditAction.RETRIEVAL_QUERY,
+                actor=AuditActor.user(self._owner_id),
+                resource_type="chat_message_search",
+                resource_id=query_hash,
+                outcome=AuditOutcome.ALLOWED,
+                request_id=self._request_id,
+                source_ip=self._source_ip,
+                metadata={"query_hash": query_hash, "hit_count": len(items), "total": total},
+            )
+        return MessageSearchPage(items=items, total=total, has_more=offset + len(items) < total)
 
     @audited_resource("chat.session.read", "chat_session", "session_id", missing_result=True)
     async def get_session(self, session_id: UUID) -> SessionView | None:

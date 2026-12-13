@@ -2048,7 +2048,8 @@
   outline-offset: 2px;
 }
 
-.lc-turn[aria-current='location'] {
+.lc-turn[aria-current='location'],
+.lc-turn[data-highlighted='true'] {
   scroll-margin-block: 0.75rem;
   border-radius: var(--r-md, 0.65rem);
   outline: 2px solid var(--accent);

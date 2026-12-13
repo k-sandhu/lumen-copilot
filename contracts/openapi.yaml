@@ -1778,6 +1778,28 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "422": { $ref: "#/components/responses/ValidationError" }
 
+  /chat/messages/search:
+    get:
+      operationId: searchChatMessages
+      summary: Find message bodies across the caller's own chat sessions (#977).
+      description: >
+        Case-insensitive substring search over the caller's OWN user/assistant
+        messages in the current tenant, newest first. Never returns another
+        user's or tenant's messages. The audit trail records only a query hash.
+      tags: [chat]
+      parameters:
+        - { name: q, in: query, required: true, schema: { type: string, minLength: 1, maxLength: 200 } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 50, default: 20 } }
+        - { name: offset, in: query, schema: { type: integer, minimum: 0, maximum: 10000, default: 0 } }
+      responses:
+        "200":
+          description: Matching messages.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ChatMessageSearchResult" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
   /chat/sessions/{sessionId}:
     parameters:
       - { $ref: "#/components/parameters/SessionId" }
@@ -6681,6 +6703,33 @@ components:
           items: { $ref: "#/components/schemas/ChatSession" }
         next_cursor:
           type: [string, "null"]
+
+    ChatMessageSearchHit:
+      type: object
+      additionalProperties: false
+      required: [message_id, session_id, session_title, role, created_at, snippet, match_start, match_end]
+      properties:
+        message_id: { type: string, format: uuid }
+        session_id: { type: string, format: uuid }
+        session_title: { type: string }
+        role: { type: string, enum: [user, assistant] }
+        created_at: { type: string, format: date-time }
+        snippet:
+          type: string
+          description: Plain-text bounded excerpt; render as text, never HTML.
+        match_start: { type: integer, minimum: 0 }
+        match_end: { type: integer, minimum: 0 }
+
+    ChatMessageSearchResult:
+      type: object
+      additionalProperties: false
+      required: [items, total, has_more]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/ChatMessageSearchHit" }
+        total: { type: integer, minimum: 0 }
+        has_more: { type: boolean }
 
     MessageRole:
       type: string

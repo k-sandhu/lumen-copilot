@@ -19,12 +19,14 @@ import {
   getChatSession,
   getSessionUsage,
   listChatSessions,
+  searchChatMessages,
   listMessages,
   sendMessage,
   updateChatSession,
 } from '@/api';
 import { suggestSearch } from '@/api/suggest';
 import type {
+  ChatMessageSearchResult,
   ChatSession,
   ChatSessionCreate,
   ChatSessionList,
@@ -39,6 +41,7 @@ import type {
 export const chatKeys = {
   all: ['chat'] as const,
   sessions: () => [...chatKeys.all, 'sessions'] as const,
+  messageSearch: (q: string) => [...chatKeys.all, 'message-search', q] as const,
   session: (sessionId: string) => [...chatKeys.all, 'session', sessionId] as const,
   messages: (sessionId: string) => [...chatKeys.all, 'messages', sessionId] as const,
   usage: (sessionId: string) => [...chatKeys.all, 'usage', sessionId] as const,
@@ -76,6 +79,17 @@ export function useMentionSuggestions(query: string) {
 }
 
 /** The chat-history sidebar list (AC-4). */
+/** Message-body search across the caller's own chats (#977); idle under 2 chars. */
+export function useMessageSearch(query: string) {
+  const trimmed = query.trim();
+  return useQuery<ChatMessageSearchResult>({
+    queryKey: chatKeys.messageSearch(trimmed),
+    queryFn: ({ signal }) => searchChatMessages(trimmed, { limit: 10 }, signal),
+    enabled: trimmed.length >= 2,
+    staleTime: 10_000,
+  });
+}
+
 export function useChatSessions() {
   return useQuery<ChatSessionList>({
     queryKey: chatKeys.sessions(),
