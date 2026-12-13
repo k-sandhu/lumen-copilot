@@ -476,6 +476,15 @@ class Settings(PasswordHashingSettings):
     # delegated read-only Outlook Mail and Calendar access.
     outlook_oauth_client_id: str = Field(default="", alias="OUTLOOK_OAUTH_CLIENT_ID")
     outlook_oauth_client_secret: str = Field(default="", alias="OUTLOOK_OAUTH_CLIENT_SECRET")
+    # --- Microsoft OneDrive connector (Issue #955, ADR-0019) ---
+    # Optional deployment-level Microsoft Entra ID OAuth 2.0 app registration.
+    onedrive_oauth_client_id: str = Field(default="", alias="ONEDRIVE_OAUTH_CLIENT_ID")
+    onedrive_oauth_client_secret: str = Field(default="", alias="ONEDRIVE_OAUTH_CLIENT_SECRET")
+    # Per-file download size cap for the OneDrive connector (bytes). Files over
+    # the cap are skipped and counted in sync health, never truncated.
+    onedrive_fetch_max_bytes: int = Field(
+        default=20 * 1024 * 1024, ge=1, alias="ONEDRIVE_FETCH_MAX_BYTES"
+    )
     # --- Cloud Object Storage connector (Issue #1161, ADR-0019) ---
     # Per-object download size cap for the S3-compatible bucket connector (bytes).
     s3_bucket_fetch_max_bytes: int = Field(
