@@ -184,6 +184,7 @@ function MessageBubbleComponent({
       tabIndex={answerId ? -1 : undefined}
       aria-label={answerLabel ?? `${role} message`}
       aria-current={focusedOrigin ? 'location' : undefined}
+      data-highlighted={focusedOrigin ? 'true' : undefined}
     >
       <div className="lc-turn__who">
         {isUser ? (

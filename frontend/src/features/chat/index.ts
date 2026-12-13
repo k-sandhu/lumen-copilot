@@ -4,7 +4,12 @@
  * deep imports).
  */
 export { ChatView, type ChatViewProps } from './components/ChatView';
-export { CHAT_SESSION_ROUTE, chatSessionPath, type SessionRoute } from './model/sessionRoute';
+export {
+  CHAT_SESSION_ROUTE,
+  chatAnswerPath,
+  chatSessionPath,
+  type SessionRoute,
+} from './model/sessionRoute';
 export { ModelPicker, type ModelPickerProps, useChatStore } from './controls';
 export { KnowledgeModeChips, type KnowledgeMode } from './components/KnowledgeModeChips';
 export {

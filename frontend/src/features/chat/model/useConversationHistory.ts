@@ -59,10 +59,7 @@ export function useConversationHistory(
     );
   }, [firstMessages, pages, lostAccess]);
 
-  const target =
-    answerId && items.some((item) => item.id === answerId && item.role === 'assistant')
-      ? answerId
-      : undefined;
+  const target = answerId && items.some((item) => item.id === answerId) ? answerId : undefined;
   const { fetchNextPage, hasNextPage, isError, isFetching, isPending, refetch } = continuation;
   const withinOriginBudget = (pages?.length ?? 0) < maxOriginPages;
 

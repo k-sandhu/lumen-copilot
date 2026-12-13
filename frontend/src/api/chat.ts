@@ -19,6 +19,7 @@
 import { request } from './client';
 import type {
   CancelStreamResponse,
+  ChatMessageSearchResult,
   ChatSession,
   ChatSessionCreate,
   ChatSessionList,
@@ -50,6 +51,21 @@ export function listChatSessions(
   signal?: AbortSignal,
 ): Promise<ChatSessionList> {
   return request<ChatSessionList>(`/chat/sessions${pageQuery(params)}`, {
+    cache: 'no-store',
+    signal,
+  });
+}
+
+/** Search the caller's own message bodies (#977). */
+export function searchChatMessages(
+  query: string,
+  params?: { limit?: number; offset?: number },
+  signal?: AbortSignal,
+): Promise<ChatMessageSearchResult> {
+  const q = new URLSearchParams({ q: query });
+  if (params?.limit !== undefined) q.set('limit', String(params.limit));
+  if (params?.offset !== undefined) q.set('offset', String(params.offset));
+  return request<ChatMessageSearchResult>(`/chat/messages/search?${q.toString()}`, {
     cache: 'no-store',
     signal,
   });

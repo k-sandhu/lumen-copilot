@@ -31,5 +31,5 @@ export interface SessionRoute {
   /** One focus action per history entry, including same-session navigation. */
   visitKey?: string;
   /** Go to a conversation's URL (`null` → `/chat`). */
-  navigate: (sessionId: string | null, options?: { replace?: boolean }) => void;
+  navigate: (sessionId: string | null, options?: { replace?: boolean; answerId?: string }) => void;
 }

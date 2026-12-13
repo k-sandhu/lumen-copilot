@@ -286,7 +286,7 @@ const PersistedMessages = memo(function PersistedMessages({
             <MessageBubble
               role={message.role}
               content={message.content}
-              answerId={answerLabel ? message.id : undefined}
+              answerId={answerLabel || focusedAnswerId === message.id ? message.id : undefined}
               answerLabel={answerLabel}
               focusedOrigin={focusedAnswerId === message.id}
               onFork={

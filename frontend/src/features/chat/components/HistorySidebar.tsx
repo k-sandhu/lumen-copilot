@@ -21,12 +21,15 @@ import {
   useChatSessions,
   useCreateSession,
   useDeleteSession,
+  useMessageSearch,
   useUpdateSession,
 } from '../model/queries';
 
 export interface HistorySidebarProps {
   activeSessionId: string | null;
   onSelect: (sessionId: string) => void;
+  /** Open a conversation at one message (message-body search hit, #977). */
+  onOpenMessage?: (sessionId: string, messageId: string) => void;
   /** Called with the new session id after creation. */
   onCreated: (sessionId: string) => void;
   /** Called when the active session is deleted so the view can clear. */
@@ -36,6 +39,7 @@ export interface HistorySidebarProps {
 export function HistorySidebar({
   activeSessionId,
   onSelect,
+  onOpenMessage,
   onCreated,
   onDeleted,
 }: HistorySidebarProps) {
@@ -43,6 +47,12 @@ export function HistorySidebar({
   const create = useCreateSession();
   const creationScope = usePrincipalAbortScope();
   const [query, setQuery] = useState('');
+  const [debounced, setDebounced] = useState('');
+  useEffect(() => {
+    const t = setTimeout(() => setDebounced(query), 250);
+    return () => clearTimeout(t);
+  }, [query]);
+  const messageSearch = useMessageSearch(onOpenMessage ? debounced : '');
 
   function handleNew() {
     const signal = creationScope.current?.signal;
@@ -117,6 +127,48 @@ export function HistorySidebar({
                 Retry
               </button>
             </div>
+          )}
+
+          {onOpenMessage && debounced.trim().length >= 2 && (
+            <section aria-label="Message matches" className="lc-subrail__matches">
+              <div className="lc-histday">Messages</div>
+              {messageSearch.isLoading && (
+                <p role="status" className="lc-subrail__state">
+                  Searching messages…
+                </p>
+              )}
+              {messageSearch.isError && (
+                <p role="alert" className="lc-subrail__state lc-subrail__state--error">
+                  Could not search messages.
+                </p>
+              )}
+              {messageSearch.isSuccess && messageSearch.data.items.length === 0 && (
+                <p className="lc-subrail__state">No messages match.</p>
+              )}
+              {messageSearch.isSuccess && messageSearch.data.items.length > 0 && (
+                <ul aria-label="Message results">
+                  {messageSearch.data.items.map((hit) => (
+                    <li key={hit.message_id}>
+                      <button
+                        type="button"
+                        className="lc-histitem__open"
+                        aria-label={`Open message in ${hit.session_title || 'Untitled chat'}`}
+                        onClick={() => onOpenMessage(hit.session_id, hit.message_id)}
+                      >
+                        <div className="lc-histitem__title">
+                          {hit.session_title || 'Untitled chat'}
+                        </div>
+                        <div className="lc-histitem__meta">
+                          {hit.snippet.slice(0, hit.match_start)}
+                          <mark>{hit.snippet.slice(hit.match_start, hit.match_end)}</mark>
+                          {hit.snippet.slice(hit.match_end)}
+                        </div>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
           )}
 
           {sessions.isSuccess && total === 0 && (

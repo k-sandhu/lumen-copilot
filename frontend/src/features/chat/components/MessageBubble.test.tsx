@@ -60,6 +60,22 @@ describe('MessageBubble', () => {
     expect(screen.getByText('code').tagName).toBe('CODE');
   });
 
+  it('marks a jumped-to message with an accessible highlight (#977)', () => {
+    render(
+      <MessageBubble
+        role="user"
+        content="the quarterly budget"
+        answerId="m9"
+        focusedOrigin
+        citations={[]}
+        onOpenCitation={vi.fn()}
+      />,
+    );
+    const turn = document.getElementById('chat-answer-m9');
+    expect(turn).toHaveAttribute('data-highlighted', 'true');
+    expect(turn).toHaveAttribute('aria-current', 'location');
+  });
+
   it('renders clickable citation chips that open the inspector (AC-2)', async () => {
     const onOpen = vi.fn();
     const user = userEvent.setup();
