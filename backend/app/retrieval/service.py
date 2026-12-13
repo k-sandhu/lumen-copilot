@@ -47,9 +47,11 @@ from __future__ import annotations
 
 import asyncio
 import re
-from collections.abc import Sequence
-from dataclasses import replace
+from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass, field, replace
 from datetime import datetime
+from math import ceil
+from time import perf_counter
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -61,7 +63,16 @@ from app.core.logging import get_logger
 from app.db.repositories import GrantRepository, GroupRepository, MessageRepository
 from app.domain.discovery import DocumentPage, DocumentRead
 from app.domain.entities import Message
-from app.domain.retrieval import DocumentMatch, DocumentResolution, DocumentText, RetrievedPassage
+from app.domain.retrieval import (
+    DocumentMatch,
+    DocumentResolution,
+    DocumentText,
+    PassageScope,
+    PassageTimingMs,
+    RankedPassage,
+    RetrievedPassage,
+    ScopedPassageResult,
+)
 from app.llm import LLMGateway
 from app.llm.ranking import RankingGateway
 from app.observability import observe_retrieval
@@ -77,7 +88,7 @@ from app.retrieval.ranking import (
     order_by_relevance,
     unique_passages,
 )
-from app.retrieval.reranker import NoopReranker, Reranker, build_reranker
+from app.retrieval.reranker import HttpCrossEncoderReranker, NoopReranker, Reranker, build_reranker
 from app.search import OpenSearchStore, SearchAllowFilter, get_search_store
 
 log = get_logger(__name__)
@@ -94,6 +105,34 @@ _MAX_DOCUMENT_HITS = 50
 _MAX_NAME_CANDIDATES = 10
 
 _UUID_PATTERN = r"[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}"
+
+
+@dataclass(slots=True)
+class _PassageDiagnostics:
+    connector_types: list[str] | None
+    embedding_model: str | None = None
+    lexical_order: list[UUID] = field(default_factory=list)
+    vector_order: list[UUID] = field(default_factory=list)
+    embed_seconds: float = 0.0
+    lexical_seconds: float = 0.0
+    vector_seconds: float = 0.0
+    fusion_seconds: float = 0.0
+    rerank_seconds: float = 0.0
+    acl_seconds: float = 0.0
+
+    def timings(self, total_seconds: float) -> PassageTimingMs:
+        def bucket(seconds: float) -> int:
+            return min(60_000, ceil(100 * seconds) * 10)
+
+        return PassageTimingMs(
+            embed_ms=bucket(self.embed_seconds),
+            lexical_ms=bucket(self.lexical_seconds),
+            vector_ms=bucket(self.vector_seconds),
+            fusion_ms=bucket(self.fusion_seconds),
+            rerank_ms=bucket(self.rerank_seconds),
+            acl_filter_ms=bucket(self.acl_seconds),
+            total_ms=bucket(total_seconds),
+        )
 
 
 def _strip_surrounding_quotes(value: str) -> str:
@@ -231,19 +270,26 @@ class RetrievalService:
             acl_principals=allow_set.acl_principals,
         )
 
-    async def _embed_query(self, principal: Principal, query: str) -> list[float]:
+    async def _embed_query(
+        self, principal: Principal, query: str, diagnostics: _PassageDiagnostics | None = None
+    ) -> list[float]:
         """Embed the search query (the only model call on the search path).
 
         The gateway returns a domain ``Embedding``, so no LiteLLM type crosses
         the boundary.
         """
+        start = perf_counter()
         embeddings = await self._gateway.embed(
             [query],
             # #395: opt into the query-embedding cache, namespaced by tenant so
             # entries are never observable across principals.
             cache_namespace=str(principal.tenant_id),
         )
-        return embeddings[0].vector
+        embedding = embeddings[0]
+        if diagnostics is not None:
+            diagnostics.embedding_model = embedding.model
+            diagnostics.embed_seconds = perf_counter() - start
+        return embedding.vector
 
     # --- core hybrid search -------------------------------------------------
 
@@ -322,6 +368,7 @@ class RetrievalService:
         collection_ids: list[UUID] | None,
         document_ids: list[UUID] | None,
         source_ids: list[UUID] | None,
+        diagnostics: _PassageDiagnostics | None = None,
     ) -> tuple[list[RetrievedPassage], int]:
         """:meth:`search`'s body: the permitted passages plus the engine's raw hit count."""
         # #861: the query embedding depends only on the query text, so it starts
@@ -331,8 +378,12 @@ class RetrievalService:
         # A source-scoped search (#581) keeps the sequential order, because an
         # empty scope must return before ANY model call.
         embed_task = (
-            asyncio.create_task(self._embed_query(principal, query)) if source_ids is None else None
+            asyncio.create_task(self._embed_query(principal, query))
+            if source_ids is None and diagnostics is None
+            else None
         )
+        acl_start = perf_counter()
+        connector_types = diagnostics.connector_types if diagnostics is not None else None
         try:
             allow_set = await self._resolve_allow_set(principal)
             # Source scope (#581): resolve to permitted document ids in SQL before
@@ -340,7 +391,21 @@ class RetrievalService:
             # with pinned documents) is the strictest narrowing — no results,
             # never a fall back to the unfiltered set.
             effective_document_ids = document_ids
-            if source_ids is not None:
+            if diagnostics is not None and any(
+                axis is not None
+                for axis in (collection_ids, document_ids, source_ids, connector_types)
+            ):
+                effective_document_ids = await queries.document_ids_in_scope(
+                    self._session,
+                    allow_set=allow_set,
+                    collection_ids=collection_ids,
+                    document_ids=document_ids,
+                    source_ids=source_ids,
+                    connector_types=connector_types,
+                )
+                if not effective_document_ids:
+                    return [], 0
+            elif source_ids is not None:
                 scoped = await queries.document_ids_for_sources(
                     self._session, allow_set=allow_set, source_ids=source_ids
                 )
@@ -352,10 +417,12 @@ class RetrievalService:
                 if not effective_document_ids:
                     return [], 0
             allow = await self._allow_filter(allow_set)
+            if diagnostics is not None:
+                diagnostics.acl_seconds += perf_counter() - acl_start
             query_vector = (
                 await embed_task
                 if embed_task is not None
-                else await self._embed_query(principal, query)
+                else await self._embed_query(principal, query, diagnostics)
             )
         except BaseException:
             # A failed or cancelled permission read must not strand the
@@ -371,6 +438,7 @@ class RetrievalService:
         # a fresh deployment self-heals the index/pipeline instead of 404ing
         # until the first ingest creates them.
         await store.ensure_index()
+        fusion_start = perf_counter()
         hits = await store.hybrid_search(
             query_text=query,
             embedding=query_vector,
@@ -379,6 +447,8 @@ class RetrievalService:
             collection_ids=collection_ids,
             document_ids=effective_document_ids,
         )
+        if diagnostics is not None:
+            diagnostics.fusion_seconds = perf_counter() - fusion_start
         if not hits:
             return [], 0
 
@@ -386,6 +456,9 @@ class RetrievalService:
         # permission predicate (defense in depth — INV-2): a hit the re-check
         # excludes (deleted/revoked between index and read) is dropped, and the
         # citation offsets come from the relational row, never the index.
+        acl_start = perf_counter()
+        if diagnostics is not None:
+            allow_set = await self._resolve_allow_set(principal)
         rows = await queries.load_passages(
             self._session,
             allow_set=allow_set,
@@ -393,6 +466,7 @@ class RetrievalService:
             collection_ids=collection_ids,
             document_ids=effective_document_ids,
             source_ids=source_ids,
+            connector_types=connector_types,
         )
         passages: list[RetrievedPassage] = []
         for hit in hits:  # engine ranking order preserved
@@ -426,8 +500,105 @@ class RetrievalService:
                     speaker_name=row.speaker_name,
                 )
             )
+        if diagnostics is not None:
+            passages = unique_passages(passages)
+            if not passages:
+                return [], 0
+            # Use current group/grant state for the bounded leg probes too.
+            allow = await self._allow_filter(allow_set)
+            diagnostics.acl_seconds += perf_counter() - acl_start
+            (
+                diagnostics.lexical_order,
+                diagnostics.vector_order,
+                diagnostics.lexical_seconds,
+                diagnostics.vector_seconds,
+            ) = await store.passage_leg_ranks(
+                query_text=query,
+                embedding=query_vector,
+                allow=allow,
+                chunk_ids=[p.chunk_id for p in passages],
+            )
+            return passages, len(hits)
         passages = await self._apply_post_filter_reranker(query=query, passages=passages, k=k)
         return passages, len(hits)
+
+    async def scoped_passages(
+        self, *, principal: Principal, query: str, k: int, scope: PassageScope, rerank: bool
+    ) -> ScopedPassageResult:
+        """Return current evidence with bounded, permission-trimmed ranking signals."""
+        start = perf_counter()
+        diagnostics = _PassageDiagnostics(scope.connector_types)
+        k = _clamp_k(k)
+        with observe_retrieval(query=query, k=k, collection_ids=None, document_ids=None) as span:
+            hybrid, _ = await self._search_permitted(
+                principal=principal,
+                query=query,
+                k=k,
+                collection_ids=scope.collection_ids,
+                document_ids=scope.document_ids,
+                source_ids=scope.source_ids,
+                diagnostics=diagnostics,
+            )
+            acl_start = perf_counter()
+            current = await self._current_passages(principal, hybrid, scope) if hybrid else []
+            diagnostics.acl_seconds += perf_counter() - acl_start
+            ordered = current
+            scored: list[UUID] = []
+            scorer = self._rerank_gateway.rerank if self._rerank_gateway is not None else None
+            candidate_limit = self._rerank_candidates
+            if scorer is None and isinstance(self._reranker, HttpCrossEncoderReranker):
+                scorer = self._reranker.score
+                candidate_limit = min(candidate_limit, self._reranker.max_candidates)
+            if (
+                rerank
+                and scorer is not None
+                and min(len(current), candidate_limit) >= 2
+                and len(query) <= MAX_RERANK_QUERY_CHARS
+            ):
+                rerank_start = perf_counter()
+                ordered, scored = await self._score_passages(
+                    scorer, query, current, candidate_limit=candidate_limit
+                )
+                diagnostics.rerank_seconds = perf_counter() - rerank_start
+                acl_start = perf_counter()
+                checked = await self._current_passages(principal, ordered, scope)
+                diagnostics.acl_seconds += perf_counter() - acl_start
+                if len(checked) != len(ordered):
+                    # A revision or revocation during ranking invalidates the
+                    # scorer's order and diagnostics for that candidate batch.
+                    surviving = {p.chunk_id for p in checked}
+                    ordered = [p for p in current if p.chunk_id in surviving]
+                    scored = []
+            span.retrieved(ordered, engine_hits=len(ordered))
+
+        visible = {p.chunk_id for p in ordered}
+
+        def ranks(order: Sequence[UUID]) -> dict[UUID, int]:
+            return {
+                chunk_id: rank
+                for rank, chunk_id in enumerate(dict.fromkeys(c for c in order if c in visible), 1)
+            }
+
+        lexical, vector, reranked = (
+            ranks(diagnostics.lexical_order),
+            ranks(diagnostics.vector_order),
+            ranks(scored),
+        )
+        timings = (
+            diagnostics.timings(perf_counter() - start)
+            if ordered and len(ordered) == len(hybrid)
+            else PassageTimingMs()
+        )
+        return ScopedPassageResult(
+            passages=[
+                RankedPassage(
+                    p, lexical.get(p.chunk_id), vector.get(p.chunk_id), reranked.get(p.chunk_id)
+                )
+                for p in ordered
+            ],
+            timing_ms=timings,
+            embedding_model=diagnostics.embedding_model,
+        )
 
     async def _apply_post_filter_reranker(
         self,
@@ -479,6 +650,15 @@ class RetrievalService:
         source_ids: list[UUID] | None = None,
     ) -> list[RetrievedPassage]:
         """Rehydrate exact evidence under current permissions and effective scope."""
+        return await self._read_scoped_passages(
+            principal=principal,
+            chunk_ids=chunk_ids,
+            scope=PassageScope(collection_ids, document_ids, source_ids),
+        )
+
+    async def _read_scoped_passages(
+        self, *, principal: Principal, chunk_ids: list[UUID], scope: PassageScope
+    ) -> list[RetrievedPassage]:
         # A group can be revoked while the model composes this answer. Refresh
         # request-cached membership before every evidence read-back.
         self._allow_set_cache.pop(principal.user_id, None)
@@ -487,9 +667,10 @@ class RetrievalService:
             self._session,
             allow_set=allow_set,
             chunk_ids=chunk_ids,
-            collection_ids=collection_ids,
-            document_ids=document_ids,
-            source_ids=source_ids,
+            collection_ids=scope.collection_ids,
+            document_ids=scope.document_ids,
+            source_ids=scope.source_ids,
+            connector_types=scope.connector_types,
         )
         return [
             RetrievedPassage(
@@ -604,38 +785,53 @@ class RetrievalService:
             log.debug("retrieval.rerank_skipped", reason="unconfigured")
             return passages
 
-        async def current_evidence(items: list[RetrievedPassage]) -> list[RetrievedPassage]:
-            current = await self.read_passages(
-                principal=principal,
-                chunk_ids=[p.chunk_id for p in items],
-                collection_ids=collection_ids,
-                document_ids=document_ids,
-                source_ids=source_ids,
-            )
-            by_chunk = {p.chunk_id: p for p in current}
-            return [p for p in items if by_chunk.get(p.chunk_id) == replace(p, score=0.0)]
-
         # A group revocation can race the engine request. Refresh membership
         # and exact evidence at the scoring boundary before handing off text.
-        ordered = unique_passages(await current_evidence(passages))
+        scope = PassageScope(collection_ids, document_ids, source_ids)
+        ordered = unique_passages(await self._current_passages(principal, passages, scope))
         if len(ordered) < 2:
             return ordered
-        candidates = ordered[: self._rerank_candidates]
+        ordered, _ = await self._score_passages(
+            gateway.rerank, query, ordered, candidate_limit=self._rerank_candidates
+        )
+        # A grant or source revision can change while the scorer is in flight.
+        # Use the same read-back for ranked results and the original-order fallback.
+        return await self._current_passages(principal, ordered, scope)
+
+    async def _current_passages(
+        self, principal: Principal, items: list[RetrievedPassage], scope: PassageScope
+    ) -> list[RetrievedPassage]:
+        current = await self._read_scoped_passages(
+            principal=principal,
+            chunk_ids=[p.chunk_id for p in items],
+            scope=scope,
+        )
+        by_chunk = {p.chunk_id: p for p in current}
+        return [p for p in items if by_chunk.get(p.chunk_id) == replace(p, score=0.0)]
+
+    async def _score_passages(
+        self,
+        scorer: Callable[[str, tuple[str, ...]], Awaitable[Sequence[float]]],
+        query: str,
+        ordered: list[RetrievedPassage],
+        *,
+        candidate_limit: int,
+    ) -> tuple[list[RetrievedPassage], list[UUID]]:
+        candidates = ordered[:candidate_limit]
         batch = tuple(p.text[:MAX_RERANK_PASSAGE_CHARS] for p in candidates)
         try:
             async with asyncio.timeout(self._rerank_timeout):
-                scores = await gateway.rerank(query, batch)
-            ordered = order_by_relevance(candidates, scores) + ordered[self._rerank_candidates :]
+                scores = await scorer(query, batch)
+            ranked = order_by_relevance(candidates, scores)
         except TimeoutError:
             log.info("retrieval.rerank_fallback", reason="timeout")
         except InvalidRankingScores:
             log.info("retrieval.rerank_fallback", reason="invalid_scores")
         except AppError:
             log.info("retrieval.rerank_fallback", reason="gateway_error")
-
-        # A grant or source revision can change while the scorer is in flight.
-        # Use the same read-back for ranked results and the original-order fallback.
-        return await current_evidence(ordered)
+        else:
+            return ranked + ordered[candidate_limit:], [p.chunk_id for p in ranked]
+        return ordered, []
 
     async def search_documents(
         self,

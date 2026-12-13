@@ -412,6 +412,7 @@ def _document_scope(
     collection_ids: Sequence[UUID] | None = None,
     source_ids: Sequence[UUID] | None = None,
     document_ids: Sequence[UUID] | None = None,
+    connector_types: Sequence[str] | None = None,
 ) -> Select[_RowT]:
     """Fold the assistant knowledge-scope narrowing into a document ``SELECT`` (#581).
 
@@ -426,6 +427,16 @@ def _document_scope(
         stmt = stmt.where(models.Document.source_id.in_(source_ids))
     if document_ids is not None:
         stmt = stmt.where(models.Document.id.in_(document_ids))
+    if connector_types is not None:
+        stmt = stmt.where(
+            select(models.Source.id)
+            .where(
+                models.Source.id == models.Document.source_id,
+                models.Source.tenant_id == models.Document.tenant_id,
+                models.Source.type.in_(connector_types),
+            )
+            .exists()
+        )
     return stmt
 
 
@@ -443,17 +454,32 @@ async def document_ids_for_sources(
     engine as its ``document_ids`` narrowing. Order is by document id for
     determinism; ranking still comes from the engine.
     """
-    stmt = (
-        select(models.Document.id)
-        .where(
-            models.Document.tenant_id == allow_set.tenant_id,
-            _document_permitted(allow_set),
-            models.Document.status == DocumentStatus.READY.value,
-            models.Document.source_id.in_(source_ids),
-        )
-        .order_by(models.Document.id.asc())
+    return await document_ids_in_scope(session, allow_set=allow_set, source_ids=source_ids)
+
+
+async def document_ids_in_scope(
+    session: AsyncSession,
+    *,
+    allow_set: AllowSet,
+    collection_ids: Sequence[UUID] | None = None,
+    source_ids: Sequence[UUID] | None = None,
+    document_ids: Sequence[UUID] | None = None,
+    connector_types: Sequence[str] | None = None,
+) -> list[UUID]:
+    """Resolve the authoritative intersection of supplied scopes before engine ranking."""
+    stmt = select(models.Document.id).where(
+        models.Document.tenant_id == allow_set.tenant_id,
+        _document_permitted(allow_set),
+        models.Document.status == DocumentStatus.READY.value,
     )
-    return list((await session.execute(stmt)).scalars().all())
+    stmt = _document_scope(
+        stmt,
+        collection_ids=collection_ids,
+        source_ids=source_ids,
+        document_ids=document_ids,
+        connector_types=connector_types,
+    )
+    return list((await session.execute(stmt.order_by(models.Document.id))).scalars().all())
 
 
 def permitted_document_names(
@@ -692,6 +718,7 @@ async def load_passages(
     collection_ids: Sequence[UUID] | None = None,
     document_ids: Sequence[UUID] | None = None,
     source_ids: Sequence[UUID] | None = None,
+    connector_types: Sequence[str] | None = None,
 ) -> dict[UUID, PassageRow]:
     """Hydrate fused chunk ids into citation-bearing rows (permission re-checked).
 
@@ -706,7 +733,11 @@ async def load_passages(
         return {}
     stmt = _base_chunk_select().where(models.Chunk.id.in_(chunk_ids))
     stmt = _document_scope(
-        stmt, collection_ids=collection_ids, source_ids=source_ids, document_ids=document_ids
+        stmt,
+        collection_ids=collection_ids,
+        source_ids=source_ids,
+        document_ids=document_ids,
+        connector_types=connector_types,
     )
     stmt = _permission_filter(stmt, allow_set)
     result = await session.execute(stmt)

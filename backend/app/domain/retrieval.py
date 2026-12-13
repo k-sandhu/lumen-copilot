@@ -59,6 +59,40 @@ class RetrievedPassage:
 
 
 @dataclass(frozen=True, slots=True)
+class PassageScope:
+    collection_ids: list[UUID] | None = None
+    document_ids: list[UUID] | None = None
+    source_ids: list[UUID] | None = None
+    connector_types: list[str] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class PassageTimingMs:
+    embed_ms: int = 0
+    lexical_ms: int = 0
+    vector_ms: int = 0
+    fusion_ms: int = 0
+    rerank_ms: int = 0
+    acl_filter_ms: int = 0
+    total_ms: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class RankedPassage:
+    passage: RetrievedPassage
+    lexical_rank: int | None
+    vector_rank: int | None
+    rerank_rank: int | None
+
+
+@dataclass(frozen=True, slots=True)
+class ScopedPassageResult:
+    passages: list[RankedPassage]
+    timing_ms: PassageTimingMs
+    embedding_model: str | None
+
+
+@dataclass(frozen=True, slots=True)
 class DocumentMatch:
     """A document matched by filename / metadata (the ``search_documents`` tool).
 

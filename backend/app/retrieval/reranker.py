@@ -31,9 +31,11 @@ from urllib.parse import urlsplit, urlunsplit
 import httpx
 
 from app.core.config import Settings
+from app.core.errors import DependencyError
 from app.core.logging import get_logger
 from app.domain.retrieval import RetrievedPassage
 from app.net.egress import EgressBlockedError, pin_url_to_ip, resolve_safe_ip_async
+from app.retrieval.ranking import InvalidRankingScores
 
 log = get_logger(__name__)
 
@@ -284,11 +286,13 @@ class HttpCrossEncoderReranker:
         safe_ip = await resolve_safe_ip_async(host)
         return pin_url_to_ip(normalized, safe_ip), host, parts.netloc, True
 
-    def _build_request_body(
-        self, query: str, candidates: Sequence[RetrievedPassage]
-    ) -> dict[str, object]:
+    @property
+    def max_candidates(self) -> int:
+        return self._max_candidates
+
+    def _build_request_body(self, query: str, candidates: Sequence[str]) -> dict[str, object]:
         trimmed_query = query[:MAX_RERANK_QUERY_CHARS]
-        texts = [passage.text[:MAX_RERANK_PASSAGE_CHARS] for passage in candidates]
+        texts = [text[:MAX_RERANK_PASSAGE_CHARS] for text in candidates]
         if self._kind == "tei":
             return {
                 "query": trimmed_query,
@@ -323,7 +327,7 @@ class HttpCrossEncoderReranker:
         tail = original[self._max_candidates :]
 
         try:
-            payload = await self._post_rerank(query, candidates)
+            payload = await self._post_rerank(query, [p.text for p in candidates])
         except EgressBlockedError:
             log.warning(
                 "retrieval.reranker_fallback",
@@ -380,10 +384,25 @@ class HttpCrossEncoderReranker:
         reordered.extend(tail)
         return reordered[:limit]
 
+    async def score(self, query: str, passages: tuple[str, ...]) -> Sequence[float]:
+        """Return complete scores in submission order for explicit reranking."""
+        try:
+            payload = await self._post_rerank(query, passages)
+        except (EgressBlockedError, httpx.HTTPError) as exc:
+            raise DependencyError("The reranker is unavailable.") from exc
+        except ValueError as exc:
+            raise InvalidRankingScores() from exc
+        by_index = dict(
+            _extract_ranked_indices(payload, kind=self._kind, candidate_count=len(passages))
+        )
+        if len(by_index) != len(passages):
+            raise InvalidRankingScores()
+        return [by_index[index] for index in range(len(passages))]
+
     async def _post_rerank(
         self,
         query: str,
-        candidates: Sequence[RetrievedPassage],
+        candidates: Sequence[str],
     ) -> object:
         body = self._build_request_body(query, candidates)
         headers: dict[str, str] = {

@@ -1,0 +1,64 @@
+{
+  "schema_version": 1,
+  "kind": "suite",
+  "run_id": "qa952-20261212-scoped-passage-retrieval",
+  "started_at": "2026-12-12T22:54:37.6455039Z",
+  "finished_at": "2026-12-12T22:57:35.7465979Z",
+  "application": {
+    "source_state": "clean",
+    "images": [
+      {
+        "service": "postgres",
+        "digest": "sha256:7b822b0aac60967beb1ea5e576b8602c94c300a157d187f385ae3e0da199b90a"
+      },
+      {
+        "service": "opensearch",
+        "digest": "sha256:72fe2fc84be8295906b8efca020b46c58ed45c8da60cd9b8b49e1991e38e89a4"
+      }
+    ],
+    "commit": "5d8080271f74ca2589f1a010131d03b9f1f6f708"
+  },
+  "definitions": {
+    "commit": "5d8080271f74ca2589f1a010131d03b9f1f6f708",
+    "dirty": false,
+    "catalog_sha256": "dcb615a9fe8541cb3882fd4ae26cb5af749ec28cceb394f9bbf4f3a68e00af2c",
+    "cases_sha256": "b4d0d6c2803e32d73cd0f1ac763341ffd19a0e2898040e072da796080eb706d7"
+  },
+  "environment": {
+    "label": "Issue 952 isolated Compose HTTP smoke",
+    "kind": "live_local",
+    "browser": null,
+    "models": [
+      "Deterministic query embeddings"
+    ],
+    "database_schema": "0073_knowledge_factory",
+    "data": {
+      "fixture_script_sha256": "e0d8b12ca10fdd4aaaa1ac3e25fa1660bfb3d48936308feac948b55b755ff126"
+    },
+    "configuration": {
+      "source": "Loopback backend from the tested Windows checkout with Compose PostgreSQL and OpenSearch",
+      "scorer": "No provider configured",
+      "index": "OpenSearch 2.19.1",
+      "postgres_role": "Least-privilege application role"
+    }
+  },
+  "ci": null,
+  "notes": "The authenticated HTTP request returned the indexed passage, exact offsets and page metadata, both leg ranks and bounded timings. It rejected missing credentials and excessive limits. Cross-tenant evidence stayed hidden and an explicitly revoked grant disappeared from retrieval. Four audit rows were read back with the application role. The isolated Compose project and its volumes were removed after verification. Provider behavior was outside this fixture run.",
+  "suite": {
+    "name": "scoped-passage-retrieval-live",
+    "outcome": "passed",
+    "reason": "",
+    "counts": {
+      "passed": 1,
+      "failed": 0,
+      "errored": 0,
+      "skipped": 0
+    },
+    "tests": [
+      {
+        "test_id": "scoped-passage-retrieval-live::http::ranked_acl_audit_round_trip",
+        "outcome": "passed"
+      }
+    ]
+  }
+}

@@ -161,6 +161,7 @@ def test_new_non_route_seams_are_explicitly_classified() -> None:
         assert "run_guarded" in operation.__code__.co_names
         assert inspect.getclosurevars(operation).nonlocals["missing_result"]
     assert set(NON_RESOURCE_DENIAL_SEAMS) == {
+        "POST /api/v1/retrieval/passages",
         "DocumentUploadService.audit_rejection",
         "app.ingestion.reembed._main",
         "app.tasks.upload_janitor.sweep_expired_uploads_async",

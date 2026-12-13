@@ -238,6 +238,7 @@ def _hybrid_body(
     k: int,
     collection_ids: Sequence[UUID] | None = None,
     document_ids: Sequence[UUID] | None = None,
+    chunk_ids: Sequence[UUID] | None = None,
 ) -> dict[str, Any]:
     """The hybrid query body with the permission filter in BOTH legs.
 
@@ -256,6 +257,8 @@ def _hybrid_body(
         filters.append({"terms": {"collection_id": sorted(str(c) for c in collection_ids)}})
     if document_ids:
         filters.append({"terms": {"document_id": sorted(str(d) for d in document_ids)}})
+    if chunk_ids is not None:
+        filters.append({"terms": {"chunk_id": sorted(str(chunk_id) for chunk_id in chunk_ids)}})
     return {
         "size": k,
         "_source": [
@@ -1049,6 +1052,51 @@ class OpenSearchStore:
                 )
             )
         return hits
+
+    async def passage_leg_ranks(
+        self,
+        *,
+        query_text: str,
+        embedding: Sequence[float],
+        allow: SearchAllowFilter,
+        chunk_ids: Sequence[UUID],
+    ) -> tuple[list[UUID], list[UUID], float, float]:
+        """Compare lexical and vector order on the already hydrated window only."""
+        if not chunk_ids:
+            return [], [], 0.0, 0.0
+        # Reuse the filtered clauses from the ranking query. These probes do
+        # not select new candidates or change the shared fused ranking.
+        lexical, vector = _hybrid_body(
+            query_text=query_text,
+            embedding=embedding,
+            embedding_fingerprint=self._embedding_fingerprint,
+            allow=allow,
+            k=len(chunk_ids),
+            chunk_ids=chunk_ids,
+        )["query"]["hybrid"]["queries"]
+        candidates = set(chunk_ids)
+
+        async def probe(query: dict[str, Any]) -> tuple[list[UUID], float]:
+            start = time.perf_counter()
+            result = await self._request(
+                "POST",
+                f"/{self._index}/_search",
+                params={"routing": str(allow.tenant_id)},
+                json_body={
+                    "size": len(chunk_ids),
+                    "track_total_hits": False,
+                    "_source": ["chunk_id"],
+                    "sort": [{"_score": "desc"}, {"chunk_id": "asc"}],
+                    "query": query,
+                },
+            )
+            elapsed = time.perf_counter() - start
+            ranked = [UUID(hit["_source"]["chunk_id"]) for hit in result["hits"]["hits"]]
+            return [chunk_id for chunk_id in ranked if chunk_id in candidates], elapsed
+
+        lexical_ranks, lexical_seconds = await probe(lexical)
+        vector_ranks, vector_seconds = await probe(vector)
+        return lexical_ranks, vector_ranks, lexical_seconds, vector_seconds
 
 
 # --- app-process store (the API server's one client) -------------------------
