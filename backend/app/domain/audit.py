@@ -79,6 +79,9 @@ class AuditAction(str, enum.Enum):
     DOCUMENT_VIEWED = "document.viewed"
     DOCUMENT_DOWNLOADED = "document.downloaded"
     DOCUMENT_DELETED = "document.deleted"
+    # Full-document summary with explicit evidence coverage (spec 0057, #981):
+    # a model read of a whole document, distinct from a ranked retrieval.query.
+    DOCUMENT_SUMMARIZED = "document.summarized"
     # Connector sources (ADR-0009 §5: every add/sync/delete emits an audit event).
     # Additive to the spec 0004 §2.4 MVP taxonomy — deny-by-default is preserved
     # (the set only grows; no action is relaxed). The connector framework landed

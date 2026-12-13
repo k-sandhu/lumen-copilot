@@ -4395,6 +4395,48 @@ class ChunkRepository(_TenantScopedRepository):
         rows = (await self._session.execute(stmt)).scalars().all()
         return [_to_chunk(r) for r in rows]
 
+    async def list_text_for_document(self, document_id: UUID) -> list[Chunk]:
+        """A document's chunks in ``ord`` order, **without** embedding vectors.
+
+        Full-read summaries (#981) need every chunk's text and span but none of
+        its vector, which for a long document outweighs the text many times
+        over. Only the text/span columns are selected; ``embedding`` is ``None``
+        on every returned entity.
+        """
+        c = models.Chunk
+        stmt = (
+            select(
+                c.id,
+                c.document_id,
+                c.ord,
+                c.text,
+                c.char_start,
+                c.char_end,
+                c.created_at,
+                c.source_locations,
+            )
+            .where(c.tenant_id == self._tenant_id, c.document_id == document_id)
+            .order_by(c.ord.asc())
+        )
+        rows = (await self._session.execute(stmt)).all()
+        return [
+            Chunk(
+                id=row.id,
+                tenant_id=self._tenant_id,
+                document_id=row.document_id,
+                ord=row.ord,
+                text=row.text,
+                embedding=None,
+                char_start=row.char_start,
+                char_end=row.char_end,
+                created_at=row.created_at,
+                source_locations=tuple(
+                    SourceLocation.from_dict(value) for value in row.source_locations or []
+                ),
+            )
+            for row in rows
+        ]
+
 
 @dataclass(frozen=True, slots=True)
 class TranscriptSpeakerInput:

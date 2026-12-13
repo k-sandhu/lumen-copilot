@@ -38,6 +38,7 @@ from app.services.client_tool_callbacks import ClientToolCallbackService
 from app.services.collections_service import CollectionsService
 from app.services.connector_oauth_service import ConnectorOAuthService
 from app.services.document_service import DocumentService
+from app.services.document_summary_service import DocumentSummaryService
 from app.services.document_upload_service import DocumentAccessService, DocumentUploadService
 from app.services.groups_service import GroupsService
 from app.services.identity_provider_service import IdentityProviderService
@@ -74,6 +75,7 @@ _OWNER_SEAMS = {
     "SandboxSessionService": SandboxSessionService,
     "enqueue_manual_run": enqueue_manual_run,
     "DocumentService": DocumentService,
+    "DocumentSummaryService": DocumentSummaryService,
     "DocumentUploadService": DocumentUploadService,
     "DocumentAccessService": DocumentAccessService,
     "McpServersService": McpServersService,
