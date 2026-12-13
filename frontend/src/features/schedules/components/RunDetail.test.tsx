@@ -108,6 +108,45 @@ const CANCELLED: Run = {
 };
 
 describe('RunDetail', () => {
+  it('shows elapsed queue time, a missed worker deadline, and a way to cancel', async () => {
+    const now = Date.now();
+    const queued = {
+      ...STUCK_QUEUED,
+      trigger: 'manual' as const,
+      schedule_id: 's1',
+      created_at: new Date(now - 31_000).toISOString(),
+      queue_timeout_at: new Date(now - 1_000).toISOString(),
+    };
+    getRun.mockResolvedValue(queued);
+    render('r4');
+
+    const warning = await screen.findByRole('status', { name: /queue deadline passed/i });
+    expect(warning).toHaveTextContent(/cancel the run/i);
+    expect(screen.getByText(/^3\d?s$/)).toHaveClass('tabular-nums');
+    expect(screen.getByRole('button', { name: /^cancel run$/i })).toBeInTheDocument();
+    expect(screen.queryByText(/still producing output/i)).not.toBeInTheDocument();
+  });
+
+  it('identifies a terminal queue timeout and links back to schedules', async () => {
+    getRun.mockResolvedValue({
+      ...FAILED,
+      schedule_id: 's1',
+      error: {
+        code: 'queue_wait_timeout',
+        message: 'No worker picked up this run. Ask an administrator to check the worker, then use Run now again.',
+      },
+    });
+    render('r2');
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(/timed out in the queue/i);
+    expect(within(alert).getByRole('link', { name: /back to schedules/i })).toHaveAttribute(
+      'href',
+      '/schedules',
+    );
+    expect(screen.queryByRole('button', { name: /^cancel run$/i })).not.toBeInTheDocument();
+  });
+
   it('renders a loading skeleton', () => {
     getRun.mockReturnValue(new Promise<Run>(() => {}));
     render();

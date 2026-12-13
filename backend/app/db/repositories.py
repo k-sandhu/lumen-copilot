@@ -8494,6 +8494,21 @@ class AssistantVersionRepository(_TenantScopedRepository):
         return [_to_assistant_version(r) for r in rows]
 
 
+def _unclaimed_schedule_run_filters() -> tuple[ColumnElement[bool], ...]:
+    # The dispatch snapshot survives schedule deletion. An owner handoff keeps its
+    # prior chat session, while a transient retry keeps its prior claim timestamp.
+    return (
+        models.Run.trigger == RunTrigger.MANUAL.value,
+        models.Run.status == RunStatus.QUEUED.value,
+        models.Run.started_at.is_(None),
+        models.Run.session_id.is_(None),
+        or_(
+            models.Run.schedule_id.is_not(None),
+            models.Run.delivery_snapshot["inbox"].as_boolean().is_not(None),
+        ),
+    )
+
+
 class RunRepository(_TenantScopedRepository):
     """Headless agent-run records within one tenant (ADR-0015 §2, #235).
 
@@ -8547,9 +8562,10 @@ class RunRepository(_TenantScopedRepository):
         return _to_run(row)
 
     async def get(self, run_id: UUID) -> Run | None:
-        stmt = select(models.Run).where(
-            models.Run.tenant_id == self._tenant_id,
-            models.Run.id == run_id,
+        stmt = (
+            select(models.Run)
+            .where(models.Run.tenant_id == self._tenant_id, models.Run.id == run_id)
+            .execution_options(populate_existing=True)
         )
         row = (await self._session.execute(stmt)).scalar_one_or_none()
         return _to_run(row) if row is not None else None
@@ -8661,6 +8677,36 @@ class RunRepository(_TenantScopedRepository):
             )
         ).scalar_one_or_none()
         return RunStatus(value) if value is not None else None
+
+    async def fail_expired_manual_queue(
+        self,
+        run_id: UUID,
+        *,
+        owner_id: UUID,
+        cutoff: datetime,
+        finished_at: datetime,
+        error: RunError,
+    ) -> Run | None:
+        """Close an initial manual queue that still has no claim, within its tenant."""
+        stmt = (
+            update(models.Run)
+            .where(
+                models.Run.tenant_id == self._tenant_id,
+                models.Run.id == run_id,
+                models.Run.owner_id == owner_id,
+                *_unclaimed_schedule_run_filters(),
+                models.Run.created_at <= cutoff,
+            )
+            .values(
+                status=RunStatus.FAILED.value,
+                finished_at=finished_at,
+                error=error.to_dict(),
+            )
+            .returning(models.Run)
+            .execution_options(populate_existing=True, synchronize_session=False)
+        )
+        row = (await self._session.execute(stmt)).scalar_one_or_none()
+        return _to_run(row) if row is not None else None
 
     async def attach_session(self, run_id: UUID, session_id: UUID) -> None:
         """Keep the claimed run's chat session for a transient retry."""
@@ -9156,6 +9202,17 @@ class RunReconcileRepository:
 
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
+
+    async def list_expired_manual_queue(self, *, cutoff: datetime, limit: int) -> list[Run]:
+        """Initial manual schedule queues past their pickup deadline, oldest first."""
+        stmt = (
+            select(models.Run)
+            .where(*_unclaimed_schedule_run_filters(), models.Run.created_at <= cutoff)
+            .order_by(models.Run.created_at.asc(), models.Run.id.asc())
+            .limit(limit)
+        )
+        rows = (await self._session.execute(stmt)).scalars().all()
+        return [_to_run(row) for row in rows]
 
     async def list_stale_running(self, *, older_than: datetime, limit: int) -> list[Run]:
         """Stale running attempts or claimed queued handoffs, oldest first."""

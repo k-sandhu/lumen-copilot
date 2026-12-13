@@ -482,6 +482,108 @@ async def test_run_now_returns_202_and_run_id(client: AsyncClient, seeded: _Seed
     assert run_id in ids
 
 
+@pytest.mark.parametrize("recovery", ["detail", "late_worker", "reaper", "audit_retry"])
+async def test_run_now_times_out_without_worker_pickup(
+    client: AsyncClient,
+    seeded: _Seeded,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+    recovery: str,
+) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from sqlalchemy import update
+
+    from app.core.config import get_settings
+    from app.db import models
+    from app.db.repositories import AuditEventRepository, RunRepository
+    from app.domain.audit import AuditAction
+    from app.domain.entities import RunStatus
+    from app.services.audit import AuditSink
+    from app.services.runs_service import execute_run
+    from app.tasks.run_reaper import reap_stale_runs_async
+
+    token = await _login(client, seeded.alice_email)
+    alice = _auth(token)
+    schedule = await _create(client, token, seeded)
+    enqueued = await client.post(f"/api/v1/schedules/{schedule['id']}/run-now", headers=alice)
+    assert enqueued.status_code == 202
+    run_id = uuid.UUID(enqueued.json()["run_id"])
+    path = f"/api/v1/runs/{run_id}"
+    with monkeypatch.context() as configured:
+        configured.setenv("RUN_QUEUE_TIMEOUT_SECONDS", "30")
+        configured.setattr("app.db.session.get_sessionmaker", lambda settings=None: sessionmaker)
+        get_settings.cache_clear()
+        try:
+            detail = (await client.get(path, headers=alice)).json()
+            assert detail["status"] == "queued"
+            created_at = datetime.fromisoformat(detail["created_at"]).replace(tzinfo=UTC)
+
+            async with sessionmaker() as session:
+                await session.execute(
+                    update(models.Run)
+                    .where(models.Run.id == run_id)
+                    .values(created_at=datetime.now(UTC) - timedelta(minutes=1))
+                )
+                await session.commit()
+
+            for email in (seeded.carol_email, seeded.bob_email):
+                foreign = await client.get(path, headers=_auth(await _login(client, email)))
+                assert foreign.status_code == 404
+            async with sessionmaker() as session:
+                stored = await RunRepository(session, seeded.tenant_a).get(run_id)
+                assert stored is not None and stored.status == RunStatus.QUEUED
+
+            if recovery == "late_worker":
+
+                async def reject_late_claim(*args: object, **kwargs: object) -> None:
+                    pytest.fail("an expired run reached the worker claim")
+
+                configured.setattr(RunRepository, "mark_running", reject_late_claim)
+                assert await execute_run(run_id, seeded.tenant_a) == RunStatus.FAILED
+            elif recovery == "reaper":
+                assert (await reap_stale_runs_async()).reaped == 1
+            elif recovery == "audit_retry":
+                with monkeypatch.context() as unavailable:
+                    emit = AuditSink.emit
+
+                    async def fail_finish_audit(self: AuditSink, **kwargs: object) -> object:
+                        if kwargs["action"] == AuditAction.RUN_FINISHED:
+                            raise RuntimeError("audit temporarily unavailable")
+                        return await emit(self, **kwargs)
+
+                    unavailable.setattr(AuditSink, "emit", fail_finish_audit)
+                    with pytest.raises(RuntimeError, match="audit temporarily unavailable"):
+                        await client.get(path, headers=alice)
+                async with sessionmaker() as session:
+                    stored = await RunRepository(session, seeded.tenant_a).get(run_id)
+                    assert stored is not None and stored.status == RunStatus.QUEUED
+
+            expired = await client.get(path, headers=alice)
+            assert expired.status_code == 200
+            body = expired.json()
+            assert body["status"] == "failed"
+            assert body["error"]["code"] == "queue_wait_timeout"
+            assert "Run now" in body["error"]["message"]
+            assert body["finished_at"] and "started_at" not in body
+            assert body["steps"] == []
+            assert (await client.get(path, headers=alice)).json() == body
+            assert datetime.fromisoformat(detail["queue_timeout_at"]) == created_at + timedelta(
+                seconds=30
+            )
+        finally:
+            get_settings.cache_clear()
+
+    async with sessionmaker() as session:
+        events = await AuditEventRepository(session, seeded.tenant_a).list_recent(limit=100)
+    finished = [e for e in events if e.resource_id == str(run_id) and e.action == "run.finished"]
+    assert len(finished) == 1
+    assert finished[0].actor_id is None
+    assert finished[0].source_origin == "system"
+    assert finished[0].metadata["error_code"] == "queue_wait_timeout"
+    assert not any(e.resource_id == str(run_id) and e.action == "run.started" for e in events)
+
+
 async def test_run_now_on_paused_schedule_is_409(client: AsyncClient, seeded: _Seeded) -> None:
     token = await _login(client, seeded.alice_email)
     created = await _create(client, token, seeded, enabled=False)

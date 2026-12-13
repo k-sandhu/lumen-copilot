@@ -37,7 +37,9 @@ export function ScheduleList() {
   const [assistantId, setAssistantId] = useState('');
   const [enabledFilter, setEnabledFilter] = useState<EnabledFilter>('all');
   const [cursorStack, setCursorStack] = useState<(string | undefined)[]>([undefined]);
-  const [toast, setToast] = useState<string | null>(routeNotice);
+  const [toast, setToast] = useState<{ message: string; runId?: string } | null>(
+    routeNotice ? { message: routeNotice } : null,
+  );
 
   const cursor = cursorStack[cursorStack.length - 1];
   const query = useMemo(
@@ -71,13 +73,18 @@ export function ScheduleList() {
   };
   const onRunNow = (schedule: Schedule) => {
     runNow.mutate(schedule.id, {
-      onSuccess: () => setToast(`Started a run of ${assistantName(schedule.assistant_id)}.`),
+      onSuccess: ({ run_id }) =>
+        setToast({
+          message: `Queued a run of ${assistantName(schedule.assistant_id)}.`,
+          runId: run_id,
+        }),
       onError: (error) =>
-        setToast(
-          error instanceof ApiError && error.status === 409
-            ? 'Couldn’t start — the assistant is unavailable or a run is already active.'
-            : 'Couldn’t start the run. Please try again.',
-        ),
+        setToast({
+          message:
+            error instanceof ApiError && error.status === 409
+              ? 'Couldn’t start — the assistant is unavailable or a run is already active.'
+              : 'Couldn’t start the run. Please try again.',
+        }),
     });
   };
 
@@ -118,7 +125,14 @@ export function ScheduleList() {
                 role="status"
                 className="flex items-center justify-between gap-2 rounded-lg border border-[var(--accent-line)] bg-[var(--accent-weak)] px-4 py-2.5 text-sm text-foreground"
               >
-                <span>{toast}</span>
+                <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <span>{toast.message}</span>
+                  {toast.runId ? (
+                    <Link className="font-semibold underline" to={`/runs/${toast.runId}`}>
+                      View run
+                    </Link>
+                  ) : null}
+                </span>
                 <button
                   type="button"
                   onClick={() => setToast(null)}

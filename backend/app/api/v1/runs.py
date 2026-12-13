@@ -12,11 +12,9 @@ citation hydration) lives in ``services.runs_service``; this layer only
 
 **Tenancy + ownership (spec 0004 §2.1/§2.2, INV-1/INV-2).** A cross-tenant /
 non-owned run id is reported as **404** (existence non-disclosure): the service
-raises ``NotFoundError``, mapped by the global handler. Read-only — runs are
-created by the scheduler (#236) / run-now, executed by the Celery task (#235), never
-by these routes. **Live attach:** to watch an in-progress run, connect the existing
-chat WebSocket with the run's ``id`` as the ``streamId`` (ADR-0015 §3) — no new
-wire shape here.
+raises ``NotFoundError``, mapped by the global handler. Reading detail can settle
+an expired manual queue (#358). **Live attach:** connect the existing chat WebSocket
+with the run's ``id`` as the ``streamId`` (ADR-0015 §3).
 """
 
 from __future__ import annotations
@@ -35,6 +33,7 @@ from app.api.deps import (
     DbSession,
     authenticated_denial_context,
 )
+from app.core.config import get_settings
 from app.db.repositories import CitationView
 from app.domain.entities import Run, RunStatus, RunStep, RunTrigger
 from app.services.runs_service import (
@@ -43,6 +42,7 @@ from app.services.runs_service import (
     RunPage,
     RunsControlService,
     RunsReadService,
+    run_queue_deadline,
 )
 from app.tasks.run_assistant import enqueue_run
 
@@ -118,6 +118,7 @@ class RunResponse(BaseModel):
     outputs: dict[str, object] | None = None
     error: RunErrorResponse | None = None
     started_at: datetime | None = None
+    queue_timeout_at: datetime | None = None
     finished_at: datetime | None = None
     created_at: datetime
 
@@ -203,6 +204,7 @@ def _run_to_response(
             else None
         ),
         started_at=run.started_at,
+        queue_timeout_at=run_queue_deadline(run, get_settings().run_queue_timeout_seconds),
         finished_at=run.finished_at,
         created_at=run.created_at,
     )
@@ -321,11 +323,7 @@ async def get_run(
         request=request,
     )
     detail = await service.get(run_id)
-    # This read AUDITS when it withholds evidence the caller may no longer see
-    # (#558). `AuditSink.emit` flushes but does not commit — the caller owns the
-    # transaction — so an audited read must close its own or the row rolls back
-    # with the request-scoped session (the #554 review's finding, on the
-    # sibling surface).
+    # Commit evidence-withholding audits and any queue timeout with its finish audit.
     await session.commit()
     return _detail_to_response(detail)
 

@@ -158,7 +158,8 @@ describe('ScheduleList', () => {
 
     await user.click(screen.getByRole('button', { name: /run weekly digest now/i }));
     await waitFor(() => expect(runScheduleNow).toHaveBeenCalledWith('s1'));
-    expect(await screen.findByText(/started a run of weekly digest/i)).toBeInTheDocument();
+    expect(await screen.findByText(/queued a run of weekly digest/i)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'View run' })).toHaveAttribute('href', '/runs/r1');
   });
 
   it('surfaces a friendly message when run-now conflicts (409)', async () => {
