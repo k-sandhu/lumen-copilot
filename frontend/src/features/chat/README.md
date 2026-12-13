@@ -153,6 +153,11 @@ and moves live with the density axis. Class names are `lc-` prefixed.
 - **Composer** is an elevated rounded card with a focus glow, the knowledge-mode
   chips above it, and a tidy bar (model picker + round send / Stop). The send/Stop
   affordance preserves the cancellable-stream behavior and accessible names.
+- **Ask a database** opens a private turn from the composer or empty chat.
+  Select a connection and view, draft a read, review or edit SQL and JSON
+  parameters, then Run or Stop. Each citation rechecks the original cell.
+  Closing the turn discards it. Its inputs and results bypass chat history,
+  stored drafts, sharing and export. See [spec 0044](../../../../docs/specs/0044-database-workspace.md).
 - **History sidebar** (`HistorySidebar`) gains a **New chat** primary action, a
   client-side **search** filter (honest "no match" state), sessions **grouped by
   recency** (Today / Yesterday / Previous 7 days / Older), and a one-line meta

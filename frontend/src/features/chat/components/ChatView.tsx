@@ -28,6 +28,7 @@ import { Icon, type IconName } from '@/ui';
 import { usePrincipalAbortScope } from '@/lib/usePrincipalAbortScope';
 import { usePreferences, useUpdatePreferences } from '@/features/preferences';
 import { useModels } from '@/features/models';
+import { DatabaseChat } from '@/features/databases';
 import { useChatStore, type ViewerTarget } from '../model/chatStore';
 import { availabilityFromEffectiveScope, modesFromEffectiveScope } from '../model/presentation';
 import { fromRestCitation, type UiCitation } from '../model/citation';
@@ -319,9 +320,7 @@ export function ChatView({ sessionRoute }: ChatViewProps = {}) {
                   <Icon name="plus" />
                   {createSession.isPending ? 'Creating…' : 'Start conversation'}
                 </button>
-                <a className="lc-btn-secondary" href="/databases">
-                  <Icon name="database" /> Ask a database
-                </a>
+                <DatabaseChat className="lc-btn-secondary" />
               </div>
               <div className="lc-chat-empty__starters" role="group" aria-label="Suggested prompts">
                 {STARTER_PROMPTS.map((starter) => (

@@ -20,7 +20,8 @@ from app.core.config import Settings
 from app.core.direct_postgres_settings import DirectViewSetting
 from app.core.errors import AppError, DependencyError, NotFoundError, ValidationError
 from app.core.warehouse_settings import DirectWarehouseTarget
-from app.db.repositories import GroupRepository
+from app.db.repositories import GroupRepository, UserRepository
+from app.db.tenant_context import bind_tenant
 from app.domain.audit import AuditAction, AuditActor
 from app.domain.direct_query import Column, QueryRejected, parse_query
 from app.domain.entities import AuditOutcome
@@ -60,6 +61,7 @@ class _Selection:
     target: GovernedTarget
     setting: DirectViewSetting
     visible: AvailableView
+    allowed: frozenset[str]
 
 
 @dataclass(slots=True)
@@ -147,7 +149,9 @@ class DatabaseWorkspace:
                     if c.alias in allowed and c.discoverable
                 )
                 if columns:
-                    selections.append(_Selection(target, view, AvailableView(view.alias, columns)))
+                    selections.append(
+                        _Selection(target, view, AvailableView(view.alias, columns), allowed)
+                    )
         return selections
 
     async def catalog(self) -> tuple[AvailableSource, ...]:
@@ -168,6 +172,40 @@ class DatabaseWorkspace:
             if item.target.alias == connection and item.setting.alias == view:
                 return item
         raise NotFoundError("Direct data source is unavailable.")
+
+    async def evidence_scope(self, connection: str, view: str) -> tuple[str, int]:
+        """Fingerprint the exact effective partition, view and grants on every release."""
+        actor = self.principal
+        await bind_tenant(self.session, actor.tenant_id)
+        state = await UserRepository(self.session, actor.tenant_id).get_auth_state(actor.user_id)
+        if state is None or not state[0] or actor.token_version < state[1]:
+            raise NotFoundError()
+        selection = await self._resolve(connection, view)
+        governor = self.governor()
+        control = (await governor.store.controls()).get(connection)
+        if control and control.paused:
+            raise NotFoundError()
+        target = selection.target
+        # Never copy credentials, unrelated subjects or physical schema into evidence.
+        identity = target.model_dump(
+            mode="json",
+            exclude={"password", "credential", "source_principals", "views", "managed_catalog"},
+        )
+        boundary = getattr(target, "managed_catalog", None)
+        binding = governor.digest(
+            [
+                "chat-sql-v1",
+                actor.user_id,
+                identity,
+                target.source_principals[actor.user_id],
+                (boundary.source_id, boundary.revision, boundary.fingerprint) if boundary else None,
+                control.revision if control else 0,
+                selection.setting.model_dump(mode="json", exclude={"grants"}),
+                sorted(selection.allowed),
+                sorted(c.alias for c in selection.visible.columns),
+            ]
+        )
+        return binding, min(target.max_rows, 10)
 
     async def plan(
         self, *, connection: str, view: str, question: str

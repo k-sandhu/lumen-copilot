@@ -1,14 +1,5 @@
-import {
-  useCallback,
-  useEffect,
-  useId,
-  useMemo,
-  useRef,
-  useState,
-  type FormEvent,
-  type KeyboardEvent,
-  type ReactNode,
-} from 'react';
+import { useCallback, useMemo, useState, type ReactNode } from 'react';
+import { DatabaseChooser, DatabaseEditor } from './DatabaseEditor';
 import { WorkspacePanel } from '@/components/workspacePanels/WorkspacePanel';
 import { usePrincipalScopeKey } from '@/lib/usePrincipalScopeKey';
 import { Icon } from '@/ui';
@@ -16,18 +7,6 @@ import { useDatabaseWorkspace } from '../model/useDatabaseWorkspace';
 import type { DatabaseScope } from '../links';
 import { QueryResult } from './QueryResult';
 import './databaseWorkspace.css';
-
-const NUMERIC_KINDS = new Set([
-  'integer',
-  'bigint',
-  'smallint',
-  'decimal',
-  'numeric',
-  'float',
-  'double',
-  'real',
-  'number',
-]);
 
 interface WorkspaceProps {
   initialScope?: DatabaseScope;
@@ -42,38 +21,14 @@ export function DatabaseWorkspace(props: WorkspaceProps = {}) {
 function AccountWorkspace({ initialScope, sourcesLink }: WorkspaceProps) {
   const db = useDatabaseWorkspace(initialScope);
   const { onResultVisibility } = db;
-  const paramsHintId = useId();
   const [resultPanelHidden, setResultPanelHidden] = useState(false);
-  const sql = useRef<HTMLTextAreaElement>(null);
-  const focusAfterStop = useRef(false);
-  const viewAvailable = db.selectedView !== undefined;
-  const busy = db.pending !== null;
-  const canRun = viewAvailable && db.statement.trim() !== '' && !resultPanelHidden && !busy;
   const noViews = db.catalog === 'ready' && db.sources.length === 0;
-
   const viewStats = useMemo(() => {
     if (!db.selectedView) return null;
     const cols = db.selectedView.columns;
     const filterable = cols.filter((c) => c.filterable).length;
     const aggregatable = cols.filter((c) => c.aggregatable).length;
     return { total: cols.length, filterable, aggregatable };
-  }, [db.selectedView]);
-
-  const quickPrompts = useMemo(() => {
-    if (!db.selectedView) return [];
-    const prompts = ['How many rows?'];
-    const firstCol = db.selectedView.columns[0];
-    if (firstCol) {
-      prompts.push(`Show ${firstCol.name}`);
-    }
-    const numericAggCol =
-      db.selectedView.columns.find(
-        (col) => col.aggregatable && NUMERIC_KINDS.has(col.kind.toLowerCase()),
-      ) ?? db.selectedView.columns.find((col) => col.aggregatable);
-    if (numericAggCol) {
-      prompts.push(`Total ${numericAggCol.name}`);
-    }
-    return prompts;
   }, [db.selectedView]);
 
   const handleResultVisibility = useCallback(
@@ -83,29 +38,6 @@ function AccountWorkspace({ initialScope, sourcesLink }: WorkspaceProps) {
     },
     [onResultVisibility],
   );
-
-  useEffect(() => {
-    if (db.pending !== null) return;
-    if (
-      db.notice?.startsWith('Draft ready.') ||
-      (focusAfterStop.current && document.activeElement === document.body)
-    ) {
-      sql.current?.focus();
-    }
-    focusAfterStop.current = false;
-  }, [db.notice, db.pending]);
-
-  function submit(event: FormEvent) {
-    event.preventDefault();
-    if (canRun) db.run();
-  }
-
-  function runFromKeyboard(event: KeyboardEvent<HTMLTextAreaElement>) {
-    if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
-      event.preventDefault();
-      if (canRun) db.run();
-    }
-  }
 
   return (
     <section
@@ -186,40 +118,7 @@ function AccountWorkspace({ initialScope, sourcesLink }: WorkspaceProps) {
         )}
 
         <section className="lc-surface-card db-workspace__scope-card" aria-label="Database source">
-          <div className="db-workspace__scope">
-            <label>
-              Connection
-              <select
-                value={db.scope.connection}
-                disabled={db.sources.length === 0}
-                onChange={(event) => db.select({ connection: event.target.value, view: '' })}
-              >
-                <option value="">Choose a connection</option>
-                {db.sources.map((source) => (
-                  <option key={source.connection} value={source.connection}>
-                    {source.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              View
-              <select
-                value={db.scope.view}
-                disabled={!db.selectedSource}
-                onChange={(event) =>
-                  db.select({ connection: db.scope.connection, view: event.target.value })
-                }
-              >
-                <option value="">Choose a view</option>
-                {db.selectedSource?.views.map((view) => (
-                  <option key={view.view} value={view.view}>
-                    {view.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
+          <DatabaseChooser db={db} />
           {viewStats && (
             <div className="db-workspace__scope-meta" aria-label="Selected view summary">
               <span className="lc-badge">
@@ -295,131 +194,7 @@ function AccountWorkspace({ initialScope, sourcesLink }: WorkspaceProps) {
 
           <div className="db-workspace__editor-stack">
             <section className="lc-surface-card db-workspace__editor" aria-label="Query editor">
-              <form
-                className="db-workspace__ask"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  if (!busy) void db.plan();
-                }}
-              >
-                <label>
-                  Ask a question
-                  <input
-                    autoComplete="off"
-                    maxLength={2000}
-                    value={db.question}
-                    disabled={!viewAvailable || busy}
-                    onChange={(event) => db.setQuestion(event.target.value)}
-                    placeholder="How many rows?"
-                  />
-                </label>
-                <button
-                  type="submit"
-                  className="lc-btn-secondary db-workspace__button"
-                  disabled={!viewAvailable || busy || !db.question.trim()}
-                >
-                  <Icon name="sparkles" aria-hidden="true" /> Draft query
-                </button>
-              </form>
-
-              {quickPrompts.length > 0 && (
-                <div className="db-workspace__prompts" aria-label="Quick question examples">
-                  <span className="db-workspace__prompts-label">Try:</span>
-                  {quickPrompts.map((prompt) => (
-                    <button
-                      key={prompt}
-                      type="button"
-                      className="db-prompt-chip"
-                      disabled={busy}
-                      onClick={() => db.setQuestion(prompt)}
-                    >
-                      {prompt}
-                    </button>
-                  ))}
-                </div>
-              )}
-
-              <form className="db-workspace__sql-form" onSubmit={submit}>
-                <label className="db-workspace__sql-label">
-                  SQL statement
-                  <textarea
-                    ref={sql}
-                    className="db-workspace__sql-input"
-                    rows={noViews ? 2 : 5}
-                    spellCheck={false}
-                    autoComplete="off"
-                    autoCapitalize="off"
-                    maxLength={2048}
-                    value={db.statement}
-                    disabled={!viewAvailable || busy}
-                    onChange={(event) => db.setStatement(event.target.value)}
-                    onKeyDown={runFromKeyboard}
-                    placeholder="SELECT amount FROM sales WHERE amount > :minimum"
-                  />
-                </label>
-                <div className="db-workspace__params-field">
-                  <label className="db-workspace__params-label">
-                    Parameters (JSON)
-                    <textarea
-                      className="db-workspace__params-input"
-                      rows={noViews ? 1 : 2}
-                      spellCheck={false}
-                      autoComplete="off"
-                      autoCapitalize="off"
-                      maxLength={32768}
-                      aria-describedby={paramsHintId}
-                      value={db.parameters}
-                      disabled={!viewAvailable || busy}
-                      onChange={(event) => db.setParameters(event.target.value)}
-                    />
-                  </label>
-                  <p id={paramsHintId} className="db-workspace__field-hint">
-                    Named bindings like <code>{'{"minimum": "10"}'}</code>
-                  </p>
-                </div>
-                <div className="db-workspace__actions">
-                  <button
-                    className="lc-btn-primary db-workspace__button db-workspace__button--primary"
-                    type="submit"
-                    disabled={!canRun}
-                  >
-                    <Icon name="play" aria-hidden="true" /> Run query
-                  </button>
-                  {(db.pending === 'planning' || db.pending === 'querying') && (
-                    <button
-                      type="button"
-                      className="lc-btn-secondary db-workspace__button db-workspace__button--stop"
-                      onClick={() => {
-                        focusAfterStop.current = true;
-                        void db.stop();
-                      }}
-                    >
-                      <Icon name="x" aria-hidden="true" /> Stop
-                    </button>
-                  )}
-                  {resultPanelHidden ? (
-                    <span className="db-workspace__hint">Show results to run a query.</span>
-                  ) : (
-                    <span className="db-workspace__shortcut">
-                      <kbd className="lc-kbd">Ctrl/⌘ + Enter</kbd> to run
-                    </span>
-                  )}
-                </div>
-              </form>
-              <div aria-live="polite" className="db-workspace__live">
-                {db.pending === 'planning'
-                  ? 'Drafting query…'
-                  : db.pending === 'querying'
-                    ? 'Running query…'
-                    : db.pending === 'stopping'
-                      ? 'Sending Stop request…'
-                      : db.notice}
-              </div>
-              {db.error && (
-                <p role="alert" className="db-workspace__error">
-                  {db.error}
-                </p>
-              )}
+              <DatabaseEditor db={db} resultPanelHidden={resultPanelHidden} />
             </section>
 
             <WorkspacePanel

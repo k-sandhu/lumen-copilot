@@ -24,6 +24,7 @@ from app.main import app
 from app.sandbox.service import SandboxReadService, SandboxSessionService
 from app.services.admin_catalog import AdminCatalog
 from app.services.admin_service import AdminService
+from app.services.agent_governed_sql import AgentGovernedSql
 from app.services.approval_service import StreamApprovalService
 from app.services.artifacts_service import ArtifactsService
 from app.services.assistant_governance_service import AssistantGovernanceService
@@ -55,6 +56,7 @@ from app.services.web_import import WebImportService
 from app.services.work_tasks import WorkTaskService
 
 _OWNER_SEAMS = {
+    "AgentGovernedSql": AgentGovernedSql,
     "AssistantsService": AssistantsService,
     "AssistantGovernanceService": AssistantGovernanceService,
     "AssistantTestService": AssistantTestService,
@@ -279,6 +281,18 @@ def test_legacy_raw_recorder_owner_fails_typed_ownership_gate(monkeypatch) -> No
 def test_chat_websocket_target_has_a_declared_audit_owner() -> None:
     assert any(
         entry.method == "WEBSOCKET" and entry.path == "/ws/chat/{stream_id}"
+        for entry in DIRECT_RESOURCE_DENIAL_GUARDS
+    )
+
+
+@pytest.mark.parametrize("action", ["plan", "run", "cell"])
+def test_database_chat_body_target_has_a_declared_audit_owner(action: str) -> None:
+    """The protected view or cell is selected by body, invisible to path discovery."""
+    assert any(
+        entry.method == "POST"
+        and entry.path == f"/api/v1/database/chat/{action}"
+        and entry.owner == "AgentGovernedSql"
+        and entry.attempted_action == f"database.chat.{action}"
         for entry in DIRECT_RESOURCE_DENIAL_GUARDS
     )
 

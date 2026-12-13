@@ -84,6 +84,8 @@ export interface RequestOptions extends Omit<RequestInit, 'body'> {
    * endpoints themselves (login/refresh) so refresh never recurses.
    */
   skipAuth?: boolean;
+  /** Send the bearer token but never replay this request after a 401. */
+  noAuthRetry?: boolean;
   /** Internal: `path` is already rooted at a derived API-version base. */
   absoluteApiPath?: boolean;
   /** Optional wall-clock timeout in ms; aborts fetch and throws a 408 request_timeout ApiError. */
@@ -149,6 +151,7 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
     okStatuses = [],
     headers,
     skipAuth = false,
+    noAuthRetry = false,
     absoluteApiPath = false,
     timeoutMs,
     signal,
@@ -252,7 +255,7 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
 
       return (await response.json()) as T;
     },
-    { skipAuth },
+    { skipAuth: skipAuth || noAuthRetry },
   );
 }
 
