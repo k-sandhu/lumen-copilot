@@ -1982,6 +1982,30 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
 
   # --- Search (M2: grounded, permission-trimmed, cited) : #80 ----------------
+  /answers/structured:
+    post:
+      operationId: generateStructuredAnswer
+      tags: [search]
+      summary: Extract a typed record from permitted passages.
+      description: >
+        Uses the authenticated principal's tenant and document permissions.
+        Space (collection) and connector filters intersect. Invisible matches
+        yield no evidence. Each non-null scalar needs a citation by JSON Pointer.
+        Use nullable scalar types for unknown or conflicting facts. See spec
+        0055 for the bounded Draft 2020-12 subset and refusal semantics.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/StructuredAnswerRequest" }
+      responses:
+        "200":
+          description: A validated record or a refusal with null data and no citations.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StructuredAnswer" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { $ref: "#/components/responses/ValidationError" }
   /search:
     get:
       operationId: search
@@ -7536,6 +7560,62 @@ components:
           minItems: 1
           items: { $ref: "#/components/schemas/SearchCitation" }
 
+    StructuredAnswerRequest:
+      type: object
+      additionalProperties: false
+      required: [prompt, output_schema]
+      properties:
+        prompt: { type: string, minLength: 1, maxLength: 4000, pattern: '\S' }
+        output_schema:
+          type: object
+          description: >
+            Closed object schema with properties. Maximum 8192 compact UTF-8
+            bytes, 6 schema levels and 64 nodes. No references or composition.
+            Objects may specify required and additionalProperties false.
+            Arrays require items. Scalar types are string, number, integer
+            and boolean, optionally paired with null. See spec 0055.
+        collection_ids:
+          description: Limit to these Spaces.
+          type: [array, "null"]
+          minItems: 1
+          maxItems: 20
+          items: {type: string, format: uuid}
+        source_ids:
+          type: [array, "null"]
+          minItems: 1
+          maxItems: 20
+          items: {type: string, format: uuid}
+        min_citations_per_field:
+          description: Minimum distinct supporting passages per asserted scalar.
+          type: integer
+          minimum: 1
+          maximum: 3
+          default: 1
+    StructuredAnswerCitation:
+      type: object
+      additionalProperties: false
+      required: [path, document_id, chunk_id, char_start, char_end]
+      properties:
+        path: {type: string, description: RFC 6901 JSON Pointer relative to data.}
+        document_id: {type: string, format: uuid}
+        chunk_id: {type: string, format: uuid}
+        char_start: {type: integer, minimum: 0}
+        char_end: {type: integer, minimum: 1}
+    StructuredAnswer:
+      type: object
+      additionalProperties: false
+      required: [data, citations, grounded, refusal_reason, schema_valid, timing_ms]
+      properties:
+        data: {type: [object, "null"], additionalProperties: true}
+        citations:
+          type: array
+          items: { $ref: "#/components/schemas/StructuredAnswerCitation" }
+        grounded: {type: boolean}
+        refusal_reason:
+          type: [string, "null"]
+          enum: [no_evidence, invalid_output, insufficient_citations, evidence_changed, unavailable, null]
+        schema_valid: {type: boolean, description: True only for a returned record.}
+        timing_ms: {type: integer, minimum: 0}
     SearchResponse:
       type: object
       additionalProperties: false
