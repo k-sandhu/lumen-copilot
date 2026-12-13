@@ -49,6 +49,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from time import perf_counter_ns
 from uuid import UUID, uuid4
 
 import structlog
@@ -226,6 +227,26 @@ async def _embed_in_batches(
     return [embedding for batch in results for embedding in batch]
 
 
+class _StageTimer:
+    """Contiguous worker phases for one claimed generation, in milliseconds."""
+
+    def __init__(self) -> None:
+        self._stage: str | None = None
+        self._started = 0
+        self._elapsed: dict[str, float] = {}
+
+    def start(self, stage: str) -> None:
+        self.finish()
+        self._started = perf_counter_ns()
+        self._stage = stage
+
+    def finish(self) -> dict[str, float]:
+        if self._stage is not None:
+            self._elapsed[self._stage] = (perf_counter_ns() - self._started) / 1_000_000
+            self._stage = None
+        return self._elapsed
+
+
 async def ingest_document_async(
     tenant_id: UUID,
     document_id: UUID,
@@ -280,9 +301,11 @@ async def ingest_document_async(
             code="ingestion_claim_database_error",
         ) from exc
 
+    timer = _StageTimer()
     try:
         normalized_mime = mime_type.split(";", 1)[0].strip().lower()
         if normalized_mime in AUDIO_MIME_TYPES | VIDEO_MIME_TYPES:
+            timer.start("media")
             result = await _ingest_media(
                 tenant_id,
                 document_id,
@@ -294,6 +317,7 @@ async def ingest_document_async(
                 object_store=object_store,
                 gateway=gateway,
             )
+            timer.start("index")
             published = await _sync_index(
                 tenant_id,
                 document_id,
@@ -307,6 +331,7 @@ async def ingest_document_async(
                 ready = await DocumentRepository(session, tenant_id).mark_ingestion_ready(
                     document_id,
                     expected_attempt=attempt,
+                    stage_ms=timer.finish(),
                 )
             if ready is None:
                 await _discard_generation(
@@ -321,6 +346,7 @@ async def ingest_document_async(
         return await _ingest_claimed_document(
             tenant_id,
             document_id,
+            timer=timer,
             storage_key=storage_key,
             mime_type=mime_type,
             attempt=attempt,
@@ -338,6 +364,7 @@ async def ingest_document_async(
             document_id,
             "Media could not be validated or transcribed.",
             expected_attempt=attempt,
+            stage_ms=timer.finish(),
             code="media_ingestion_failed",
             correlation_id=correlation_id,
         )
@@ -348,6 +375,7 @@ async def ingest_document_async(
             document_id,
             exc.safe_message,
             expected_attempt=attempt,
+            stage_ms=timer.finish(),
             code=exc.code,
             correlation_id=correlation_id,
         )
@@ -371,6 +399,7 @@ async def ingest_document_async(
             document_id,
             failure.safe_message,
             expected_attempt=attempt,
+            stage_ms=timer.finish(),
             code=failure.code,
             correlation_id=correlation_id,
         )
@@ -386,6 +415,7 @@ async def ingest_document_async(
             document_id,
             failure.safe_message,
             expected_attempt=attempt,
+            stage_ms=timer.finish(),
             code=failure.code,
             correlation_id=correlation_id,
         )
@@ -396,6 +426,7 @@ async def _ingest_claimed_document(
     tenant_id: UUID,
     document_id: UUID,
     *,
+    timer: _StageTimer,
     storage_key: str,
     mime_type: str,
     attempt: int,
@@ -407,6 +438,7 @@ async def _ingest_claimed_document(
 ) -> IngestionResult:
     """Run phases after the durable claim; callers own terminal finalization."""
 
+    timer.start("fetch")
     try:
         data = await object_store.get(str(tenant_id), storage_key)
     except AppError as exc:
@@ -415,6 +447,7 @@ async def _ingest_claimed_document(
             code="ingestion_storage_error",
         ) from exc
 
+    timer.start("extract")
     try:
         parsed = parse_document_with_locations(data, mime_type=mime_type)
         text = parsed.text
@@ -426,6 +459,7 @@ async def _ingest_claimed_document(
             str(exc),
             expected_attempt=attempt,
             code="document_parse_error",
+            stage_ms=timer.finish(),
             outcome=(
                 ExtractionOutcome.UNSUPPORTED
                 if isinstance(exc, UnsupportedMimeTypeError)
@@ -441,12 +475,14 @@ async def _ingest_claimed_document(
             document_id, {"extraction_diagnostics": diagnostics.to_dict()}
         )
 
+    timer.start("chunk")
     chunks = chunk_text(
         text,
         chunk_size=settings.ingestion_chunk_size,
         overlap=settings.ingestion_chunk_overlap,
     )
     if not chunks:
+        timer.start("persist")
         try:
             fingerprint = build_ingestion_fingerprint(
                 data,
@@ -470,6 +506,7 @@ async def _ingest_claimed_document(
                 )
         if persisted is None:
             return IngestionResult(document_id, DocumentStatus.FAILED, 0, "attempt superseded")
+        timer.start("index")
         published = await _sync_index(
             tenant_id,
             document_id,
@@ -489,10 +526,12 @@ async def _ingest_claimed_document(
             "No native text was extracted. Use a text-bearing file or an OCR-enabled workflow.",
             expected_attempt=attempt,
             code="document_empty",
+            stage_ms=timer.finish(),
             outcome=ExtractionOutcome.EMPTY,
             correlation_id=correlation_id,
         )
 
+    timer.start("embed")
     try:
         embeddings = await _embed_in_batches(
             gateway,
@@ -511,6 +550,7 @@ async def _ingest_claimed_document(
             code=code,
         ) from exc
 
+    timer.start("persist")
     if len(embeddings) != len(chunks):
         raise IngestionError(
             "Document ingestion received an unexpected embedding count.",
@@ -561,6 +601,7 @@ async def _ingest_claimed_document(
         return IngestionResult(document_id, DocumentStatus.FAILED, 0, "attempt superseded")
     # Publish exactly the generation the fenced write returned (#850): no
     # re-select of every vector. The document row is still read fresh inside.
+    timer.start("index")
     published = await _sync_index(
         tenant_id,
         document_id,
@@ -573,7 +614,10 @@ async def _ingest_claimed_document(
         return IngestionResult(document_id, DocumentStatus.FAILED, 0, "attempt superseded")
     async with tenant_session_scope(tenant_id) as session:
         ready = await DocumentRepository(session, tenant_id).mark_ingestion_ready(
-            document_id, expected_attempt=attempt, outcome=native_outcome(parsed)
+            document_id,
+            expected_attempt=attempt,
+            outcome=native_outcome(parsed),
+            stage_ms=timer.finish(),
         )
     if ready is None:
         await _discard_generation(
@@ -1054,6 +1098,7 @@ async def _fail(
     *,
     expected_attempt: int | None = None,
     code: str = "ingestion_retries_exhausted",
+    stage_ms: dict[str, float] | None = None,
     outcome: ExtractionOutcome = ExtractionOutcome.FAILED,
     correlation_id: str | None = None,
     ingestion_run_id: UUID | None = None,
@@ -1077,6 +1122,7 @@ async def _fail(
             outcome=outcome,
             message=reason,
             correlation_id=correlation_id,
+            stage_ms=stage_ms,
         )
         if (
             document is not None
@@ -1110,6 +1156,7 @@ async def _finalize_failure(
     code: str,
     correlation_id: str | None = None,
     outcome: ExtractionOutcome = ExtractionOutcome.FAILED,
+    stage_ms: dict[str, float] | None = None,
 ) -> IngestionResult:
     """Boundedly recover a transient finalizer transaction failure (R1-003)."""
 
@@ -1123,6 +1170,7 @@ async def _finalize_failure(
                 code=code,
                 correlation_id=correlation_id,
                 outcome=outcome,
+                stage_ms=stage_ms,
             )
         except SQLAlchemyError as exc:
             if finalizer_attempt == 1:

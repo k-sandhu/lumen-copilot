@@ -35,7 +35,7 @@ test), not the in-memory SQLite used for the pure unit tests.
 from __future__ import annotations
 
 import json
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, TypeVar
@@ -49,6 +49,7 @@ from app.db import models
 from app.db.repositories import to_document
 from app.domain.entities import Document, DocumentStatus
 from app.domain.ingestion import SourceLocation, reassemble_chunk_texts
+from app.domain.ingestion_diagnostics import IngestionSample
 from app.retrieval.permissions import AllowSet
 from app.search.filters import acl_freshness_floor
 
@@ -271,6 +272,43 @@ class HomeDocumentRow:
     id: UUID
     filename: str
     created_at: datetime
+
+
+async def ingestion_samples(
+    session: AsyncSession,
+    *,
+    allow_set: AllowSet,
+    collection_id: UUID,
+    since: datetime | None,
+    until: datetime | None,
+    mime_type: str | None,
+) -> AsyncIterator[IngestionSample]:
+    """Stream only permitted diagnostic fields, without source text or raw errors."""
+    doc = models.Document
+    stmt = select(
+        doc.id,
+        doc.filename,
+        doc.mime_type,
+        doc.status,
+        doc.ingestion_attempts,
+        doc.created_at,
+        doc.updated_at,
+        doc.ingestion_failure["code"].as_string(),
+        doc.ingestion_metadata["ingestion_timing"],
+    ).where(
+        doc.tenant_id == allow_set.tenant_id,
+        doc.collection_id == collection_id,
+        _document_permitted(allow_set),
+    )
+    if since is not None:
+        stmt = stmt.where(doc.created_at >= since.astimezone(UTC))
+    if until is not None:
+        stmt = stmt.where(doc.created_at < until.astimezone(UTC))
+    if mime_type is not None:
+        stmt = stmt.where(doc.mime_type == mime_type)
+    rows = await session.stream(stmt.execution_options(yield_per=256))
+    async for row in rows:
+        yield IngestionSample(*row)
 
 
 async def list_home_documents(

@@ -1028,6 +1028,36 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
 
+  /collections/{collectionId}/ingestion-diagnostics:
+    get:
+      operationId: getCollectionIngestionDiagnostics
+      tags: [collections]
+      summary: Inspect ingestion for permitted files in an administrator's own collection.
+      description: |
+        Current snapshot restricted to the authenticated tenant and document read ACL.
+        Filter by creation time (inclusive since, exclusive until, offsets required)
+        and exact MIME type. Invalid ranges and unknown parameters return 422.
+        Each list is independently limited, slowest first, UUID ascending on ties.
+        Untimed failures sort last. Audited as collection.ingestion_diagnostics_viewed.
+      parameters:
+        - { $ref: "#/components/parameters/CollectionId" }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 10 } }
+        - { name: since, in: query, schema: { type: string, format: date-time } }
+        - { name: until, in: query, schema: { type: string, format: date-time } }
+        - name: mime_type
+          in: query
+          schema: { type: string, maxLength: 255, pattern: '^[A-Za-z0-9.+_-]+/[A-Za-z0-9.+_-]+$' }
+      responses:
+        "200":
+          description: Permission-filtered metrics including only known timings.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IngestionDiagnostics" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
   # --- Database workspace (spec 0044, #1039) -------------------------------
   /database/catalog:
     get:
@@ -5446,6 +5476,69 @@ components:
         name: { type: string, minLength: 1, maxLength: 200 }
         description: { type: string, maxLength: 2000 }
 
+    IngestionLatency:
+      type: object
+      additionalProperties: false
+      description: Nearest-rank percentiles in milliseconds. Null statistics for zero samples.
+      required: [samples, p50_ms, p95_ms, max_ms]
+      properties:
+        samples: { type: integer, minimum: 0 }
+        p50_ms: { type: [number, "null"], minimum: 0 }
+        p95_ms: { type: [number, "null"], minimum: 0 }
+        max_ms: { type: [number, "null"], minimum: 0 }
+    IngestionFailureGroup:
+      type: object
+      additionalProperties: false
+      required: [stage, category, count]
+      properties:
+        stage: { type: string, enum: [fetch, extract, chunk, embed, persist, index, media, unknown] }
+        category: { type: string, enum: [storage, parse, empty, embedding, database, indexing, media, retries, internal, unknown] }
+        count: { type: integer, minimum: 1 }
+    IngestionFile:
+      type: object
+      additionalProperties: false
+      required: [document_id, filename, mime_type, status, generation, latency_ms, stage_ms, failure_stage, failure_category]
+      properties:
+        document_id: { type: string, format: uuid }
+        filename: { type: string }
+        mime_type: { type: string }
+        status: { type: string, enum: [ready, failed] }
+        generation: { type: [integer, "null"], minimum: 1, description: "Document-local attempt number if known." }
+        latency_ms: { type: [number, "null"], minimum: 0 }
+        stage_ms:
+          type: object
+          additionalProperties: { type: number, minimum: 0 }
+        failure_stage: { type: [string, "null"] }
+        failure_category: { type: [string, "null"] }
+    IngestionDiagnostics:
+      type: object
+      additionalProperties: false
+      required: [collection_id, waiting, processed, failed, cancelled, retries, latency, stages, failures, slow_files, failed_files]
+      properties:
+        collection_id: { type: string, format: uuid }
+        waiting: { type: integer, minimum: 0, description: Pending or processing. }
+        processed: { type: integer, minimum: 0, description: Ready. }
+        failed: { type: integer, minimum: 0 }
+        cancelled: { type: integer, minimum: 0 }
+        retries: { type: integer, minimum: 0, description: Additional claims including reprocessing. }
+        latency:
+          $ref: "#/components/schemas/IngestionLatency"
+          description: Creation to ready or failed. Legacy rows use last update as an estimate.
+        stages:
+          type: object
+          description: Latest measured attempt per file. Unmeasured stages are omitted.
+          additionalProperties: { $ref: "#/components/schemas/IngestionLatency" }
+        failures:
+          type: array
+          items: { $ref: "#/components/schemas/IngestionFailureGroup" }
+        slow_files:
+          type: array
+          maxItems: 100
+          items: { $ref: "#/components/schemas/IngestionFile" }
+        failed_files:
+          type: array
+          maxItems: 100
+          items: { $ref: "#/components/schemas/IngestionFile" }
     Collection:
       type: object
       additionalProperties: false
@@ -7537,6 +7630,7 @@ components:
         - code_run.finished
         - code_run.started
         - collection.created
+        - collection.ingestion_diagnostics_viewed
         - collection.deleted
         - document.deleted
         - document.downloaded

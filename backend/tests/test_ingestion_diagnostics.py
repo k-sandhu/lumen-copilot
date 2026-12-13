@@ -3,13 +3,24 @@
 from __future__ import annotations
 
 import io
+from datetime import UTC, datetime, timedelta
 from importlib import import_module
+from pathlib import Path
+from uuid import UUID
 from xml.etree import ElementTree
 from zipfile import ZipFile
 
 import pytest
+import yaml
+from jsonschema import Draft202012Validator
+from sqlalchemy import select
 
+from app.db import models
+from app.db.repositories import AuditEventRepository
+from app.domain.ingestion_diagnostics import IngestionSample, IngestionSummary
+from tests import test_documents_api as api
 from tests import test_ingestion_task as task_fixtures
+from tests.test_document_diagnostics_access import _promote
 from tests.test_ingestion_locations import _make_pdf_pages_with_blank_middle
 from tests.test_ingestion_task import (
     _FakeGateway,
@@ -434,6 +445,10 @@ async def test_embedding_failure_keeps_prior_extraction_and_chunks_but_updates_d
     prior_text = document.source_text
     prior_locations = document.source_locations
     prior_fingerprint = document.ingestion_metadata["ingestion_fingerprint"]
+    timing = document.ingestion_metadata["ingestion_timing"]
+    assert timing["generation"] == 1
+    assert timing["latency_ms"] >= 0
+    assert set(timing["stage_ms"]) == {"fetch", "extract", "chunk", "embed", "persist", "index"}
     assert prior_fingerprint is not None
     prior_chunks = [(chunk.text, chunk.char_start, chunk.char_end, chunk.ord) for chunk in chunks]
     assert prior_chunks
@@ -459,6 +474,10 @@ async def test_embedding_failure_keeps_prior_extraction_and_chunks_but_updates_d
     assert updated.source_text == prior_text
     assert updated.source_locations == prior_locations
     assert updated.ingestion_metadata["ingestion_fingerprint"] == prior_fingerprint
+    timing = updated.ingestion_metadata["ingestion_timing"]
+    assert timing["generation"] == 2
+    assert set(timing["stage_ms"]) == {"fetch", "extract", "chunk", "embed"}
+    assert all(ms >= 0 for ms in timing["stage_ms"].values())
     current_chunks = [(chunk.text, chunk.char_start, chunk.char_end, chunk.ord) for chunk in chunks]
     assert current_chunks == prior_chunks
     assert all(updated.source_text[item[1] : item[2]] == item[0] for item in current_chunks)
@@ -540,3 +559,206 @@ def test_missing_cell_probe_counts_a_cell_found_only_before_the_previous_hit() -
     # "late" advances the forward cursor past "early"; "early" must still count
     # as present, and only the genuinely absent cell is missing.
     assert count_missing(["late", "early", "absent", "late"], "early middle late") == 1
+
+
+# Collection diagnostics (#964) use the real auth, SQL permission and audit paths.
+sessionmaker = api.sessionmaker
+seeded = api.seeded
+store = api.store
+app = api.app
+client = api.client
+
+
+def test_nearest_rank_and_ties_exclude_stale_measurements() -> None:
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    summary = IngestionSummary(limit=2)
+    for index in range(21, 0, -1):
+        # A prior generation must not supply timings, even with a later updated_at.
+        timing = {"generation": 1, "latency_ms": 90000} if index == 21 else None
+        summary.add(
+            IngestionSample(
+                UUID(int=index),
+                f"{index}.txt",
+                "text/plain",
+                "ready",
+                2,
+                start,
+                start + timedelta(seconds=index),
+                None,
+                timing,
+            )
+        )
+    result = summary.result(UUID(int=42))
+    assert result.latency.samples == 20
+    assert result.latency.p50_ms == 10000
+    assert result.latency.p95_ms == 19000
+    assert result.latency.max_ms == 20000
+    summary.add(
+        IngestionSample(
+            UUID(int=1_000),
+            "tie.txt",
+            "text/plain",
+            "ready",
+            1,
+            start,
+            start + timedelta(seconds=20),
+            None,
+            None,
+        )
+    )
+    assert [f.document_id.int for f in summary.result(UUID(int=42)).slow_files] == [20, 1_000]
+
+
+@pytest.fixture
+async def inspection(client, sessionmaker, seeded):
+    await _promote(sessionmaker, seeded.tenant_a, seeded.alice_email)
+    token = await api._login(client, seeded.alice_email)
+    collection = await api._seed_collection(
+        sessionmaker, tenant_id=seeded.tenant_a, owner_email=seeded.alice_email
+    )
+    return collection, f"/api/v1/collections/{collection}/ingestion-diagnostics", api._auth(token)
+
+
+async def test_collection_ingestion_diagnostics(
+    client, inspection, sessionmaker, seeded, durable_audit_ledger
+) -> None:
+    collection, url, headers = inspection
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    async with sessionmaker() as session:
+        owner = await session.scalar(
+            select(models.User.id).where(models.User.email == seeded.alice_email)
+        )
+
+        def add(name, status, seconds, *, attempts=1, code=None, stages=None, **extra):
+            session.add(
+                models.Document(
+                    tenant_id=seeded.tenant_a,
+                    owner_id=owner,
+                    collection_id=collection,
+                    filename=name,
+                    storage_key="secret",
+                    source_text="secret",
+                    status=status,
+                    created_at=start,
+                    updated_at=start + timedelta(seconds=seconds),
+                    mime_type=extra.pop("mime_type", "text/plain"),
+                    acl_enforced=extra.pop("acl_enforced", False),
+                    ingestion_attempts=attempts,
+                    ingestion_failure={"code": code, "message": "secret"} if code else None,
+                    error="Traceback secret",
+                    ingestion_metadata={
+                        "ingestion_timing": {
+                            "generation": attempts,
+                            "stage_ms": stages or {},
+                            "latency_ms": 4000 if name == "retry" else seconds * 1000,
+                        }
+                    }
+                    if stages
+                    else None,
+                    **extra,
+                )
+            )
+
+        add("first", "ready", 1, stages={"extract": 20, "embed": None})
+        add("second", "ready", 2)
+        add("retry", "ready", 90, attempts=3, stages={"extract": 40, "secret": 5, "embed": -1})
+        add("slow", "failed", 8, code="ingestion_embedding_error", mime_type="application/pdf")
+        add("missing", "failed", -1, code="ingestion_embedding_error")
+        add("unknown", "failed", 0, code="secret")
+        add("cancel", "cancelled", 45)
+        add("queue", "pending", 70, attempts=0)
+        add("busy", "processing", 66)
+        add("secret-private", "failed", 999, acl_enforced=True, acl_principals=[])
+        add("secret-stale", "ready", 999, acl_enforced=True, acl_principals=["tenant"])
+        await session.commit()
+
+    response = await client.get(url, headers=headers, params={"limit": 2})
+    assert response.status_code == 200, response.text
+    assert "secret" not in response.text
+    data = response.json()
+    contract = Path(__file__).resolve().parents[2] / "contracts/openapi.yaml"
+    spec = yaml.safe_load(contract.read_text(encoding="utf-8"))
+    Draft202012Validator(
+        {
+            "$ref": "#/components/schemas/IngestionDiagnostics",
+            "components": spec["components"],
+        }
+    ).validate(data)
+    assert data["collection_id"] == str(collection)
+    assert [data[key] for key in ("waiting", "processed", "failed", "cancelled", "retries")] == [
+        2,
+        3,
+        3,
+        1,
+        2,
+    ]
+    assert data["latency"] == {"samples": 4, "p50_ms": 2000, "p95_ms": 8000, "max_ms": 8000}
+    assert data["stages"] == {"extract": {"samples": 2, "p50_ms": 20, "p95_ms": 40, "max_ms": 40}}
+    assert data["failures"] == [
+        {"stage": "embed", "category": "embedding", "count": 2},
+        {"stage": "unknown", "category": "unknown", "count": 1},
+    ]
+    assert [f["filename"] for f in data["slow_files"]] == ["slow", "retry"]
+    assert data["slow_files"][1]["generation"] == 3
+    assert data["slow_files"][1]["stage_ms"] == {"extract": 40}
+    assert len(data["failed_files"]) == 2
+    assert data["failed_files"][0]["failure_stage"] == "embed"
+    assert data["failed_files"][1]["latency_ms"] is None
+    async with sessionmaker() as session:
+        events = await AuditEventRepository(session, seeded.tenant_a).list_recent()
+    reads = [e for e in events if e.action == "collection.ingestion_diagnostics_viewed"]
+    assert len(reads) == 1 and reads[0].actor_id == owner
+    assert reads[0].resource_id == str(collection) and not reads[0].metadata
+    assert not durable_audit_ledger.events
+
+    filtered = await client.get(
+        url,
+        headers=headers,
+        params={"since": "2026-01-01T01:00:00+01:00", "mime_type": "application/pdf"},
+    )
+    assert filtered.json()["latency"]["samples"] == 1
+    assert filtered.json()["failed_files"][0]["filename"] == "slow"
+    empty = await client.get(url, headers=headers, params={"until": start.isoformat()})
+    assert empty.json()["latency"] == {"samples": 0, "p50_ms": None, "p95_ms": None, "max_ms": None}
+    assert not empty.json()["slow_files"] and not empty.json()["failures"]
+
+
+@pytest.mark.parametrize("foreign", [True, False])
+async def test_invisible_collection_is_audited_404(
+    client, inspection, sessionmaker, seeded, foreign, durable_audit_ledger
+) -> None:
+    other = await api._seed_collection(
+        sessionmaker,
+        tenant_id=seeded.tenant_b if foreign else seeded.tenant_a,
+        owner_email=seeded.carol_email if foreign else seeded.bob_email,
+    )
+    response = await client.get(
+        f"/api/v1/collections/{other}/ingestion-diagnostics", headers=inspection[2]
+    )
+    assert response.status_code == 404
+    [event] = durable_audit_ledger.events
+    assert event.action == "permission.denied" and event.resource_id == str(other)
+
+
+async def test_inspection_requires_authenticated_admin(
+    client, inspection, seeded, durable_audit_ledger
+) -> None:
+    _, url, _ = inspection
+    assert (await client.get(url)).status_code == 401
+    member = api._auth(await api._login(client, seeded.bob_email))
+    assert (await client.get(url, headers=member)).status_code == 403
+    assert durable_audit_ledger.events[-1].action == "permission.denied"
+
+
+async def test_invalid_inspection_filters(client, inspection) -> None:
+    _, url, headers = inspection
+    for params in (
+        {"limit": 0},
+        {"limit": 101},
+        {"limit": "NaN"},
+        {"mime_type": "*"},
+        {"since": "2026-02-02T00:00:00"},
+        {"tenant_id": "other"},
+        {"since": "2026-02-02T00:00:00Z", "until": "2026-02-01T00:00:00Z"},
+    ):
+        assert (await client.get(url, headers=headers, params=params)).status_code == 422, params

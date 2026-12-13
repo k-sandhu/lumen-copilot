@@ -3546,6 +3546,24 @@ class DocumentRepository(_TenantScopedRepository):
         await self._session.refresh(row)
         return to_document(row)
 
+    @staticmethod
+    def _record_ingestion_timing(row: models.Document, stage_ms: dict[str, float] | None) -> None:
+        """Freeze elapsed time under the same row lock as the terminal state."""
+        if stage_ms is None:
+            return
+        created = row.created_at
+        if created.tzinfo is None:  # SQLite returns UTC without an offset.
+            created = created.replace(tzinfo=UTC)
+        elapsed = (datetime.now(UTC) - created).total_seconds() * 1000
+        row.ingestion_metadata = {
+            **(row.ingestion_metadata or {}),
+            "ingestion_timing": {
+                "generation": row.ingestion_attempts,
+                "latency_ms": elapsed if elapsed >= 0 else None,
+                "stage_ms": stage_ms,
+            },
+        }
+
     async def mark_ingestion_failed(
         self,
         document_id: UUID,
@@ -3555,6 +3573,7 @@ class DocumentRepository(_TenantScopedRepository):
         message: str,
         correlation_id: str | None = None,
         outcome: ExtractionOutcome | None = None,
+        stage_ms: dict[str, float] | None = None,
     ) -> Document | None:
         """Persist a content-safe terminal failure for the owning attempt.
 
@@ -3589,6 +3608,7 @@ class DocumentRepository(_TenantScopedRepository):
         row.error = message
         row.ingestion_failure = failure
         row.ingestion_run_id = None
+        self._record_ingestion_timing(row, stage_ms)
         if outcome is not None:
             row.ingestion_metadata = {
                 **(row.ingestion_metadata or {}),
@@ -3604,6 +3624,7 @@ class DocumentRepository(_TenantScopedRepository):
         *,
         expected_attempt: int,
         outcome: ExtractionOutcome | None = None,
+        stage_ms: dict[str, float] | None = None,
     ) -> Document | None:
         """Publish ``ready`` only for the still-owning processing attempt."""
 
@@ -3624,6 +3645,7 @@ class DocumentRepository(_TenantScopedRepository):
         row.error = None
         row.ingestion_failure = None
         row.ingestion_run_id = None
+        self._record_ingestion_timing(row, stage_ms)
         if outcome is not None:
             row.ingestion_metadata = {
                 **(row.ingestion_metadata or {}),

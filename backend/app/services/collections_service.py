@@ -30,6 +30,7 @@ from __future__ import annotations
 import base64
 import binascii
 from dataclasses import dataclass
+from datetime import datetime
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -40,9 +41,13 @@ from app.db.repositories import (
     CollectionRepository,
     DocumentRepository,
     DocumentUploadRepository,
+    GroupRepository,
 )
 from app.domain.audit import AuditAction, AuditActor
 from app.domain.entities import AuditOutcome, Collection, DocumentUploadState
+from app.domain.ingestion_diagnostics import IngestionDiagnostics, IngestionSummary
+from app.retrieval.permissions import AllowSet
+from app.retrieval.queries import ingestion_samples
 from app.services.audit import AuditSink, PermissionDeniedContext, audited_resource
 from app.storage import ObjectStore
 
@@ -226,6 +231,52 @@ class CollectionsService:
             await self._record_not_visible(collection_id, attempted_action="collection.read")
             return None
         return await self._view(collection)
+
+    @audited_resource(
+        "collection.ingestion_diagnostics", "collection", "collection_id", missing_result=True
+    )
+    async def ingestion_diagnostics(
+        self,
+        collection_id: UUID,
+        *,
+        limit: int,
+        since: datetime | None,
+        until: datetime | None,
+        mime_type: str | None,
+    ) -> IngestionDiagnostics | None:
+        collection = await self._repo.get(collection_id)
+        if collection is None or not self._owns(collection):
+            return None
+        groups = GroupRepository(self._session, self._tenant_id)
+        local, external = await groups.user_group_principals(self._owner_id)
+        allow_set = AllowSet.for_user(
+            tenant_id=self._tenant_id,
+            user_id=self._owner_id,
+            group_ids=local,
+            external_group_ids=external,
+        )
+        summary = IngestionSummary(limit)
+        async for sample in ingestion_samples(
+            self._session,
+            allow_set=allow_set,
+            collection_id=collection_id,
+            since=since,
+            until=until,
+            mime_type=mime_type,
+        ):
+            summary.add(sample)
+        result = summary.result(collection_id)
+        await self._audit.emit(
+            action=AuditAction.COLLECTION_INGESTION_DIAGNOSTICS_VIEWED,
+            actor=AuditActor.user(self._owner_id),
+            resource_type="collection",
+            resource_id=str(collection_id),
+            outcome=AuditOutcome.ALLOWED,
+            request_id=self._request_id,
+            source_ip=self._source_ip,
+            durable=True,
+        )
+        return result
 
     @audited_resource("collection.update", "collection", "collection_id", missing_result=True)
     async def update(

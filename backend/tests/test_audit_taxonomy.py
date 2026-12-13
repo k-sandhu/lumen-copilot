@@ -71,6 +71,7 @@ def test_taxonomy_is_exactly_spec_0004_set() -> None:
         "task_list.read",
         "task_list.revoke",
         "collection.created",
+        "collection.ingestion_diagnostics_viewed",
         "collection.deleted",
         # Direct multipart upload + media transcription (spec 0008 / ADR-0023)
         # — completion keeps the existing document.uploaded action.
