@@ -877,6 +877,7 @@ export const AUDIT_EVENT_TYPES = [
   'idp.deleted',
   'idp.tested',
   'idp.updated',
+  'integration.recommended',
   'knowledge.curator.finished',
   'knowledge.curator.started',
   'knowledge.flag.created',

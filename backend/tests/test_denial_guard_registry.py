@@ -42,6 +42,7 @@ from app.services.document_summary_service import DocumentSummaryService
 from app.services.document_upload_service import DocumentAccessService, DocumentUploadService
 from app.services.groups_service import GroupsService
 from app.services.identity_provider_service import IdentityProviderService
+from app.services.integration_recommendations_service import IntegrationRecommendationService
 from app.services.knowledge_factory import KnowledgeFactoryService
 from app.services.llm_providers_service import LlmProviderService
 from app.services.mcp_servers_service import McpServersService
@@ -94,6 +95,7 @@ _OWNER_SEAMS = {
     "AdminCatalog": AdminCatalog,
     "BotAdminService": BotAdminService,
     "WebImportService": WebImportService,
+    "IntegrationRecommendationService": IntegrationRecommendationService,
 }
 
 

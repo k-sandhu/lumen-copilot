@@ -2488,6 +2488,33 @@ class SourceRepository(_TenantScopedRepository):
         rows = (await self._session.execute(stmt)).scalars().all()
         return [_to_source(r) for r in rows]
 
+    async def list_connection_states(
+        self,
+        owner_id: UUID,
+        *,
+        managed_types: Iterable[str],
+    ) -> list[tuple[str, SourceStatus, str | None]]:
+        """Distinct ``(type, status, last_error)`` of the sources a caller can see.
+
+        Visibility mirrors ``SourcesService._visible`` (INV-1/INV-2): tenant-scoped,
+        and either owned by ``owner_id`` or of a **managed** type (tenant-level admin
+        resources, ADR-0019 §1). Only the three columns the integration
+        recommender needs are read — never a config, URL or credential reference.
+        """
+        stmt = (
+            select(models.Source.type, models.Source.status, models.Source.last_error)
+            .where(
+                models.Source.tenant_id == self._tenant_id,
+                or_(
+                    models.Source.owner_id == owner_id,
+                    models.Source.type.in_(sorted(managed_types)),
+                ),
+            )
+            .distinct()
+        )
+        rows = (await self._session.execute(stmt)).all()
+        return [(row[0], SourceStatus(row[1]), row[2]) for row in rows]
+
     async def update_status(
         self,
         source_id: UUID,
