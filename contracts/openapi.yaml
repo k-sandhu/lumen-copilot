@@ -3788,6 +3788,48 @@ paths:
               schema: { $ref: "#/components/schemas/ToolCatalog" }
         "401": { $ref: "#/components/responses/Unauthorized" }
 
+  /recommendations/integrations:
+    post:
+      operationId: recommendIntegrations
+      summary: Recommend approved connectors and usable MCP servers for a task (read-only).
+      description: >
+        Given a plain-language task description, ranks the **approved** connector
+        types and the caller's own **enabled, ready** MCP servers that would help,
+        using deterministic capability / keyword / tool-schema matching (spec 0058,
+        issue #1018). Advisory only: it installs, links and probes nothing and makes
+        no network call (URLs in `task` are never fetched).
+
+
+        Approved connectors are registered, carry a curated catalog entry, and —
+        when managed (OAuth) — have a deployment OAuth app configured; anything else
+        is never returned. MCP candidates are only the caller's own enabled+ready
+        servers in the caller's tenant (INV-1/INV-2); tools the tenant disabled are
+        ignored. Endpoint URLs, secret refs/hints and raw schemas are never returned.
+
+
+        `connected_source_ids` names the sources already in the current chat /
+        assistant scope; connector types present there are omitted (only unmet
+        capabilities are suggested). Every id must be visible to the caller — a
+        missing, foreign-tenant, or other-user (non-managed) source is **404**
+        `source_not_found` with a durable `permission.denied` audit (INV-1/INV-2).
+        Every success emits `integration.recommended` (INV-6) with a task hash, never
+        the task text. Requires a valid bearer token (**401** otherwise, INV-4).
+      tags: [recommendations]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/IntegrationRecommendationRequest" }
+      responses:
+        "200":
+          description: Ranked recommendations (possibly empty).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IntegrationRecommendationList" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
   # --- merged: /assistants, /assistants/{assistantId}, /assistants/{assistantId}/publish, /assistants/{assistantId}/versions, /assistants/{assistantId}/rollback ---
   /assistants:
     get:
@@ -8262,6 +8304,7 @@ components:
         - group.member_added
         - group.member_removed
         - group.updated
+        - integration.recommended
         - knowledge.curator.finished
         - knowledge.curator.started
         - knowledge.flag.created
@@ -8770,6 +8813,128 @@ components:
         items:
           type: array
           items: { $ref: "#/components/schemas/ToolCatalogEntry" }
+
+    # --- Integration recommendations (spec 0058, #1018) ---------------------
+    IntegrationRecommendationRequest:
+      type: object
+      additionalProperties: false
+      description: >
+        The task to find integrations for. Malformed input is a 422 (INV-8).
+      required: [task]
+      properties:
+        task:
+          type: string
+          minLength: 1
+          maxLength: 2000
+          description: >
+            Plain-language description of the task at hand. Must not be blank. Only
+            tokenized for matching — never stored in the audit log, never fetched.
+        connected_source_ids:
+          type: array
+          maxItems: 50
+          default: []
+          items: { type: string, format: uuid }
+          description: >
+            Sources already in the current chat / assistant scope. Each must be
+            visible to the caller (else 404). Their connector types are omitted.
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 20
+          default: 5
+          description: Maximum number of recommendations to return.
+
+    IntegrationRecommendation:
+      type: object
+      additionalProperties: false
+      description: >
+        One recommended integration. `approval_status` says what must happen before
+        it can be used: `connected` (usable now), `available` (the caller may
+        connect it, after explicit confirmation in the sources flow), or
+        `admin_required` (an admin must connect it, or pre-approve the matched MCP
+        tools). Never carries credentials, endpoint URLs or secret hints.
+      required:
+        - kind
+        - id
+        - name
+        - publisher
+        - purpose
+        - scopes
+        - already_connected
+        - approval_status
+        - connection_issue
+        - reason
+        - matched_capabilities
+        - score
+      properties:
+        kind:
+          type: string
+          enum: [connector, mcp_server]
+        id:
+          type: string
+          description: >
+            The connector type (e.g. `jira`) for `kind=connector`; the caller's MCP
+            server id (uuid) for `kind=mcp_server`.
+        name:
+          type: string
+          description: Display name (catalog name, or the caller's own MCP server name).
+        publisher:
+          type: [string, "null"]
+          description: The connector's publisher; null for a user-registered MCP server.
+        purpose:
+          type: string
+          description: What the integration gives access to.
+        scopes:
+          type: array
+          items: { type: string }
+          description: >
+            The OAuth scopes a managed connector requests (read-only product
+            values); empty for non-OAuth connectors and MCP servers.
+        already_connected:
+          type: boolean
+          description: True exactly when `approval_status` is `connected`.
+        approval_status:
+          type: string
+          enum: [connected, available, admin_required]
+        connection_issue:
+          type: [string, "null"]
+          enum: [reauthorize_required, connection_failed, consent_pending, null]
+          description: >
+            Set when a visible source of this connector type exists but is not
+            healthy (revoked grant, failed sync, unfinished consent); such an item is
+            never reported as connected. Always null for MCP servers.
+        reason:
+          type: string
+          description: Deterministic, human-readable explanation of the match and next step.
+        matched_capabilities:
+          type: array
+          maxItems: 10
+          items: { type: string }
+          description: >
+            For a connector, the catalog capability labels that matched. For an MCP
+            server, the matched tools' namespaced registry names (`mcp:<slug>:<tool>`),
+            directly usable in an assistant `toolAllowlist`.
+        score:
+          type: integer
+          minimum: 1
+          description: Deterministic match score (higher ranks first).
+
+    IntegrationRecommendationList:
+      type: object
+      additionalProperties: false
+      description: >
+        Ranked recommendations (score desc, usable-now first, then kind/name/id).
+        `recommendation_id` is the `resource_id` of the `integration.recommended`
+        audit event, for correlating later connects (usefulness measurement).
+      required: [recommendation_id, items]
+      properties:
+        recommendation_id:
+          type: string
+          format: uuid
+        items:
+          type: array
+          maxItems: 20
+          items: { $ref: "#/components/schemas/IntegrationRecommendation" }
 
     ToolPolicyUpdate:
       type: object
@@ -12285,6 +12450,11 @@ tags:
       the caller's tenant's effective governance flags, so the assistant builder can
       offer a truthful allow-list picker (issue #505). Granting/ungranting a tool for
       a tenant stays an admin write on `/admin/tool-policy`.
+  - name: recommendations
+    description: >-
+      Read-only, deterministic recommendations of approved connectors and the
+      caller's usable MCP servers for a described task (spec 0058, issue #1018).
+      Installs and links nothing; connecting stays an explicit user action.
   - name: knowledge-factory
     description: >-
       Knowledge Factory signal ledger (`knowledge_flags`), configurable approval

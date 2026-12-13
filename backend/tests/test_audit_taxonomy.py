@@ -94,6 +94,8 @@ def test_taxonomy_is_exactly_spec_0004_set() -> None:
         # Bounded, goal-directed web imports (spec 0054, issue #958).
         "web_import.discovered",
         "web_import.committed",
+        # Approved connector & MCP server recommendations (spec 0058, issue #1018).
+        "integration.recommended",
         "user.identity_attested",
         "retrieval.query",
         "answer.generated",

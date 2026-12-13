@@ -101,6 +101,10 @@ class AuditAction(str, enum.Enum):
     # into a collection emits a content-free audit event (INV-6).
     WEB_IMPORT_DISCOVERED = "web_import.discovered"
     WEB_IMPORT_COMMITTED = "web_import.committed"
+    # Approved connector & MCP server recommendations (spec 0058, issue #1018).
+    # Additive to spec 0004 §2.4: every recommendation set is audited with a task
+    # hash and the returned ids/statuses — never the task text (INV-6).
+    INTEGRATION_RECOMMENDED = "integration.recommended"
     # Identity attestation for connector-ACL mapping (ADR-0019 §2): a tenant
     # admin attested a member's email identity (incl. the provider-verified
     # auto-attestation of the connecting admin at OAuth callback).

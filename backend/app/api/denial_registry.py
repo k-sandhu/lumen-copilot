@@ -22,8 +22,9 @@ class DenialGuardRoute:
 
 # These non-path-target operations have confirmed denial ownership: upload
 # checks a body-selected collection, chat/schedule creation select an assistant,
-# database chat selects a view or evidence cell in the body, and managed-source
-# creation has a service-local role guard. Other list/create routes are absent.
+# database chat selects a view or evidence cell in the body, managed-source
+# creation has a service-local role guard, and integration recommendations
+# check body-selected in-scope sources. Other list/create routes are absent.
 EXPLICIT_GUARDED_NON_TARGET_ROUTES = frozenset(
     {
         ("POST", "/api/v2/document-uploads"),
@@ -35,6 +36,7 @@ EXPLICIT_GUARDED_NON_TARGET_ROUTES = frozenset(
         ("POST", "/api/v1/database/chat/cell"),
         ("POST", "/api/v1/schedules"),
         ("POST", "/api/v1/web-imports/commit"),
+        ("POST", "/api/v1/recommendations/integrations"),
     }
 )
 
@@ -651,6 +653,14 @@ DIRECT_RESOURCE_DENIAL_GUARDS = (
         "WebImportService",
         "web_import.commit",
         "require_roles",
+    ),
+    # Approved connector & MCP server recommendations (spec 0058, #1018): every
+    # body-selected `connected_source_ids` entry must be caller-visible.
+    DenialGuardRoute(
+        "POST",
+        "/api/v1/recommendations/integrations",
+        "IntegrationRecommendationService",
+        "integration.recommend",
     ),
 )
 
