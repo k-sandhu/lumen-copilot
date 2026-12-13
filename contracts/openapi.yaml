@@ -1638,6 +1638,48 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
 
+  /documents/{documentId}/summarize:
+    parameters:
+      - { $ref: "#/components/parameters/DocumentId" }
+    post:
+      operationId: summarizeDocument
+      summary: Summarize a whole ready document with explicit evidence coverage.
+      description: >
+        Bounded full-read mode (spec 0057, issue #981), distinct from ranked
+        passage search. The model reads the document's ordered chunks in
+        windows through the LLM gateway, then one call synthesises the cited
+        notes into sections. `coverage` states exactly which chunks and
+        pages/slides/sheets of which revision were read, and why the rest were
+        not (`budget_exhausted`, `deadline_exceeded`, `model_error`,
+        `output_truncated`). `coverage.complete` is true only when every chunk
+        was read and extraction itself was complete. Every statement cites at
+        least one real chunk of this document from a covered window (INV-3).
+        Visibility is identical to `/documents/{documentId}/text` (INV-1/INV-2:
+        not visible → 404, never 403, with a durable `permission.denied`); the
+        409/422/503 gates apply only to visible documents, and access lost
+        during the run is also 404. A visible document that is not `ready` → 409
+        `document_not_ready`; one with no extracted text → 409
+        `document_not_summarizable`; a `max_chunks` above the deployment
+        ceiling → 422 `summary_budget_exceeded`; no model route → 503
+        `llm_unconfigured`. Audited as `document.summarized` (INV-6).
+      tags: [documents]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DocumentSummarizeRequest" }
+      responses:
+        "200":
+          description: The summary and its coverage record.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DocumentSummary" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+
   # --- Artifacts (agent/run-produced files) : CC-B #208 / panel #222 ---------
   /artifacts:
     get:
@@ -6418,6 +6460,211 @@ components:
             (DOCUMENT_TEXT_MAX_BYTES); the UI should say so and offer the
             original-bytes download instead of implying completeness.
 
+    DocumentSummarizeRequest:
+      type: object
+      additionalProperties: false
+      description: Optional knobs for a full-read summary (spec 0057).
+      properties:
+        focus:
+          type: [string, "null"]
+          maxLength: 2000
+          description: A question or focus the summary should answer first.
+        max_chunks:
+          type: [integer, "null"]
+          minimum: 1
+          description: >
+            Lower the chunk budget for this call. Above the deployment ceiling
+            (DOCUMENT_SUMMARY_MAX_CHUNKS) → 422 `summary_budget_exceeded`.
+
+    DocumentSummaryLocation:
+      type: object
+      additionalProperties: false
+      required: [kind, name, number]
+      description: A page/slide/sheet a citation or uncovered range touches.
+      properties:
+        kind: { type: string, enum: [page, slide, sheet] }
+        name: { type: string }
+        number: { type: integer, minimum: 1 }
+
+    DocumentSummaryCitation:
+      type: object
+      additionalProperties: false
+      required: [chunk_id, ord, char_start, char_end, snippet, locations]
+      description: >
+        A supporting span: a real chunk of the summarized document that the
+        model read in a covered window (INV-3). `char_start`/`char_end` index
+        the retained extracted text.
+      properties:
+        chunk_id: { type: string, format: uuid }
+        ord: { type: integer, minimum: 0 }
+        char_start: { type: integer, minimum: 0 }
+        char_end: { type: integer, minimum: 0 }
+        snippet:
+          type: string
+          description: The first characters of the chunk text.
+        locations:
+          type: array
+          items: { $ref: "#/components/schemas/DocumentSummaryLocation" }
+
+    DocumentSummaryStatement:
+      type: object
+      additionalProperties: false
+      required: [text, citation_chunk_ids]
+      properties:
+        text: { type: string }
+        citation_chunk_ids:
+          type: array
+          minItems: 1
+          description: Chunk ids (present in the section's `citations`) that support the statement.
+          items: { type: string, format: uuid }
+
+    DocumentSummarySection:
+      type: object
+      additionalProperties: false
+      required: [heading, statements, citations]
+      properties:
+        heading: { type: string }
+        statements:
+          type: array
+          items: { $ref: "#/components/schemas/DocumentSummaryStatement" }
+        citations:
+          type: array
+          description: The union of the statements' citations, in document order.
+          items: { $ref: "#/components/schemas/DocumentSummaryCitation" }
+
+    DocumentSummaryUncoveredRange:
+      type: object
+      additionalProperties: false
+      required: [start_ord, end_ord, chunk_count, char_start, char_end, reason, locations]
+      description: A maximal run of consecutive chunks the model did not read, for one reason.
+      properties:
+        start_ord: { type: integer, minimum: 0 }
+        end_ord: { type: integer, minimum: 0 }
+        chunk_count: { type: integer, minimum: 1 }
+        char_start: { type: integer, minimum: 0 }
+        char_end: { type: integer, minimum: 0 }
+        reason:
+          type: string
+          enum: [budget_exhausted, deadline_exceeded, model_error, output_truncated]
+        locations:
+          type: array
+          items: { $ref: "#/components/schemas/DocumentSummaryLocation" }
+
+    DocumentSummarySectionCoverage:
+      type: object
+      additionalProperties: false
+      required: [kind, name, number, char_start, char_end, status]
+      description: >
+        How much of one source part was read. `no_text` means extraction
+        produced no text for that part (for example an image-only page); it
+        blocks `complete`.
+      properties:
+        kind: { type: string, enum: [page, slide, sheet] }
+        name: { type: string }
+        number: { type: integer, minimum: 1 }
+        char_start: { type: integer, minimum: 0 }
+        char_end: { type: integer, minimum: 0 }
+        status: { type: string, enum: [covered, partial, uncovered, no_text] }
+
+    DocumentSummaryCoverage:
+      type: object
+      additionalProperties: false
+      required:
+        - complete
+        - total_chunks
+        - covered_chunks
+        - coverage_ratio
+        - extraction_complete
+        - windows_planned
+        - windows_completed
+        - uncovered_ranges
+        - sections
+      properties:
+        complete:
+          type: boolean
+          description: >
+            True only when every chunk was read, extraction was complete, and
+            no source part is `no_text`. Budget exhaustion, deadline, provider
+            error, truncated output or an extraction gap can never yield true.
+        total_chunks: { type: integer, minimum: 0 }
+        covered_chunks: { type: integer, minimum: 0 }
+        coverage_ratio: { type: number, minimum: 0, maximum: 1 }
+        extraction_complete:
+          type: boolean
+          description: False when ingestion recorded a partial extraction.
+        windows_planned: { type: integer, minimum: 0 }
+        windows_completed: { type: integer, minimum: 0 }
+        uncovered_ranges:
+          type: array
+          items: { $ref: "#/components/schemas/DocumentSummaryUncoveredRange" }
+        sections:
+          type: array
+          description: Per page/slide/sheet coverage; empty for documents without a source-part map.
+          items: { $ref: "#/components/schemas/DocumentSummarySectionCoverage" }
+
+    DocumentSummaryRevision:
+      type: object
+      additionalProperties: false
+      required: [updated_at, source_sha256]
+      description: The document revision the coverage applies to.
+      properties:
+        updated_at: { type: string, format: date-time }
+        source_sha256:
+          type: [string, "null"]
+          description: The ingestion fingerprint's source hash; null for legacy documents.
+
+    DocumentSummaryUsage:
+      type: object
+      additionalProperties: false
+      required: [model_calls, prompt_tokens, completion_tokens]
+      properties:
+        model_calls:
+          type: integer
+          minimum: 0
+          description: Gateway calls attempted, including failed and timed-out ones.
+        prompt_tokens: { type: integer, minimum: 0 }
+        completion_tokens: { type: integer, minimum: 0 }
+
+    DocumentSummary:
+      type: object
+      additionalProperties: false
+      required:
+        - document_id
+        - filename
+        - mode
+        - prompt_version
+        - model
+        - revision
+        - sections
+        - coverage
+        - synthesis_status
+        - usage
+        - elapsed_ms
+      description: A bounded full-read summary of one document revision (spec 0057).
+      properties:
+        document_id: { type: string, format: uuid }
+        filename: { type: string }
+        mode: { type: string, const: full_read }
+        prompt_version: { type: string }
+        model:
+          type: [string, "null"]
+          description: The model that answered, or null when no call completed.
+        revision: { $ref: "#/components/schemas/DocumentSummaryRevision" }
+        sections:
+          type: array
+          items: { $ref: "#/components/schemas/DocumentSummarySection" }
+        coverage: { $ref: "#/components/schemas/DocumentSummaryCoverage" }
+        synthesis_status:
+          type: string
+          enum: [synthesized, fallback, empty]
+          description: >
+            `synthesized`: the reduce call produced the sections. `fallback`:
+            the reduce call failed, timed out, truncated or produced nothing
+            citable, so each section holds one window's cited notes. `empty`:
+            nothing citable was produced.
+        usage: { $ref: "#/components/schemas/DocumentSummaryUsage" }
+        elapsed_ms: { type: integer, minimum: 0 }
+
     DocumentAccessPurpose:
       type: string
       enum: [preview, download]
@@ -8003,6 +8250,7 @@ components:
         - collection.deleted
         - document.deleted
         - document.downloaded
+        - document.summarized
         - document.transcribed
         - document.upload_aborted
         - document.upload_expired

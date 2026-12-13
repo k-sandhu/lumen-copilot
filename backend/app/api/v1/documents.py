@@ -18,6 +18,10 @@ the bearer token (contract ``bearerAuth``); unauthenticated → 401 via
 The retired binary routes return authenticated 410 responses with stable error
 codes; they intentionally declare no body/file parameter, so FastAPI never
 materializes upload bytes.
+
+``POST /documents/{id}/summarize`` (spec 0057, #981) is the bounded full-read
+summary. It calls ``services.document_summary_service`` and carries the same
+visibility rules plus an explicit evidence-coverage record.
 """
 
 from __future__ import annotations
@@ -34,19 +38,22 @@ from app.api.deps import (
     CurrentTenant,
     CurrentUser,
     DbSession,
+    LLMGatewayDep,
     ObjectStoreDep,
     SettingsDep,
     authenticated_denial_context,
     extract_request_id,
 )
 from app.core.errors import GoneError, NotFoundError
+from app.domain.document_summary import DocumentSummary, UncoveredReason
 from app.domain.entities import DocumentKind, DocumentStatus
-from app.domain.ingestion import ExtractionOutcome
+from app.domain.ingestion import ExtractionOutcome, SourceLocation
 from app.services.document_service import (
     DocumentPage,
     DocumentService,
     DocumentView,
 )
+from app.services.document_summary_service import DocumentSummaryLimits, DocumentSummaryService
 
 router = APIRouter(prefix="/documents", tags=["documents"])
 
@@ -142,6 +149,121 @@ class DocumentTextResponse(BaseModel):
     truncated: bool
 
 
+class DocumentSummarizeRequest(BaseModel):
+    """``#/components/schemas/DocumentSummarizeRequest`` (spec 0057)."""
+
+    model_config = {"extra": "forbid"}
+
+    focus: str | None = Field(default=None, max_length=2000)
+    max_chunks: int | None = Field(default=None, ge=1)
+
+
+class SummaryLocationResponse(BaseModel):
+    """A page/slide/sheet a citation or uncovered range touches."""
+
+    model_config = {"extra": "forbid"}
+
+    kind: Literal["page", "slide", "sheet"]
+    name: str
+    number: int = Field(ge=1)
+
+
+class DocumentSummaryCitationResponse(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    chunk_id: UUID
+    ord: int = Field(ge=0)
+    char_start: int = Field(ge=0)
+    char_end: int = Field(ge=0)
+    snippet: str
+    locations: list[SummaryLocationResponse]
+
+
+class DocumentSummaryStatementResponse(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    text: str
+    citation_chunk_ids: list[UUID] = Field(min_length=1)
+
+
+class DocumentSummarySectionResponse(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    heading: str
+    statements: list[DocumentSummaryStatementResponse]
+    citations: list[DocumentSummaryCitationResponse]
+
+
+class DocumentSummaryUncoveredRangeResponse(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    start_ord: int = Field(ge=0)
+    end_ord: int = Field(ge=0)
+    chunk_count: int = Field(ge=1)
+    char_start: int = Field(ge=0)
+    char_end: int = Field(ge=0)
+    reason: UncoveredReason
+    locations: list[SummaryLocationResponse]
+
+
+class DocumentSummarySectionCoverageResponse(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    kind: Literal["page", "slide", "sheet"]
+    name: str
+    number: int = Field(ge=1)
+    char_start: int = Field(ge=0)
+    char_end: int = Field(ge=0)
+    status: Literal["covered", "partial", "uncovered", "no_text"]
+
+
+class DocumentSummaryCoverageResponse(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    complete: bool
+    total_chunks: int = Field(ge=0)
+    covered_chunks: int = Field(ge=0)
+    coverage_ratio: float = Field(ge=0.0, le=1.0)
+    extraction_complete: bool
+    windows_planned: int = Field(ge=0)
+    windows_completed: int = Field(ge=0)
+    uncovered_ranges: list[DocumentSummaryUncoveredRangeResponse]
+    sections: list[DocumentSummarySectionCoverageResponse]
+
+
+class DocumentSummaryRevisionResponse(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    updated_at: datetime
+    source_sha256: str | None = None
+
+
+class DocumentSummaryUsageResponse(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    model_calls: int = Field(ge=0)
+    prompt_tokens: int = Field(ge=0)
+    completion_tokens: int = Field(ge=0)
+
+
+class DocumentSummaryResponse(BaseModel):
+    """``#/components/schemas/DocumentSummary`` — a full-read summary (spec 0057)."""
+
+    model_config = {"extra": "forbid"}
+
+    document_id: UUID
+    filename: str
+    mode: Literal["full_read"]
+    prompt_version: str
+    model: str | None
+    revision: DocumentSummaryRevisionResponse
+    sections: list[DocumentSummarySectionResponse]
+    coverage: DocumentSummaryCoverageResponse
+    synthesis_status: Literal["synthesized", "fallback", "empty"]
+    usage: DocumentSummaryUsageResponse
+    elapsed_ms: int = Field(ge=0)
+
+
 # --- Serialisation helpers --------------------------------------------------
 
 
@@ -190,6 +312,90 @@ def _to_list_response(page: DocumentPage) -> DocumentListResponse:
     return DocumentListResponse(
         items=[_to_response(v) for v in page.items],
         next_cursor=page.next_cursor,
+    )
+
+
+def _summary_locations(locations: tuple[SourceLocation, ...]) -> list[SummaryLocationResponse]:
+    return [
+        SummaryLocationResponse(kind=loc.kind, name=loc.name, number=loc.number)
+        for loc in locations
+    ]
+
+
+def _to_summary_response(summary: DocumentSummary) -> DocumentSummaryResponse:
+    coverage = summary.coverage
+    return DocumentSummaryResponse(
+        document_id=summary.document_id,
+        filename=summary.filename,
+        mode="full_read",
+        prompt_version=summary.prompt_version,
+        model=summary.model,
+        revision=DocumentSummaryRevisionResponse(
+            updated_at=summary.revision_updated_at, source_sha256=summary.source_sha256
+        ),
+        sections=[
+            DocumentSummarySectionResponse(
+                heading=section.heading,
+                statements=[
+                    DocumentSummaryStatementResponse(
+                        text=statement.text,
+                        citation_chunk_ids=list(statement.citation_chunk_ids),
+                    )
+                    for statement in section.statements
+                ],
+                citations=[
+                    DocumentSummaryCitationResponse(
+                        chunk_id=citation.chunk_id,
+                        ord=citation.ord,
+                        char_start=citation.char_start,
+                        char_end=citation.char_end,
+                        snippet=citation.snippet,
+                        locations=_summary_locations(citation.locations),
+                    )
+                    for citation in section.citations
+                ],
+            )
+            for section in summary.sections
+        ],
+        coverage=DocumentSummaryCoverageResponse(
+            complete=coverage.complete,
+            total_chunks=coverage.total_chunks,
+            covered_chunks=coverage.covered_chunks,
+            coverage_ratio=coverage.coverage_ratio,
+            extraction_complete=coverage.extraction_complete,
+            windows_planned=coverage.windows_planned,
+            windows_completed=coverage.windows_completed,
+            uncovered_ranges=[
+                DocumentSummaryUncoveredRangeResponse(
+                    start_ord=r.start_ord,
+                    end_ord=r.end_ord,
+                    chunk_count=r.chunk_count,
+                    char_start=r.char_start,
+                    char_end=r.char_end,
+                    reason=r.reason,
+                    locations=_summary_locations(r.locations),
+                )
+                for r in coverage.uncovered_ranges
+            ],
+            sections=[
+                DocumentSummarySectionCoverageResponse(
+                    kind=s.location.kind,
+                    name=s.location.name,
+                    number=s.location.number,
+                    char_start=s.location.char_start,
+                    char_end=s.location.char_end,
+                    status=s.status,
+                )
+                for s in coverage.sections
+            ],
+        ),
+        synthesis_status=summary.synthesis_status,
+        usage=DocumentSummaryUsageResponse(
+            model_calls=summary.usage.model_calls,
+            prompt_tokens=summary.usage.prompt_tokens,
+            completion_tokens=summary.usage.completion_tokens,
+        ),
+        elapsed_ms=summary.elapsed_ms,
     )
 
 
@@ -351,6 +557,51 @@ async def get_document_text(
         chunk_count=result.chunk_count,
         truncated=result.truncated,
     )
+
+
+@router.post("/{document_id}/summarize", response_model=DocumentSummaryResponse)
+async def summarize_document(
+    document_id: UUID,
+    request: Request,
+    session: DbSession,
+    principal: CurrentUser,
+    tenant_id: CurrentTenant,
+    make_audit_sink: AuditSinkFactory,
+    gateway: LLMGatewayDep,
+    settings: SettingsDep,
+    body: DocumentSummarizeRequest | None = None,
+) -> DocumentSummaryResponse:
+    """Summarize a whole ready document with explicit evidence coverage (spec 0057).
+
+    A bounded full read, not top-ranked passage search. Visibility is the same
+    as ``/text`` (INV-1/INV-2 → 404). Not ready → 409 (INV-8). A budget above the
+    deployment ceiling → 422. No model route → 503. Audited ``document.summarized``
+    (INV-6).
+    """
+    service = DocumentSummaryService(
+        session,
+        tenant_id=tenant_id,
+        user_id=principal.user_id,
+        gateway=gateway,
+        limits=DocumentSummaryLimits.from_settings(settings),
+        audit=make_audit_sink(tenant_id),
+        denials=authenticated_denial_context(
+            make_audit_sink,
+            tenant_id=tenant_id,
+            principal=principal,
+            request=request,
+        ),
+        request_id=extract_request_id(request) or "unknown",
+        source_ip=request.client.host if request.client else "unknown",
+    )
+    options = body or DocumentSummarizeRequest()
+    summary = await service.summarize(
+        document_id, focus=options.focus, max_chunks=options.max_chunks
+    )
+    if summary is None:
+        raise NotFoundError("Document not found.")
+    await session.commit()
+    return _to_summary_response(summary)
 
 
 @router.delete("/{document_id}", status_code=status.HTTP_204_NO_CONTENT)

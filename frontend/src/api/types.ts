@@ -810,7 +810,7 @@ export interface SearchQuery {
 // --- Audit (contracts/openapi.yaml §audit, M2 #80) ---
 
 /**
- * Audit event taxonomy (spec 0004 §2.4) — all 85 actions the backend can
+ * Audit event taxonomy (spec 0004 §2.4) — every action the backend can
  * emit. This had drifted to 14 (#545), so most emitted actions were untypeable
  * here and unfilterable through `GET /audit?type=`.
  *
@@ -861,6 +861,7 @@ export const AUDIT_EVENT_TYPES = [
   'collection.deleted',
   'document.deleted',
   'document.downloaded',
+  'document.summarized',
   'document.transcribed',
   'document.upload_aborted',
   'document.upload_expired',

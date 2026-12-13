@@ -351,6 +351,12 @@ DIRECT_RESOURCE_DENIAL_GUARDS = (
         "DELETE", "/api/v1/documents/{document_id}", "DocumentService", "document.delete"
     ),
     DenialGuardRoute(
+        "POST",
+        "/api/v1/documents/{document_id}/summarize",
+        "DocumentSummaryService",
+        "document.summarize",
+    ),
+    DenialGuardRoute(
         "GET", "/api/v1/mcp-servers/{server_id}", "McpServersService", "mcp_server.read"
     ),
     DenialGuardRoute(

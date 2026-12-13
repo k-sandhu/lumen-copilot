@@ -83,6 +83,8 @@ def test_taxonomy_is_exactly_spec_0004_set() -> None:
         "document.viewed",
         "document.downloaded",
         "document.deleted",
+        # Full-document summary with explicit coverage (spec 0057, #981).
+        "document.summarized",
         # Connector sources (ADR-0009 §5) — additive to the spec 0004 MVP set.
         "source.added",
         "source.synced",

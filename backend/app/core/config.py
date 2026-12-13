@@ -947,6 +947,29 @@ class Settings(PasswordHashingSettings):
     # an over-cap document is cut at a character boundary and flagged
     # ``truncated`` so the UI says so honestly. Default 2 MiB.
     document_text_max_bytes: int = Field(default=2 * 1024 * 1024, alias="DOCUMENT_TEXT_MAX_BYTES")
+    # Bounded full-read summaries of one document (spec 0057, #981). The model
+    # reads ordered chunks in windows of at most WINDOW_CHARS characters; reading
+    # stops at MAX_CHUNKS chunks, MAX_WINDOWS map calls or TIMEOUT_SECONDS for the
+    # whole request, and everything unread is reported as uncovered — never
+    # claimed. MAX_TOKENS caps each model output; CONCURRENCY caps parallel calls.
+    document_summary_max_chunks: int = Field(
+        default=400, ge=1, le=5000, alias="DOCUMENT_SUMMARY_MAX_CHUNKS"
+    )
+    document_summary_window_chars: int = Field(
+        default=12_000, ge=500, le=200_000, alias="DOCUMENT_SUMMARY_WINDOW_CHARS"
+    )
+    document_summary_max_windows: int = Field(
+        default=12, ge=1, le=100, alias="DOCUMENT_SUMMARY_MAX_WINDOWS"
+    )
+    document_summary_max_tokens: int = Field(
+        default=800, ge=1, le=8000, alias="DOCUMENT_SUMMARY_MAX_TOKENS"
+    )
+    document_summary_timeout_seconds: float = Field(
+        default=90.0, gt=0, le=600.0, alias="DOCUMENT_SUMMARY_TIMEOUT_SECONDS"
+    )
+    document_summary_concurrency: int = Field(
+        default=4, ge=1, le=16, alias="DOCUMENT_SUMMARY_CONCURRENCY"
+    )
 
     # --- OpenSearch — the single retrieval store (ADR-0010) ---
     # BM25 lexical + kNN vectors in one engine behind ``app/search/``. Inside
