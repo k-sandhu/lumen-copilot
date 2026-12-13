@@ -1,4 +1,4 @@
-# Spec 0055 — Scoped passage retrieval
+# Spec 0056 — Scoped passage retrieval
 
 Tracking [#952](https://github.com/k-sandhu/lumen-copilot/issues/952). Permissions
 and auditing follow [spec 0004](0004-security-and-domain-invariants.md). Ranked
